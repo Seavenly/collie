@@ -138,11 +138,11 @@ def run_retrospectives(root):
     result = recent()
     assert result.index("**decline**") < result.index("**defer**")
     assert "Initial observation" not in result and private.read_text() not in result
-    assert not any(path.name.startswith(".rune-retro-") for path in notes.iterdir())
+    assert not any(path.name.startswith(".collie-retro-") for path in notes.iterdir())
     print("PASS retrospective notes require explicit choices, preserve independent decisions, and ignore other files")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="rune-journal-summary-") as temp:
+    with tempfile.TemporaryDirectory(prefix="collie-journal-summary-") as temp:
         run(Path(temp))
         run_retrospectives(Path(temp))

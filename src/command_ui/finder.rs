@@ -1,11 +1,11 @@
 use std::{cmp::Reverse, path::Path, rc::Rc, sync::Arc, time::Duration};
 
+use collie::backend::Target;
+use collie::hq::{Agent, Provider, archive::Archive};
 use rune::{
     Color, El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text,
     text_input,
 };
-use rune_rex_prototype::backend::Target;
-use rune_rex_prototype::hq::{Agent, Provider, archive::Archive};
 
 use super::{Catalog, Group, Tab};
 use crate::{

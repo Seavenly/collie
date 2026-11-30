@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use collie::backend::{Backend, Target};
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::{Backend, Target};
 use serde_json::json;
 
 use super::{Fixture, owner_window, screenshot, step, type_into_moved_pane, wait};
@@ -111,7 +111,7 @@ pub(super) fn run(
             }),
         "Releasing a stale drag overrode another client's placement"
     );
-    println!("PASS an external layer move invalidates an in-progress Rune drag");
+    println!("PASS an external layer move invalidates an in-progress Collie drag");
     println!(
         "PASS Command moves and resizes a floating layer without moving another layer or redirecting input"
     );

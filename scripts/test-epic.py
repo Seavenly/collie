@@ -321,7 +321,7 @@ if sys.argv[1:4] == ["pr", "diff", "72"]:
         print(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}")
         print("@@ -1 +1 @@\n-before\n+after")
     sys.exit(0)
-if "query RuneEpicPulls" not in query:
+if "query CollieEpicPulls" not in query:
     sys.exit(17)
 assert "--hostname" in sys.argv and sys.argv[sys.argv.index("--hostname") + 1] == "github.com"
 assert os.environ["GH_PROMPT_DISABLED"] == "1"
@@ -374,8 +374,8 @@ else:
 ''')
     projection.chmod(0o700)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_STATE=str(root / "hq"),
-               XDG_CONFIG_HOME=str(root / "config"), RUNE_REX_EPIC_ROOT=str(runs), EPIC_PROOF_MODE=str(mode),
+               COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(root / "hq"),
+               XDG_CONFIG_HOME=str(root / "config"), COLLIE_EPIC_ROOT=str(runs), EPIC_PROOF_MODE=str(mode),
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
     worktree = root / "checkout"
     git = ["git", "-C", str(worktree), "-c", "user.name=Epic Fixture", "-c", "user.email=fixture@example.invalid"]
@@ -388,7 +388,7 @@ else:
                    env=env, check=True, stdout=subprocess.DEVNULL)
     host_script = Path(__file__).with_name("hq-host.py").resolve()
     serve = [sys.executable, str(host_script)]
-    transport_test = binary and os.environ.get("RUNE_REX_TEST_EPIC_TRANSPORT")
+    transport_test = binary and os.environ.get("COLLIE_TEST_EPIC_TRANSPORT")
     if transport_test:
         env["PYTHONPATH"] = str(host_script.parent)
         env["EPIC_TRANSPORT_FIXTURE"] = str(root)
@@ -427,7 +427,7 @@ host["main"]()
     origin = "http://" + host.stdout.readline().split()[-1]
     token_path = root / "hq" / "token"
     token = token_path.read_text().strip()
-    holder_provider = os.environ.get("RUNE_REX_EPIC_HOLDER_PROVIDER", "claude")
+    holder_provider = os.environ.get("COLLIE_EPIC_HOLDER_PROVIDER", "claude")
     with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
         db.execute("""
             INSERT INTO agent_sessions (id,provider,agent_id,session,block,title,cwd)
@@ -452,12 +452,12 @@ host["main"]()
 
     if transport_test:
         subprocess.run([str(binary), "--profile", "epic-transport", "--proof", str(artifacts)],
-                       env=dict(env, RUNE_REX_HQ_URL=origin, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                                RUNE_REX_EPIC_PROOF="transport"),
+                       env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                                COLLIE_EPIC_PROOF="transport"),
                        check=True, timeout=30)
         return
 
-    leader_review = os.environ.get("RUNE_REX_TEST_EPIC_LEADER_REVIEW") == "1"
+    leader_review = os.environ.get("COLLIE_TEST_EPIC_LEADER_REVIEW") == "1"
     if leader_review:
         link = Request(
             origin + f"/v1/agents/{'db' * 16}/pulls",
@@ -502,8 +502,8 @@ host["main"]()
         assert story["status"] == "building" and story["run"]["unavailable"], story
         assert "EPIC-3 run evidence is unavailable" in active["issues"]
         if binary:
-            proof_env = dict(env, RUNE_REX_HQ_URL=origin, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                             RUNE_REX_EPIC_PROOF="evidence")
+            proof_env = dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                             COLLIE_EPIC_PROOF="evidence")
             proof = [str(binary), "--proof", str(artifacts)]
             if sys.platform != "darwin":
                 proof.extend(["--profile", "epic-evidence-proof"])
@@ -568,29 +568,29 @@ host["main"]()
     assert not settled()["issues"]
     print("PASS GitHub matches exact and title-linked PRs, retains prior evidence on failure and reads in the background", flush=True)
     if binary:
-        env.update(RUNE_REX_HQ_URL=origin, RUNE_REX_HQ_TOKEN_FILE=str(token_path), RUNE_REX_EPIC_PROOF="1")
+        env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path), COLLIE_EPIC_PROOF="1")
         proof = [str(binary), "--proof", str(artifacts)]
-        if os.environ.get("RUNE_REX_TEST_EPIC_SEVERITY"):
+        if os.environ.get("COLLIE_TEST_EPIC_SEVERITY"):
             mode.write_text("check-failure")
             get("/v1/epics/detail?key=EPIC-1&force=1")
             failed = settled()["stories"]["EPIC-4"]
             assert failed["pr"]["checks"] == "FAILURE" and failed["status"] == "pr"
             subprocess.run(proof + ["--profile", "epic-severity"],
-                           env=dict(env, RUNE_REX_EPIC_PROOF="failure-cues"), check=True, timeout=35)
+                           env=dict(env, COLLIE_EPIC_PROOF="failure-cues"), check=True, timeout=35)
             mode.write_text("ready")
             get("/v1/epics/detail?key=EPIC-1&force=1")
             assert settled()["stories"]["EPIC-4"]["pr"]["checks"] == "SUCCESS"
-        if os.environ.get("RUNE_REX_TEST_EPIC_OUTSIDE_LINK"):
+        if os.environ.get("COLLIE_TEST_EPIC_OUTSIDE_LINK"):
             subprocess.run(proof + ["--profile", "epic-outside-link"],
-                           env=dict(env, RUNE_REX_EPIC_PROOF="outside-link"), check=True, timeout=35)
+                           env=dict(env, COLLIE_EPIC_PROOF="outside-link"), check=True, timeout=35)
         if sys.platform == "darwin":
             subprocess.run(proof, env=env, check=True, timeout=45)
         else:
             proof.extend(["--profile", "epic-proof"])
             subprocess.run(proof, env=env, check=True, timeout=45)
             if not leader_review:
-                subprocess.run(proof, env=dict(env, RUNE_REX_EPIC_PROOF="reopen"), check=True, timeout=20)
-    if binary and os.environ.get("RUNE_REX_TEST_EPIC_OWNER"):
+                subprocess.run(proof, env=dict(env, COLLIE_EPIC_PROOF="reopen"), check=True, timeout=20)
+    if binary and os.environ.get("COLLIE_TEST_EPIC_OWNER"):
         original = {"session": session, "block": block}
         layout = {"block": {"label": "Relocated Epic driver", "flavor": "com.superlogical.terminal.shell",
                             "options": {"shell": "none", "command": ["/bin/cat"], "cwd": str(root)}}}
@@ -605,7 +605,7 @@ host["main"]()
         fixture = {"original": original, "relocated": relocated, "gate": str(gate)}
         owner_proof = subprocess.Popen(
             [str(binary), "--profile", "epic-owner", "--proof", str(artifacts)], env=dict(
-                env, RUNE_REX_EPIC_PROOF="holder-owner", RUNE_REX_EPIC_OWNER_FIXTURE=json.dumps(fixture),
+                env, COLLIE_EPIC_PROOF="holder-owner", COLLIE_EPIC_OWNER_FIXTURE=json.dumps(fixture),
             ),
         )
         def reached(phase):
@@ -640,7 +640,7 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     artifacts = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("artifacts/epic")
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-epic-")))
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-epic-")))
         pr_identity(root / "cache-identity")
         jira_fixture(root)
         run(binary, artifacts, root, stack)

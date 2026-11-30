@@ -1,12 +1,12 @@
 use std::{collections::HashSet, path::Path, time::Duration};
 
-use rune::{El, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     review_diff::escaped_path,
     worker::Connection,
     worktree::{self, Change, ConflictSide, DiffScope, Kind, LineCount, Listing, Repository},
 };
+use rune::{El, Tx, col, el, row, text};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{inspector, navigation};

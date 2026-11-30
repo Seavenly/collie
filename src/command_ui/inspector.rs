@@ -1,5 +1,5 @@
+use collie::backend::{Block, Target};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::backend::{Block, Target};
 use serde::{Deserialize, Serialize};
 
 use super::{Catalog, CommandView, Tab, rename};
@@ -748,7 +748,7 @@ pub(crate) fn browsing_archive(s: &State) -> bool {
         && super::showing_shell_workspace(s)
 }
 
-pub(crate) fn sync_wait_focus(s: &State, next: &[rune_rex_prototype::hq::Wait], tx: &mut rune::Tx) {
+pub(crate) fn sync_wait_focus(s: &State, next: &[collie::hq::Wait], tx: &mut rune::Tx) {
     if s.command.preferences.attention_this_task || active(s) != Panel::Activity {
         return;
     }

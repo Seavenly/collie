@@ -1,9 +1,7 @@
 use std::fmt::Write;
 
+use collie::today::{Brief, Clock, EditorSource, Format, Reference, ReferenceKind, Row, Snapshot};
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
-use rune_rex_prototype::today::{
-    Brief, Clock, EditorSource, Format, Reference, ReferenceKind, Row, Snapshot,
-};
 
 use super::{
     ReviewReturn, Today, brief_prose, can_open, copy, panel_heading, plain_key, prefix_key, refs,
@@ -352,7 +350,7 @@ pub(super) fn view(s: &State) -> El {
     } else if let Some(snapshot) = displayed {
         if !snapshot.configured {
             content = content.child(copy(
-                "Set notes_root in rune-rex/today.json in the Rex host’s configuration directory.",
+                "Set notes_root in collie/today.json in the Rex host’s configuration directory.",
             ));
         }
         if let Some(issue) = &snapshot.issue {
@@ -520,7 +518,7 @@ fn append_citations(output: &mut String, references: &[Reference]) {
             ReferenceKind::Pr => reference
                 .value
                 .as_deref()
-                .and_then(rune_rex_prototype::review::pull_url),
+                .and_then(collie::review::pull_url),
             ReferenceKind::Url => reference.value.clone(),
         };
         if let Some(url) = url {

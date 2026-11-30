@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize the local Rune journal without exposing tasks or terminal content."""
+"""Summarize the local Collie journal without exposing tasks or terminal content."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from statistics import median
 
-from rune_state import profile_directory, profile_name
+from collie_state import profile_directory, profile_name
 
 
 LAYOUTS = {"command", "today", "review", "epic", "notifications"}
@@ -181,7 +181,7 @@ def seconds(ms):
 
 def markdown(summary):
     lines = [
-        "# Rune usage",
+        "# Collie usage",
         f'{summary["from"]} to {summary["through"]}',
         "",
         f'{summary["records"]} events across {summary["active_days"]} days. {summary["starts"]} workspace entries.',
@@ -228,7 +228,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days", type=int, default=7, help="Days to include, including today (1 to 30)")
     parser.add_argument("--dir", type=Path, help="Read a particular journal directory")
-    parser.add_argument("--profile", type=profile_name, help="Read a named Rune profile")
+    parser.add_argument("--profile", type=profile_name, help="Read a named Collie profile")
     parser.add_argument("--json", action="store_true", help="Print aggregate JSON")
     args = parser.parse_args()
     if not 1 <= args.days <= 30:

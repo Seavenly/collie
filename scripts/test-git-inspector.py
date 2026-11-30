@@ -24,8 +24,8 @@ def retire(process):
 
 
 def run(root, stack, binary, output):
-    lazygit_case = os.environ.get("RUNE_REX_TEST_LAZYGIT") if binary else None
-    editor_provider = os.environ.get("RUNE_REX_TEST_GIT_EDITOR_DELAY") if binary else None
+    lazygit_case = os.environ.get("COLLIE_TEST_LAZYGIT") if binary else None
+    editor_provider = os.environ.get("COLLIE_TEST_GIT_EDITOR_DELAY") if binary else None
     checkout = root / "Main checkout"
     checkout.mkdir()
     linked = root / "Linked worktree"
@@ -129,7 +129,7 @@ def run(root, stack, binary, output):
     }
     large = root / "Large changes"
     small = "small [proof].txt"
-    check_large = os.environ.get("RUNE_REX_TEST_LARGE_LOCAL_DIFF") == "1"
+    check_large = os.environ.get("COLLIE_TEST_LARGE_LOCAL_DIFF") == "1"
     if check_large:
         def large_git(*args):
             subprocess.run(["git", "-C", str(large), "-c", "user.name=Fixture", "-c",
@@ -163,7 +163,7 @@ def run(root, stack, binary, output):
     terminal_env = dict(environment, XDG_CONFIG_HOME=str(root / "terminal-config"),
                         XDG_DATA_HOME=str(root / "terminal-data"), XDG_STATE_HOME=str(root / "terminal-state"))
     if lazygit_case:
-        lazygit_executable = Path(os.environ["RUNE_REX_TEST_LAZYGIT_BIN"])
+        lazygit_executable = Path(os.environ["COLLIE_TEST_LAZYGIT_BIN"])
         assert lazygit_executable.is_absolute() and os.access(lazygit_executable, os.X_OK)
         directory = Path(subprocess.check_output(
             [str(lazygit_executable), "--print-config-dir"], env=terminal_env, text=True,
@@ -239,7 +239,7 @@ os.execv("/bin/cat", ["/bin/cat"])
 ''')
     editor.chmod(0o755)
     tuicr = fixture_bin / "tuicr"
-    real_tuicr = os.environ.get("RUNE_REX_TEST_BRANCH_TUICR")
+    real_tuicr = os.environ.get("COLLIE_TEST_BRANCH_TUICR")
     if real_tuicr:
         assert Path(real_tuicr).is_absolute() and os.access(real_tuicr, os.X_OK)
         tuicr.symlink_to(real_tuicr)
@@ -247,7 +247,7 @@ os.execv("/bin/cat", ["/bin/cat"])
         tuicr.write_text('#!/bin/sh\nprintf "BRANCH_REVIEW_READY\\n%s\\n" "$PWD"\n'
                          'printf "%s\\n" "$@"\nstty raw -echo\nexec /bin/cat\n')
         tuicr.chmod(0o755)
-    env = dict(environment, REX_SERVER=str(socket), RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_STATE=str(state),
+    env = dict(environment, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state),
                XDG_CONFIG_HOME=str(root / "config"), GIT_DIR=str(root / "incorrect-ambient-directory"),
                PATH=str(fixture_bin) + os.pathsep + environment["PATH"])
     if editor_provider:
@@ -255,7 +255,7 @@ os.execv("/bin/cat", ["/bin/cat"])
     host_script = Path(__file__).with_name("hq-host.py").resolve()
     service_command = [sys.executable, str(host_script)]
     if binary or check_large:
-        env.update(RUNE_REX_TEST_GIT_SEARCH_MARKER=str(root / "slow-file-query"), PYTHONPATH=str(host_script.parent))
+        env.update(COLLIE_TEST_GIT_SEARCH_MARKER=str(root / "slow-file-query"), PYTHONPATH=str(host_script.parent))
         service_command = [sys.executable, "-c", """
 import json, os, runpy, sys, time
 from pathlib import Path
@@ -264,7 +264,7 @@ import hq_git
 read = hq_git.read_worktree
 def slow_file_query(*args, **opts):
     if opts.get("find") == "draft-000":
-        Path(os.environ["RUNE_REX_TEST_GIT_SEARCH_MARKER"]).touch()
+        Path(os.environ["COLLIE_TEST_GIT_SEARCH_MARKER"]).touch()
         time.sleep(.85)
     return read(*args, **opts)
 
@@ -276,8 +276,8 @@ def delayed_review(directory, git, expected, base, topic):
     return review(directory, git, expected, base, topic)
 hq_git.review_revisions = delayed_review
 sys.argv.pop(0)
-lazygit_case = os.environ.get("RUNE_REX_TEST_LAZYGIT")
-editor_case = os.environ.get("RUNE_REX_TEST_GIT_EDITOR_DELAY")
+lazygit_case = os.environ.get("COLLIE_TEST_LAZYGIT")
+editor_case = os.environ.get("COLLIE_TEST_GIT_EDITOR_DELAY")
 if lazygit_case not in ("delayed", "missing") and not editor_case:
     runpy.run_path(sys.argv[0], run_name="__main__")
 else:
@@ -287,7 +287,7 @@ else:
         open_lazygit = service["open_lazygit"]
         def delayed_lazygit(*args):
             target = open_lazygit(*args)
-            root = Path(os.environ["RUNE_REX_HQ_STATE"]).parent
+            root = Path(os.environ["COLLIE_HQ_STATE"]).parent
             (root / "lazygit-started").touch()
             deadline = time.monotonic() + 8
             while not (root / "lazygit-release").exists() and time.monotonic() < deadline:
@@ -304,7 +304,7 @@ else:
     if editor_case:
         open_editor = service["open_worktree_editor"]
         def delayed_editor(*args):
-            root = Path(os.environ["RUNE_REX_HQ_STATE"]).parent
+            root = Path(os.environ["COLLIE_HQ_STATE"]).parent
             target = open_editor(*args)
             if (root / "editor-hold").exists():
                 receipt = root / "editor-response"
@@ -355,8 +355,8 @@ else:
         else:
             raise AssertionError("Launching lazygit must require the HQ token")
         fixture = dict(anchor=scope, plain=plain, checkout=str(linked), root=str(root), mode=lazygit_case)
-        desktop = dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                       RUNE_REX_LAZYGIT_PROOF=json.dumps(fixture))
+        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       COLLIE_LAZYGIT_PROOF=json.dumps(fixture))
         if sys.platform == "darwin":
             desktop["HOME"] = str(root / "desktop-home")
         subprocess.run([str(binary), "--proof", str(output)], timeout=35, env=desktop, check=True)
@@ -469,8 +469,8 @@ else:
                            "session_id": "b5715088-3e01-4deb-9ccb-55f6c63ee313",
                            "session_title": f"{editor_provider.title()} worktree",
                            "cwd": str(checkout)}))
-        desktop = dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                       RUNE_REX_GIT_EDITOR_FOCUS_PROOF=json.dumps({
+        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       COLLIE_GIT_EDITOR_FOCUS_PROOF=json.dumps({
                            "target": main, "checkout": str(checkout), "gate": str(root),
                        }))
         if sys.platform == "darwin":
@@ -582,9 +582,9 @@ else:
         initial_head = commit("rev-parse", topic_ref)
         advanced_head = commit("commit-tree", f"{base_ref}^{{tree}}", "-p", initial_head,
                                "-m", "Advance the checked-out branch while Review is open")
-        desktop = dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                       RUNE_REX_WORKTREE_EDITOR_PROOF=str(root),
-                       RUNE_REX_WORKTREE_PROOF=json.dumps({"linked":second["block"], "plain":plain["block"],
+        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       COLLIE_WORKTREE_EDITOR_PROOF=str(root),
+                       COLLIE_WORKTREE_PROOF=json.dumps({"linked":second["block"], "plain":plain["block"],
                                                          "source": main["block"],
                                                          "linked_path":str(linked), "spare":str(spare),
                                                          "other_panes":other_panes,
@@ -610,19 +610,19 @@ else:
                            for line in completed.stderr.splitlines()), "Command collapsed its Agents viewport"
 
         inspect(desktop, 45)
-        only_terminal = dict(desktop, RUNE_REX_TEST_INSPECTOR_REOPEN="terminal-only")
-        only_terminal.pop("RUNE_REX_HQ_URL")
-        only_terminal.pop("RUNE_REX_HQ_TOKEN_FILE")
-        only_terminal.pop("RUNE_REX_HQ_TOKEN", None)
+        only_terminal = dict(desktop, COLLIE_TEST_INSPECTOR_REOPEN="terminal-only")
+        only_terminal.pop("COLLIE_HQ_URL")
+        only_terminal.pop("COLLIE_HQ_TOKEN_FILE")
+        only_terminal.pop("COLLIE_HQ_TOKEN", None)
         inspect(only_terminal, 14)
-        inspect(dict(desktop, RUNE_REX_TEST_INSPECTOR_REOPEN="git"), 14)
-        if os.environ.get("RUNE_REX_TEST_GIT_BOOKMARK"):
+        inspect(dict(desktop, COLLIE_TEST_INSPECTOR_REOPEN="git"), 14)
+        if os.environ.get("COLLIE_TEST_GIT_BOOKMARK"):
             proof = [str(binary), "--proof", str(output / "bookmark"), "--profile"]
             payload = {"source": main, "other": second}
 
             def bookmark(mode, profile="git-bookmark", **expected):
                 subprocess.run(proof + [profile], check=True, timeout=30, env=dict(
-                    desktop, RUNE_REX_GIT_BOOKMARK_PROOF=json.dumps(dict(payload, mode=mode, **expected)),
+                    desktop, COLLIE_GIT_BOOKMARK_PROOF=json.dumps(dict(payload, mode=mode, **expected)),
                 ))
 
             bookmark("save")
@@ -630,7 +630,7 @@ else:
             contents = source.read_bytes()
             try:
                 assert contents.count(b"modified\n") == 1
-                moved = contents.replace(b"modified\n", b"Inserted after closing Rune\nmodified\n")
+                moved = contents.replace(b"modified\n", b"Inserted after closing Collie\nmodified\n")
                 source.write_bytes(moved)
                 bookmark("resume")
                 source.write_bytes(moved.replace(b"modified\n", b"Replacement at the saved location\n"))
@@ -673,8 +673,8 @@ else:
             raise AssertionError("A file path outside the active checkout was accepted")
         if binary:
             subprocess.run([str(binary), "--proof", str(output / "large")], check=True, timeout=30,
-                           env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                                    RUNE_REX_WORKTREE_TRACKED_FILE_PROOF=large_target["block"]))
+                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                                    COLLIE_WORKTREE_TRACKED_FILE_PROOF=large_target["block"]))
         assert (large / ".git/index").read_bytes() == large_index
         assert (large / small).read_text() == "small unstaged fixture\n"
     assert (checkout / ".git/index").read_bytes() == index
@@ -695,8 +695,8 @@ else:
     for diff in (make_patch, patch(main, checkout, "unstaged-file", path=executable.name)):
         assert "\nold mode 100644\nnew mode 100755\n" in diff
     if binary:
-        ui_env = dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                      RUNE_REX_LOCAL_FIDELITY_PROOF=main["block"])
+        ui_env = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                      COLLIE_LOCAL_FIDELITY_PROOF=main["block"])
         if sys.platform == "darwin":
             ui_env["HOME"] = str(root / "fidelity-home")
         subprocess.run([str(binary), "--proof", str(output / "fidelity"), "--profile", "local-diff-fidelity"],
@@ -710,5 +710,5 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     output = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/git-inspector")
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-git-proof-")))
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-git-proof-")))
         run(root, stack, binary, output)

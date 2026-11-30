@@ -1,5 +1,5 @@
+use collie::hq::PrCondition;
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::hq::PrCondition;
 
 use crate::{
     State, WaitMode, WaitWrite, theme,

@@ -3,8 +3,8 @@ use crate::{
     State, theme,
     ui::{chrome_button, color, label},
 };
+use collie::review::{Action, AgentReview, AgentReviewAction, Feed};
 use rune::{El, Key, KeyEvent, Tx, col, row};
-use rune_rex_prototype::review::{Action, AgentReview, AgentReviewAction, Feed};
 
 #[derive(Default)]
 pub(super) struct Controls {

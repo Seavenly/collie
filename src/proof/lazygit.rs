@@ -4,8 +4,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use collie::backend::Target;
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::Target;
 
 use super::{palette_chord, screenshot, step, tap, terminal_prefix_chord, wait};
 use crate::{State, ui};

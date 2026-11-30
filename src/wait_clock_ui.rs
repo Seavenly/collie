@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use rune::{El, Tx, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{WaitUntil, wait_clock},
 };
+use rune::{El, Tx, text};
 use time::{Date, PrimitiveDateTime, Time};
 
 use crate::{

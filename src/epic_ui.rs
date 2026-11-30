@@ -8,13 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     epic::{self, Model, Status, Story, Update},
     hq::{Agent, Question},
     review::pull_url,
 };
+use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 
 use crate::{
     State,

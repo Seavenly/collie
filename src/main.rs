@@ -22,12 +22,12 @@ mod ui;
 mod wait_clock_ui;
 mod wait_editor_ui;
 
-use rune::{AppSpec, TextEdit, Tx, Waker};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq,
     worker::{Command, Connection, ShellDirectory, ShellPlace, Snapshot, Worker},
 };
+use rune::{AppSpec, TextEdit, Tx, Waker};
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
@@ -978,7 +978,7 @@ impl State {
         let place = match (split_anchor, &self.launch.session, self.launch.new_session) {
             (Some(anchor), _, _) => ShellPlace::Split {
                 anchor,
-                axis: rune_rex_prototype::backend::Axis::Horizontal,
+                axis: collie::backend::Axis::Horizontal,
             },
             (None, Some(session), false) => ShellPlace::Session(session.clone()),
             _ => ShellPlace::NewSpace(self.launch.workspace_label(cwd)),
@@ -1341,7 +1341,7 @@ fn init() -> State {
         Ok(bundle) => (bundle, String::new()),
         Err(error) => (None, error.to_string()),
     };
-    let demo = std::env::var_os("RUNE_REX_DEMO").is_some()
+    let demo = collie::legacy::var_os("COLLIE_DEMO").is_some()
         || bundle.as_ref().is_some_and(|bundle| bundle.demo);
     State {
         profile: None,
@@ -1457,12 +1457,12 @@ fn setup(s: &mut State, waker: Waker) {
     if let Err(error) = s.command.setup(waker.clone()) {
         s.notice = format!("Couldn't start the Command settings writer: {error}");
     }
-    let configured_socket = std::env::var("RUNE_REX_SOCKET").ok();
+    let configured_socket = collie::legacy::var("COLLIE_SOCKET");
     let socket = configured_socket
         .clone()
         .or_else(|| s.bundle.as_ref()?.socket.clone());
     let use_bundle_hq =
-        configured_socket.is_none() && std::env::var_os("RUNE_REX_HQ_URL").is_none();
+        configured_socket.is_none() && collie::legacy::var_os("COLLIE_HQ_URL").is_none();
     if configured_socket.is_none()
         && let Some(bundle) = s.bundle.clone()
     {
@@ -1483,7 +1483,7 @@ fn setup(s: &mut State, waker: Waker) {
     {
         match socket {
             Some(socket) => start_rex(s, socket, waker.clone()),
-            None => s.snapshot.connection = Connection::Offline("No server configured. Open a configured Rune app, run scripts/run-mac.sh --ssh <ssh-host>, or set RUNE_REX_SOCKET to a local Rex Unix socket.".into()),
+            None => s.snapshot.connection = Connection::Offline("No server configured. Open a configured Collie app, run scripts/run-mac.sh --ssh <ssh-host>, or set COLLIE_SOCKET to a local Rex Unix socket.".into()),
         }
     }
     if !use_bundle_hq {
@@ -1897,7 +1897,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 fn main() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|argument| argument == "--version") {
-        println!("rune-rex {}", env!("CARGO_PKG_VERSION"));
+        println!("collie {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if args
@@ -1931,7 +1931,7 @@ fn main() {
         on_key: Some(command_ui::key),
         families: ("Inter", "ui-monospace"),
         min_size: Some((1040.0, 640.0)),
-        ..AppSpec::new("Rune + Rex", (1360.0, 840.0), init, ui::view)
+        ..AppSpec::new("Collie", (1360.0, 840.0), init, ui::view)
     };
     let app = rune::App::new(spec)
         .args(args)

@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use collie::epic::Status;
 use rune::{Key, Runtime};
-use rune_rex_prototype::epic::Status;
 
 use super::selected_story;
 use crate::{
@@ -117,7 +117,7 @@ fn prove_failure_cues(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_driver_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    use rune_rex_prototype::backend::Target;
+    use collie::backend::Target;
 
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -125,7 +125,7 @@ fn prove_driver_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         relocated: Target,
         gate: std::path::PathBuf,
     }
-    let fixture: Fixture = serde_json::from_str(&std::env::var("RUNE_REX_EPIC_OWNER_FIXTURE")?)?;
+    let fixture: Fixture = serde_json::from_str(&std::env::var("COLLIE_EPIC_OWNER_FIXTURE")?)?;
     let original = &fixture.original;
     wait(rt, |s| {
         s.attention
@@ -259,19 +259,19 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    if std::env::var("RUNE_REX_EPIC_PROOF").as_deref() == Ok("transport") {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("transport") {
         return prove_independent_reads(rt, dir);
     }
-    if std::env::var("RUNE_REX_EPIC_PROOF").as_deref() == Ok("outside-link") {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("outside-link") {
         return prove_outside_dependency(rt, dir);
     }
-    if std::env::var("RUNE_REX_EPIC_PROOF").as_deref() == Ok("holder-owner") {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("holder-owner") {
         return prove_driver_owner(rt, dir);
     }
-    if std::env::var("RUNE_REX_EPIC_PROOF").as_deref() == Ok("failure-cues") {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("failure-cues") {
         return prove_failure_cues(rt, dir);
     }
-    if std::env::var("RUNE_REX_EPIC_PROOF").as_deref() == Ok("evidence") {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("evidence") {
         tap(rt, "show-epic")?;
         wait(rt, |s| {
             s.epic.entries().iter().any(|entry| entry.key == "EPIC-1")
@@ -292,10 +292,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         println!("PASS Epic renders unavailable progress while the story stays in Building");
         return Ok(());
     }
-    if matches!(
-        std::env::var("RUNE_REX_EPIC_PROOF").as_deref(),
-        Ok("reopen")
-    ) {
+    if matches!(std::env::var("COLLIE_EPIC_PROOF").as_deref(), Ok("reopen")) {
         tap(rt, "show-epic")?;
         wait(rt, |s| selected_story(s).is_some())?;
         let story = rt.state.epic.selected.clone();
@@ -309,7 +306,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         ensure!(
             rt.find("epic-index").is_none(),
-            "A fresh Rune window should restore the collapsed Epic list"
+            "A fresh Collie window should restore the collapsed Epic list"
         );
         screenshot(rt, &dir.join("epic-reopened-quiet.png"))?;
         tap_panel_action(rt, "epic-index-show")?;
@@ -359,7 +356,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|target| target != &holder)
     })?;
     let previous = rt.state.snapshot.selected.clone();
-    if std::env::var_os("RUNE_REX_TEST_EPIC_LEADER_REVIEW").is_some() {
+    if std::env::var_os("COLLIE_TEST_EPIC_LEADER_REVIEW").is_some() {
         tap(rt, "show-epic")?;
         tap(rt, "epic-entry/BETA-1")?;
         wait(rt, |s| {
@@ -380,7 +377,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         tap(rt, "show-shortcuts")?;
         tap(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
-        let cold = std::env::var_os("RUNE_REX_TEST_EPIC_LEADER_COLD").is_some();
+        let cold = std::env::var_os("COLLIE_TEST_EPIC_LEADER_COLD").is_some();
         if cold {
             rt.update(|s, _| s.epic.index = None);
             step(rt);
@@ -591,7 +588,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS Epic retains story geometry during a background refresh and explains an unavailable review"
     );
     screenshot(rt, &dir.join("01-epic-graph.png"))?;
-    if std::env::var_os("RUNE_REX_LAPTOP_SCALE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
         crate::proof::laptop_scale(rt, true);
         screenshot(rt, &dir.join("epic-laptop-125.png"))?;
         let elements = rt.elements();
@@ -1174,8 +1171,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let older = "ad".repeat(16);
     let request = format!("epic-open-request/{question}");
     let card = format!("question-card/{question}");
-    let provider =
-        std::env::var("RUNE_REX_EPIC_HOLDER_PROVIDER").unwrap_or_else(|_| "claude".into());
+    let provider = std::env::var("COLLIE_EPIC_HOLDER_PROVIDER").unwrap_or_else(|_| "claude".into());
     let provider_label = if provider == "codex" {
         "Codex"
     } else {

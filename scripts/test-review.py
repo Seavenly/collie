@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the Rune Review UI with a disposable Rex, local Git and provider fixtures."""
+"""Drive the Collie Review UI with a disposable Rex, local Git and provider fixtures."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
@@ -35,7 +35,7 @@ from pathlib import Path
 root = Path(os.environ["REVIEW_FIXTURE"])
 args = sys.argv[1:]
 if args[:2] == ["api","graphql"]:
-    bot_operation = next((name for name in ["RuneBotTimeline", "RuneBotApprovals"]
+    bot_operation = next((name for name in ["CollieBotTimeline", "CollieBotApprovals"]
                           if any(f"query {name}" in arg for arg in args)), None)
     if bot_operation:
         query = next(arg for arg in args if arg.startswith("query="))
@@ -48,7 +48,7 @@ if args[:2] == ["api","graphql"]:
         repository = {"nameWithOwner": name, **{f"p{number}": data.get(number) for number in numbers}}
         print(json.dumps({"data": {"repository": repository}, "errors": [{"message": "Partial fixture"}]}))
         sys.exit(1)
-    if any("query RuneWatchedPulls" in arg for arg in args):
+    if any("query CollieWatchedPulls" in arg for arg in args):
         queries = (root / "watched-pulls.json")
         if not queries.exists():
             sys.exit(1)
@@ -64,7 +64,7 @@ if args[:2] == ["api","graphql"]:
                   for alias, owner, repo, number in keys}
         print(json.dumps({"data": output, "errors": [{"message": "Missing PR"}]}))
         sys.exit(1)
-    elif any("query RuneReviewDiscussion" in arg for arg in args):
+    elif any("query CollieReviewDiscussion" in arg for arg in args):
         if "number=2" in args:
             fixture = root / "my-discussion.json"
             if fixture.exists():
@@ -73,7 +73,7 @@ if args[:2] == ["api","graphql"]:
                 print(json.dumps({"errors":[{"message":"Discussion fixture unavailable"}]}))
         else:
             print((root / "discussion.json").read_text())
-    elif any("query RuneReviewThreadComments" in arg for arg in args):
+    elif any("query CollieReviewThreadComments" in arg for arg in args):
         fields = dict(arg.split("=", 1) for arg in args if "=" in arg and not arg.startswith("query="))
         threads = json.loads((root / "my-discussion-pages.json").read_text())
         pages = {}
@@ -92,7 +92,7 @@ if args[:2] == ["api","graphql"]:
                 "pageInfo": {"hasNextPage": end < len(comments), "endCursor": str(end)},
             }}
         print(json.dumps({"data": pages}))
-    elif any("query RuneBranchPulls" in arg for arg in args):
+    elif any("query CollieBranchPulls" in arg for arg in args):
         (root / "branch-lookup-started").touch()
         deadline = time.monotonic() + 5
         while (root / "hold-branch-lookup").exists() and time.monotonic() < deadline:
@@ -209,7 +209,7 @@ if sys.argv[1:] == ["review","list","--all"]:
         print("Fixture registry returned non-JSON output.")
         sys.exit(0)
     entries = [{"kind":"pr","slug":"gh:sample/alpha/pr/1","active":False}]
-    if os.environ.get("RUNE_REX_TEST_REVIEW_FEED_SOURCES"):
+    if os.environ.get("COLLIE_TEST_REVIEW_FEED_SOURCES"):
         entries.append({"kind":"pr", "slug":"gh:sample/a-very-long-repository-name-for-review/pr/23821","active":False})
     if (root / "saved-first-review").exists():
         entries.append({"kind":"pr","slug":"gh:sample/alpha/pr/7","active":False})
@@ -231,7 +231,7 @@ elif (len(sys.argv) == 4 and sys.argv[1] == "pr" and sys.argv[3] == "--no-update
             print(f"tuicr history {i:03d}")
     print("TUICR REVIEW FIXTURE" if number == "1" else f"FIRST REVIEW #{number}", flush=True)
     if number == "1":
-        print("\\x1b]8;;https://example.test/rune-review\\x07Review fixture link\\x1b]8;;\\x07", flush=True)
+        print("\\x1b]8;;https://example.test/collie-review\\x07Review fixture link\\x1b]8;;\\x07", flush=True)
     for line in sys.stdin:
         if line.strip() == "exit review fixture":
             sys.exit(0)
@@ -262,7 +262,7 @@ hook = {
     "hook_event_name":"SessionStart", "source":"startup",
     "session_id":str(uuid4()), "cwd":os.getcwd(),
 }
-pr = os.environ.get("RUNE_REX_HQ_REVIEW", "")
+pr = os.environ.get("COLLIE_HQ_REVIEW", "")
 pending_companion = provider == "codex" and pr == "sample/alpha#1" and (fixture / "pending-companion").exists()
 if pending_companion or (provider == "codex" and pr == "sample/alpha#7"):
     print("CODEX_WAITING_FOR_HOOK_TRUST", flush=True)
@@ -341,7 +341,7 @@ time.sleep(15)
 
 def check_schedule(root, host, env, stack, repositories):
     config_root = root / "paused-config"
-    settings = config_root / "rune-rex"
+    settings = config_root / "collie"
     settings.mkdir(parents=True)
     state = root / "paused-hq"
     tomorrow = datetime.now().isoweekday() % 7 + 1
@@ -351,7 +351,7 @@ def check_schedule(root, host, env, stack, repositories):
     }))
     def start():
         service = subprocess.Popen(host + ["serve", "--port", "0"], stdout=subprocess.PIPE, text=True,
-                                   env=dict(env, XDG_CONFIG_HOME=str(config_root), RUNE_REX_HQ_STATE=str(state)))
+                                   env=dict(env, XDG_CONFIG_HOME=str(config_root), COLLIE_HQ_STATE=str(state)))
         stack.callback(stop, service)
         return service, "http://" + service.stdout.readline().split()[-1]
 
@@ -402,14 +402,14 @@ def prepare(root, work, fake_bin):
     small = work / "src" / "a small b test.rs"
     tail = "\nfn check_ratio() -> i32 {\n" + "    // Unchanged context.\n" * 12
     extra = ""
-    if os.environ.get("RUNE_REX_TEST_REPORT_REVIEW_LINKS"):
+    if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS"):
         extra = "\n" + "// Separate finding.\n" * 12 + "const BATCH: u32 = 11;\n"
     small.write_text(f"fn example() -> i32 {{\n    12\n}}\n{tail}    25\n}}\n{extra}")
     unchanged = "".join(f"Retained rename context line {index}\n" for index in range(10))
     (work / "src" / "café.txt").write_text(unchanged + "previous wording\n")
     (work / "src" / "removed.txt").write_text("removed content\n")
     git("add", ".")
-    git("commit", "-qm", "Base for Rune fixture")
+    git("commit", "-qm", "Base for Collie fixture")
     git("branch", "fixture-base")
     explanation = "A long normal line of Rust documentation. " * 11
     small.write_text(f"fn example() -> i32 {{\n    // {explanation}\n    42\n}}\n{tail}    27\n}}\n"
@@ -428,7 +428,7 @@ def prepare(root, work, fake_bin):
     git("switch", "-qc", "fixture-feature")
     git("commit", "-qm", "Review fixture changes")
 
-    if os.environ.get("RUNE_REX_TEST_REVIEW_REFRESH_PATCH"):
+    if os.environ.get("COLLIE_TEST_REVIEW_REFRESH_PATCH"):
         original = small.read_bytes()
         small.write_bytes(original.replace(b"    42\n", b"    // Additional setup.\n    42\n", 1))
         (root / "moved-line.diff").write_bytes(git("diff", "fixture-base", "--find-renames",
@@ -541,7 +541,7 @@ def prepare(root, work, fake_bin):
         }
     more_threads = []
     more_notes = []
-    if os.environ.get("RUNE_REX_TEST_REVIEW_CALM"):
+    if os.environ.get("COLLIE_TEST_REVIEW_CALM"):
         for index in range(10):
             item = thread(f"dense-{index}", 3, "RIGHT")
             for note in item["recent"]["nodes"]:
@@ -553,8 +553,8 @@ def prepare(root, work, fake_bin):
                 "createdAt": f"2026-01-{index + 1:02d}T11:00:00Z",
                 "url": f"https://github.com/sample/beta/pull/3#issuecomment-{index + 20}",
             })
-    if any(os.environ.get(flag) for flag in ("RUNE_REX_TEST_REVIEW_REFRESH_PATCH",
-                                              "RUNE_REX_TEST_REPORT_REVIEW_LINKS")):
+    if any(os.environ.get(flag) for flag in ("COLLIE_TEST_REVIEW_REFRESH_PATCH",
+                                              "COLLIE_TEST_REPORT_REVIEW_LINKS")):
         more_threads.append(thread("deep-thread", 23981, "RIGHT", path="src/large.txt",
                                    hunk="@@ -0,0 +23981 @@\n+ANCHOR: visible deep link near the end"))
     (root / "discussion.json").write_text(json.dumps({"data": {"repository": {"pullRequest": {
@@ -619,7 +619,7 @@ def register_local_reviews(root, work, registry, env):
         },
     }))
     subprocess.run([registry, "add", "--manifest", str(manifest)], env=env, check=True)
-    if os.environ.get("RUNE_REX_TEST_PINNED_PATCH"):
+    if os.environ.get("COLLIE_TEST_PINNED_PATCH"):
         evidence = root / "tuicr-fixture-evidence.txt"
         evidence.write_text("Opened the pinned range in a disposable review fixture.\n")
         session = f"{work.name}@fixture-feature/commits/{head[:7]}..{head[:7]}"
@@ -764,13 +764,13 @@ def run(root, binary, artifacts, stack):
     work = root / "git"
     work.mkdir()
     prepare(root, work, fake_bin)
-    if os.environ.get("RUNE_REX_TEST_PR_INSPECTOR"):
+    if os.environ.get("COLLIE_TEST_PR_INSPECTOR"):
         alpha = root / "alpha.json"
         pulls = json.loads(alpha.read_text())
         shared = next(pull for pull in pulls if pull["number"] == 7)
         pulls.append(dict(shared, number=4, title="Follow-up owned by both tasks"))
         alpha.write_text(json.dumps(pulls))
-    if os.environ.get("RUNE_REX_TEST_REVIEW_AUTHORING_AGENTS"):
+    if os.environ.get("COLLIE_TEST_REVIEW_AUTHORING_AGENTS"):
         alpha = root / "alpha.json"
         pulls = json.loads(alpha.read_text())
         next(row for row in pulls if row["number"] == 2).update(
@@ -792,7 +792,7 @@ def run(root, binary, artifacts, stack):
         for name, url in remotes.items():
             subprocess.run(["git", "remote", "add", name, url], cwd=directory, check=True)
     config_root = root / "config"
-    settings = config_root / "rune-rex"
+    settings = config_root / "collie"
     settings.mkdir(parents=True)
     review_settings = settings / "review.json"
     review_settings.write_text(json.dumps({
@@ -801,11 +801,11 @@ def run(root, binary, artifacts, stack):
         "ignored_authors": ["config-ignored"],
         "working_hours": None,
     }))
-    bot_gate_proof = os.environ.get("RUNE_REX_TEST_BOT_GATE")
+    bot_gate_proof = os.environ.get("COLLIE_TEST_BOT_GATE")
     if bot_gate_proof:
         prepare_bot_gate(root, review_settings)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               RUNE_REX_HQ_STATE=str(root / "hq"), RUNE_REX_PROJECTS_DIR=str(projects),
+               COLLIE_HQ_STATE=str(root / "hq"), COLLIE_PROJECTS_DIR=str(projects),
                XDG_CONFIG_HOME=str(config_root),
                XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(root / "data"),
                REVIEW_FIXTURE=str(root), REVIEW_REAL_TUICR=real_tuicr, REVIEW_HQ=host[1],
@@ -814,7 +814,7 @@ def run(root, binary, artifacts, stack):
     env.pop("REX_SESSION", None)
     env.pop("REX_BLOCK", None)
     register_local_reviews(root, work, registry, env)
-    agent_actions = os.environ.get("RUNE_REX_TEST_AGENT_ACTIONS")
+    agent_actions = os.environ.get("COLLIE_TEST_AGENT_ACTIONS")
     if agent_actions:
         subprocess.run([registry, "add", "--worktree", str(work), "--base", "fixture-manifest-base",
                         "--branch", "fixture-feature", "--summary", "Legacy pipeline overlap"],
@@ -834,8 +834,8 @@ def run(root, binary, artifacts, stack):
             input=json.dumps(params), text=True, env=env,
         ))
 
-    wait_proof = os.environ.get("RUNE_REX_PR_WAIT_PROOF")
-    notification_route = os.environ.get("RUNE_REX_TEST_NOTIFICATION_ROUTE")
+    wait_proof = os.environ.get("COLLIE_PR_WAIT_PROOF")
+    notification_route = os.environ.get("COLLIE_TEST_NOTIFICATION_ROUTE")
     command = host
     if wait_proof or binary:
         command = [sys.executable, "-c",
@@ -844,16 +844,16 @@ import os, runpy, sqlite3, sys, time
 from pathlib import Path
 import hq_review, hq_wait
 
-if os.environ.get('RUNE_REX_PR_WAIT_PROOF') or os.environ.get('RUNE_REX_TEST_NOTIFICATION_ROUTE'):
+if os.environ.get('COLLIE_PR_WAIT_PROOF') or os.environ.get('COLLIE_TEST_NOTIFICATION_ROUTE'):
     hq_wait.POLL_SECONDS = 1
-if os.environ.get('RUNE_REX_TEST_REVIEW_FEED_SOURCES') == 'legacy':
+if os.environ.get('COLLIE_TEST_REVIEW_FEED_SOURCES') == 'legacy':
     feed = hq_review.Review.feed
     def legacy_feed(self, refresh=False):
         result = feed(self, refresh)
         result.pop('sources', None)
         return result
     hq_review.Review.feed = legacy_feed
-if os.environ.get('RUNE_REX_TEST_REVIEW_STORAGE'):
+if os.environ.get('COLLIE_TEST_REVIEW_STORAGE'):
     real_connect = sqlite3.connect
     class FaultedWrite(sqlite3.Connection):
         def execute(self, sql, *args):
@@ -930,42 +930,42 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         raise AssertionError(f"Expected {code} from {route}")
 
     if bot_gate_proof:
-        proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=url,
-                         RUNE_REX_HQ_TOKEN_FILE=str(token_file), RUNE_REX_REVIEW_RESTORE_PROOF="bot-gate")
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
+                         COLLIE_HQ_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="bot-gate")
         verify_bot_gate(root, review_settings, request, expect_error, binary, artifacts, proof_env, rpc)
         return
     if agent_actions:
-        proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=url,
-                         RUNE_REX_HQ_TOKEN_FILE=str(token_file), RUNE_REX_REVIEW_RESTORE_PROOF="agent-actions")
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
+                         COLLIE_HQ_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="agent-actions")
         verify_agent_review_actions(root, work, request, expect_error, binary, artifacts, proof_env, rpc)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_AUTHORING_AGENTS"):
-        proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=url,
-                         RUNE_REX_HQ_TOKEN_FILE=str(token_file))
+    if os.environ.get("COLLIE_TEST_REVIEW_AUTHORING_AGENTS"):
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
+                         COLLIE_HQ_TOKEN_FILE=str(token_file))
         verify_authoring_agents(root, work, fork, request, binary, artifacts, proof_env, host, rpc)
         return
 
-    fullscreen = os.environ.get("RUNE_REX_REVIEW_FULLSCREEN")
-    mouse_fixture = write_receiver(root) if os.environ.get("RUNE_REX_TEST_REVIEW_MOUSE") else None
-    scrollbar = os.environ.get("RUNE_REX_TEST_REVIEW_SCROLLBAR")
+    fullscreen = os.environ.get("COLLIE_REVIEW_FULLSCREEN")
+    mouse_fixture = write_receiver(root) if os.environ.get("COLLIE_TEST_REVIEW_MOUSE") else None
+    scrollbar = os.environ.get("COLLIE_TEST_REVIEW_SCROLLBAR")
     if scrollbar:
         (root / "scrollbar-history").touch()
     first = {}
     conversations = {}
-    bridge_stub = os.environ.get("RUNE_REX_TEST_REPORT_REVIEW_LINKS") and os.environ.get("RUNE_REX_TEST_REPORT_BRIDGE")
+    bridge_stub = os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS") and os.environ.get("COLLIE_TEST_REPORT_BRIDGE")
     terminal_report = root / "terminal-report-link"
     for provider, pr in (("claude", "sample/alpha#1"), ("codex", "sample/alpha#2")):
         cwd = work if provider == "claude" else work / "src"
-        if os.environ.get("RUNE_REX_TEST_LOCAL_REVIEW_CHECKOUT"):
+        if os.environ.get("COLLIE_TEST_LOCAL_REVIEW_CHECKOUT"):
             cwd = work / "packages" / provider
             cwd.mkdir(parents=True)
         script = f"echo {provider.upper()}_REVIEW_AGENT; exec /bin/cat"
-        if os.environ.get("RUNE_REX_TEST_REPORT_REVIEW_LINKS"):
+        if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS"):
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat"
         if scrollbar:
             history = f'printf "{provider} history %03d\\n" "$i";'
             script = 'i=0; while [ "$i" -lt 160 ]; do ' + history + ' i=$((i + 1)); done; ' + script
-        if provider == "claude" and os.environ.get("RUNE_REX_TEST_REVIEW_CARET"):
+        if provider == "claude" and os.environ.get("COLLIE_TEST_REVIEW_CARET"):
             script = (r'echo CLAUDE_REVIEW_AGENT; stty raw -echo; '
                       r'while [ "$(stty size)" != "50 140" ]; do sleep .05; done; '
                       r'printf "\033[47;134H"; exec /bin/cat')
@@ -1045,17 +1045,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     assert "isn't cloned" in expect_error(409, route, {"pr": "sample/beta#3"})
     assert not list(root.glob("tuicr-cwd-*")), "Rejected launch opened a tuicr process"
 
-    proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=url,
-                     RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                     RUNE_REX_REVIEW_PROOF=f"{question},{wide_question}")
-    if os.environ.get("RUNE_REX_TEST_REVIEW_FEED_SOURCES"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
+                     COLLIE_HQ_TOKEN_FILE=str(token_file),
+                     COLLIE_REVIEW_PROOF=f"{question},{wide_question}")
+    if os.environ.get("COLLIE_TEST_REVIEW_FEED_SOURCES"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=dict(
-            proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="feed-sources",
-            RUNE_REX_REVIEW_FEED_ORIGIN=json.dumps(first["claude"]),
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="feed-sources",
+            COLLIE_REVIEW_FEED_ORIGIN=json.dumps(first["claude"]),
         ))
         return
-    if focus_fixture := os.environ.get("RUNE_REX_TEST_REVIEW_LAUNCH_FOCUS"):
+    if focus_fixture := os.environ.get("COLLIE_TEST_REVIEW_LAUNCH_FOCUS"):
         relay_handler = runpy.run_path(Path(__file__).with_name("test-catalog-recovery.py"))["CatalogRelay"]
         socket_path = root / "launch-focus.sock"
         relay = stack.enter_context(socketserver.ThreadingUnixStreamServer(str(socket_path), relay_handler))
@@ -1065,32 +1065,32 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         thread.start()
         stack.callback(thread.join, 3)
         stack.callback(relay.shutdown)
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         mode = f"launch-focus:{question}" if focus_fixture == "question" else "launch-focus"
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=45,
-                       env=dict(proof_env, RUNE_REX_SOCKET=str(socket_path),
-                                RUNE_REX_REVIEW_RESTORE_PROOF=mode))
+                       env=dict(proof_env, COLLIE_SOCKET=str(socket_path),
+                                COLLIE_REVIEW_RESTORE_PROOF=mode))
         return
     if mouse_fixture:
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], env=dict(
-            proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="mouse-reporting",
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="mouse-reporting",
         ), timeout=45, check=True)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_PARKING"):
+    if os.environ.get("COLLIE_TEST_REVIEW_PARKING"):
         manual = rpc("session.create", {"label": "Review · sample/alpha#1", "initial_windows": [{
             "window_label": "Manual review shell", "layout": {"block": {
                 "flavor": "com.superlogical.terminal.shell", "label": "Manual review shell",
                 "options": {"shell": "none", "cwd": str(work), "command": ["/bin/cat"]},
             }},
         }]})
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], env=dict(
-            proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"parking:{manual['session_id']}",
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"parking:{manual['session_id']}",
         ), timeout=40, check=True)
         assert any(row["session_id"] == manual["session_id"] for row in rpc("session.list", {})["sessions"])
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_STORAGE"):
+    if os.environ.get("COLLIE_TEST_REVIEW_STORAGE"):
         def terminals():
             return {(session["session_id"], block["block_id"])
                     for session in rpc("session.list", {})["sessions"]
@@ -1106,23 +1106,23 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         assert terminals() == before, "A failed HQ write changed the live Rex terminals"
         assert request("/v1/review")["pulls"]
         gate.touch()
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="storage-recovery"))
-        assert not gate.exists(), "Rune never reached the failing write"
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="storage-recovery"))
+        assert not gate.exists(), "Collie never reached the failing write"
         opened = request("/v1/review/tuicr", pull)
         assert request("/v1/review/tuicr", pull) == opened
         assert terminals() == before | {(opened["session"], opened["block"])}
         print("PASS a failed SQLite write rolls back only the newly opened Review PTY and retries once storage returns")
         return
-    heartbeat = bool(os.environ.get("RUNE_REX_TEST_REVIEW_HEARTBEAT"))
-    if heartbeat or os.environ.get("RUNE_REX_TEST_REVIEW_TRANSPORT"):
+    heartbeat = bool(os.environ.get("COLLIE_TEST_REVIEW_HEARTBEAT"))
+    if heartbeat or os.environ.get("COLLIE_TEST_REVIEW_TRANSPORT"):
         before = json.loads(subprocess.check_output([rex, "--server", str(socket), "whoami", "--json"]))
         path, request_file, interrupted = interrupted_transport(root, socket, stack, heartbeat)
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         mode = "heartbeat" if heartbeat else "transport"
-        proof_env.update(RUNE_REX_SOCKET=str(path), RUNE_REX_REVIEW_TRANSPORT_GATE=str(request_file),
-                         RUNE_REX_REVIEW_RESTORE_PROOF=f"{mode}:{question}")
+        proof_env.update(COLLIE_SOCKET=str(path), COLLIE_REVIEW_TRANSPORT_GATE=str(request_file),
+                         COLLIE_REVIEW_RESTORE_PROOF=f"{mode}:{question}")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=proof_env)
         after = json.loads(subprocess.check_output([rex, "--server", str(socket), "whoami", "--json"]))
         assert before["instance_id"] == after["instance_id"] and before["pid"] == after["pid"]
@@ -1133,25 +1133,25 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         assert len(interrupted) == 2 and all(interrupted)
         print("PASS two unannounced client transport interruptions left the same Rex server running")
         return
-    if os.environ.get("RUNE_REX_TEST_WIDE_DISCUSSION"):
+    if os.environ.get("COLLIE_TEST_WIDE_DISCUSSION"):
         verify_wide_discussion(root, binary, artifacts, proof_env, request)
         return
-    if os.environ.get("RUNE_REX_TEST_PINNED_PATCH"):
+    if os.environ.get("COLLIE_TEST_PINNED_PATCH"):
         verify_pinned_patch(root, work, binary, artifacts, proof_env, request, expect_error, final_feed, rpc)
         return
-    if os.environ.get("RUNE_REX_TEST_PROMPT_PR_LINKS"):
+    if os.environ.get("COLLIE_TEST_PROMPT_PR_LINKS"):
         agents = verify_prompt_review_links(env, host, request, first, conversations)
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=dict(
-            proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="prompt-pr-links", RUNE_REX_PROMPT_PR_AGENTS=json.dumps(agents),
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="prompt-pr-links", COLLIE_PROMPT_PR_AGENTS=json.dumps(agents),
         ))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_CALM"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_CALM"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="calm-overview"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="calm-overview"))
         return
-    if os.environ.get("RUNE_REX_TEST_LOCAL_REVIEW_CHECKOUT"):
+    if os.environ.get("COLLIE_TEST_LOCAL_REVIEW_CHECKOUT"):
         sibling = root / "another" / work.name
         sibling.parent.mkdir()
         subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(sibling), "HEAD"],
@@ -1178,17 +1178,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             if "checkout_root" in {row[1] for row in db.execute("PRAGMA table_info(agent_sessions)")}:
                 # The existing Codex conversation predates checkout identities.
                 db.execute("UPDATE agent_sessions SET checkout_root = NULL WHERE block = ?", (first["codex"]["block"],))
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=45, env=dict(
-            proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="checkout-membership",
-            RUNE_REX_LOCAL_REVIEW_CHECKOUT=json.dumps(dict(first, excluded=excluded)),
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="checkout-membership",
+            COLLIE_LOCAL_REVIEW_CHECKOUT=json.dumps(dict(first, excluded=excluded)),
         ))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_QUESTION_OWNER"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_QUESTION_OWNER"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         local_file = work / "src/a small b test.rs"
         local_file.write_text(local_file.read_text().replace("    42\n", "    43\n"))
-        live_follow = os.environ.get("RUNE_REX_TEST_REVIEW_LOCAL_LIVE_FOLLOW")
+        live_follow = os.environ.get("COLLIE_TEST_REVIEW_LOCAL_LIVE_FOLLOW")
 
         def move_target(label, marker):
             new = rpc("session.create", {"label": label,
@@ -1213,8 +1213,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                        "prefix": str(signal_path), "provider": provider, "checkout": str(work), "follow": follow}
             ui = subprocess.Popen([str(binary), "--profile", f"question-owner-{provider}",
                                    "--proof", str(artifacts / provider)], env=dict(
-                proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="question-owner",
-                RUNE_REX_REVIEW_QUESTION_OWNER=json.dumps(fixture),
+                proof_env, COLLIE_REVIEW_RESTORE_PROOF="question-owner",
+                COLLIE_REVIEW_QUESTION_OWNER=json.dumps(fixture),
             ))
 
             def registered(kind, conversation, target, title):
@@ -1244,7 +1244,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 stop(ui)
         print("PASS both question owners survive exact relocation without routing to the replacement conversation")
         return
-    if os.environ.get("RUNE_REX_TEST_REPORT_REVIEW_LINKS"):
+    if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS"):
         page = root / "patch-reference.html"
 
         def patch_link(pr, file, *args):
@@ -1387,21 +1387,21 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             "ask", "--key", "ambiguous-review-line", "--review", "sample/alpha#1",
             "--file", tracked, "--find", "// Unchanged context.", "Which repeated context line?",
         ], env=dict(env, REX_SESSION=claude["session"], REX_BLOCK=claude["block"]), text=True).strip()
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         if bridge_stub or sys.platform == "darwin":
             home = root / "report-proof-home"
             home.mkdir(mode=0o700)
             proof_env["HOME"] = str(home)
         if bridge_stub:
-            proof_env["RUNE_REX_REPORT_BRIDGE_FIXTURE"] = str(root / "webkit-click")
+            proof_env["COLLIE_REPORT_BRIDGE_FIXTURE"] = str(root / "webkit-click")
         report_env = dict(
-            proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="report-links",
-            RUNE_REX_REPORT_LINK_TASKS=json.dumps(first), RUNE_REX_REPORT_LINK_ROUTES=json.dumps(routes),
-            RUNE_REX_MARKED_REVIEW_QUESTION=marked_question,
-            RUNE_REX_AMBIGUOUS_REVIEW_QUESTION=ambiguous_question,
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="report-links",
+            COLLIE_REPORT_LINK_TASKS=json.dumps(first), COLLIE_REPORT_LINK_ROUTES=json.dumps(routes),
+            COLLIE_MARKED_REVIEW_QUESTION=marked_question,
+            COLLIE_AMBIGUOUS_REVIEW_QUESTION=ambiguous_question,
         )
         cmd = [str(binary), "--proof", str(artifacts)]
-        if bridge_stub and os.environ.get("RUNE_REX_TEST_REPORT_RELOCATION"):
+        if bridge_stub and os.environ.get("COLLIE_TEST_REPORT_RELOCATION"):
             new = rpc("session.create", {"label": "Moved report task", "initial_windows": [
                 {"layout": {"block": {"label": "Moved report terminal",
                     "flavor": "com.superlogical.terminal.shell",
@@ -1410,7 +1410,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             target = {"session": new["session_id"], "block": new["initial_windows"][0]["block_ids"][0]}
             signal = root / "move-report"
             proof = subprocess.Popen(cmd, env=dict(
-                report_env, RUNE_REX_REPORT_RELOCATION=json.dumps({"target": target, "signal": str(signal)}),
+                report_env, COLLIE_REPORT_RELOCATION=json.dumps({"target": target, "signal": str(signal)}),
             ))
             try:
                 def requested_move():
@@ -1433,94 +1433,94 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         else:
             subprocess.run(cmd, check=True, timeout=35, env=report_env)
         return
-    if os.environ.get("RUNE_REX_TEST_WAIT_LINKS"):
+    if os.environ.get("COLLIE_TEST_WAIT_LINKS"):
         verify_wait_links(root, env, host, request, first, restart_service)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_TASK_REUSE"):
+    if os.environ.get("COLLIE_TEST_REVIEW_TASK_REUSE"):
         verify_review_task_reuse(root, request, expect_error, restart_service, rpc, canonical, fork)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_REFRESH_PATCH"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_REFRESH_PATCH"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="refresh-patch"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="refresh-patch"))
         return
-    if focus := os.environ.get("RUNE_REX_TEST_REVIEW_INITIAL_PATCH_FOCUS"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if focus := os.environ.get("COLLIE_TEST_REVIEW_INITIAL_PATCH_FOCUS"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"initial-patch-focus:{focus}"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"initial-patch-focus:{focus}"))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_QUESTION_PANE"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_QUESTION_PANE"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / "questions-pane-home")
         args = [str(binary), "--profile", "review-questions-fixture", "--proof", str(artifacts)]
         subprocess.run(args, check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"question-pane:{question}"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"question-pane:{question}"))
         subprocess.run(args, check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="question-pane-reopen"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="question-pane-reopen"))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_QUEUE_HINTS"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_QUEUE_HINTS"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="queue-hints"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="queue-hints"))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_AGENT_AUTO"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_AGENT_AUTO"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / "agent-auto-home")
         subprocess.run([str(binary), "--profile", "agent-auto-fixture", "--proof", str(artifacts)],
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"agent-auto:{question}"),
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"agent-auto:{question}"),
                        check=True, timeout=35)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_AGENT_SIDE"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SIDE"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / "agent-side-home")
         for mode in (question, "reopen"):
             subprocess.run([str(binary), "--profile", "agent-side-fixture", "--proof", str(artifacts)],
-                           env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"agent-side:{mode}"),
+                           env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"agent-side:{mode}"),
                            check=True, timeout=35)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_KEY_RENDER"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_KEY_RENDER"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="key-render"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="key-render"))
         return
     if scrollbar:
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="scrollbar"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="scrollbar"))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_CLIPBOARD_IMAGE"):
+    if os.environ.get("COLLIE_TEST_REVIEW_CLIPBOARD_IMAGE"):
         png = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII="
         )
         (root / "clipboard-fixture.png").write_bytes(png)
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="clipboard-image"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="clipboard-image"))
         stored = list((root / "hq" / "clipboard-images").glob("rune-image-*.png"))
         assert len(stored) == 3 and all(path.read_bytes() == png for path in stored)
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_CARET"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_CARET"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"agent-caret:{question}"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"agent-caret:{question}"))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_AGENT_CONTEXT"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_AGENT_CONTEXT"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="agent-context"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="agent-context"))
         return
-    if os.environ.get("RUNE_REX_TEST_REVIEW_LINK_OPEN"):
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+    if os.environ.get("COLLIE_TEST_REVIEW_LINK_OPEN"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF="link-open"))
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="link-open"))
         return
     patch_proof = next((mode for mode in ("viewed", "drafts")
-                        if os.environ.get(f"RUNE_REX_TEST_REVIEW_{mode.upper()}")), None)
+                        if os.environ.get(f"COLLIE_TEST_REVIEW_{mode.upper()}")), None)
     if patch_proof:
-        proof_env.pop("RUNE_REX_REVIEW_PROOF")
+        proof_env.pop("COLLIE_REVIEW_PROOF")
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / f"{patch_proof}-home")
         stages = ("start", "reopen", "shifted", "updated", "moved") if patch_proof == "drafts" else ("start", "reopen", "updated")
@@ -1534,13 +1534,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 assert b"+    42" in patch
                 patch_path.write_bytes(patch.replace(b"+    42", b"+    43", 1))
             subprocess.run([str(binary), "--profile", f"{patch_proof}-fixture", "--proof", str(artifacts)],
-                           env=dict(proof_env, RUNE_REX_REVIEW_RESTORE_PROOF=f"{patch_proof}:{stage}"),
+                           env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"{patch_proof}:{stage}"),
                            check=True, timeout=28)
         return
-    if os.environ.get("RUNE_REX_TEST_PR_FEEDBACK"):
+    if os.environ.get("COLLIE_TEST_PR_FEEDBACK"):
         verify_my_pr_feedback(root, binary, artifacts, proof_env, host, first["codex"], canonical)
         return
-    if os.environ.get("RUNE_REX_TEST_PR_INSPECTOR"):
+    if os.environ.get("COLLIE_TEST_PR_INSPECTOR"):
         verify_command_pull_rail(work, binary, artifacts, proof_env, host, rpc, request)
         return
     if wait_proof:
@@ -1549,10 +1549,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     if notification_route:
         verify_notification_routes(binary, artifacts, proof_env, request, first, rpc)
         return
-    if os.environ.get("RUNE_REX_REVIEW_ALERT_PROOF"):
+    if os.environ.get("COLLIE_REVIEW_ALERT_PROOF"):
         run_review_alerts(root, binary, artifacts, proof_env, request, restart_service)
         return
-    soak = int(proof_env.get("RUNE_REX_REVIEW_SOAK_SECONDS", "0"))
+    soak = int(proof_env.get("COLLIE_REVIEW_SOAK_SECONDS", "0"))
     subprocess.run([str(binary), "--proof", str(artifacts)], env=proof_env, check=True,
                    timeout=85 + soak)
     if fullscreen:
@@ -1566,16 +1566,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     terminal = dict(key="sample/alpha#7", **opened_first[0])
     assert terminal in request("/v1/review").get("open_diffs", []), "Review feed omitted the open PR diff terminal"
     print("PASS first-time tuicr opens in the verified linked cwd or canonical checkout and shares saved identity")
-    if os.environ.get("RUNE_REX_TEST_REVIEW_RESTORE"):
+    if os.environ.get("COLLIE_TEST_REVIEW_RESTORE"):
         restore_env = dict(proof_env)
         if sys.platform == "darwin":
             restore_env["HOME"] = str(root / "app-home")
-            profile_home = Path(restore_env["HOME"]) / "Library" / "Application Support" / "Rune Rex"
+            profile_home = Path(restore_env["HOME"]) / "Library" / "Application Support" / "Collie"
         else:
             profile_home = settings
         for stage in (f"save:{question}", "reopen"):
             subprocess.run([str(binary), "--profile", "fixture-review", "--proof", str(artifacts)],
-                           env=dict(restore_env, RUNE_REX_REVIEW_RESTORE_PROOF=stage),
+                           env=dict(restore_env, COLLIE_REVIEW_RESTORE_PROOF=stage),
                            check=True, timeout=35)
             saved = json.loads((profile_home / "profiles" / "fixture-review" / "command.json").read_text())
             bookmark = saved["last_review"]
@@ -1591,11 +1591,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             lambda _: request("/v1/review/tuicr", {"slug": "gh:sample/alpha/pr/1"}), range(2)
         ))
     assert opened[0] == opened[1] and opened[0]["session"] not in {p["session"] for p in first.values()}
-    if os.environ.get("RUNE_REX_TEST_REVIEW_RESTORE"):
+    if os.environ.get("COLLIE_TEST_REVIEW_RESTORE"):
         saved_target = json.dumps({"tuicr": opened[0], "agent": first["claude"]})
         reopen = [str(binary), "--profile", "fixture-review-tuicr", "--proof", str(artifacts)]
         def prove_tuicr_restore(stage):
-            subprocess.run(reopen, env=dict(restore_env, RUNE_REX_REVIEW_RESTORE_PROOF=stage),
+            subprocess.run(reopen, env=dict(restore_env, COLLIE_REVIEW_RESTORE_PROOF=stage),
                            check=True, timeout=35)
         prove_tuicr_restore("save-tuicr")
         before_restore = rpc("session.list", {})["sessions"]
@@ -1633,7 +1633,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             return False
 
     eventually(review_exited)
-    if os.environ.get("RUNE_REX_TEST_REVIEW_RESTORE"):
+    if os.environ.get("COLLIE_TEST_REVIEW_RESTORE"):
         before_restore = rpc("session.list", {})["sessions"]
         prove_tuicr_restore(f"retired-tuicr:{saved_target}")
         assert rpc("session.list", {})["sessions"] == before_restore
@@ -1660,13 +1660,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     verify_pending_launch(root, binary, artifacts, proof_env, request, expect_error, restart_service, rpc, canonical)
     verify_queue_mutations(root, request, expect_error)
     check_schedule(root, host, env, stack, ["sample/alpha"])
-    if os.environ.get("RUNE_REX_TEST_LARGE_QUEUE"):
+    if os.environ.get("COLLIE_TEST_LARGE_QUEUE"):
         (settings / "review.json").write_text(json.dumps({
             "repositories": [f"scale/repo{index:02}" for index in range(1, 25)],
             "working_hours": None,
         }))
-        scale_env = dict(proof_env, RUNE_REX_REVIEW_QUEUE_PROOF="1")
-        scale_env.pop("RUNE_REX_REVIEW_PROOF")
+        scale_env = dict(proof_env, COLLIE_REVIEW_QUEUE_PROOF="1")
+        scale_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], env=scale_env, check=True, timeout=35)
 
 
@@ -1693,9 +1693,9 @@ def verify_wide_discussion(root, binary, artifacts, env, request):
     overview = request("/v1/review/pull/refresh?sample/alpha%232")
     assert len(json.dumps(overview).encode()) > 512 * 1024
     assert not overview["discussion"]["feedback_incomplete"]
-    env.pop("RUNE_REX_REVIEW_PROOF")
+    env.pop("COLLIE_REVIEW_PROOF")
     subprocess.run([str(binary), "--proof", str(artifacts)], env=dict(
-        env, RUNE_REX_REVIEW_RESTORE_PROOF="wide-discussion",
+        env, COLLIE_REVIEW_RESTORE_PROOF="wide-discussion",
     ), check=True, timeout=35)
 
 
@@ -1763,20 +1763,20 @@ def verify_pinned_patch(root, work, binary, artifacts, env, request, expect_erro
     ):
         subprocess.run(transition + ["--to", status, "--expected-generation", generation] + extra,
                        env=env, check=True, stdout=subprocess.DEVNULL)
-    env.pop("RUNE_REX_REVIEW_PROOF")
+    env.pop("COLLIE_REVIEW_PROOF")
     next_manifest_bytes = next_manifest.read_bytes()
     tuicr_route = "/v1/review/tuicr-pinned"
     older_scope = {"slug": entry["slug"], "base": base, "head": head}
     expect_error(404, tuicr_route, older_scope, auth=False)
     assert "changed" in expect_error(409, tuicr_route, dict(older_scope, head=new_head))
     profile = "pinned-" + uuid4().hex[:16]
-    config = (Path.home() / "Library" / "Application Support" / "Rune Rex" if sys.platform == "darwin"
-              else Path(env["XDG_CONFIG_HOME"]) / "rune-rex")
+    config = (Path.home() / "Library" / "Application Support" / "Collie" if sys.platform == "darwin"
+              else Path(env["XDG_CONFIG_HOME"]) / "collie")
     profile_dir = config / "profiles" / profile
     proof = [str(binary), "--profile", profile, "--proof", str(artifacts)]
 
     def prove(mode, **extra_env):
-        subprocess.run(proof, env=dict(env, RUNE_REX_REVIEW_RESTORE_PROOF=f"{mode}:{entry['slug']}", **extra_env),
+        subprocess.run(proof, env=dict(env, COLLIE_REVIEW_RESTORE_PROOF=f"{mode}:{entry['slug']}", **extra_env),
                        check=True, timeout=45)
 
     try:
@@ -1815,7 +1815,7 @@ def verify_pinned_patch(root, work, binary, artifacts, env, request, expect_erro
         wrong = dict(saved_scope, expected={**expected, "block": f"block:{uuid4()}"})
         assert "closed or changed" in expect_error(409, restore, wrong)
         assert "changed" in expect_error(409, restore, dict(saved_scope, head=new_head))
-        prove("restore-pinned-tuicr", RUNE_REX_PINNED_TUICR_TARGET=json.dumps(expected))
+        prove("restore-pinned-tuicr", COLLIE_PINNED_TUICR_TARGET=json.dumps(expected))
         for session, block in targets:
             process = rpc("com.superlogical.terminal.process", {"session_id": session, "block_id": block, "args": {}})
             assert process.get("last_exit") is None, "Changing pins stopped the existing tuicr process"
@@ -1837,8 +1837,8 @@ def verify_pinned_patch(root, work, binary, artifacts, env, request, expect_erro
 def verify_my_pr_feedback(root, binary, artifacts, env, host, target, canonical):
     owner_env = dict(env, REX_SESSION=target["session"], REX_BLOCK=target["block"])
     subprocess.run(host + ["link-pr", "--remove", "sample/alpha#2"], env=owner_env, check=True)
-    client_env = dict(env, RUNE_REX_REVIEW_FEEDBACK_PROOF="1")
-    client_env.pop("RUNE_REX_REVIEW_PROOF")
+    client_env = dict(env, COLLIE_REVIEW_FEEDBACK_PROOF="1")
+    client_env.pop("COLLIE_REVIEW_PROOF")
     subprocess.run([str(binary), "--proof", str(artifacts)], env=client_env, check=True, timeout=30)
     launched = json.loads((root / "launched-claude-2.json").read_text())
     assert launched["review"] == "sample/alpha#2" and launched["cwd"] == str(canonical)
@@ -1937,8 +1937,8 @@ def verify_command_pull_rail(work, binary, artifacts, env, host, rpc, request):
     request("/v1/waits", dict(targets["codex"], pr="sample/alpha#2", condition="approval",
                               note="Waiting for another reviewer"))
     verify_branch_pull_source(work, request, targets["codex"])
-    client_env = dict(env, RUNE_REX_INSPECTOR_PRS_PROOF=json.dumps(targets))
-    client_env.pop("RUNE_REX_REVIEW_PROOF")
+    client_env = dict(env, COLLIE_INSPECTOR_PRS_PROOF=json.dumps(targets))
+    client_env.pop("COLLIE_REVIEW_PROOF")
     subprocess.run([str(binary), "--proof", str(artifacts)], env=client_env, check=True, timeout=45)
     feed = request("/v1/review")
     seen = next(pull for pull in feed["pulls"] if pull["key"] == "sample/alpha#2")
@@ -2001,11 +2001,11 @@ def verify_long_discussion(root, request):
 
 def setup_branch_pulls(work):
     git = ["git", "-C", str(work)]
-    subprocess.run(git + ["switch", "-q", "-c", "rune/branch-lookup"], check=True)
+    subprocess.run(git + ["switch", "-q", "-c", "collie/branch-lookup"], check=True)
     subprocess.run(git + ["remote", "set-url", "origin", "https://github.com/example/fork.git"], check=True)
     subprocess.run(git + ["remote", "add", "upstream", "git@github.com:sample/alpha.git"], check=True)
 
-    def pull(number, title, head="example/fork", branch="rune/branch-lookup", state="OPEN"):
+    def pull(number, title, head="example/fork", branch="collie/branch-lookup", state="OPEN"):
         return {"number": number, "title": title, "headRepository": {"nameWithOwner": head},
                 "headRefName": branch, "state": state}
 
@@ -2016,7 +2016,7 @@ def setup_branch_pulls(work):
         "origin": repository("Example/Fork", pull(9, "Open companion PR in the fork")),
         "upstream": repository("Sample/Alpha", pull(7, "Review the branch in the upstream repository"),
                                pull(18, "Different fork", head="other/fork"),
-                               pull(19, "Different branch case", branch="Rune/branch-lookup"),
+                               pull(19, "Different branch case", branch="Collie/branch-lookup"),
                                pull(20, "Closed PR", state="CLOSED")),
     }}))
 
@@ -2061,7 +2061,7 @@ def verify_authoring_agents(root, work, fork, request, binary, artifacts, env, h
         before = {session: [block["block_id"] for block in blocks] for session, blocks in placements().items()}
         config = {"target": address, "chooser": other is not None, "unread": unread}
         subprocess.run([str(binary), "--profile", f"authoring-{name}", "--proof", str(artifacts)],
-                       env=dict(env, RUNE_REX_REVIEW_RESTORE_PROOF="authoring:" + json.dumps(config)),
+                       env=dict(env, COLLIE_REVIEW_RESTORE_PROOF="authoring:" + json.dumps(config)),
                        check=True, timeout=35)
         after = {session: [block["block_id"] for block in blocks] for session, blocks in placements().items()}
         assert before == after, "Opening the author's task created or replaced a Rex pane"
@@ -2093,7 +2093,7 @@ def verify_branch_pull_source(work, request, target):
     fail(auth=False, status=404)
     fail("/v1/agents/" + "0" * 32 + "/pulls/branch")
     result = request(link)
-    assert result["branch"] == "rune/branch-lookup" and not result["partial"]
+    assert result["branch"] == "collie/branch-lookup" and not result["partial"]
     assert [row["key"] for row in result["pulls"]] == ["example/fork#9", "sample/alpha#7"]
     (root / "branch-lookup-started").unlink()
     hold = root / "hold-branch-lookup"
@@ -2111,7 +2111,7 @@ def verify_branch_pull_source(work, request, target):
     assert "feature branch" in fail()
     subprocess.run(git + ["switch", "-q", "--detach"], check=True)
     assert "to a branch" in fail()
-    subprocess.run(git + ["switch", "-q", "rune/branch-lookup"], check=True)
+    subprocess.run(git + ["switch", "-q", "collie/branch-lookup"], check=True)
     print("PASS branch lookup matches the exact open head repository and branch, rejects stale and detached checkouts, and leaves attention responsive")
 
 
@@ -2239,8 +2239,8 @@ def verify_pending_launch(root, binary, artifacts, env, request, expect_error, r
     assert "no longer linked" in expect_error(409, "/v1/review/tuicr",
                                              {"pr": "sample/alpha#2", "agent": target})
     assert request("/v1/review/tuicr", {"pr": "sample/alpha#1", "agent": target})
-    client_env = dict(env, RUNE_REX_REVIEW_PENDING_PROOF=json.dumps(target))
-    client_env.pop("RUNE_REX_REVIEW_PROOF")
+    client_env = dict(env, COLLIE_REVIEW_PENDING_PROOF=json.dumps(target))
+    client_env.pop("COLLIE_REVIEW_PROOF")
     subprocess.run([str(binary), "--proof", str(artifacts)], env=client_env, check=True, timeout=35)
     assert receipt not in request("/v1/attention")["review_launches"]
     target, receipt = launch()
@@ -2370,7 +2370,7 @@ def run_waits(root, binary, artifacts, env, request, targets, restart_service, r
     with ExitStack() as stack:
         ui = subprocess.Popen(
             [str(binary), "--proof", str(artifacts)],
-            env=dict(env, RUNE_REX_PR_WAIT_TARGETS=json.dumps(targets)),
+            env=dict(env, COLLIE_PR_WAIT_TARGETS=json.dumps(targets)),
         )
         stack.callback(lambda: stop(ui) if ui.poll() is None else None)
 
@@ -2429,7 +2429,7 @@ def run_waits(root, binary, artifacts, env, request, targets, restart_service, r
                      if event["id"] == original["id"] and event["agent_archived_at"] is not None), None)
     eventually(archived_event)
     subprocess.run([str(binary), "--proof", str(artifacts)],
-                   env=dict(env, RUNE_REX_PR_ALERT_RESUME_PROOF=original["id"]), check=True, timeout=25)
+                   env=dict(env, COLLIE_PR_ALERT_RESUME_PROOF=original["id"]), check=True, timeout=25)
     moved = next(event for event in request("/v1/attention")["notifications"]
                  if event["id"] == original["id"])
     assert moved["agent"] == original["agent"] and moved["agent_archived_at"] is None
@@ -2460,7 +2460,7 @@ def verify_notification_routes(binary, artifacts, env, request, targets, rpc):
 
     eventually(archived)
     subprocess.run([str(binary), "--profile", "notification-route", "--proof", str(artifacts)],
-                   env=dict(env, RUNE_REX_NOTIFICATION_ROUTE_PROOF=f'{claude["id"]},{codex["id"]}'),
+                   env=dict(env, COLLIE_NOTIFICATION_ROUTE_PROOF=f'{claude["id"]},{codex["id"]}'),
                    check=True, timeout=30)
     resumed = next(event for event in notifications() if event["id"] == codex["id"])
     assert resumed["agent"] == codex["agent"] and resumed["agent_archived_at"] is None
@@ -2519,7 +2519,7 @@ def run_review_alerts(root, binary, artifacts, env, request, restart_service):
     recovery, = (event for event in events() if event["title"] == "Review feed recovered")
     assert recovery["level"] == "success"
     subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=50,
-                   env=dict(env, RUNE_REX_REVIEW_ALERT_PROOF=f'{feedback_event["id"]},{failure["id"]}'))
+                   env=dict(env, COLLIE_REVIEW_ALERT_PROOF=f'{feedback_event["id"]},{failure["id"]}'))
     assert len(events()) == 4 and all(event["dismissed"] is not None for event in events())
     print("PASS My PR feedback and decision alerts, quiet Team PRs, and one alert per failure or recovery")
     ids = [uuid4().hex for _ in range(80)]
@@ -2531,7 +2531,7 @@ def run_review_alerts(root, binary, artifacts, env, request, restart_service):
         """, [(identity, f"Notification {index + 1}", "History fixture " * (index % 8 + 1),
                 now - index - 1) for index, identity in enumerate(ids)])
     subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=25,
-                   env=dict(env, RUNE_REX_NOTIFICATION_SCALE_PROOF=",".join(ids[-3:])))
+                   env=dict(env, COLLIE_NOTIFICATION_SCALE_PROOF=",".join(ids[-3:])))
 
 
 def verify_prompt_review_links(env, host, request, targets, conversations):
@@ -2722,7 +2722,7 @@ def prepare_bot_gate(root, config):
     ]))
     ready = {"__typename": "ReadyForReviewEvent", "createdAt": recent}
     unlabel = {"__typename": "UnlabeledEvent", "createdAt": recent, "label": {"name": "bot approved"}}
-    (root / "RuneBotTimeline.json").write_text(json.dumps({
+    (root / "CollieBotTimeline.json").write_text(json.dumps({
         24: timeline(24, recent),
         25: timeline(25, events=[ready]),
         26: timeline(26, events=[unlabel]),
@@ -2733,7 +2733,7 @@ def prepare_bot_gate(root, config):
     app = {"login": "review-app", "__typename": "Bot"}
     ignored = {"login": "config-ignored", "__typename": "User"}
     user = {"login": "review-person", "__typename": "User"}
-    (root / "RuneBotApprovals.json").write_text(json.dumps({
+    (root / "CollieBotApprovals.json").write_text(json.dumps({
         31: reviews(31, app, ignored), 32: reviews(32, app, user), 33: reviews(33, app, None), 34: reviews(34),
     }))
 
@@ -2762,7 +2762,7 @@ def verify_bot_gate(root, config, request, expect_error, binary, artifacts, env,
     assert rows[31]["reasons"] == ["Review requested"] and rows[31]["signals"]["human_approval"] is False
     assert "held" in expect_error(409, "/v1/review/snooze", {"key": "sample/alpha#22", "duration": "week"})
     assert {tuple(c[:2]) for c in requests()} == {
-        ("sample/alpha", "RuneBotTimeline"), ("sample/alpha", "RuneBotApprovals"),
+        ("sample/alpha", "CollieBotTimeline"), ("sample/alpha", "CollieBotApprovals"),
     }
     assert [json.loads(line) for line in (root / "review-bot-searches").read_text().splitlines()] == [
         ["sample/alpha", 'review:approved label:"needs human","second opinion" draft:false sort:updated-desc'],
@@ -2781,21 +2781,21 @@ def verify_bot_gate(root, config, request, expect_error, binary, artifacts, env,
     revised = data(refresh())[23]
     assert revised["bot_note"] == "Bot labels: Bot Revised" and revised["snoozed_until"]
     followup = requests()[2:]
-    assert followup == [["sample/alpha", "RuneBotTimeline", [28]]], followup
+    assert followup == [["sample/alpha", "CollieBotTimeline", [28]]], followup
 
     approved = root / "bot-only-search.json"
     found = json.loads(approved.read_text())
     updated = (datetime.now(timezone.utc) + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     next(row for row in found if row["number"] == 31)["updatedAt"] = updated
     approved.write_text(json.dumps(found))
-    opinions = root / "RuneBotApprovals.json"
+    opinions = root / "CollieBotApprovals.json"
     changed = json.loads(opinions.read_text())
     changed["31"]["updatedAt"] = updated
     changed["31"]["latestOpinionatedReviews"]["nodes"].append(
         {"state": "APPROVED", "author": {"login": "review-person", "__typename": "User"}})
     opinions.write_text(json.dumps(changed))
     assert 31 not in data(refresh())
-    assert [row[2] for row in requests() if row[1] == "RuneBotApprovals"] == [[31, 32, 33, 34], [31]]
+    assert [row[2] for row in requests() if row[1] == "CollieBotApprovals"] == [[31, 32, 33, 34], [31]]
 
     config_data = json.loads(config.read_text())
     config_data["bot_gate"]["timeout_minutes"] = 0
@@ -2860,5 +2860,5 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
     output = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/review")
     with ExitStack() as stack:
-        temp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-review-")))
+        temp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-review-")))
         run(temp, binary, output, stack)

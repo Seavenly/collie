@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Key, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{Provider, Question},
 };
+use rune::{Color, Cursor, El, Key, col, el, row, text};
 
 use super::{Group, LinkedPulls, Tab, navigation, order, sidebar};
 use crate::{

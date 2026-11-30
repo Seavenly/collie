@@ -1,11 +1,11 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use rune::{Color, El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::{Axis, Layout, Session, Target, Window},
     terminal_screen::WheelBehavior,
     worker::{Command, Connection, MAX_PASSIVE_PANES, PassiveTerminal, ShellPlace},
 };
+use rune::{Color, El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
 
 use super::{Catalog, Tab, tab_name};
 use crate::{

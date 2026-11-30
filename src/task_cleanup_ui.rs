@@ -4,8 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::task_cleanup::{
         Address, ArchiveRecord, Confirmation, HistoryEntry, Kind, Pending, Plan, Progress, Run,
@@ -13,6 +12,7 @@ use rune_rex_prototype::{
     },
     worker::{Connection, ShellPlace},
 };
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
@@ -100,7 +100,7 @@ pub(crate) fn open_history(s: &mut State, id: &str, at: u64, tx: &mut Tx) {
     open_saved(s, id, agent.target.clone(), at, None, tx);
 }
 
-pub(crate) fn recovery_button(s: &State, agent: &rune_rex_prototype::hq::Agent) -> Option<El> {
+pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent) -> Option<El> {
     let entry = agent.cleanup_recovery.clone()?;
     if agent.archived_at == Some(entry.archived_at) && agent.archive_has_cleanup {
         return None;

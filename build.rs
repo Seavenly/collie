@@ -30,7 +30,7 @@ fn main() {
             .status()
             .expect("Run the macOS clang compiler");
         assert!(status.success(), "Compile the {bridge} bridge");
-        println!("cargo:rustc-link-arg-bin=rune-rex={}", object.display());
+        println!("cargo:rustc-link-arg-bin=collie={}", object.display());
     }
     for framework in [
         "AppKit",

@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
-use rune_rex_prototype::{
+use collie::{
     backend::{Layout, PanePlacement, Target, Window},
     worker::{Command, Connection},
 };
+use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Direction, selected_window, tab_name, terminal_window, workspace_visible};

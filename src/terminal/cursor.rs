@@ -1,6 +1,6 @@
+use collie::terminal_screen::FrameCursor;
 use ghostty_vt::render::CursorVisualStyle;
 use rune::{El, Tx, el};
-use rune_rex_prototype::terminal_screen::FrameCursor;
 
 use crate::State;
 

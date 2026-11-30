@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use rune::{Drag, Phase, Tx};
-use rune_rex_prototype::{
+use collie::{
     terminal_screen::{SelectionEvent, SelectionPointer, WheelBehavior},
     worker::{ClipboardText, ReservedCommand, SelectionAction, TerminalInput},
 };
+use rune::{Drag, Phase, Tx};
 use serde_json::json;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
@@ -23,7 +23,7 @@ pub(crate) struct DragVisit {
     terminal: RoutedTerminal,
     mouse: Option<MouseDrag>,
     #[cfg(target_os = "macos")]
-    link: Option<rune_rex_prototype::terminal_screen::WebLink>,
+    link: Option<collie::terminal_screen::WebLink>,
 }
 
 impl DragVisit {
@@ -202,7 +202,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
     }
     #[cfg(target_os = "macos")]
     if open && let Some(link) = visit.link.as_ref() {
-        super::context_menu::open_in_rune(s, &terminal, link, tx);
+        super::context_menu::open_in_collie(s, &terminal, link, tx);
     }
     if event.phase != Phase::Up {
         s.terminal_drag = Some(visit);
@@ -211,10 +211,10 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
 
 #[cfg(target_os = "macos")]
 fn link_at<'a>(
-    frame: &'a rune_rex_prototype::terminal_screen::TerminalFrame,
+    frame: &'a collie::terminal_screen::TerminalFrame,
     event: &Drag,
     cells: CellSize,
-) -> Option<std::borrow::Cow<'a, rune_rex_prototype::terminal_screen::WebLink>> {
+) -> Option<std::borrow::Cow<'a, collie::terminal_screen::WebLink>> {
     if event.x < 0.0 || event.y < 0.0 {
         return None;
     }

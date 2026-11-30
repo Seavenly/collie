@@ -4,12 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     repos,
     worker::{Command, Connection, ShellPlace},
 };
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};

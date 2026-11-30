@@ -1,5 +1,5 @@
+use collie::hq::ImageDestination;
 use rune::{Tx, Waker, clipboard::ClipboardImage};
-use rune_rex_prototype::hq::ImageDestination;
 use tokio::sync::oneshot;
 
 use super::{follow_clipboard, paste_event, routes::RoutedTerminal};

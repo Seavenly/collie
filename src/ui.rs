@@ -1,14 +1,14 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{State, theme};
-use rune::tok::TextStyle;
-use rune::{Align, Color, Cx, El, Key, Side, Tx, col, el, row, text, text_input};
-use rune_rex_prototype::{
+use collie::{
     backend::{Block, Session, Target},
     hq,
     terminal_screen::TerminalScreen,
     worker::{Command, Connection, Snapshot},
 };
+use rune::tok::TextStyle;
+use rune::{Align, Color, Cx, El, Key, Side, Tx, col, el, row, text, text_input};
 
 pub(crate) mod question_details;
 
@@ -877,7 +877,7 @@ fn app(s: &State, width: f32, workspace_inset: f32) -> El {
         .fill(color(theme::CHROME))
         .items_center()
         .children((!narrow_header).then(|| {
-            text("Rune + Rex")
+            text("Collie")
                 .font(font(14.0, 650.0))
                 .color(color(theme::TEXT))
         }));
@@ -1025,5 +1025,5 @@ pub fn demo() -> Snapshot {
         block: block.block_id.clone(),
     };
     Snapshot {connection:Connection::Online("demo".into()),catalog_error:None,connection_epoch:0,selection_ack:0,native_window_ops:false,sessions:vec![Session{session_id:target.session.clone(),label:"native-workspace".into(),blocks:vec![block,second],windows:vec![],layout_revision:0}].into(), selected:Some(target.clone()),interactive:false,terminal_owned_elsewhere:false,terminal_error:None,companion:None,split_panes:Default::default(),review:Default::default(),
-        frame:Some(TerminalScreen::from_vt(&target, 86, 32, "\x1b[2J\x1b[H\x1b[38;2;170;199;255mRune + Rex\x1b[0m\r\n\r\nNative desktop client integration prototype\r\n\r\n\x1b[32m✓\x1b[0m Rex owns the sessions and processes\r\n\x1b[32m✓\x1b[0m Rune draws the interface and terminal grid\r\n\x1b[32m✓\x1b[0m Agent status comes from program reports\r\n\r\n\x1b[90mThis is a demo scene. Connect to Rex for live data.\x1b[0m\r\n\r\n$ ".as_bytes()).expect("valid demo terminal"))}
+        frame:Some(TerminalScreen::from_vt(&target, 86, 32, "\x1b[2J\x1b[H\x1b[38;2;170;199;255mCollie\x1b[0m\r\n\r\nNative desktop client integration prototype\r\n\r\n\x1b[32m✓\x1b[0m Rex owns the sessions and processes\r\n\x1b[32m✓\x1b[0m Rune draws the interface and terminal grid\r\n\x1b[32m✓\x1b[0m Agent status comes from program reports\r\n\r\n\x1b[90mThis is a demo scene. Connect to Rex for live data.\x1b[0m\r\n\r\n$ ".as_bytes()).expect("valid demo terminal"))}
 }

@@ -1,8 +1,18 @@
-# Rune + Rex
+# Collie
 
 A native workspace for managing Rex terminals, responding to agents, and
 reading task reports. The interface and terminal grid execute on the Mac. Rex keeps the
-sessions and processes on the server.
+sessions and processes on the server. Collie draws its interface with the
+[Rune](https://github.com/anomalyco/rune) UI framework.
+
+Collie was called Rune Rex. Setups made under that name keep working:
+`RUNE_REX_*` and `RUNE_HQ_*` variables are read as their `COLLIE_*` names
+when those are unset. The first launch of the app or HQ moves the old folders
+(`~/Library/Application Support/Rune Rex`, `~/.local/state/rune-rex-hq`) to
+their Collie paths and leaves links at the old ones. Rerunning
+`scripts/install-hq-mac.sh` replaces the `local.rune-rex.hq` agent and points
+`~/.local/bin/rune-hq` at `collie-hq`. Reports with `rune-review` links still
+open, and `--from-app` repackages a Rune Rex bundle with its settings.
 
 ## Run on your MacBook
 
@@ -13,7 +23,7 @@ itself instead, see [Run Rex on the same Mac](#run-rex-on-the-same-mac).
 
 ### Set up a second Mac
 
-From the dotfiles checkout, run `cd tools/rune-rex`. Use the SSH host or
+From the dotfiles checkout, run `cd tools/collie`. Use the SSH host or
 alias you already use to reach your Rex server. The first SSH command
 lets you establish trust or unlock your key interactively. Finder launches
 use the noninteractive SSH configuration verified by the second command.
@@ -31,13 +41,13 @@ over SSH. The commands below use the default HQ state directory. If the host
 uses a custom state directory, use its token path in the `scp` command.
 
 ```sh
-HQ_TOKEN="$HOME/.config/rune-rex/hq.token"
-mkdir -p -m 700 "$HOME/.config/rune-rex"
-(umask 077; scp "$REX_HOST:.local/state/rune-rex-hq/token" "$HQ_TOKEN")
+HQ_TOKEN="$HOME/.config/collie/hq.token"
+mkdir -p -m 700 "$HOME/.config/collie"
+(umask 077; scp "$REX_HOST:.local/state/collie-hq/token" "$HQ_TOKEN")
 chmod 600 "$HQ_TOKEN"
-RUNE_APP="$HOME/Applications/Rune Rex Work.app"
+COLLIE_APP="$HOME/Applications/Collie Work.app"
 ./scripts/package-mac.sh --ssh "$REX_HOST" --remote-socket "$REX_SOCKET" \
-  --hq-token "$HQ_TOKEN" --output "$RUNE_APP"
+  --hq-token "$HQ_TOKEN" --output "$COLLIE_APP"
 ```
 
 Omit `--hq-token` if you only need terminals. The first build downloads the
@@ -45,18 +55,18 @@ pinned dependencies and may take several minutes. After packaging, check the
 connection, then open the app.
 
 ```sh
-"$RUNE_APP/Contents/MacOS/rune-rex" --check-connection
-open -na "$RUNE_APP"
+"$COLLIE_APP/Contents/MacOS/collie" --check-connection
+open -na "$COLLIE_APP"
 ```
 
 The check reports the Rex version, HQ status, and counts of tracked live Claude
 and Codex conversations. A zero count can mean there are no tracked sessions
-running. Launch an agent from **New agent** in Rune and send its first prompt
+running. Launch an agent from **New agent** in Collie and send its first prompt
 to verify registration. For Codex, review the hooks in `/hooks` first.
 
 ### Run Rex on the same Mac
 
-When Rex.app runs its server on the Mac, Rune connects to that server's
+When Rex.app runs its server on the Mac, Collie connects to that server's
 local socket and HQ runs on the Mac as well, with no SSH. Start Rex.app
 first so the server is running, then confirm its socket:
 
@@ -66,47 +76,47 @@ test -S "$REX_SOCKET" && echo "Rex server is running"
 ```
 
 Install HQ from this directory. The script copies the HQ host code to
-`~/.local/bin` as `rune-hq`, links `~/.local/bin/rex` to the Rex CLI inside
-Rex.app, and loads a launchd agent, `local.rune-rex.hq`, that starts HQ at
+`~/.local/bin` as `collie-hq`, links `~/.local/bin/rex` to the Rex CLI inside
+Rex.app, and loads a launchd agent, `local.collie.hq`, that starts HQ at
 login and restarts it if it fails. HQ needs Python 3.10 or newer. The script
 uses mise's `python3` shim when it exists. Otherwise it looks for Homebrew's
-Python. Set `RUNE_HQ_PYTHON` to choose another interpreter.
+Python. Set `COLLIE_HQ_PYTHON` to choose another interpreter.
 
 ```sh
 ./scripts/install-hq-mac.sh
 ```
 
-HQ creates its token in `~/.local/state/rune-rex-hq` on first start, so the
+HQ creates its token in `~/.local/state/collie-hq` on first start, so the
 app reads it there and nothing is copied. Package the app against the local
 socket:
 
 ```sh
 ./scripts/package-mac.sh --socket "$REX_SOCKET" \
-  --hq-token "$HOME/.local/state/rune-rex-hq/token" --rex-cli "$HOME/.local/bin/rex"
-RUNE_APP="$HOME/Applications/Rune Rex $(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml).app"
-"$RUNE_APP/Contents/MacOS/rune-rex" --check-connection
-open -na "$RUNE_APP"
+  --hq-token "$HOME/.local/state/collie-hq/token" --rex-cli "$HOME/.local/bin/rex"
+COLLIE_APP="$HOME/Applications/Collie $(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml).app"
+"$COLLIE_APP/Contents/MacOS/collie" --check-connection
+open -na "$COLLIE_APP"
 ```
 
 After updating this source tree, rerun `./scripts/install-hq-mac.sh` to load
 the new HQ code, and use `./scripts/package-mac.sh --from-app` to build the
 new app version with the same settings. HQ logs to
-`~/Library/Logs/rune-rex-hq.log`. To remove the agent, run
-`launchctl bootout "gui/$(id -u)/local.rune-rex.hq"` and delete
-`~/Library/LaunchAgents/local.rune-rex.hq.plist`.
+`~/Library/Logs/collie-hq.log`. To remove the agent, run
+`launchctl bootout "gui/$(id -u)/local.collie.hq"` and delete
+`~/Library/LaunchAgents/local.collie.hq.plist`.
 
 The live-conversation checks in HQ read Linux procfs. On a Mac they are
 skipped: Archive resumes through HQ's registry of tracked sessions, and HQ
 can't detect an untracked conversation that is already running.
 
-To move a Claude conversation that's running in Herdr, use `rune-adopt` from
-the dotfiles `bin/`. `rune-adopt --list` shows Herdr terminals that run Claude.
-`rune-adopt t78` quits that conversation in Herdr, resumes it in a Rex tab with
-HQ's Claude hooks so Rune tracks it, and removes the Herdr terminal once the
+To move a Claude conversation that's running in Herdr, use `collie-adopt` from
+the dotfiles `bin/`. `collie-adopt --list` shows Herdr terminals that run Claude.
+`collie-adopt t78` quits that conversation in Herdr, resumes it in a Rex tab with
+HQ's Claude hooks so Collie tracks it, and removes the Herdr terminal once the
 Rex copy is running. The tab opens in the Rex session named after the
 conversation's Herdr space, which is created if it's missing. Run with no
 argument inside a Herdr terminal to move that conversation. Inside Claude,
-`! rune-adopt` moves the current session once its turn ends. A working
+`! collie-adopt` moves the current session once its turn ends. A working
 conversation is moved only with `--wait`, after its turn ends. If any step
 fails before Claude resumes in Rex, the Herdr terminal stays as it was.
 
@@ -145,10 +155,10 @@ Other modes:
 ./scripts/run-mac.sh --demo -- --snap demo.png --tree demo-tree.json
 ```
 
-For direct execution, set `RUNE_REX_SOCKET` and run `target/debug/rune-rex`.
-`RUNE_REX_DEMO=1` selects the fixture scene and does not connect to Rex.
+For direct execution, set `COLLIE_SOCKET` and run `target/debug/collie`.
+`COLLIE_DEMO=1` selects the fixture scene and does not connect to Rex.
 
-To open Rune from Finder, build a versioned `.app` in `~/Applications` on the
+To open Collie from Finder, build a versioned `.app` in `~/Applications` on the
 Mac. Connect to the host in Rex first, then pass its Unix socket. An optional
 HQ token and Rex CLI enable agent, Review, Today, and Epic features.
 
@@ -157,14 +167,14 @@ HQ token and Rex CLI enable agent, Review, Today, and Epic features.
   --hq-token /absolute/path/to/hq.token --rex-cli /absolute/path/to/rex
 ```
 
-Pass `--binary /absolute/path/to/rune-rex` to package a native build of this
+Pass `--binary /absolute/path/to/collie` to package a native build of this
 source version. The packager checks the executable before creating the bundle.
-Run `target/debug/rune-rex --version` to identify a build without opening it.
-From a Mac terminal, `open -na "/absolute/path/to/Rune Rex VERSION.app"`
+Run `target/debug/collie --version` to identify a build without opening it.
+From a Mac terminal, `open -na "/absolute/path/to/Collie VERSION.app"`
 launches that version in a new window even if an older version is open.
 Add `--args --profile preview` to open it with separate local Command
 settings, including the panel sizes, selected terminal, and repository pins.
-The profile name appears beside Rune + Rex. Both windows connect to the same
+The profile name appears beside Collie. Both windows connect to the same
 server, so terminals and actions such as archiving a task are shared.
 The app bundle points to the token file on your Mac. To package the demo,
 use `--demo` in place of the connection options.
@@ -172,10 +182,10 @@ To build a new version with the same connection settings as an existing
 packaged app, use `./scripts/package-mac.sh --from-app "/path/to/old.app"`.
 The new bundle uses the version in the new source. The original stays in
 place, and the HQ token file stays at its configured path.
-If the bundle's HQ port forward ends, Rune tries to reopen it through the
+If the bundle's HQ port forward ends, Collie tries to reopen it through the
 configured Rex socket and keeps displaying the last loaded workspace data.
 
-To open Rune directly from Finder or the Dock over SSH, package it with an
+To open Collie directly from Finder or the Dock over SSH, package it with an
 existing SSH destination or host alias. OpenSSH uses the Mac's SSH config,
 agent or key, and known hosts. Confirm the host and finish SSH setup from a
 terminal before launching the app.
@@ -183,7 +193,7 @@ terminal before launching the app.
 ```sh
 ./scripts/package-mac.sh --ssh YOUR_SSH_HOST \
   --remote-socket /run/user/1000/rex/server.sock \
-  --hq-token "$HOME/.config/rune-rex/hq.token"
+  --hq-token "$HOME/.config/collie/hq.token"
 ```
 
 Use `--remote-socket` for the Unix socket on that Rex host. Omit `--hq-token`
@@ -257,7 +267,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    tabs in the current space, and **Command-I** toggles the inspector. On
    Linux use **Control-Shift** in place of **Command**.
    With an inspector tab focused, use **Left** or **Right** to change tabs,
-   and **Home** or **End** to jump to the first or last tab. Rune remembers
+   and **Home** or **End** to jump to the first or last tab. Collie remembers
    the tab you choose in each profile.
    **Command-Option-1** through **Command-Option-9** open numbered agents from
    any layout. **Command-Backslash** cycles focus among the panes of the current workspace. Open
@@ -278,15 +288,15 @@ the connection indicator. Repeated failures show **HQ recovering**.
    outcomes for Finder, Shortcuts, launch forms, Repos and Park task.
    Terminal input, dialog text and workspace names stay out of the journal.
    Each profile writes its own daily JSONL files
-   under `~/Library/Application Support/Rune Rex` on Mac or
-   `${XDG_STATE_HOME:-~/.local/state}/rune-rex` on Linux.
+   under `~/Library/Application Support/Collie` on Mac or
+   `${XDG_STATE_HOME:-~/.local/state}/collie` on Linux.
    Run `python3 scripts/journal-summary.py` for the last seven days of
    completed focus intervals, quick pane switches, shortcut use, and agent
    waits. Use `--days` to change the window, `--profile` to select a named
    profile, or `--json` for aggregate data. The summary stays local and omits
    task identities.
    Ask a Claude or Codex session in this checkout to use
-   `skills/rune-retro/SKILL.md` for a retrospective. The workflow reads the
+   `skills/collie-retro/SKILL.md` for a retrospective. The workflow reads the
    local summary and your last two retrospectives, presents evidence and
    cost for each suggestion, and saves your explicit choices in the profile
    only after you respond.
@@ -446,7 +456,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    divider, the arrow keys adjust its width and Home restores the default.
    Rename a space from **Activity**, or open **Actions** above the active
    terminal to rename its shell or agent. You can also rename an agent from
-   **Archive**. Task names carry over when you resume Claude or Codex. Rune
+   **Archive**. Task names carry over when you resume Claude or Codex. Collie
    remembers the last terminal for the next launch.
    **Pin terminal** (**Command-Option-J**) keeps its output visible when you switch
    to another shell. Scroll its shell history independently. **Make active**
@@ -455,10 +465,10 @@ the connection indicator. Repeated failures show **HQ recovering**.
    create a shell beside or below the current pane in the same Rex tab. Click
    a pane or use **Command-Option-arrow** to focus it. The shortcut tries the
    current tiled or floating group first, then panes in nearby layers. **Zoom pane**
-   (**Command-Option-Return**) enlarges it in Rune until you restore the split.
+   (**Command-Option-Return**) enlarges it in Collie until you restore the split.
    The selected shell tab shows **Z** while its pane is zoomed.
    The other visible panes keep showing their output while you type in the
-   focused terminal. Rune remembers the focused pane when you switch tabs.
+   focused terminal. Collie remembers the focused pane when you switch tabs.
    Use **Rename tab** in Activity to name a split as a group.
    Double-click a shell tab to rename it, or right-click it for rename and
    move actions. With a tab focused,
@@ -492,8 +502,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    In a split or pinned preview, it returns that pane to live while the active
    terminal keeps the keyboard.
    **Command-Plus**, **Command-Minus**, and **Command-0** adjust or reset the
-   terminal text size. Rune saves the size on this device.
-   Rune uses the cursor shape and blink mode set by the terminal program. Only
+   terminal text size. Collie saves the size on this device.
+   Collie uses the cursor shape and blink mode set by the terminal program. Only
    the focused terminal in the active window blinks.
    Choose **Find output** from terminal **Actions** or press **Command-F** on
    Mac to search the active terminal's scrollback. Reopening Find in the same terminal restores its last query for
@@ -510,18 +520,18 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Control-V** goes to the terminal program. HQ keeps these PNG files
    private and removes them after a day.
    Click the connection status and choose **Reconnect** after a connection
-   failure. Rune reopens the last selected terminal when it is still available. Input with uncertain delivery is never
+   failure. Collie reopens the last selected terminal when it is still available. Input with uncertain delivery is never
    replayed.
 7. Choose **Browse repositories** in **Sidebar options** or press
    **Command-P** to open a project folder on the Rex host.
    Pick an existing workspace or create a new one with a shell in that folder.
    **Pin** keeps a folder at the top of Repos. Recently opened folders follow.
-   You can type an absolute host path. With HQ connected, Rune searches for
-   checkouts and linked worktrees under `$RUNE_REX_PROJECTS_DIR`, `$PROJECTS_DIR`,
+   You can type an absolute host path. With HQ connected, Collie searches for
+   checkouts and linked worktrees under `$COLLIE_PROJECTS_DIR`, `$PROJECTS_DIR`,
    or `~/dev` on the host, in that order. **Rescan** refreshes the inventory.
 
-Rune retries the connected Rex socket after an interruption. **Reconnect**
-tries immediately. **Catalog delayed** means Rune is retrying the session
+Collie retries the connected Rex socket after an interruption. **Reconnect**
+tries immediately. **Catalog delayed** means Collie is retrying the session
 list. An attached terminal stays usable while its Rex control connection is
 healthy. If the SSH tunnel from `scripts/run-mac.sh` itself exits,
 quit and rerun that launcher to establish a new tunnel.
@@ -537,13 +547,13 @@ user manager, install it as follows.
 for module in scripts/hq_*.py; do
   install -D -m 644 "$module" "$HOME/.local/bin/${module##*/}"
 done
-install -D -m 755 scripts/hq-host.py "$HOME/.local/bin/rune-hq"
-install -D -m 644 scripts/rune-rex-hq.service "$HOME/.config/systemd/user/rune-rex-hq.service"
+install -D -m 755 scripts/hq-host.py "$HOME/.local/bin/collie-hq"
+install -D -m 644 scripts/collie-hq.service "$HOME/.config/systemd/user/collie-hq.service"
 systemctl --user daemon-reload
-systemctl --user enable --now rune-rex-hq
+systemctl --user enable --now collie-hq
 ```
 
-After updating an existing installation, run `systemctl --user restart rune-rex-hq`
+After updating an existing installation, run `systemctl --user restart collie-hq`
 to load the new host code.
 
 Rex preview.25 supplies the block ID in new terminals. Update HQ before
@@ -551,50 +561,50 @@ upgrading Rex so agent hooks and report publishing can resolve the session
 from that block.
 
 The service listens on `127.0.0.1:8765`. State and the private API token live
-in `${XDG_STATE_HOME:-$HOME/.local/state}/rune-rex-hq`.
+in `${XDG_STATE_HOME:-$HOME/.local/state}/collie-hq`.
 Use an authenticated SSH connection to copy the token to a user-only file
 on the Mac. Point the app to it when starting the port forward.
 
 ```sh
-export RUNE_REX_HQ_TOKEN_FILE="$HOME/.config/rune-rex/hq.token"
+export COLLIE_HQ_TOKEN_FILE="$HOME/.config/collie/hq.token"
 ./scripts/run-mac.sh --ssh YOUR_SSH_HOST --hq-port 8765
 ```
 
 If you already connected to the host in Rex.app, `scripts/run-with-rex.sh`
 can reuse its SSH socket and bring up the HQ port with the Rex CLI. Set
-`RUNE_REX_SOCKET` to the socket and, when running from a source tree, set
-`RUNE_REX_CLIENT` and `RUNE_REX_BINARY` to the two executable paths.
-Each launch picks a free local HQ port. Set `RUNE_REX_LOCAL_HQ_PORT` to use a
+`COLLIE_SOCKET` to the socket and, when running from a source tree, set
+`COLLIE_CLIENT` and `COLLIE_BINARY` to the two executable paths.
+Each launch picks a free local HQ port. Set `COLLIE_LOCAL_HQ_PORT` to use a
 specific local port.
 
 Run these commands inside a Rex terminal to associate them with that task.
 
 ```sh
-rune-hq ask --key review-request-1 "Should this PR include the migration?"
-rune-hq ask --notify "Please review the migration plan."
-rune-hq ask --context "The rollout is reversible." \
+collie-hq ask --key review-request-1 "Should this PR include the migration?"
+collie-hq ask --notify "Please review the migration plan."
+collie-hq ask --context "The rollout is reversible." \
   --option "canary=Release to a small group" --option "all=Release to everyone" \
   --recommend canary "Which rollout should we use?"
-rune-hq decided "Keep the old API route available during rollout."
-rune-hq fyi --key test-run "The migration tests passed."
-rune-hq pins
-rune-hq answer last --answer "Start with the canary group."
-rune-hq pins --all --json
-rune-hq wait --seconds 600 "Check the review in ten minutes"
-rune-hq wait --until "tomorrow 9am" "Check after standup"
-rune-hq wait --until-cleared "External handoff"
-rune-hq wait-pr owner/repository#42 --for approval --note "Check the API changes"
-rune-hq show-wait
-rune-hq clear-wait
-rune-hq update-task "The migration passed its tests. Ready for review." \
+collie-hq decided "Keep the old API route available during rollout."
+collie-hq fyi --key test-run "The migration tests passed."
+collie-hq pins
+collie-hq answer last --answer "Start with the canary group."
+collie-hq pins --all --json
+collie-hq wait --seconds 600 "Check the review in ten minutes"
+collie-hq wait --until "tomorrow 9am" "Check after standup"
+collie-hq wait --until-cleared "External handoff"
+collie-hq wait-pr owner/repository#42 --for approval --note "Check the API changes"
+collie-hq show-wait
+collie-hq clear-wait
+collie-hq update-task "The migration passed its tests. Ready for review." \
   --decision "Keep the old API route available during rollout"
-rune-hq publish-report /path/to/overview.html
+collie-hq publish-report /path/to/overview.html
 ```
 
 **Pins** lists the current conversation's open questions and approvals first,
 followed by decisions and FYIs. Add `--all` for resolved questions or
 `--limit` for a longer history. Reply or approve in the provider terminal. Use
-`rune-hq answer` with the question ID or `last` to record a reply in HQ.
+`collie-hq answer` with the question ID or `last` to record a reply in HQ.
 
 Switch **From agents** between **All** and **This task** in the Command
 inspector. Press **Down** on Activity to enter the list. **Up/Down** or
@@ -602,14 +612,14 @@ inspector. Press **Down** on Activity to enter the list. **Up/Down** or
 focused terminal and keeps a parked wait in place. **X** resolves a focused
 question, and **Escape** returns to the sidebar.
 Collapse **Parked waits** to see their count and the next timed deadline.
-Ready waits appear above **Catch up** in either state. Rune remembers this
+Ready waits appear above **Catch up** in either state. Collie remembers this
 choice for the profile.
 Options included by Claude or Codex appear on the question.
 Use the provider's terminal to answer its prompt.
 New questions from the provider hooks also appear under **Notifications**.
 On Mac, enable **Mac alerts** in Notifications to receive banners for agent
-requests and ready waits while Rune is in the background. Choosing a banner
-follows the same request or wait as opening it inside Rune.
+requests and ready waits while Collie is in the background. Choosing a banner
+follows the same request or wait as opening it inside Collie.
 Use `--notify` on a handwritten ask to send the same alert. Opening it
 reveals the question in Activity. Press **Y** on a request to copy its text,
 context, and choices. Resolve a question from Activity after you have answered it.
@@ -621,38 +631,38 @@ The next prompt in that conversation clears those reply cards. Questions
 from provider dialogs and handwritten asks have their own lifecycle.
 
 **Where it stands** shows the summary and decisions published with
-`rune-hq update-task`. When no summary has been published, it shows a
+`collie-hq update-task`. When no summary has been published, it shows a
 short excerpt from the provider's latest completed reply. The host keeps at
 most 60 reply excerpts and makes no extra model calls. In **All** scope,
 **Catch up** shows other live tasks with updates. Updates follow their
 Claude or Codex conversation through archive and resume. Use
-`rune-hq update-task --clear` to remove the published summary and excerpt.
+`collie-hq update-task --clear` to remove the published summary and excerpt.
 [Claude Stop hook](https://code.claude.com/docs/en/hooks#stop)
 [Codex Stop hook](https://learn.chatgpt.com/docs/hooks#stop)
 
 In **This task**, expand **Decisions & FYIs** to read up to six recent notes
-from `rune-hq decided` and `rune-hq fyi`. The notes follow the conversation
+from `collie-hq decided` and `collie-hq fyi`. The notes follow the conversation
 through archive and resume. **Focus terminal** returns keyboard focus to that
-conversation. Use `rune-hq pins` for older notes.
+conversation. Use `collie-hq pins` for older notes.
 **Closed requests** shows up to six recently closed requests and any recorded
 answers from the same conversation.
 
 For an end-to-end example to give Claude Code or Codex, see the
 [task report recipe](examples/task-report-recipe.md).
 
-For a report with relative assets, use `rune-hq report-dir` and put the assets
+For a report with relative assets, use `collie-hq report-dir` and put the assets
 beside `index.html`. `publish-report` replaces the page while keeping its URL.
-On the Mac, click the **Open task report in Rune** link printed by
+On the Mac, click the **Open task report in Collie** link printed by
 `publish-report`, or choose **Open task report** in the task's terminal.
 If a terminal app captures clicks, hold **Command** while clicking.
-Rune resolves the report against the current terminal and its HQ connection.
+Collie resolves the report against the current terminal and its HQ connection.
 Use `publish-report --url` to get the portable address for a text handoff.
 The report displays its task name and update time. Relative links can open HTML pages
 inside the same report directory. **Back** or **Command-[** returns to the
 previous page. **Reload** or **Command-R** refreshes the current page.
 Republishing while a report is open refreshes the page you are reading.
 If Rex reconnects while you read, the loaded page stays visible. Review links
-resume when Rune verifies the same task.
+resume when Collie verifies the same task.
 Press **Command-F** in a report or the Browser to find text on the page.
 **Enter** and **Shift-Enter** move between matches. **Focus page** in the
 command palette moves the keyboard back to the document. **Escape** closes Find
@@ -665,12 +675,12 @@ and path with JavaScript disabled. Use **Open local HTML** in the command
 palette to open a file from the Mac.
 
 **Command-click** an HTTP or HTTPS link in the terminal, or right-click and
-choose **Open in Rune**, to preview it in the Mac's Browser view. The preview
+choose **Open in Collie**, to preview it in the Mac's Browser view. The preview
 can follow links within the page's origin. The same menu offers the system
 browser for pages that need scripts or cross-site navigation. The Browser's
 command palette also offers **Open page in system browser**. Ordinary web
 addresses resolve from the Mac. Use `publish-report` to open an overview on
-the Rex host through Rune's existing connection.
+the Rex host through Collie's existing connection.
 Opening a link from the agent terminal in Review brings that task and its
 preview into Command.
 
@@ -684,7 +694,7 @@ report**, or **Open agent report** when you're reviewing a patch with a
 linked agent that has published an overview.
 
 ```html
-<a href="#rune-review?pr=owner%2Frepository%2342&amp;file=src%2Fparser.rs&amp;line=81">
+<a href="#collie-review?pr=owner%2Frepository%2342&amp;file=src%2Fparser.rs&amp;line=81">
   Open parser.rs line 81 in Review
 </a>
 ```
@@ -709,14 +719,14 @@ Press **Q** in a diff to show or hide questions from its linked agent.
 Selecting a question marker opens that question directly.
 Use `&amp;side=old` for a removed or original line. **Back to report** opens
 the same task report at your reading position. If the conversation moved,
-Rune follows the published report to its current terminal. Rune reloads
+Collie follows the published report to its current terminal. Collie reloads
 the page if the source changed while you were in Review.
 
-Run `rune-hq report-patch-link` on the Rex host to generate the fragment.
+Run `collie-hq report-patch-link` on the Rex host to generate the fragment.
 `--html` escapes it for an HTML `href` attribute.
 
 ```sh
-rune-hq report-patch-link 'owner/repository#42' 'src/parser.rs' \
+collie-hq report-patch-link 'owner/repository#42' 'src/parser.rs' \
   --line 81 --line-text 'return parser.finish();' \
   --also-hunk 'tests/parser_test.rs' 42 new 'assert!(parsed.is_valid());' --html
 ```
@@ -731,7 +741,7 @@ with `--worktree staged`, `unstaged`, or `untracked` and a path relative to
 the repository root.
 
 ```sh
-rune-hq report-patch-link --worktree unstaged 'src/parser.rs' \
+collie-hq report-patch-link --worktree unstaged 'src/parser.rs' \
   --line 81 --line-text 'return parser.finish();' --html
 ```
 
@@ -747,14 +757,14 @@ HEAD at creation, so later commits and working-copy changes do not change the
 patch behind the report.
 
 ```sh
-rune-hq report-patch-link --worktree committed --base refs/remotes/origin/main \
+collie-hq report-patch-link --worktree committed --base refs/remotes/origin/main \
   'src/parser.rs' --line 81 --line-text 'return parser.finish();' --html
 ```
 
 For Claude Code's question dialogs, opt in per session.
 
 ```sh
-claude --settings "$(rune-hq claude-settings)"
+claude --settings "$(collie-hq claude-settings)"
 ```
 
 **From agents** displays open questions. Click another agent’s question to
@@ -781,7 +791,7 @@ or **Any change**. You can use a GitHub URL, `owner/repository#42`, or
 `#42` in a tracked agent's GitHub checkout. A single linked PR is prefilled.
 **Find by branch** shows open PRs for the task's exact checkout. Choosing
 one fills the PR field and selects **Any change**.
-The host watches even when Rune is closed and outside the Review feed's
+The host watches even when Collie is closed and outside the Review feed's
 working hours. The first successful read establishes the starting state.
 When GitHub is unavailable, the wait stays active and shows its status.
 
@@ -813,8 +823,8 @@ Team requests stay in the Review queue.
 Choose **New agent…** from **+ New** to start Claude or Codex. Enter an optional task name and a
 working directory on the Rex host. The form defaults to the last provider
 launched in this profile. With a session selected, you can start
-the agent in a new window there or in a new Rex session. Rune adds only the
-hooks for this launch. For Codex, review the Rune hooks in `/hooks` and then
+the agent in a new window there or in a new Rex session. Collie adds only the
+hooks for this launch. For Codex, review the Collie hooks in `/hooks` and then
 send a prompt to register the conversation. Codex controls hook trust.
 [Codex hooks](https://developers.openai.com/codex/hooks)
 
@@ -826,7 +836,7 @@ prompt. HQ clears the card when the matching tool finishes or its turn ends.
 
 HQ records the conversation ID for tracked interactive agents. To start an
 agent yourself from Rex, use the Claude settings above, or run
-`rune-hq codex-hooks` and merge the emitted entries into your Codex hooks
+`collie-hq codex-hooks` and merge the emitted entries into your Codex hooks
 configuration. Review the Codex entries in `/hooks`.
 
 Claude and Codex resume in their recorded working directory. If a linked
@@ -845,7 +855,7 @@ its last recorded tab position. Cleanup records the live position before
 closing the task, including a tab that you just moved. The agent keeps its
 order in the Command sidebar. HQ preserves the conversation's wait, report
 link, and open questions if its terminal closes or starts a different
-conversation. With Rune and the HQ helper updated together, live questions
+conversation. With Collie and the HQ helper updated together, live questions
 and waits arrive while Archive loads its own pages. An in-progress resume
 holds the conversation while HQ checks
 its processes. Repeated clicks reuse the tracked live terminal once it
@@ -853,7 +863,7 @@ starts. On Linux, HQ briefly waits for the process from the exact previous
 terminal if it is still exiting. Archive also checks for
 live provider processes and reuses a verified Rex terminal for the same
 conversation. A resumed provider uses the same configuration directory HQ
-checked on the host. **Close viewer** closes Rune's
+checked on the host. **Close viewer** closes Collie's
 terminal for an active Claude background job and keeps the job running.
 Resume it from Archive to reopen that same job. Command shows when the
 background job is working, idle, or needs input in Claude, including for a
@@ -865,7 +875,7 @@ Find. Open **Hidden** in the Archive inspector and choose **Restore to Archive**
 to show it again. Its wait, report and pin history stay with the conversation.
 
 The archive covers tracked interactive sessions on the connected Rex host.
-Both agents can leave durable questions with `rune-hq ask`. Claude's
+Both agents can leave durable questions with `collie-hq ask`. Claude's
 `AskUserQuestion` and Codex's `request_user_input` hooks also record
 structured questions automatically and clear them when the tool returns.
 Codex's asynchronous questions stay open until your next prompt. Both
@@ -930,19 +940,19 @@ It creates a disposable session, exercises the same backend the app uses,
 and destroys only that session when finished. No model or agent is invoked.
 It reads session metadata from the server to verify discovery.
 
-The UI harness drives the real Rune buttons, terminal input routing, and worker
+The UI harness drives the real Collie buttons, terminal input routing, and worker
 against Rex, then removes its disposable session. Screenshots stay in the
 ignored `artifacts/` directory. Build the desktop binary first, then run:
 
 ```sh
 # Deterministic UI fixture rendered by Rune, without a GPU.
-RUNE_REX_DEMO=1 ./target/debug/rune-rex --proof artifacts
+COLLIE_DEMO=1 ./target/debug/collie --proof artifacts
 
 # Real UI-to-Rex integration, using a local or SSH-forwarded socket.
-RUNE_REX_SOCKET=/absolute/path/server.sock ./target/debug/rune-rex --proof artifacts
+COLLIE_SOCKET=/absolute/path/server.sock ./target/debug/collie --proof artifacts
 
-# Disposable Rex server with both provider launch contracts and the Rune UI.
-python3 scripts/test-hq-sessions.py ./target/debug/rune-rex
+# Disposable Rex server with both provider launch contracts and the Collie UI.
+python3 scripts/test-hq-sessions.py ./target/debug/collie
 
 # Installed Codex against an isolated local model fixture.
 python3 scripts/test-codex-questions.py
@@ -950,58 +960,58 @@ python3 scripts/test-codex-questions.py
 # Installed Claude CLI and an interactive question in a disposable Rex server.
 python3 scripts/test-claude-review.py
 
-# Installed Claude and Codex together with live prompts in Rune.
-python3 scripts/test-provider-pair.py ./target/debug/rune-rex artifacts/provider-pair
+# Installed Claude and Codex together with live prompts in Collie.
+python3 scripts/test-provider-pair.py ./target/debug/collie artifacts/provider-pair
 
 # Review with disposable Rex, Git, provider fixtures, and the local review tools.
-python3 scripts/test-review.py ./target/debug/rune-rex
+python3 scripts/test-review.py ./target/debug/collie
 
-# PR waits, outages, restarts, and the notification controls in Rune.
-RUNE_REX_PR_WAIT_PROOF=1 python3 scripts/test-review.py ./target/debug/rune-rex
+# PR waits, outages, restarts, and the notification controls in Collie.
+COLLIE_PR_WAIT_PROOF=1 python3 scripts/test-review.py ./target/debug/collie
 
 # Review feedback, seen marks, failure streaks, and notification actions.
-RUNE_REX_REVIEW_ALERT_PROOF=1 python3 scripts/test-review.py ./target/debug/rune-rex
+COLLIE_REVIEW_ALERT_PROOF=1 python3 scripts/test-review.py ./target/debug/collie
 
-# Today with isolated notes, both provider hooks, real Rex, and the Rune UI.
-python3 scripts/test-today.py ./target/debug/rune-rex
+# Today with isolated notes, both provider hooks, real Rex, and the Collie UI.
+python3 scripts/test-today.py ./target/debug/collie
 
 # Exact Claude background viewers and both providers' original conversations.
-RUNE_REX_TEST_TODAY_CONVERSATIONS=1 python3 scripts/test-today.py ./target/debug/rune-rex
+COLLIE_TEST_TODAY_CONVERSATIONS=1 python3 scripts/test-today.py ./target/debug/collie
 
 # Today date races and terminal typing while a brief read is delayed.
-RUNE_REX_TEST_SLOW_TODAY=1 python3 scripts/test-today.py ./target/debug/rune-rex
+COLLIE_TEST_SLOW_TODAY=1 python3 scripts/test-today.py ./target/debug/collie
 
 # Git-backed Today actions, concurrent requests, and recovery after HQ restarts.
-RUNE_REX_TEST_INBOX_COMMITS=1 python3 scripts/test-today.py ./target/debug/rune-rex
+COLLIE_TEST_INBOX_COMMITS=1 python3 scripts/test-today.py ./target/debug/collie
 
 # Notes editor scopes, inbox line anchors, and live Rex splits.
-RUNE_REX_TEST_TODAY_EDITOR=1 python3 scripts/test-today.py ./target/debug/rune-rex
+COLLIE_TEST_TODAY_EDITOR=1 python3 scripts/test-today.py ./target/debug/collie
 
 # A process exit in the selected terminal, followed by input in a surviving terminal.
-python3 scripts/test-terminal-exit.py ./target/debug/rune-rex
+python3 scripts/test-terminal-exit.py ./target/debug/collie
 
-# The last terminal exits, then Rune creates and attaches to the next one.
-python3 scripts/test-terminal-exit.py ./target/debug/rune-rex --empty
+# The last terminal exits, then Collie creates and attaches to the next one.
+python3 scripts/test-terminal-exit.py ./target/debug/collie --empty
 
 # Terminal focus, size ownership, history and wheel input to full-screen tools.
 for mode in focus shared wheel full-screen mouse-tracking copy pan; do
-  python3 scripts/test-terminal-exit.py ./target/debug/rune-rex "--$mode"
+  python3 scripts/test-terminal-exit.py ./target/debug/collie "--$mode"
 done
 ```
 
-Run `python3 scripts/test-terminal-exit.py ./target/debug/rune-rex --render-cost`
+Run `python3 scripts/test-terminal-exit.py ./target/debug/collie --render-cost`
 to measure terminal redraw and live key-to-frame timing on a disposable Rex
 server using Rune's headless runtime.
-Run `python3 scripts/test-catalog-recovery.py ./target/debug/rune-rex artifacts/catalog-recovery`
+Run `python3 scripts/test-catalog-recovery.py ./target/debug/collie artifacts/catalog-recovery`
 to interrupt only the catalog connection. Add `timeout` to test an
 unanswered request while the active terminal keeps accepting input.
 Use `mutation` to withhold the reply to a saved rename and verify that
-Rune reconnects to the original terminal with the updated session name.
+Collie reconnects to the original terminal with the updated session name.
 
-Set `RUNE_REX_TEST_LARGE_QUEUE=1` to exercise 1,200 PRs. Set
-`RUNE_REX_REVIEW_SOAK_SECONDS` to repeat workspace switches, deep links, and
+Set `COLLIE_TEST_LARGE_QUEUE=1` to exercise 1,200 PRs. Set
+`COLLIE_REVIEW_SOAK_SECONDS` to repeat workspace switches, deep links, and
 tuicr attachment while the provider feed refreshes.
-`RUNE_REX_TODAY_SOAK_SECONDS` keeps one Rune instance browsing Today and Review
+`COLLIE_TODAY_SOAK_SECONDS` keeps one Collie instance browsing Today and Review
 while the host refreshes the brief and preserves a triage decision.
 
 Source checks (restricted to this package, excluding upstream Rune sources):
@@ -1009,8 +1019,8 @@ Source checks (restricted to this package, excluding upstream Rune sources):
 ```sh
 ./scripts/bootstrap.sh
 export ZIG="${ZIG:-$PWD/.deps/zig-0.17.0/zig}"
-rustup run 1.99.1 cargo fmt --package rune-rex-prototype -- --check
-rustup run 1.99.1 cargo clippy --locked --package rune-rex-prototype --all-targets -- -D warnings
+rustup run 1.99.1 cargo fmt --package collie -- --check
+rustup run 1.99.1 cargo clippy --locked --package collie --all-targets -- -D warnings
 shellcheck scripts/*.sh
 ```
 
@@ -1059,7 +1069,7 @@ reconnects or closes. Input is never replayed automatically.
 ## Review on the Rex host
 
 Authenticate GitHub CLI on the Rex host. Put a `review.json` file in
-`${XDG_CONFIG_HOME:-$HOME/.config}/rune-rex/` on that machine. The repository
+`${XDG_CONFIG_HOME:-$HOME/.config}/collie/` on that machine. The repository
 list sets the scope for Team PRs and My PRs. Add GitHub teams if you want to
 include review requests for those teams.
 
@@ -1070,7 +1080,7 @@ include review requests for those teams.
 }
 ```
 
-Open **Review** in Rune to start reading the queue. Rune checks GitHub every
+Open **Review** in Collie to start reading the queue. Collie checks GitHub every
 five minutes during the host's working hours, Monday through Friday from
 08:00 through 17:59 by default. Set `"working_hours": null` to poll at any
 time, or give `working_hours` a `days` array and inclusive `first` and `last`
@@ -1130,7 +1140,7 @@ Use **Open tuicr** to write or manage comments.
 **Saved** shows PR reviews already recorded by tuicr. Search matches the PR, title,
 author, label, or review reason. Click the current sort in Team PRs to choose
 repository, author, newest, or oldest. From a Team PR row, **B** cycles these
-choices. Rune saves the sort for each profile. Click a Team PR's author to
+choices. Collie saves the sort for each profile. Click a Team PR's author to
 filter by that exact account. **Esc** clears the filter. In a narrow queue,
 hover a PR row for its author, agent, diff terminal, and age. Drag the queue divider or focus
 it and use the arrow keys to resize it. **Home** restores the default width. Failed provider reads preserve the last
@@ -1143,12 +1153,12 @@ a live Claude or Codex task on the PR’s exact head repository and branch.
 If several tasks match, choose one. An unlinked match opens its existing
 terminal in Command.
 
-From a Claude or Codex terminal tracked by Rune, associate the conversation
+From a Claude or Codex terminal tracked by Collie, associate the conversation
 with a PR. The association follows that conversation if you archive and resume
 it. Local worktree reviews can also match an agent with the same working
 directory.
 
-With the Rune hooks enabled, an explicit Claude or Codex review prompt also
+With the Collie hooks enabled, an explicit Claude or Codex review prompt also
 links the task to its PR. Use `/review-flow owner/repository#42`,
 `/monitor-pr --repo owner/repository #42`, or start with
 `Walk me through PR https://github.com/owner/repository/pull/42`.
@@ -1174,7 +1184,7 @@ Choose **Start review agent** for a walkthrough. Press **r** on a PR row
 for a quick review that starts with findings, or **Shift-R** for a detailed
 review. Pick Claude or Codex and confirm the
 working directory. For a PR without an agent, an empty directory field uses
-a matching checkout on the Rex host. Rune opens the agent in that checkout's
+a matching checkout on the Rex host. Collie opens the agent in that checkout's
 project space, gives it a read-only prompt, and links the conversation to the
 PR. Opening the same review again reuses its live agent. **Start a separate
 agent** opens an independent task.
@@ -1184,8 +1194,8 @@ In Command, the **Review** chip on a review agent opens its original PR and
 keeps that agent selected.
 
 ```sh
-rune-hq link-pr 'owner/repository#42'
-rune-hq ask --review 'owner/repository#42' --file 'src/cache.rs' \
+collie-hq link-pr 'owner/repository#42'
+collie-hq ask --review 'owner/repository#42' --file 'src/cache.rs' \
   --find 'cache.insert(key, result)' 'Should this entry expire?'
 ```
 
@@ -1195,7 +1205,7 @@ with a message. The linked agent's open questions
 are visible below the patch and can jump to their changes directly. Drag that
 divider or use its **Up**, **Down**, and **Home** keys to adjust the agent pane.
 Use **Questions** (shown as **?** with a count in compact layouts) to give the
-terminal more room. Rune remembers this choice for the profile. Choosing a
+terminal more room. Collie remembers this choice for the profile. Choosing a
 question marker on a patch line reopens its card.
 **Agent · Auto** puts the agent and its questions to the right when the patch
 has room for an 80-column code line after allowing for the agent and file
@@ -1288,7 +1298,7 @@ Press **!**, choose **Copy hunk** in **Patch options**, or right-click a hunk
 header or line number to copy its changes and source. For a long hunk, the
 excerpt stays around the selected line and shows where rows were omitted.
 Use **Refresh patch** in **Patch options** or **G** in the diff to reload the current PR while keeping
-your place. Rune keeps the last loaded copy available if the refresh fails.
+your place. Collie keeps the last loaded copy available if the refresh fails.
 **Go to file** (**Command-P**) jumps to a changed file by its name or path.
 Both **Go to file** and **Find in patch** are also available in the command palette
 while reading a native patch.
@@ -1309,7 +1319,7 @@ focused, **y** copies the highlighted location or, with no highlighted
 line, the file path. The left side of a rename uses the original path.
 To move an earlier note, highlight the intended line in that file, open
 **Drafts**, and choose **Move to selected line…**. Compare the locations
-and confirm. Rune keeps the old note when the selected line already has
+and confirm. Collie keeps the old note when the selected line already has
 a draft.
 
 A linked PR opens to its agent. Queue rows show linked Claude or Codex terminals
@@ -1335,7 +1345,7 @@ Expand **Snoozed** to see those requests below the active queue.
 Use **C** to copy a review reference or **O** to open the PR in GitHub.
 Starting a review agent keeps the selected PR open and focuses the new Claude or Codex terminal there.
 You can use a new Codex review terminal while its tracking is pending. To enable
-tracking, review Rune's hooks with `/hooks` in that terminal and send a prompt.
+tracking, review Collie's hooks with `/hooks` in that terminal and send a prompt.
 Reopening Review on the same Rex host can recover the pending terminal from its PR.
 When a PR has multiple linked agents, **Switch agent** opens the other conversations
 while keeping the diff in view.
@@ -1343,11 +1353,11 @@ On Mac, `Command+\` cycles through the visible Review panes and returns
 to the selected queue row. **Page Up** and **Page Down** scroll PR details when that pane has focus.
 
 **Open tuicr** or **T** from a focused queue row opens a review in a separate
-Rex terminal beside the linked agent. For a first-time PR, Rune uses the
+Rex terminal beside the linked agent. For a first-time PR, Collie uses the
 linked agent's matching checkout or a checkout in the Rex host's projects
 directory. Press **T** again from that row to focus the same review terminal.
 Drag the divider between tuicr and the agent to adjust their split. With the
-divider focused, use **Left/Right** to resize and **Home** to reset. Rune
+divider focused, use **Left/Right** to resize and **Home** to reset. Collie
 remembers the width for your profile.
 Click either terminal to type or paste while the review stays open. **Command-V**
 keeps clipboard text ahead of any keys you press after it. Drag to
@@ -1356,10 +1366,10 @@ in a terminal to search its output, or in the native diff to search the patch.
 Right-click either terminal for copy, paste, Find, and actions for a link under the pointer.
 The agent pane uses
 the terminal size already set in Rex. Both terminals support the
-wheel and trackpad, including while running a full-screen terminal program. Rune requests its size without displacing
+wheel and trackpad, including while running a full-screen terminal program. Collie requests its size without displacing
 another Rex client. **Take size** is available when another client owns it. Switching back
 to **Command** releases control and keeps the review process available. For a
-manifest review, Rune passes the exact base and head commits from the registry.
+manifest review, Collie passes the exact base and head commits from the registry.
 A stale or missing worktree is visible in the list and cannot be opened.
 
 Review reads GitHub without publishing changes. The Agent Reviews queue can
@@ -1379,8 +1389,8 @@ The count updates after decisions and as the host refreshes the notes.
 Drag the dividers to resize the reading pane or give more height to Brief
 or Triage. With a divider focused, use the arrow keys to adjust it and
 **Home** to reset it. Set `notes_root` in
-`${XDG_CONFIG_HOME:-$HOME/.config}/rune-rex/today.json` on the Rex host, or
-set `RUNE_REX_NOTES_DIR` in the HQ service environment.
+`${XDG_CONFIG_HOME:-$HOME/.config}/collie/today.json` on the Rex host, or
+set `COLLIE_NOTES_DIR` in the HQ service environment.
 
 ```json
 {"notes_root": "/absolute/path/to/notes"}
@@ -1444,8 +1454,8 @@ missing. The host claims a run once across clients and keeps existing active
 tabs selected on automatic starts.
 
 The producer's first message includes the date, notes skill and output
-contract. It can get a valid example with `rune-hq brief-example --date DATE`,
-check its temporary output with `rune-hq check-brief --date DATE FILE`, then
+contract. It can get a valid example with `collie-hq brief-example --date DATE`,
+check its temporary output with `collie-hq check-brief --date DATE FILE`, then
 publish from that exact Rex terminal. Publication validates the whole document
 before replacing the day's JSON and sends an in-app notification linking to
 that day. The skill and any data sources it uses are configured locally.
@@ -1478,7 +1488,7 @@ surrounding entries.
 Choose **Edit in terminal** in that preview, or press **Enter** on an inbox
 item in Triage, to open the current line in the notes editor. **Edit brief**
 or **E** in Brief opens that day's file, including a JSON brief that needs repair.
-Rune opens a split beside the notes terminal or creates a notes space.
+Collie opens a split beside the notes terminal or creates a notes space.
 The host uses Neovim or Vim by default. Set `notes_editor` in `today.json`
 to an argument list for another editor. For example, use
 `["nvim", "+{line}", "--", "{file}"]`.
@@ -1496,7 +1506,7 @@ selected item. Choose Claude or Codex and start it when the draft is ready.
 
 HQ stores dispositions in its private database. **Done today** holds a slot
 until the host date rolls over. Snoozes last through the next local midnight
-or until the next Monday. Removing a line outside Rune can free its slot.
+or until the next Monday. Removing a line outside Collie can free its slot.
 
 Set `"inbox_git": true` in the host's `today.json` to enable inbox commits.
 Point `notes_root` at the root of a checkout on a Git branch, with a clean
@@ -1518,7 +1528,7 @@ The recent actions list shows which decisions created Git commits.
 Open **Epic** from Command or Today. **Command-E** on Mac or
 **Control-Shift-E** on Linux also opens it from the keyboard. The workspace
 reads `~/.agent-teams/runs/epic-*/epic.json` on the Rex host. Set
-`RUNE_REX_EPIC_ROOT` in the HQ service environment to use another runs
+`COLLIE_EPIC_ROOT` in the HQ service environment to use another runs
 directory. It includes runs touched in the last two weeks and older runs
 whose Claude or Codex conversation is still registered.
 
@@ -1553,12 +1563,12 @@ read matching PRs, review decisions, checks, and file summaries. Refresh runs
 in the background and retains prior evidence if GitHub is temporarily
 unavailable. [GitHub pull request fields](https://docs.github.com/en/graphql/reference/pulls)
 
-Set `RUNE_REX_EPIC_JIRA_URL`, `RUNE_REX_EPIC_JIRA_EMAIL`, and
-`RUNE_REX_EPIC_JIRA_TOKEN_FILE` in the HQ service environment to add Jira Cloud
+Set `COLLIE_EPIC_JIRA_URL`, `COLLIE_EPIC_JIRA_EMAIL`, and
+`COLLIE_EPIC_JIRA_TOKEN_FILE` in the HQ service environment to add Jira Cloud
 story and dependency evidence. The URL is the HTTPS site origin, such as
 `https://example.atlassian.net`. The token file stays on the Rex host. Epic
 only uses read operations against Jira and GitHub. [Jira issue search API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
 
 ```sh
-python3 scripts/test-epic.py ./target/debug/rune-rex artifacts/epic
+python3 scripts/test-epic.py ./target/debug/collie artifacts/epic
 ```

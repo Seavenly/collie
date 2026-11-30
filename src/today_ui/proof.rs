@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, ensure};
+use collie::today::Format;
 use rune::{Key, Runtime};
-use rune_rex_prototype::today::Format;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -112,7 +112,7 @@ pub(crate) fn archived(rt: &mut Runtime<State>) -> Result<()> {
     wait(rt, |s| !s.archive.agents.is_empty())?;
     tap(rt, "show-today")?;
     wait(rt, |s| brief_ready(s, Format::Json))?;
-    if std::env::var_os("RUNE_REX_TODAY_SAVED_WIDTH").is_some() {
+    if std::env::var_os("COLLIE_TODAY_SAVED_WIDTH").is_some() {
         ensure!(
             super::rail_width(&rt.state) == f32::from(super::DEFAULT_RAIL_WIDTH + 12),
             "A new window did not restore the Today reading width",
@@ -318,8 +318,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
         s.snapshot.selected.as_ref() == Some(&background)
             && s.attention.agents.iter().any(|agent| {
                 agent.target == background
-                    && agent.background_phase
-                        == Some(rune_rex_prototype::hq::BackgroundPhase::Blocked)
+                    && agent.background_phase == Some(collie::hq::BackgroundPhase::Blocked)
             })
     })
     .context("Command did not receive the selected background job's blocked status")?;
@@ -335,9 +334,9 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
     screenshot(rt, &dir.join("command-claude-background.png"))?;
     tap(rt, "show-today")?;
     wait(rt, |s| brief_ready(s, Format::Json))?;
-    let keep_typing = std::env::var("RUNE_REX_TEST_TODAY_CONVERSATIONS").as_deref() == Ok("typing");
+    let keep_typing = std::env::var("COLLIE_TEST_TODAY_CONVERSATIONS").as_deref() == Ok("typing");
     if keep_typing {
-        let target = rune_rex_prototype::backend::Target {
+        let target = collie::backend::Target {
             session: ids["typing_session"].clone(),
             block: ids["typing_block"].clone(),
         };
@@ -388,7 +387,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
 
 fn prove_leader_agent_navigation(
     rt: &mut Runtime<State>,
-    origin: &rune_rex_prototype::backend::Target,
+    origin: &collie::backend::Target,
 ) -> Result<()> {
     if rt.state.today.open {
         tap(rt, "today-command")?;
@@ -470,7 +469,7 @@ fn prove_leader_agent_navigation(
     rt.key(Key::Text("n".into()).into());
     wait(rt, |s| s.terminal_interaction_revision > interaction)
         .context("A fresh n outside the leader did not reach the terminal")?;
-    if std::env::var_os("RUNE_REX_TEST_LEADER_MAIN").is_some() {
+    if std::env::var_os("COLLIE_TEST_LEADER_MAIN").is_some() {
         let agent = format!("block/{}", origin.block);
         let space = format!("space/{}", origin.session);
         tap(rt, "toggle-sidebar")?;
@@ -551,7 +550,7 @@ fn prove_terminal_tabs(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .iter()
         .find(|block| block.label == "Today scratch")
         .context("Missing same-space scratch tab")?;
-    let scratch = rune_rex_prototype::backend::Target {
+    let scratch = collie::backend::Target {
         session: original.session.clone(),
         block: scratch.block_id.clone(),
     };
@@ -560,7 +559,7 @@ fn prove_terminal_tabs(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .iter()
         .find(|block| block.label == "Today peer")
         .context("Missing peer in the Rex split tab")?;
-    let peer = rune_rex_prototype::backend::Target {
+    let peer = collie::backend::Target {
         session: original.session.clone(),
         block: peer.block_id.clone(),
     };
@@ -672,7 +671,7 @@ fn prove_terminal_tabs(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, tx| s.show_task(&original, tx));
     step(rt);
     rt.update(|s, _| {
-        s.send(rune_rex_prototype::worker::Command::Close(new_pane.clone()));
+        s.send(collie::worker::Command::Close(new_pane.clone()));
     });
     wait(rt, |s| crate::ui::terminal_for(s, &new_pane).is_none())
         .context("The disposable pane did not close")?;
@@ -935,7 +934,7 @@ fn prove_delayed_editor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .target
             .clone())
     };
-    use rune_rex_prototype::hq::Provider;
+    use collie::hq::Provider;
     let a = target(rt, Provider::Claude)?;
     let b = target(rt, Provider::Codex)?;
     for (first, next, provider) in [(a.clone(), b.clone(), "Codex"), (b, a, "Claude")] {
@@ -1202,7 +1201,7 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
         }),
         "The inbox action did not disclose the Git write",
     );
-    if let Some(hook) = std::env::var_os("RUNE_REX_TODAY_INBOX_HOOK") {
+    if let Some(hook) = std::env::var_os("COLLIE_TODAY_INBOX_HOOK") {
         scroll_tap(rt, &done)?;
         let reason = "Review the inbox wording before saving";
         wait(rt, |s| {
@@ -1532,7 +1531,7 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
 
     tap(rt, "show-today")?;
     wait(rt, |s| brief_ready(s, Format::Json)).context("Reopen the historical brief")?;
-    if let Some(path) = std::env::var_os("RUNE_REX_TODAY_REWRITE_FILE") {
+    if let Some(path) = std::env::var_os("COLLIE_TODAY_REWRITE_FILE") {
         prove_brief_rewrite(rt, dir, Path::new(&path))?;
     }
     tap(rt, "today-current")?;
@@ -1671,7 +1670,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         badge(rt, pending),
         "Command missed the cached Today count before opening Today"
     );
-    let editor_case = std::env::var("RUNE_REX_TODAY_EDITOR_PROOF").ok();
+    let editor_case = std::env::var("COLLIE_TODAY_EDITOR_PROOF").ok();
     screenshot(rt, &dir.join("command-today-count.png"))?;
     let selected = rt.state.snapshot.selected.clone();
     tap(rt, "terminal-actions")?;
@@ -1734,7 +1733,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     if editor_case.is_some() {
         return prove_editors(rt, dir, item);
     }
-    if std::env::var_os("RUNE_REX_TODAY_INBOX_COMMIT_PROOF").is_some() {
+    if std::env::var_os("COLLIE_TODAY_INBOX_COMMIT_PROOF").is_some() {
         return prove_inbox_commits(rt, dir, item);
     }
     let now = rt
@@ -1874,7 +1873,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Brief navigation and document actions should share the desktop toolbar"
     );
     ensure!(rt.find("today-copy").is_none() && rt.find("today-edit-brief").is_none());
-    if std::env::var_os("RUNE_REX_LAPTOP_SCALE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
         let viewport = rt.window_viewport();
         crate::proof::laptop_scale(rt, true);
         screenshot(rt, &dir.join("today-laptop-125.png"))?;
@@ -2003,7 +2002,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         historical_date(rt),
         "The earlier brief date should show its historical context"
     );
-    if std::env::var_os("RUNE_REX_LAPTOP_SCALE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
         let viewport = rt.window_viewport();
         crate::proof::laptop_scale(rt, true);
         screenshot(rt, &dir.join("today-history-laptop-125.png"))?;
@@ -2630,7 +2629,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     println!(
         "PASS Today wraps selected titles, scrolls update history, undoes individual actions, and routes PRs to Review"
     );
-    if let Ok(seconds) = std::env::var("RUNE_REX_TODAY_SOAK_SECONDS") {
+    if let Ok(seconds) = std::env::var("COLLIE_TODAY_SOAK_SECONDS") {
         let duration = Duration::from_secs(seconds.parse().context("Today soak duration")?);
         rt.set_viewport((1360.0, 840.0), 1.0);
         step(rt);
@@ -2927,7 +2926,7 @@ fn soak(rt: &mut Runtime<State>, duration: Duration) -> Result<()> {
 }
 
 pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Result<()> {
-    use rune_rex_prototype::today::RunStatus;
+    use collie::today::RunStatus;
 
     #[derive(serde::Deserialize)]
     struct Fixture {

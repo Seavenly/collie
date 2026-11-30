@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
+use collie::review::{Lane, Pull, PullChecks};
 use rune::{El, el, row};
-use rune_rex_prototype::review::{Lane, Pull, PullChecks};
 
 use crate::{theme, ui::color};
 

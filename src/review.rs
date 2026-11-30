@@ -1087,10 +1087,14 @@ fn fetch_local_diff(
 
 fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
     let mut response = checked(response)?;
-    let local_range = match (
-        response.headers().get("x-rune-git-base"),
-        response.headers().get("x-rune-git-head"),
-    ) {
+    // HQ hosts from before the rename to Collie send only the X-Rune names.
+    let header = |name: &str| {
+        let headers = response.headers();
+        headers
+            .get(format!("x-collie-git-{name}"))
+            .or_else(|| headers.get(format!("x-rune-git-{name}")))
+    };
+    let local_range = match (header("base"), header("head")) {
         (None, None) => None,
         (Some(base), Some(head)) => {
             let (base, head) = (base.to_str()?, head.to_str()?);

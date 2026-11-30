@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
+use collie::hq::{Question, QuestionDetails};
 use rune::{El, col, text};
-use rune_rex_prototype::hq::{Question, QuestionDetails};
 
 use super::{color, font, label};
 use crate::theme;

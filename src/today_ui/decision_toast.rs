@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
+use collie::today::{Choice, Decision, DecisionResult, Snapshot};
 use rune::{El, Tx, col, row, text};
-use rune_rex_prototype::today::{Choice, Decision, DecisionResult, Snapshot};
 
 use crate::{
     State, theme,

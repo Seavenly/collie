@@ -1,10 +1,10 @@
 use std::{collections::HashMap, rc::Rc};
 
-use rune::{El, GrowthSpec, Key, KeyEvent, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::{Block, Target},
     hq::{Agent, Question, Wait},
 };
+use rune::{El, GrowthSpec, Key, KeyEvent, Tx, col, el, row, text};
 
 use super::{archived_target, recent, standing};
 use crate::{

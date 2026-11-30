@@ -1,8 +1,8 @@
 //! Exercises the same backend as the desktop using only a disposable session.
 use anyhow::{Context, Result, ensure};
-use rune_rex_prototype::backend::{Backend, Target};
-use rune_rex_prototype::terminal_screen::TerminalScreen;
-use rune_rex_prototype::terminal_stream::TerminalStream;
+use collie::backend::{Backend, Target};
+use collie::terminal_screen::TerminalScreen;
+use collie::terminal_stream::TerminalStream;
 use serde_json::json;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 async fn main() -> Result<()> {
     let path = std::env::args()
         .nth(1)
-        .or_else(|| std::env::var("RUNE_REX_SOCKET").ok())
+        .or_else(|| collie::legacy::var("COLLIE_SOCKET"))
         .context("Usage: rex-smoke /path/to/rex/server.sock")?;
     let mut backend = Backend::connect(&path).await?;
     println!(
@@ -18,7 +18,7 @@ async fn main() -> Result<()> {
         backend.control.version
     );
     let label = format!(
-        "rune-rex-smoke-{}",
+        "collie-smoke-{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
     );
     let target = backend.create_session(Some(&label)).await?;
@@ -72,18 +72,18 @@ async fn exercise(path: &str, backend: &mut Backend, target: &Target) -> Result<
     let mut screen = TerminalScreen::restore(initial, stream.nonce)?;
     println!("PASS: live terminal data handshake and snapshot framing");
 
-    backend.event(target, json!({"type":"paste","payload":{"text":"printf '\\033[32mRUNE_REX_%s\\033[0m\\n' 'CONNECTED'"}})).await?;
+    backend.event(target, json!({"type":"paste","payload":{"text":"printf '\\033[32mCOLLIE_%s\\033[0m\\n' 'CONNECTED'"}})).await?;
     backend.event(target, json!({"type":"key","payload":{"key":"enter","mods":"","consumed_mods":"","text":"\r","unshifted_codepoint":13,"composing":false,"action":"press"}})).await?;
-    wait_for_output(&mut stream, &mut screen, target, "RUNE_REX_CONNECTED").await?;
+    wait_for_output(&mut stream, &mut screen, target, "COLLIE_CONNECTED").await?;
     backend.resize(target, 91, 19).await?;
     backend
         .terminal_call(
             target,
             "write",
-            json!({"data":"printf 'HISTORY_%04d\\n' {1..100}; printf 'RUNE_%s\\n' 'SCROLL_END'\n"}),
+            json!({"data":"printf 'HISTORY_%04d\\n' {1..100}; printf 'COLLIE_%s\\n' 'SCROLL_END'\n"}),
         )
         .await?;
-    wait_for_output(&mut stream, &mut screen, target, "RUNE_SCROLL_END").await?;
+    wait_for_output(&mut stream, &mut screen, target, "COLLIE_SCROLL_END").await?;
     let viewport = screen.frame(target)?;
     ensure!(
         viewport.columns == 91 && viewport.rows.len() == 19,
@@ -94,14 +94,14 @@ async fn exercise(path: &str, backend: &mut Backend, target: &Target) -> Result<
         screen
             .frame(target)?
             .contents()
-            .contains("RUNE_REX_CONNECTED"),
+            .contains("COLLIE_CONNECTED"),
         "The live stream did not retain scrollback"
     );
     drop(stream);
     drop(observer);
     println!("PASS: paste, Enter key, live terminal output, ordered resize and scrollback");
     // Output a real program-status report. The split string avoids matching typed command text.
-    backend.event(target, json!({"type":"paste","payload":{"text":"printf '\\033]7501;app=rune-demo:state=working:progress=42\\007'; sleep 10\n"}})).await?;
+    backend.event(target, json!({"type":"paste","payload":{"text":"printf '\\033]7501;app=collie-demo:state=working:progress=42\\007'; sleep 10\n"}})).await?;
     backend.event(target, json!({"type":"key","payload":{"key":"enter","mods":"","consumed_mods":"","text":"\r","unshifted_codepoint":13,"composing":false,"action":"press"}})).await?;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let catalog = backend.catalog().await?;
@@ -117,7 +117,7 @@ async fn exercise(path: &str, backend: &mut Backend, target: &Target) -> Result<
         block
             .statuses
             .iter()
-            .any(|s| s.app == "rune-demo" && s.state == "working" && s.progress == Some(42)),
+            .any(|s| s.app == "collie-demo" && s.state == "working" && s.progress == Some(42)),
         "Program status was not reported: {:?}",
         block.statuses
     );
@@ -133,7 +133,7 @@ async fn exercise(path: &str, backend: &mut Backend, target: &Target) -> Result<
     backend.event(&second, json!({"type":"key","payload":{"key":"enter","mods":"","consumed_mods":"","text":"\r","unshifted_codepoint":13,"composing":false,"action":"press"}})).await?;
     wait_for(backend, &second, "SECOND_TERMINAL").await?;
     backend.resize(target, 96, 30).await?;
-    wait_for(backend, target, "RUNE_SCROLL_END").await?;
+    wait_for(backend, target, "COLLIE_SCROLL_END").await?;
     println!("PASS: create second terminal and switch between blocks");
     backend.release().await?;
     backend
@@ -151,7 +151,7 @@ async fn exercise(path: &str, backend: &mut Backend, target: &Target) -> Result<
         restored
             .frame(target)?
             .contents()
-            .contains("RUNE_SCROLL_END"),
+            .contains("COLLIE_SCROLL_END"),
         "Reconnect lost the active screen"
     );
     restored.scroll(-200);
@@ -159,7 +159,7 @@ async fn exercise(path: &str, backend: &mut Backend, target: &Target) -> Result<
         restored
             .frame(target)?
             .contents()
-            .contains("RUNE_REX_CONNECTED"),
+            .contains("COLLIE_CONNECTED"),
         "Reconnect lost the terminal's scrollback"
     );
     reconnected.close(&second).await?;

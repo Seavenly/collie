@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+use collie::review_diff::FileDiff;
 use rune::{El, Tx};
-use rune_rex_prototype::review_diff::FileDiff;
 
 use super::{ReviewState, chip, review_questions};
 use crate::{State, theme, ui::color};

@@ -3,12 +3,12 @@ use crate::{
     State, theme,
     ui::{color, divider, font, label},
 };
-use rune::{El, Key, ScrollSpec, Tx, col, row, text};
-use rune_rex_prototype::review_diff::escaped_path;
-use rune_rex_prototype::{
+use collie::review_diff::escaped_path;
+use collie::{
     hq::ReviewDepth,
     review::{Checks, Discussion, Lane, Note, Overview, Pull, Thread},
 };
+use rune::{El, Key, ScrollSpec, Tx, col, row, text};
 
 const FACT_LABEL_WIDTH: f32 = 52.0;
 const FACT_GAP: f32 = 8.0;

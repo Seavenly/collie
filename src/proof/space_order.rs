@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use collie::backend::{Backend, Target};
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::{Backend, Target};
 
 use super::{screenshot, step, wait};
 use crate::State;
@@ -145,7 +145,7 @@ pub(super) fn competing_tab_move(
         has_marker(rt),
         "The second drag never previewed a tab insertion"
     );
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

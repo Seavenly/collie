@@ -7,9 +7,9 @@ use crate::{
     State, theme,
     ui::{color, divider, font, form_field, label},
 };
+use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
+use collie::worktree::DiffScope;
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, col, el, row, text};
-use rune_rex_prototype::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
-use rune_rex_prototype::worktree::DiffScope;
 use std::rc::Rc;
 
 mod clipboard;

@@ -4,12 +4,14 @@
 # copies the host code again and restarts the agent.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ "$(uname -s)" == Darwin ]] || { echo "Use rune-rex-hq.service with systemd on Linux." >&2; exit 69; }
+[[ "$(uname -s)" == Darwin ]] || { echo "Use collie-hq.service with systemd on Linux." >&2; exit 69; }
 
-label=local.rune-rex.hq
+label=local.collie.hq
+# Collie was called Rune Rex; its HQ agent had this label.
+old_label=local.rune-rex.hq
 bin="$HOME/.local/bin"
 agent="$HOME/Library/LaunchAgents/$label.plist"
-log="$HOME/Library/Logs/rune-rex-hq.log"
+log="$HOME/Library/Logs/collie-hq.log"
 domain="gui/$(id -u)"
 rex_cli=${REX_CLI:-"$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"}
 
@@ -17,14 +19,14 @@ rex_cli=${REX_CLI:-"$HOME/Library/Application Support/com.superlogical.rex/RexSe
 # so the agent keeps an absolute interpreter path. A mise shim follows mise's
 # global Python across upgrades; a versioned install path would not.
 supported() { [[ "$1" == /* && -x "$1" ]] && "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; }
-python=${RUNE_HQ_PYTHON:-}
+python=${COLLIE_HQ_PYTHON:-${RUNE_HQ_PYTHON:-}}
 if [[ -z "$python" ]]; then
   for candidate in "$HOME/.local/share/mise/shims/python3" /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 || true)"; do
     if supported "$candidate"; then python=$candidate; break; fi
   done
 fi
 supported "$python" ||
-  { echo "Set RUNE_HQ_PYTHON to an absolute path to Python 3.10 or newer." >&2; exit 69; }
+  { echo "Set COLLIE_HQ_PYTHON to an absolute path to Python 3.10 or newer." >&2; exit 69; }
 [[ -x "$rex_cli" ]] ||
   { echo "Rex CLI not found at $rex_cli. Install Rex.app, or set REX_CLI." >&2; exit 69; }
 
@@ -32,8 +34,10 @@ mkdir -p "$bin" "$(dirname "$agent")" "$(dirname "$log")"
 for module in scripts/hq_*.py; do
   install -m 644 "$module" "$bin/${module##*/}"
 done
-install -m 755 scripts/hq-host.py "$bin/rune-hq"
-# HQ and the Rune bundle find Rex as ~/.local/bin/rex. Never replace a real file.
+install -m 755 scripts/hq-host.py "$bin/collie-hq"
+# Agents started under Rune Rex call ~/.local/bin/rune-hq from their hooks.
+ln -sfn collie-hq "$bin/rune-hq"
+# HQ and the Collie bundle find Rex as ~/.local/bin/rex. Never replace a real file.
 if [[ -e "$bin/rex" && ! -L "$bin/rex" ]]; then
   echo "Keeping the existing $bin/rex; HQ uses it." >&2
 else
@@ -41,7 +45,7 @@ else
 fi
 
 agent_path="$bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-/usr/bin/python3 - "$agent" "$label" "$python" "$bin/rune-hq" "$agent_path" "$HOME" "$log" <<'PY'
+/usr/bin/python3 - "$agent" "$label" "$python" "$bin/collie-hq" "$agent_path" "$HOME" "$log" <<'PY'
 import plistlib
 import sys
 
@@ -62,12 +66,15 @@ with open(agent, "wb") as handle:
 PY
 plutil -lint -s "$agent"
 
-# Stop the old agent completely before loading the new code.
-launchctl bootout "$domain/$label" 2>/dev/null || true
-for _ in {1..40}; do
-  launchctl print "$domain/$label" >/dev/null 2>&1 || break
-  sleep .25
+# Stop the old agent, and Rune Rex's, completely before loading the new code.
+for stale in "$old_label" "$label"; do
+  launchctl bootout "$domain/$stale" 2>/dev/null || true
+  for _ in {1..40}; do
+    launchctl print "$domain/$stale" >/dev/null 2>&1 || break
+    sleep .25
+  done
 done
+rm -f "$HOME/Library/LaunchAgents/$old_label.plist"
 listener() { lsof -nP -t -iTCP:8765 -sTCP:LISTEN 2>/dev/null | head -1; }
 if [[ -n "$(listener)" ]]; then
   echo "Another process (pid $(listener)) holds 127.0.0.1:8765. Stop it, then rerun this script." >&2
@@ -77,7 +84,7 @@ launchctl bootstrap "$domain" "$agent"
 for _ in {1..40}; do
   pid=$(launchctl print "$domain/$label" 2>/dev/null | awk '$1 == "pid" { print $3; exit }')
   if [[ -n "$pid" && "$(listener)" == "$pid" ]]; then
-    echo "HQ running from $bin/rune-hq on 127.0.0.1:8765 (launchd $label, pid $pid, log $log)."
+    echo "HQ running from $bin/collie-hq on 127.0.0.1:8765 (launchd $label, pid $pid, log $log)."
     exit 0
   fi
   sleep .25

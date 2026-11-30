@@ -3,11 +3,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     epic::{Entry, Status},
 };
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
 use super::{EpicView, FOCUS, count, holder_questions, live_driver, pane_title};
 use crate::{

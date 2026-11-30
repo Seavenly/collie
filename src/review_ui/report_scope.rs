@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
-use rune_rex_prototype::review_diff::{Diff, FileDiff};
+use collie::review_diff::{Diff, FileDiff};
 
 use super::{Anchor, Detail, LineText, linked_file};
 use crate::reports::HunkLink;

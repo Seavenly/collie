@@ -57,9 +57,9 @@ def prove(root, stack, binary):
     state = root / "hq"
     home = root / "home"
     home.mkdir(mode=0o700)
-    env = dict(os.environ, REX_SERVER=str(socket), RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_STATE=str(state),
+    env = dict(os.environ, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state),
                HOME=str(home), XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
-    for name in ("RUNE_REX_HTML", "RUNE_REX_REPORT_URL"):
+    for name in ("COLLIE_HTML", "COLLIE_REPORT_URL"):
         env.pop(name, None)
     service = subprocess.Popen(host + ["serve", "--port", "0"], env=env, stdout=subprocess.PIPE, text=True,
                                start_new_session=True)
@@ -68,7 +68,7 @@ def prove(root, stack, binary):
     token_file = state / "token"
     authorization = {"Authorization": "Bearer " + token_file.read_text().strip()}
 
-    block_only = os.environ.get("RUNE_REX_TEST_BLOCK_ONLY") == "1"
+    block_only = os.environ.get("COLLIE_TEST_BLOCK_ONLY") == "1"
 
     def address(terminal):
         scoped = dict(env, REX_BLOCK=terminal[1])
@@ -101,8 +101,8 @@ def prove(root, stack, binary):
         assert missing.returncode != 0 and "could not find the session" in missing.stderr
     first_report, = reports()
     assert (first_report["session"], first_report["block"]) == first and first_report["modified"] > 0
-    address_link = f"rune-rex://report/{first_report['id']}"
-    assert f"\x1b]8;;{address_link}\x1b\\Open task report in Rune\x1b]8;;\x1b\\" in result.stdout
+    address_link = f"collie://report/{first_report['id']}"
+    assert f"\x1b]8;;{address_link}\x1b\\Open task report in Collie\x1b]8;;\x1b\\" in result.stdout
     raw = cli(first, "publish-report", page.name, "--url")
     assert raw.returncode == 0 and raw.stdout.strip() == address_link, raw.stderr
     first_output.write_text(result.stdout + "http://127.0.0.1:18000/browser/fixture?from=terminal\n")
@@ -166,14 +166,14 @@ def prove(root, stack, binary):
         output = Path("artifacts/published-reports").resolve()
         ready = root / "report-version-read"
         with subprocess.Popen([str(binary), "--proof", str(output)], env=dict(
-            env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-            RUNE_REX_REPORT_PROOF=f"{first[1]},{other[1]},{blank[1]}",
-            RUNE_REX_REPORT_VERSION_READY=str(ready),
+            env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+            COLLIE_REPORT_PROOF=f"{first[1]},{other[1]},{blank[1]}",
+            COLLIE_REPORT_VERSION_READY=str(ready),
         )) as ui:
             try:
                 deadline = time.monotonic() + 8
                 while not ready.is_file():
-                    assert ui.poll() is None and time.monotonic() < deadline, "Rune did not read the report"
+                    assert ui.poll() is None and time.monotonic() < deadline, "Collie did not read the report"
                     time.sleep(.03)
                 active = folder / "index.html"
                 original = active.stat()
@@ -183,10 +183,10 @@ def prove(root, stack, binary):
                 os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
                 replacement.replace(active)
                 assert get(f"/reports/{folder.name}/index.html")[0] == content
-                assert ui.wait(timeout=20) == 0, "Rune kept the previous report source"
+                assert ui.wait(timeout=20) == 0, "Collie kept the previous report source"
             finally:
                 stop(ui)
-        if os.environ.get("RUNE_REX_TEST_NATIVE_WINDOWS") == "1":
+        if os.environ.get("COLLIE_TEST_NATIVE_WINDOWS") == "1":
             event = {"hook_event_name": "SessionStart", "source": "startup",
                      "session_id": str(uuid4()), "cwd": str(root)}
             subprocess.run(host + ["claude-hook"], input=json.dumps(event), text=True,
@@ -208,8 +208,8 @@ def prove(root, stack, binary):
             fixture = {"shell": target_data(blank), "tracked": target_data(other),
                        "destination": first[0], "report": folder.name}
             subprocess.run([str(binary), "--proof", str(output)], check=True, timeout=45, env=dict(
-                env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                RUNE_REX_NATIVE_WINDOWS_PROOF=json.dumps(fixture),
+                env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                COLLIE_NATIVE_WINDOWS_PROOF=json.dumps(fixture),
             ))
             moved = (first[0], other[1])
             assert pid(blank) == original_shell and pid(moved) == original_agent
@@ -225,5 +225,5 @@ def prove(root, stack, binary):
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     with ExitStack() as stack:
-        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-report-proof-")))
+        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-report-proof-")))
         prove(scratch, stack, binary)

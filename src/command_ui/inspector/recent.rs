@@ -1,5 +1,5 @@
+use collie::hq::{Agent, TaskNoteKind};
 use rune::{El, Tx, col, row, text};
-use rune_rex_prototype::hq::{Agent, TaskNoteKind};
 
 use super::attention::{OUTER_SCROLL, card, disclosure};
 use crate::{

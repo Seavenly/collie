@@ -5,11 +5,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use collie::backend::Target;
 use rune::{
     Key, Runtime,
     clipboard::{self, ClipboardContent, ClipboardImage},
 };
-use rune_rex_prototype::backend::Target;
 use serde::Deserialize;
 
 use super::{app_chord, screenshot, step, tap, terminal_control_key, wait, wait_through_reconnect};
@@ -110,7 +110,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
     };
     ensure!(
         has_status(rt, "Saving image on Rex…"),
-        "Rune gave no visible feedback for an image still uploading"
+        "Collie gave no visible feedback for an image still uploading"
     );
     screenshot(rt, &dir.join("clipboard-saving.png"))?;
     rt.key(Key::Text("INPUT_WHILE_UPLOADING".into()).into());

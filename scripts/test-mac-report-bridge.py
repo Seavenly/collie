@@ -16,16 +16,16 @@ REPORT_ROOT = f"/reports/{'2' * 48}/"
 REPORT_PATH = REPORT_ROOT + "index.html"
 APPENDIX_PATH = REPORT_ROOT + "details/build%20notes.html"
 OTHER_PATH = f"/reports/{'3' * 48}/index.html"
-REPORT = b"""<!doctype html><title>Rune report fixture</title>
+REPORT = b"""<!doctype html><title>Collie report fixture</title>
 <style>body { margin: 0; font: 18px system-ui; } a { display: block; padding: 16px; }
   main { min-height: 800px; } .spacer { height: 920px; }</style>
 <a href="#finding">Jump to the finding</a><div class="spacer"></div>
-<main id="finding"><a href="#rune-review?pr=sample%2Falpha%2342&amp;file=src%2Fpatch%20sample.rs&amp;line=7&amp;side=old">View removed line</a>
+<main id="finding"><a href="#collie-review?pr=sample%2Falpha%2342&amp;file=src%2Fpatch%20sample.rs&amp;line=7&amp;side=old">View removed line</a>
 <a href="details/build%20notes.html">Open the build appendix</a></main>
 """
 APPENDIX = f"""<!doctype html><title>Build appendix</title>
 <style>body {{ margin: 0; font: 18px system-ui; }} a {{ display: block; padding: 16px; }}</style>
-<a href="../index.html#rune-review?pr=sample%2Falpha%2342&amp;file=src%2Fpatch%20sample.rs&amp;line=7&amp;side=old">View removed line</a>
+<a href="../index.html#collie-review?pr=sample%2Falpha%2342&amp;file=src%2Fpatch%20sample.rs&amp;line=7&amp;side=old">View removed line</a>
 <a href="{OTHER_PATH}">Other task's report</a>
 """.encode()
 BROWSER = """<!doctype html><title>Terminal overview</title>
@@ -63,14 +63,14 @@ class ReportServer(BaseHTTPRequestHandler):
 
 def run(root):
     source = Path(__file__).resolve().parent.parent / "native" / "report_bridge_smoke.m"
-    app = root / "Rune Mac Report Fixture.app"
+    app = root / "Collie Mac Report Fixture.app"
     executable = app / "Contents" / "MacOS" / "report-bridge"
     executable.parent.mkdir(parents=True)
     with (app / "Contents" / "Info.plist").open("wb") as metadata:
         plistlib.dump({
             "CFBundleExecutable": executable.name,
-            "CFBundleIdentifier": "org.rune.rex.report-bridge-smoke",
-            "CFBundleName": "Rune Mac Report Fixture",
+            "CFBundleIdentifier": "org.collie.report-bridge-smoke",
+            "CFBundleName": "Collie Mac Report Fixture",
             "CFBundlePackageType": "APPL", "LSUIElement": True,
         }, metadata)
     subprocess.run(["xcrun", "clang", "-fobjc-arc", str(source), "-o", str(executable),
@@ -99,5 +99,5 @@ def run(root):
 if __name__ == "__main__":
     if sys.platform != "darwin":
         sys.exit("Run this WebKit smoke check on macOS.")
-    with tempfile.TemporaryDirectory(prefix="rune-report-bridge-") as folder:
+    with tempfile.TemporaryDirectory(prefix="collie-report-bridge-") as folder:
         sys.exit(0 if run(Path(folder)) else 1)

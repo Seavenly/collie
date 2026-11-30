@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
-use rune::{Drag, El, Live, Phase, Tx, el};
-use rune_rex_prototype::{
+use collie::{
     backend::{Session, Target},
     worker::Connection,
 };
+use rune::{Drag, El, Live, Phase, Tx, el};
 
 use super::{WindowTab, actions::queue_move};
 use crate::{State, command_ui::showing_shell_workspace, theme, ui::color};

@@ -4,8 +4,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use collie::backend::Target;
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::Target;
 use serde::Deserialize;
 
 use super::{laptop_scale, screenshot, step, tap, terminal_prefix_chord, visible_controls, wait};

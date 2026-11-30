@@ -1,5 +1,5 @@
+use collie::{backend::Target, worker::Connection};
 use rune::{El, Key, KeyEvent, Tx, row, text};
-use rune_rex_prototype::{backend::Target, worker::Connection};
 
 use super::{companion, pane_sizes, rename, split, tabs};
 use crate::{

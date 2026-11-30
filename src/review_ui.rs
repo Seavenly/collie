@@ -48,8 +48,7 @@ use crate::{
     terminal, theme,
     ui::{button, chrome_button, color, divider, font, label},
 };
-use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{Agent, Question, ReviewDepth, ReviewLaunch},
     review::{
@@ -61,6 +60,7 @@ use rune_rex_prototype::{
     worker::{Command, Connection},
     worktree::{ConflictSide, DiffScope, ReportPatch},
 };
+use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
 pub(crate) fn take_menu_focus_trigger(s: &mut State) -> Option<&'static str> {
     let queue = s.review.picker.take().map(|picker| picker.button());
@@ -198,10 +198,10 @@ enum LineMatch {
 }
 
 fn match_line(
-    lines: &[rune_rex_prototype::review_diff::Line],
+    lines: &[collie::review_diff::Line],
     exact: Option<usize>,
-    on_side: impl Fn(&rune_rex_prototype::review_diff::Line) -> bool,
-    matches: impl Fn(&rune_rex_prototype::review_diff::Line) -> bool,
+    on_side: impl Fn(&collie::review_diff::Line) -> bool,
+    matches: impl Fn(&collie::review_diff::Line) -> bool,
 ) -> LineMatch {
     if let Some(index) = exact
         && matches(&lines[index])
@@ -285,7 +285,7 @@ impl Anchor {
                 line_text,
                 ..
             } => {
-                let side = |line: &rune_rex_prototype::review_diff::Line| {
+                let side = |line: &collie::review_diff::Line| {
                     if *old { line.old } else { line.new }
                 };
                 let row = file
@@ -299,7 +299,7 @@ impl Anchor {
                             .then_some("The linked line is outside this patch. Showing the file."),
                     );
                 };
-                let matches = |line: &rune_rex_prototype::review_diff::Line| match line_text {
+                let matches = |line: &collie::review_diff::Line| match line_text {
                     LineText::Report(expected) => line.source_text().trim() == expected,
                     LineText::Discussion(Some(expected)) => line.source_text() == expected,
                     LineText::Discussion(None) => false,
@@ -2261,7 +2261,7 @@ impl State {
             if online {
                 self.send(Command::ReviewAgent(
                     self.review.requested_agent.as_ref().map(|request| {
-                        rune_rex_prototype::worker::ReviewAgentRoute {
+                        collie::worker::ReviewAgentRoute {
                             target: request.target.clone(),
                             serial: self.review.agent_serial,
                         }

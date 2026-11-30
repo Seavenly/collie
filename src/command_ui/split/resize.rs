@@ -3,11 +3,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, el};
-use rune_rex_prototype::{
+use collie::{
     backend::{Axis, Split, SplitBoundary},
     worker::{Command, Connection},
 };
+use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, el};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::current;

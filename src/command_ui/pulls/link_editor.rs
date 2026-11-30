@@ -1,10 +1,10 @@
-use rune::{El, Key, TextEdit, Tx, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{Agent, BranchPulls},
     review::pull_reference,
     worker::Connection,
 };
+use rune::{El, Key, TextEdit, Tx, col, row, text};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use crate::{

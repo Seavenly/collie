@@ -2,15 +2,15 @@ use crate::{
     State,
     ui::{color, font},
 };
-use ghostty_vt::style::RgbColor;
-use rune::{Color, El, Key, KeyEvent, TextStyle, Tx, WheelEvent, col, el, grid, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     terminal_screen::{TerminalFrame, WheelBehavior},
     worker::{
         Command, Connection, InputRequirement, PassiveTerminal, TerminalInput, ViewportChange,
     },
 };
+use ghostty_vt::style::RgbColor;
+use rune::{Color, El, Key, KeyEvent, TextStyle, Tx, WheelEvent, col, el, grid, text};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::HashMap};
 use tokio::sync::oneshot;

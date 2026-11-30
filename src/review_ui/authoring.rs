@@ -1,8 +1,8 @@
-use rune::{El, Key, ScrollSpec, Tx, col, el, row};
-use rune_rex_prototype::{
+use collie::{
     hq::{Agent, AuthoringAgent},
     worker::Connection,
 };
+use rune::{El, Key, ScrollSpec, Tx, col, el, row};
 use tokio::sync::oneshot;
 
 use super::{Lane, Selection};

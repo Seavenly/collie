@@ -4,12 +4,12 @@ use std::{
     path::Path,
 };
 
-use rune::{El, KeyEvent, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::{Block, ProgramStatus, Session, Target, Window},
     hq::{self, Provider},
     review::Pull,
 };
+use rune::{El, KeyEvent, Tx, col, el, row, text};
 
 use crate::{
     State,
@@ -1792,10 +1792,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.is_command('t') || (!s.today.open && event.is_command('n')) {
         if !tx.key_repeat()
-            && matches!(
-                s.snapshot.connection,
-                rune_rex_prototype::worker::Connection::Online(_)
-            )
+            && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
         {
             if event.is_command('n') {
                 s.new_space();

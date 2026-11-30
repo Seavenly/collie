@@ -1,7 +1,7 @@
 //! Measure the desktop worker's actual key-to-observed-echo latency against Rex.
 //! A disposable cat terminal avoids agents, shell startup, and command execution.
 use anyhow::{Context, Result, ensure};
-use rune_rex_prototype::{
+use collie::{
     backend::{Backend, Target},
     worker::{Command, Connection, InputRequirement, Snapshot, Worker},
 };
@@ -41,7 +41,7 @@ async fn forward(
     }
 }
 fn proxy(server: String, millis: u64) -> Result<Proxy> {
-    let path = std::env::temp_dir().join(format!("rune-latency-{}.sock", std::process::id()));
+    let path = std::env::temp_dir().join(format!("collie-latency-{}.sock", std::process::id()));
     let listener = UnixListener::bind(&path)?;
     let task = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
@@ -132,7 +132,7 @@ async fn main() -> Result<()> {
         .unwrap_or(120);
     let mut backend = Backend::connect(&socket).await?;
     let label = format!(
-        "rune-latency-{}",
+        "collie-latency-{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
     );
     let reply=backend.control.call("session.create",json!({"label":label,"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"shell":"none","command":["/bin/cat"]}}}}]})).await?;

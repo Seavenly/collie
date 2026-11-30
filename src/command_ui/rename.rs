@@ -1,8 +1,8 @@
-use rune::{Color, El, Key, TextEdit, Tx, col, el, row, text, text_input};
-use rune_rex_prototype::{
+use collie::{
     backend::{LabelTarget, Target},
     worker::{Command, Connection},
 };
+use rune::{Color, El, Key, TextEdit, Tx, col, el, row, text, text_input};
 use tokio::sync::oneshot;
 
 use crate::{

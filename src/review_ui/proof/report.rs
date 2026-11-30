@@ -2,8 +2,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use collie::backend::Target;
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::Target;
 
 use super::{preview_contains, tap_patch_option};
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
 pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use crate::reports::{Binding, PatchLinkError, open_patch_link, published};
     let routes: std::collections::HashMap<String, String> =
-        serde_json::from_str(&std::env::var("RUNE_REX_REPORT_LINK_ROUTES")?)?;
+        serde_json::from_str(&std::env::var("COLLIE_REPORT_LINK_ROUTES")?)?;
     let fragment = |name: &str| -> Result<&str> {
         routes
             .get(name)
@@ -23,7 +23,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .context("Missing hosted report fragment")
     };
     let tasks: std::collections::HashMap<String, Target> =
-        serde_json::from_str(&std::env::var("RUNE_REX_REPORT_LINK_TASKS")?)?;
+        serde_json::from_str(&std::env::var("COLLIE_REPORT_LINK_TASKS")?)?;
     let claude = tasks
         .get("claude")
         .context("No Claude task for the report")?;
@@ -42,7 +42,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let report = binding(claude)?;
     let foreign = binding(codex)?;
-    if let Some(receipt) = std::env::var_os("RUNE_REX_REPORT_BRIDGE_FIXTURE") {
+    if let Some(receipt) = std::env::var_os("COLLIE_REPORT_BRIDGE_FIXTURE") {
         prove_report_browser_chain(
             rt,
             dir,
@@ -68,7 +68,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             open_patch_link(
                 s,
                 &report,
-                "rune-review?pr=sample%2Falpha%232&file=src%2Fa%20small%20b%20test.rs",
+                "collie-review?pr=sample%2Falpha%232&file=src%2Fa%20small%20b%20test.rs",
                 tx
             ),
             Err(PatchLinkError::UnlinkedPull)
@@ -77,7 +77,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             open_patch_link(
                 s,
                 &report,
-                "rune-review?pr=sample%2Falpha%231&file=%2E%2E%2FREADME",
+                "collie-review?pr=sample%2Falpha%231&file=%2E%2E%2FREADME",
                 tx
             )
             .is_err()
@@ -132,7 +132,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find("diff-report-files").is_none(),
         "A single-file report finding should open without redundant rails or pickers"
     );
-    let marked_question = std::env::var("RUNE_REX_MARKED_REVIEW_QUESTION")?;
+    let marked_question = std::env::var("COLLIE_MARKED_REVIEW_QUESTION")?;
     wait(rt, |s| {
         s.attention
             .questions
@@ -489,7 +489,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
     }
 
-    let ambiguous_question = std::env::var("RUNE_REX_AMBIGUOUS_REVIEW_QUESTION")?;
+    let ambiguous_question = std::env::var("COLLIE_AMBIGUOUS_REVIEW_QUESTION")?;
     wait(rt, |s| {
         s.attention
             .questions
@@ -951,7 +951,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.key(Key::Text("a".into()).into());
         step(rt);
         ensure!(rt.find("review-question-prepare").is_some());
-        rt.paste(&format!("{question}\nCan you explain this change?"));
+        rt.paste(format!("{question}\nCan you explain this change?"));
         screenshot(rt, &dir.join(format!("review-ask-{provider}.png")))?;
         if provider == "CODEX" {
             rt.set_viewport((560.0, 620.0), 1.0);
@@ -1053,7 +1053,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             step(rt);
             rt.set_viewport((560.0, 620.0), 1.0);
             step(rt);
-            rt.paste(&format!(
+            rt.paste(format!(
                 "Could this hunk be simpler?{}",
                 "\nInclude this detail in the review discussion.".repeat(12)
             ));
@@ -1114,7 +1114,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 &s.review.selection,
                 Some(review_ui::Selection::Local {
                     target,
-                    scope: rune_rex_prototype::worktree::DiffScope::Tracked { staged: true, .. },
+                    scope: collie::worktree::DiffScope::Tracked { staged: true, .. },
                     ..
                 }) if target == codex
             )
@@ -1142,7 +1142,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS focused report hunks expand on demand, and saved line and hunk questions keep their context and require Enter to send"
     );
     #[cfg(target_os = "macos")]
-    if let Ok(fixture) = std::env::var("RUNE_REX_REPORT_RELOCATION") {
+    if let Ok(fixture) = std::env::var("COLLIE_REPORT_RELOCATION") {
         prove_report_relocation(rt, &report, fragment("new")?, &fixture)?;
     }
     Ok(())
@@ -1377,7 +1377,7 @@ fn prove_linked_rail_refresh(rt: &mut Runtime<State>) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn during_catalog_reconnect(s: &mut State, probe: impl FnOnce(&mut State) -> bool) -> bool {
-    use rune_rex_prototype::worker::Connection;
+    use collie::worker::Connection;
 
     let worker = s.hq_worker.take();
     let connection = std::mem::replace(&mut s.snapshot.connection, Connection::Connecting);
@@ -1401,7 +1401,7 @@ fn prove_report_browser_chain(
         cfg!(target_os = "macos"),
         "The report bridge fixture requires the macOS interface"
     );
-    let url = format!("rune-rex://report/{}", report.id);
+    let url = format!("collie://report/{}", report.id);
     let (x, y) = crate::proof::terminal_link_point(rt, &url, false)?;
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);

@@ -1,10 +1,10 @@
 use std::{sync::mpsc::TryRecvError, time::Duration};
 
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::hq::{
+use collie::hq::{
     Agent,
     task_cleanup::{ArchiveEntry, HiddenArchive, Pending},
 };
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, theme,

@@ -3,8 +3,8 @@ use crate::{
     State, theme,
     ui::{chrome_button, color, dot, font, label},
 };
+use collie::hq::Notification;
 use rune::{Color, El, Key, LineCap, Path, Shape, Tx, canvas, col, el, row, text};
-use rune_rex_prototype::hq::Notification;
 
 mod archive;
 mod center;
@@ -15,7 +15,7 @@ use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn system_alert(event: &rune_rex_prototype::hq::Notification) -> bool {
+pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
     event.dismissed.is_none()
         && ((event.source == "agent" && event.question.is_some())
             || (event.source == "wait" && event.target.is_some()))
@@ -234,7 +234,7 @@ pub(super) fn toasts(s: &State) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::system_alert;
-    use rune_rex_prototype::{backend::Target, hq::Notification};
+    use collie::{backend::Target, hq::Notification};
 
     #[test]
     fn banners_are_for_unread_requests_and_ready_waits() {

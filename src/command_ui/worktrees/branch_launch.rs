@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
+use collie::{backend::Target, worktree::BranchReview};
 use rune::Tx;
-use rune_rex_prototype::{backend::Target, worktree::BranchReview};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use crate::State;

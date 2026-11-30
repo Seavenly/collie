@@ -1,5 +1,5 @@
+use collie::hq::Wait;
 use rune::TextEdit;
-use rune_rex_prototype::hq::Wait;
 
 #[derive(Default)]
 pub(crate) struct TimerDraft {

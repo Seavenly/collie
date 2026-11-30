@@ -1,12 +1,12 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
-use rune::{
-    Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
-};
-use rune_rex_prototype::{
+use collie::{
     review::pull_url,
     review_diff::{FileDiff, escaped_path},
     worker::Command,
+};
+use rune::{
+    Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
 };
 use serde::{Deserialize, Serialize};
 
@@ -980,12 +980,13 @@ fn list_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.focused() != Some(LIST) || event.mods != Default::default() {
         return false;
     }
-    if matches!(&event.key, Key::Text(key) if key == "/") && count(s) > 0 {
-        if let Some(panel) = &mut s.review.draft_panel {
-            panel.filter.get_or_insert_with(|| TextEdit::new(""));
-            tx.focus_when_shown(FILTER, true);
-            return true;
-        }
+    if matches!(&event.key, Key::Text(key) if key == "/")
+        && count(s) > 0
+        && let Some(panel) = &mut s.review.draft_panel
+    {
+        panel.filter.get_or_insert_with(|| TextEdit::new(""));
+        tx.focus_when_shown(FILTER, true);
+        return true;
     }
     navigate_list(s, event, tx)
 }
@@ -1506,7 +1507,7 @@ mod tests {
     #[test]
     fn an_existing_worktree_draft_can_move_from_the_terminal_to_its_conversation() {
         use crate::review_ui::{ReviewState, Selection};
-        use rune_rex_prototype::{backend::Target, worktree::DiffScope};
+        use collie::{backend::Target, worktree::DiffScope};
         let target = |block: &str| Target {
             session: "fixture".into(),
             block: block.into(),
@@ -1521,9 +1522,11 @@ mod tests {
             "body": "Preserve my comment"
         })).unwrap();
         let mut notes = Notes(vec![original.clone()]);
-        let mut review = ReviewState::default();
-        review.selection = Some(selection("block:old"));
-        review.draft_owner = Some("conversation".into());
+        let mut review = ReviewState {
+            selection: Some(selection("block:old")),
+            draft_owner: Some("conversation".into()),
+            ..ReviewState::default()
+        };
         assert_eq!(notes.for_review(&review).count(), 1);
         let mut migrated = original.clone();
         migrated.anchor.pr = review.draft_scope().unwrap().key.into_owned();

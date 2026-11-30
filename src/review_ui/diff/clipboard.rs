@@ -1,9 +1,9 @@
 use std::fmt::Write as _;
 
+use collie::review::pull_url;
+use collie::review_diff::{FileDiff, Kind, Line, escaped_path};
+use collie::worktree::{DiffScope, ReportPatch};
 use rune::{El, PopupItem, PopupMenu, Tx};
-use rune_rex_prototype::review::pull_url;
-use rune_rex_prototype::review_diff::{FileDiff, Kind, Line, escaped_path};
-use rune_rex_prototype::worktree::{DiffScope, ReportPatch};
 
 use crate::{
     State,

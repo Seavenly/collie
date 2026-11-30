@@ -6,17 +6,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+use collie::{hq::Notification, worker::Connection};
 use rune::{El, Tx, Waker};
-use rune_rex_prototype::{hq::Notification, worker::Connection};
 
 use super::open_toast;
 use crate::{State, command_ui::CommandView, ui::button};
 
 unsafe extern "C" {
-    fn rune_rex_notification_install(handler: extern "C" fn(*const c_char, c_int));
-    fn rune_rex_notification_request();
-    fn rune_rex_notification_post(event: *const c_char, title: *const c_char);
-    fn rune_rex_notification_remove(event: *const c_char);
+    fn collie_notification_install(handler: extern "C" fn(*const c_char, c_int));
+    fn collie_notification_request();
+    fn collie_notification_post(event: *const c_char, title: *const c_char);
+    fn collie_notification_remove(event: *const c_char);
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -77,7 +77,7 @@ extern "C" fn event(identifier: *const c_char, status: c_int) {
 pub(crate) fn install() {
     // Install before entering the native event loop so a cold activation can be queued.
     unsafe {
-        rune_rex_notification_install(event);
+        collie_notification_install(event);
     }
 }
 
@@ -92,11 +92,11 @@ pub(super) fn controls(s: &State) -> Option<El> {
     let help = match s.desktop_alerts.permission {
         Permission::Unavailable => return None,
         Permission::Unknown => {
-            "Enable macOS banners for requests and ready waits while Rune is in the background."
+            "Enable macOS banners for requests and ready waits while Collie is in the background."
         }
-        Permission::Denied => "Allow Rune notifications in macOS System Settings.",
-        Permission::Allowed if enabled => "Disable macOS banners from this Rune profile.",
-        Permission::Allowed => "Enable macOS banners while Rune is in the background.",
+        Permission::Denied => "Allow Collie notifications in macOS System Settings.",
+        Permission::Allowed if enabled => "Disable macOS banners from this Collie profile.",
+        Permission::Allowed => "Enable macOS banners while Collie is in the background.",
     };
     Some(
         button("desktop-alerts", "Mac alerts", |s, _| {
@@ -105,7 +105,7 @@ pub(super) fn controls(s: &State) -> Option<El> {
             if enabled {
                 // Trigger the system permission request only through the user-facing control.
                 unsafe {
-                    rune_rex_notification_request();
+                    collie_notification_request();
                 }
             }
         })
@@ -125,7 +125,7 @@ pub(crate) fn post(s: &State, event: &Notification) {
     if let (Ok(id), Ok(title)) = (CString::new(event.id.as_str()), CString::new(title)) {
         // The native bridge copies these strings before returning and checks application activity.
         unsafe {
-            rune_rex_notification_post(id.as_ptr(), title.as_ptr());
+            collie_notification_post(id.as_ptr(), title.as_ptr());
         }
     }
 }
@@ -133,7 +133,7 @@ pub(crate) fn post(s: &State, event: &Notification) {
 pub(crate) fn remove(id: &str) {
     if let Ok(id) = CString::new(id) {
         unsafe {
-            rune_rex_notification_remove(id.as_ptr());
+            collie_notification_remove(id.as_ptr());
         }
     }
 }

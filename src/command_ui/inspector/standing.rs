@@ -3,11 +3,11 @@ use std::{
     rc::Rc,
 };
 
-use rune::{El, GrowthSpec, Key, Tx, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{Agent, AgentPhase, Question, Standing, StandingSource},
 };
+use rune::{El, GrowthSpec, Key, Tx, col, row, text};
 
 use super::attention::{OUTER_SCROLL, card, move_focus};
 use crate::{

@@ -1,12 +1,21 @@
 #!/bin/bash
 # Send one readiness line and hold the SSH process until the parent drops stdin.
 set -euo pipefail
-host=${RUNE_REX_SSH_HOST:?Missing SSH destination}
-socket=${RUNE_REX_SOCKET:?Missing Rune socket path}
-remote=${RUNE_REX_SSH_SOCKET:?Missing remote Rex socket path}
-config=${RUNE_REX_SSH_CONFIG:-}
-local_port=${RUNE_REX_LOCAL_HQ_PORT:-}
-remote_port=${RUNE_REX_HQ_PORT:-}
+# Collie was called Rune Rex: honour settings under the old names.
+for old in $(compgen -e); do
+  case $old in
+    RUNE_REX_*) new=COLLIE_${old#RUNE_REX_} ;;
+    RUNE_HQ_*) new=COLLIE_HQ_${old#RUNE_HQ_} ;;
+    *) continue ;;
+  esac
+  [[ -n ${!new+set} ]] || export "$new=${!old}"
+done
+host=${COLLIE_SSH_HOST:?Missing SSH destination}
+socket=${COLLIE_SOCKET:?Missing Collie socket path}
+remote=${COLLIE_SSH_SOCKET:?Missing remote Rex socket path}
+config=${COLLIE_SSH_CONFIG:-}
+local_port=${COLLIE_LOCAL_HQ_PORT:-}
+remote_port=${COLLIE_HQ_PORT:-}
 report() { printf 'error: %s\n' "$1"; exit 69; }
 [[ "$host" != -* && "$host" != *[[:space:]]* ]] || report "Use an SSH host or a host alias."
 [[ "$remote" == /* && "$remote" != *:* ]] || report "Use an absolute remote Rex socket path without a colon."

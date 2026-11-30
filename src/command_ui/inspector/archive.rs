@@ -4,12 +4,12 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use rune::{
-    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
-};
-use rune_rex_prototype::{
+use collie::{
     hq::{Agent, Provider, archive::Archive},
     worker::Connection,
+};
+use rune::{
+    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
 };
 
 use super::Panel;

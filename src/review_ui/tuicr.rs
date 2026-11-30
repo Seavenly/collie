@@ -1,9 +1,9 @@
-use rune::{El, Tx, col, row};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     review::TuicrSource,
     worker::{Command, Connection, TerminalInput},
 };
+use rune::{El, Tx, col, row};
 
 use super::{Detail, TUICR_INPUT, preview_card, terminal_content};
 use crate::{

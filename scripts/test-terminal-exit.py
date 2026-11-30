@@ -54,9 +54,9 @@ def run(binary, root, mode):
                 }}]})
                 return result["initial_windows"][0]["block_ids"][0]
 
-            env = {**os.environ, "RUNE_REX_SOCKET": str(socket)}
-            env.pop("RUNE_REX_HQ_URL", None)
-            split_leader = mode == "split" and os.environ.get("RUNE_REX_TEST_SPLIT_LEADER")
+            env = {**os.environ, "COLLIE_SOCKET": str(socket)}
+            env.pop("COLLIE_HQ_URL", None)
+            split_leader = mode == "split" and os.environ.get("COLLIE_TEST_SPLIT_LEADER")
             if mode in ("workspace", "close-last") or split_leader:
                 env["XDG_CONFIG_HOME"] = str(root / "app-config")
                 env["XDG_STATE_HOME"] = str(root / "app-state")
@@ -106,13 +106,13 @@ with open(trace, "ab", buffering=0) as output:
                     windows.append({"window_label": "Primary", "layout": pane("Primary", "PRIMARY_TAB_READY")})
                 result = rpc("session.create", {"label": "Split workspace", "initial_windows": windows})
                 group, scratch, *others = result["initial_windows"]
-                env["RUNE_REX_SPLIT_PROOF"] = json.dumps({"session": result["session_id"],
+                env["COLLIE_SPLIT_PROOF"] = json.dumps({"session": result["session_id"],
                     "window": group["window_id"], "left": group["block_ids"][0],
                     "right": group["block_ids"][1], "scratch": scratch["block_ids"][0],
                     "cwd": str(cwd), "size_trace": str(size_trace), "cursor_proof": True,
                     "companion_primary": others[0]["block_ids"][0] if others else None})
                 if mode in FLOATING_PROOFS:
-                    env.pop("RUNE_REX_SPLIT_PROOF")
+                    env.pop("COLLIE_SPLIT_PROOF")
                     address = {"session_id": result["session_id"], "window_id": group["window_id"]}
                     floating = rpc("session.new_layer", dict(address, bounds=[.16, .18, .6, .59],
                         layout={"split": {"direction": "vertical", "ratio": .43,
@@ -132,7 +132,7 @@ with open(trace, "ab", buffering=0) as output:
                         ]})
                         other_space = {"session": opened["session_id"],
                                        "block": opened["initial_windows"][0]["block_ids"][0]}
-                    env["RUNE_REX_FLOATING_PROOF"] = json.dumps({
+                    env["COLLIE_FLOATING_PROOF"] = json.dumps({
                         "session": result["session_id"], "tiled": group["block_ids"][0],
                         "scratch": scratch["block_ids"][0] if mode == "floating" else None,
                         "other_space": other_space,
@@ -147,20 +147,20 @@ with open(trace, "ab", buffering=0) as output:
             elif mode in ("panels", "profiles", "prefs-lock", "ui-scale", "journal"):
                 if sys.platform == "darwin":
                     env["HOME"] = str(root / "app-home")
-                    settings = Path(env["HOME"]) / "Library" / "Application Support" / "Rune Rex"
+                    settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
                 else:
                     env["XDG_CONFIG_HOME"] = str(root / "config")
-                    settings = Path(env["XDG_CONFIG_HOME"]) / "rune-rex"
+                    settings = Path(env["XDG_CONFIG_HOME"]) / "collie"
                 terminal("Panel layout fixture", 'echo PANEL_LAYOUT_READY; stty raw -echo; exec /bin/cat')
                 if mode == "ui-scale":
-                    env["RUNE_REX_UI_SCALE_PROOF"] = "initial"
+                    env["COLLIE_UI_SCALE_PROOF"] = "initial"
                 elif mode == "journal":
-                    env["RUNE_REX_JOURNAL_PROOF"] = "1"
+                    env["COLLIE_JOURNAL_PROOF"] = "1"
                     env["XDG_STATE_HOME"] = str(root / "app-state")
                 elif mode == "prefs-lock":
-                    env["RUNE_REX_PANELS_PROOF"] = f"locked:{root}"
+                    env["COLLIE_PANELS_PROOF"] = f"locked:{root}"
                 else:
-                    env["RUNE_REX_PANELS_PROOF"] = "initial"
+                    env["COLLIE_PANELS_PROOF"] = "initial"
             elif mode == "tab-scope":
                 assert sys.platform == "linux", "The tab fixture isolates its Linux XDG settings"
 
@@ -199,12 +199,12 @@ with open(trace, "ab", buffering=0) as output:
                             "codex": codex["block_ids"][0], "mixed": mixed["block_ids"],
                             "mixed_window": mixed["window_id"], "remote_shell": remote_shell["block_ids"][0],
                             "remote_codex": remote_codex["block_ids"][0], "agent_only": agent_only, "reopen": False}
-                env.update(XDG_CONFIG_HOME=str(root / "config"), RUNE_REX_TAB_SCOPE_PROOF=json.dumps(scenario))
+                env.update(XDG_CONFIG_HOME=str(root / "config"), COLLIE_TAB_SCOPE_PROOF=json.dumps(scenario))
             elif mode == "leader":
                 terminal("Prefix fixture", 'stty raw -echo; printf "PREFIX_FIXTURE_READY\r\n"; '
                          'while bytes=$(od -An -v -t x1 -N1 | tr -d " \n"); do '
                          '[ -n "$bytes" ] || exit; printf "RECEIVED_%s\r\n" "$bytes"; done')
-                env["RUNE_REX_TERMINAL_INPUT_PROOF"] = "leader"
+                env["COLLIE_TERMINAL_INPUT_PROOF"] = "leader"
             elif mode == "menu":
                 source = terminal("Clipboard source", 'printf "MENU_SOURCE_READY\n"; '
                                   'printf "\\033]8;;https://example.com/review?q=1\\007Review 日本\\033]8;;\\007\n"; '
@@ -212,7 +212,7 @@ with open(trace, "ab", buffering=0) as output:
                                   'printf "\\033]8;;https://example.com@other.example/\\007Misleading host\\033]8;;\\007\n"; '
                                   'stty raw -echo; exec /bin/cat')
                 other = terminal("Other terminal", 'printf "MENU_OTHER_READY\n"; stty raw -echo; exec /bin/cat')
-                env["RUNE_REX_TERMINAL_MENU_PROOF"] = f"{source},{other}"
+                env["COLLIE_TERMINAL_MENU_PROOF"] = f"{source},{other}"
             elif mode == "ime":
                 paths = [root / "visible-bytes", root / "hidden-bytes"]
                 windows = []
@@ -224,7 +224,7 @@ with open(trace, "ab", buffering=0) as output:
                             "fixture", str(filename), cursor]},
                     }}})
                 session = rpc("session.create", {"label": "Composition fixture", "initial_windows": windows})
-                env["RUNE_REX_TERMINAL_IME_PROOF"] = json.dumps([
+                env["COLLIE_TERMINAL_IME_PROOF"] = json.dumps([
                     {"block": window["block_ids"][0], "bytes": str(filename)}
                     for window, filename in zip(session["initial_windows"], paths)
                 ])
@@ -234,8 +234,8 @@ with open(trace, "ab", buffering=0) as output:
                 other = terminal("Other terminal", "echo MOUSE_OTHER_TERMINAL; exec /bin/cat")
                 active = terminal("Mouse reporting fixture", shlex.join(
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
-                env.update(RUNE_REX_TERMINAL_INPUT_PROOF=mode, RUNE_REX_MOUSE_TRACE=str(trace),
-                           RUNE_REX_MOUSE_OTHER=other, RUNE_REX_MOUSE_ACTIVE=active)
+                env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
+                           COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
                 if sys.platform == "darwin":
                     env["HOME"] = str(root / "app-home")
                 else:
@@ -258,7 +258,7 @@ with open(trace, "ab", buffering=0) as output:
                              'od -An -t x1 -N1 >/dev/null; printf "_OK"; sleep 15')
                 elif mode == "render-cost":
                     terminal("Input fixture", 'i=0; while [ "$i" -lt 160 ]; do '
-                             'printf "\\033[36m%03d\\033[0m | Rune + Rex | 日本語 | 1234567890 | Sample output fills the terminal viewport\\n" "$i"; '
+                             'printf "\\033[36m%03d\\033[0m | Collie | 日本語 | 1234567890 | Sample output fills the terminal viewport\\n" "$i"; '
                              'i=$((i + 1)); done; printf "TERMINAL_INPUT_READY\\n"; '
                              'stty raw -echo; exec /bin/cat')
                 elif mode == "search":
@@ -288,7 +288,7 @@ with open(trace, "ab", buffering=0) as output:
                     terminal("Input fixture", 'i=0; while [ "$i" -lt 160 ]; do '
                              'printf "fixture history %03d\\n" "$i"; i=$((i + 1)); done; '
                              'stty -echo; echo TERMINAL_INPUT_READY; exec /bin/cat')
-                env["RUNE_REX_TERMINAL_INPUT_PROOF"] = mode
+                env["COLLIE_TERMINAL_INPUT_PROOF"] = mode
             elif mode == "same-space-exit":
                 def window(title, command):
                     return {"window_label": title, "layout": {"block": {
@@ -300,19 +300,19 @@ with open(trace, "ab", buffering=0) as output:
                     window("Surviving PTY", "echo BACKUP_TERMINAL_READY; exec /bin/cat"),
                     window("Exiting PTY", "echo EXIT_TERMINAL_READY; read -r line"),
                 ]})
-                env["RUNE_REX_EXIT_PROOF"] = session["initial_windows"][1]["block_ids"][0]
-                env["RUNE_REX_EXIT_SAME_SPACE"] = "1"
+                env["COLLIE_EXIT_PROOF"] = session["initial_windows"][1]["block_ids"][0]
+                env["COLLIE_EXIT_SAME_SPACE"] = "1"
             elif mode != "workspace":
                 if mode not in ("empty", "close-last"):
                     terminal("Surviving PTY", "echo BACKUP_TERMINAL_READY; exec /bin/cat")
-                env["RUNE_REX_EXIT_PROOF"] = terminal("Exiting PTY",
+                env["COLLIE_EXIT_PROOF"] = terminal("Exiting PTY",
                                                      "echo EXIT_TERMINAL_READY; read -r line")
             if mode == "close-last":
-                env["RUNE_REX_CLOSE_LAST"] = "1"
+                env["COLLIE_CLOSE_LAST"] = "1"
             if mode == "empty":
-                env["RUNE_REX_EXIT_NO_BACKUP"] = "1"
+                env["COLLIE_EXIT_NO_BACKUP"] = "1"
             else:
-                env.pop("RUNE_REX_EXIT_NO_BACKUP", None)
+                env.pop("COLLIE_EXIT_NO_BACKUP", None)
             proof = Path(f"artifacts/terminal-{mode}").resolve() if mode in CAPTURE_PROOFS else root / "proof"
             if mode == "prefs-lock":
                 with subprocess.Popen([str(binary), "--proof", str(proof)], env=env) as ui:
@@ -320,7 +320,7 @@ with open(trace, "ab", buffering=0) as output:
                         deadline = time.monotonic() + seconds
                         while not (root / name).is_file():
                             if ui.poll() is not None or time.monotonic() > deadline:
-                                raise AssertionError(f"Rune did not reach {name} within {seconds} seconds")
+                                raise AssertionError(f"Collie did not reach {name} within {seconds} seconds")
                             time.sleep(.025)
 
                     try:
@@ -362,15 +362,15 @@ with open(trace, "ab", buffering=0) as output:
                 assert report["overlays"]["finder"]["done"]["count"] == 1
                 assert report["overlays"]["finder"]["cancel"]["count"] == 1
                 assert "Panel layout fixture" not in exported and "PRIVATE_" not in exported
-                print("PASS the journal summary reads actual Rune events and emits aggregate counts")
+                print("PASS the journal summary reads actual Collie events and emits aggregate counts")
             if mode in ("panels", "profiles"):
                 main = settings / "command.json"
                 main_bytes = main.read_bytes()
                 preferences = json.loads(main_bytes)
                 if mode == "profiles":
                     preview = [str(binary), "--profile", "preview", "--proof", str(proof)]
-                    subprocess.run(preview, env=dict(env, RUNE_REX_PANELS_PROOF="preview"), timeout=15, check=True)
-                    subprocess.run(preview, env=dict(env, RUNE_REX_PANELS_PROOF="preview-reopen"), timeout=15, check=True)
+                    subprocess.run(preview, env=dict(env, COLLIE_PANELS_PROOF="preview"), timeout=15, check=True)
+                    subprocess.run(preview, env=dict(env, COLLIE_PANELS_PROOF="preview-reopen"), timeout=15, check=True)
                     saved = json.loads((settings / "profiles" / "preview" / "command.json").read_text())
                     assert saved["sidebar"] is True and saved["inspector"] is False
                     assert saved["last_target"] == preferences["last_target"]
@@ -380,13 +380,13 @@ with open(trace, "ab", buffering=0) as output:
                         assert invalid.returncode == 2 and "profile" in invalid.stderr.lower()
                     print("PASS preview settings are isolated, the Rex terminal is shared, and invalid profiles fail early")
                     assert preferences["sidebar"] is False and preferences["inspector"] is True
-                env["RUNE_REX_PANELS_PROOF"] = f"reopen:{preferences['sidebar_width']}"
+                env["COLLIE_PANELS_PROOF"] = f"reopen:{preferences['sidebar_width']}"
                 subprocess.run([str(binary), "--proof", str(proof)], env=env, timeout=10, check=True)
             if mode == "ui-scale":
                 saved = json.loads((settings / "command.json").read_text())
                 assert saved["interface_scale"] == 90
                 subprocess.run([str(binary), "--proof", str(proof)],
-                               env=dict(env, RUNE_REX_UI_SCALE_PROOF="reopen"), timeout=10, check=True)
+                               env=dict(env, COLLIE_UI_SCALE_PROOF="reopen"), timeout=10, check=True)
             if mode == "journal":
                 saved = json.loads((settings / "command.json").read_text())
                 assert saved["usage_journal"] is False
@@ -395,24 +395,24 @@ with open(trace, "ab", buffering=0) as output:
                 assert [space["session_id"] for space in listed] == [
                     scenario["remote_space"], scenario["home"], scenario["solo_space"],
                 ], listed
-                with (root / "config" / "rune-rex" / "command.json").open() as saved:
+                with (root / "config" / "collie" / "command.json").open() as saved:
                     preferences = json.load(saved)
                     assert preferences["shell_tabs_all_spaces"] is False and preferences["sidebar_width"] == 96
                     assert preferences["spaces_collapsed"] is True
                 scenario["reopen"] = True
-                env["RUNE_REX_TAB_SCOPE_PROOF"] = json.dumps(scenario)
+                env["COLLIE_TAB_SCOPE_PROOF"] = json.dumps(scenario)
                 subprocess.run([str(binary), "--proof", str(proof)], env=env, timeout=12, check=True)
             if mode == "split":
-                fixture = json.loads(env["RUNE_REX_SPLIT_PROOF"])
+                fixture = json.loads(env["COLLIE_SPLIT_PROOF"])
                 view = rpc("session.view", {"session_id": fixture["session"]})
                 assert len(view["windows"]) == 2
                 window = view["windows"][1]
                 assert window["window_id"] == fixture["window"]
-                label = "Pairing, lab" if os.environ.get("RUNE_REX_TEST_PREFIX_RENAME") else "Pairing lab"
+                label = "Pairing, lab" if os.environ.get("COLLIE_TEST_PREFIX_RENAME") else "Pairing lab"
                 assert window["label"] == label
                 before = window["layers"][0]["layout"]["split"]
                 assert {before["before"]["block_id"], before["after"]["block_id"]} == {fixture["left"], fixture["right"]}
-                if os.environ.get("RUNE_REX_TEST_PANE_DOCK") == "1":
+                if os.environ.get("COLLIE_TEST_PANE_DOCK") == "1":
                     assert before["direction"] == "vertical" and before["ratio"] == .5
                     assert before["after"]["block_id"] == fixture["right"]
                 else:
@@ -425,5 +425,5 @@ with open(trace, "ab", buffering=0) as output:
 
 if __name__ == "__main__":
     mode = sys.argv[2].removeprefix("--") if len(sys.argv) > 2 else "exit"
-    with tempfile.TemporaryDirectory(prefix="rune-terminal-exit-") as temp:
+    with tempfile.TemporaryDirectory(prefix="collie-terminal-exit-") as temp:
         run(Path(sys.argv[1]).resolve(), Path(temp), mode)

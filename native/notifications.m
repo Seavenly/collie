@@ -1,13 +1,13 @@
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
-typedef void (*RuneNotificationEvent)(const char *identifier, int authorization);
-static RuneNotificationEvent runeNotificationEvent;
+typedef void (*CollieNotificationEvent)(const char *identifier, int authorization);
+static CollieNotificationEvent collieNotificationEvent;
 
-@interface RuneNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
+@interface CollieNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
 @end
 
-@implementation RuneNotificationDelegate
+@implementation CollieNotificationDelegate
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
           withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completion {
@@ -18,18 +18,18 @@ static RuneNotificationEvent runeNotificationEvent;
  didReceiveNotificationResponse:(UNNotificationResponse *)response
           withCompletionHandler:(void (^)(void))completion {
     if ([response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
-        NSString *identifier = response.notification.request.content.userInfo[@"runeEvent"];
-        if ([identifier isKindOfClass:NSString.class] && runeNotificationEvent) {
-            runeNotificationEvent(identifier.UTF8String, 0);
+        NSString *identifier = response.notification.request.content.userInfo[@"collieEvent"];
+        if ([identifier isKindOfClass:NSString.class] && collieNotificationEvent) {
+            collieNotificationEvent(identifier.UTF8String, 0);
         }
     }
     completion();
 }
 @end
 
-static RuneNotificationDelegate *runeDelegate;
+static CollieNotificationDelegate *collieDelegate;
 
-static void rune_report_permission(void) {
+static void collie_report_permission(void) {
     [[UNUserNotificationCenter currentNotificationCenter]
         getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
             int status = 1;
@@ -38,48 +38,48 @@ static void rune_report_permission(void) {
             } else if (settings.authorizationStatus == UNAuthorizationStatusAuthorized) {
                 status = 3;
             }
-            if (runeNotificationEvent) runeNotificationEvent(NULL, status);
+            if (collieNotificationEvent) collieNotificationEvent(NULL, status);
         }];
 }
 
-void rune_rex_notification_install(RuneNotificationEvent handler) {
+void collie_notification_install(CollieNotificationEvent handler) {
     if (NSBundle.mainBundle.bundleIdentifier.length == 0) return;
-    runeNotificationEvent = handler;
-    runeDelegate = [RuneNotificationDelegate new];
-    UNUserNotificationCenter.currentNotificationCenter.delegate = runeDelegate;
-    rune_report_permission();
+    collieNotificationEvent = handler;
+    collieDelegate = [CollieNotificationDelegate new];
+    UNUserNotificationCenter.currentNotificationCenter.delegate = collieDelegate;
+    collie_report_permission();
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
-            rune_report_permission();
+            collie_report_permission();
         }];
 }
 
-void rune_rex_notification_request(void) {
-    if (!runeDelegate) return;
+void collie_notification_request(void) {
+    if (!collieDelegate) return;
     [[UNUserNotificationCenter currentNotificationCenter]
         requestAuthorizationWithOptions:UNAuthorizationOptionAlert
         completionHandler:^(BOOL granted, NSError *error) {
-            rune_report_permission();
+            collie_report_permission();
         }];
 }
 
-void rune_rex_notification_post(const char *event, const char *headline) {
-    if (!runeDelegate || NSApplication.sharedApplication.isActive) return;
+void collie_notification_post(const char *event, const char *headline) {
+    if (!collieDelegate || NSApplication.sharedApplication.isActive) return;
     NSString *identifier = [NSString stringWithUTF8String:event];
     NSString *title = [NSString stringWithUTF8String:headline];
     if (!identifier || !title) return;
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = title;
-    content.body = @"Open Rune to see the request.";
-    content.userInfo = @{ @"runeEvent": identifier };
+    content.body = @"Open Collie to see the request.";
+    content.userInfo = @{ @"collieEvent": identifier };
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                          content:content trigger:nil];
     [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:request
                                                              withCompletionHandler:nil];
 }
 
-void rune_rex_notification_remove(const char *event) {
-    if (!runeDelegate) return;
+void collie_notification_remove(const char *event) {
+    if (!collieDelegate) return;
     NSString *identifier = [NSString stringWithUTF8String:event];
     if (!identifier) return;
     UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;

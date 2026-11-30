@@ -56,7 +56,7 @@ def serializable_path(path):
 class Repositories:
     def __init__(self, root=None, home=None):
         self.home = Path(home) if home else Path.home()
-        self.root = Path(root or os.environ.get("RUNE_REX_PROJECTS_DIR")
+        self.root = Path(root or os.environ.get("COLLIE_PROJECTS_DIR")
                          or os.environ.get("PROJECTS_DIR") or self.home / "dev").expanduser().absolute()
         self.paths = []
         self.warning = None

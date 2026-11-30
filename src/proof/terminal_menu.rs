@@ -1,11 +1,11 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use rune::{Key, Runtime};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     worker::{Command, InputRequirement, TerminalInput},
 };
+use rune::{Key, Runtime};
 use serde_json::json;
 
 use super::{app_chord, drag_terminal, screenshot, step, tap, wait};

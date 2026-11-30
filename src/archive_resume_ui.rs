@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
+use collie::backend::Target;
 use rune::Tx;
-use rune_rex_prototype::backend::Target;
 use tokio::sync::oneshot::{Receiver, error::TryRecvError};
 
 use crate::{

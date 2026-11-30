@@ -22,7 +22,7 @@ import time
 QUESTION = "ace0" * 8
 LATER_QUESTION = "bdec" * 8
 REPORT = "47a0" * 12
-REPORT_PAGE = b"<!doctype html><title>Forwarded report</title><h1>RUNE_SSH_REPORT_FIXTURE</h1>"
+REPORT_PAGE = b"<!doctype html><title>Forwarded report</title><h1>COLLIE_SSH_REPORT_FIXTURE</h1>"
 
 
 class Echo(BaseHTTPRequestHandler):
@@ -103,7 +103,7 @@ def run(root, stack, binary):
     layout = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
         "shell": "none", "command": ["/bin/sh", "-c", "echo BUNDLE_TERMINAL_READY; exec /bin/cat"],
     }}}
-    ssh_panes = os.getenv("RUNE_REX_TEST_SSH_PANES") == "1"
+    ssh_panes = os.getenv("COLLIE_TEST_SSH_PANES") == "1"
     if ssh_panes:
         peer = {"block": {"flavor": "com.superlogical.terminal.shell", "label": "Peer shell", "options": {
             "shell": "none", "command": ["/bin/sh", "-c",
@@ -118,7 +118,7 @@ def run(root, stack, binary):
     before = sessions()
     endpoint = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Echo))
     endpoint.health_gate = None
-    endpoint.release_action = root / "release-hq-action" if os.getenv("RUNE_REX_TEST_HQ_ACTION_CONCURRENCY") else None
+    endpoint.release_action = root / "release-hq-action" if os.getenv("COLLIE_TEST_HQ_ACTION_CONCURRENCY") else None
     endpoint.attention = {"questions": [{
         "id": QUESTION, "session": created["session_id"],
         "block": created["initial_windows"][0]["block_ids"][0],
@@ -128,7 +128,7 @@ def run(root, stack, binary):
         "session": created["session_id"], "block": created["initial_windows"][0]["block_ids"][0],
         "cwd": str(root), "archived_at": None, "starting": False, "phase": "working",
     }], "review_links": [{"agent": "cafe" * 8, "key": "sample/fixture#7"}]}
-    if os.environ.get("RUNE_REX_TEST_SSH_REPORT"):
+    if os.environ.get("COLLIE_TEST_SSH_REPORT"):
         endpoint.attention["reports"] = [{
             "id": REPORT, "session": created["session_id"],
             "block": created["initial_windows"][0]["block_ids"][0],
@@ -143,22 +143,22 @@ def run(root, stack, binary):
         proof = Path("artifacts/hq-read").resolve()
         endpoint.health_gate = root / "hq-read-gate"
         endpoint.health_gate.write_text("ready")
-        env = dict(os.environ, RUNE_REX_SOCKET=str(socket),
-                   RUNE_REX_HQ_URL=f"http://127.0.0.1:{endpoint.server_port}",
-                   RUNE_REX_HQ_TOKEN_FILE=str(token), RUNE_REX_HQ_READ_PROOF=str(endpoint.health_gate),
+        env = dict(os.environ, COLLIE_SOCKET=str(socket),
+                   COLLIE_HQ_URL=f"http://127.0.0.1:{endpoint.server_port}",
+                   COLLIE_HQ_TOKEN_FILE=str(token), COLLIE_HQ_READ_PROOF=str(endpoint.health_gate),
                    XDG_CONFIG_HOME=str(root / "hq-read-config"), XDG_STATE_HOME=str(root / "hq-read-state"))
         if sys.platform == "darwin":
             env["HOME"] = str(root / "hq-read-home")
         subprocess.run([str(binary), "--proof", str(proof)], env=env, check=True, timeout=25)
         endpoint.health_gate = None
-        if os.environ.get("RUNE_REX_TEST_HQ_READ_ONLY") == "1":
+        if os.environ.get("COLLIE_TEST_HQ_READ_ONLY") == "1":
             return
-    executable = root / "Rune client fixture"
+    executable = root / "Collie client fixture"
     executable.write_text(f"#!{sys.executable}\n" + """import os
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
-url = os.environ["RUNE_REX_HQ_URL"]
+url = os.environ["COLLIE_HQ_URL"]
 assert urlsplit(url).hostname == "127.0.0.1"
 with urlopen(url, timeout=5) as response:
     assert response.read() == b"isolated-hq-forward"
@@ -167,9 +167,9 @@ time.sleep(.4)
 """)
     executable.chmod(0o700)
     launcher = str(Path(__file__).with_name("run-with-rex.sh").resolve())
-    env = {**os.environ, "RUNE_REX_SOCKET": str(socket), "RUNE_REX_HQ_PORT": str(endpoint.server_port),
-           "RUNE_REX_LOCAL_HQ_PORT": "0", "RUNE_REX_CLIENT": rex, "RUNE_REX_BINARY": str(executable),
-           "RUNE_REX_HQ_TOKEN_FILE": str(token)}
+    env = {**os.environ, "COLLIE_SOCKET": str(socket), "COLLIE_HQ_PORT": str(endpoint.server_port),
+           "COLLIE_LOCAL_HQ_PORT": "0", "COLLIE_CLIENT": rex, "COLLIE_BINARY": str(executable),
+           "COLLIE_HQ_TOKEN_FILE": str(token)}
 
     def launch(_):
         return subprocess.check_output([launcher], env=env, text=True, timeout=25).strip()
@@ -178,13 +178,13 @@ time.sleep(.4)
         urls = list(pool.map(launch, range(2)))
     assert len(set(urls)) == 2 and all(url.startswith("http://127.0.0.1:") for url in urls)
     assert sessions() == before, "Launcher did not clean up its forwarding sessions"
-    print("PASS two Rune launches use independent loopback HQ forwards and clean up their own Rex sessions")
+    print("PASS two Collie launches use independent loopback HQ forwards and clean up their own Rex sessions")
     if binary:
         prove_bundle(root, binary, rex, socket, token, endpoint.server_port, sessions)
         deadline = time.monotonic() + 5
         while sessions() != before:
             if time.monotonic() > deadline:
-                raise RuntimeError("Bundled Rune did not close its forward when the app exited")
+                raise RuntimeError("Bundled Collie did not close its forward when the app exited")
             time.sleep(.05)
         if sys.platform.startswith("linux") and shutil.which("sshd") and shutil.which("ssh-keygen"):
             peer = created["initial_windows"][0]["block_ids"][1] if ssh_panes else None
@@ -193,7 +193,7 @@ time.sleep(.4)
 
 
 def package_environment(root):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RUNE_REX_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COLLIE_")}
     if sys.platform != "darwin":
         # Exercise assembly and the native app's startup on Hermes. Apple
         # codesign and LaunchServices still require the MacBook.
@@ -208,7 +208,7 @@ def package_environment(root):
 
 
 def prove_bundle(root, binary, rex, socket, token, port, sessions):
-    app = root / "Rune desktop fixture.app"
+    app = root / "Collie desktop fixture.app"
     package = Path(__file__).with_name("package-mac.sh").resolve()
     env = package_environment(root)
 
@@ -219,57 +219,57 @@ def prove_bundle(root, binary, rex, socket, token, port, sessions):
     contents = app / "Contents"
     with (contents / "Info.plist").open("rb") as metadata:
         plist = plistlib.load(metadata)
-    assert plist["CFBundleExecutable"] == "rune-rex"
-    packaged = subprocess.check_output([contents / "MacOS/rune-rex", "--version"],
+    assert plist["CFBundleExecutable"] == "collie"
+    packaged = subprocess.check_output([contents / "MacOS/collie", "--version"],
                                        text=True, timeout=5).strip()
-    assert packaged == f'rune-rex {plist["CFBundleShortVersionString"]}'
-    wrong = root / "stale Rune binary"
-    wrong.write_text("#!/bin/sh\nprintf '%s\n' 'rune-rex 0.0.0'\n")
+    assert packaged == f'collie {plist["CFBundleShortVersionString"]}'
+    wrong = root / "stale Collie binary"
+    wrong.write_text("#!/bin/sh\nprintf '%s\n' 'collie 0.0.0'\n")
     wrong.chmod(0o700)
-    wrong_app = root / "Stale Rune should fail.app"
+    wrong_app = root / "Stale Collie should fail.app"
     rejected = subprocess.run([str(package), "--binary", wrong, "--demo", "--output", wrong_app],
                               env=env, capture_output=True, timeout=10)
     assert rejected.returncode and b"version does not match" in rejected.stderr
     assert not wrong_app.exists(), "Version mismatch left a half-built app"
     print("PASS the packaged binary agrees with its version and rejects an older build")
-    settings = (contents / "Resources/rune-rex.json").read_text()
+    settings = (contents / "Resources/collie.json").read_text()
     assert "a" * 64 not in settings, "App bundle contains the token itself"
     repeated = subprocess.run(command, env=env, timeout=30, capture_output=True)
     assert repeated.returncode != 0 and b"already exists" in repeated.stderr
-    upgraded = root / "Rune desktop updated fixture.app"
+    upgraded = root / "Collie desktop updated fixture.app"
     upgrade = [str(package), "--binary", str(binary), "--from-app", str(app), "--output", str(upgraded)]
     collision = subprocess.run([*upgrade, "--hq-port", str(port)], env=env, capture_output=True, timeout=10)
     assert collision.returncode and b"by itself" in collision.stderr and not upgraded.exists()
-    corrupt = root / "Invalid Rune settings.app" / "Contents/Resources"
+    corrupt = root / "Invalid Collie settings.app" / "Contents/Resources"
     corrupt.mkdir(parents=True)
-    (corrupt / "rune-rex.json").write_text('{"demo": 1, "socket": "/fixture/rex.sock"}')
+    (corrupt / "collie.json").write_text('{"demo": 1, "socket": "/fixture/rex.sock"}')
     invalid = subprocess.run([str(package), "--binary", str(binary), "--from-app", str(corrupt.parent.parent),
                               "--output", str(upgraded)], env=env, capture_output=True, timeout=10)
     assert invalid.returncode and b"Could not read connection settings" in invalid.stderr and not upgraded.exists()
     subprocess.run(upgrade, env=env, check=True, timeout=30)
-    assert (app / "Contents/Resources/rune-rex.json").read_text() == settings
+    assert (app / "Contents/Resources/collie.json").read_text() == settings
     contents = upgraded / "Contents"
-    assert (contents / "Resources/rune-rex.json").read_text() == settings
+    assert (contents / "Resources/collie.json").read_text() == settings
     shutil.rmtree(app)
     print("PASS a new version can reuse the existing app's Unix socket and HQ paths")
     shots = root / "shots"
-    desktop_env = dict(env, RUNE_REX_BUNDLE_PROOF="1")
-    if os.getenv("RUNE_REX_TEST_HQ_ACTION_CONCURRENCY"):
-        desktop_env["RUNE_REX_HQ_ACTION_RELEASE"] = str(root / "release-hq-action")
-    with subprocess.Popen([contents / "MacOS/rune-rex", "--proof", shots],
+    desktop_env = dict(env, COLLIE_BUNDLE_PROOF="1")
+    if os.getenv("COLLIE_TEST_HQ_ACTION_CONCURRENCY"):
+        desktop_env["COLLIE_HQ_ACTION_RELEASE"] = str(root / "release-hq-action")
+    with subprocess.Popen([contents / "MacOS/collie", "--proof", shots],
                           env=desktop_env) as desktop:
         try:
             deadline = time.monotonic() + 10
             while not (shots / "hq-forward-ready").is_file():
                 assert desktop.poll() is None and time.monotonic() < deadline, "Bundle did not start its first forward"
                 time.sleep(.04)
-            forwards = [item["session_id"] for item in sessions() if item["label"] == "Rune HQ connection"]
+            forwards = [item["session_id"] for item in sessions() if item["label"] == "Collie HQ connection"]
             assert len(forwards) == 1, "Bundle must have its own temporary Rex session"
             # Let the lifecycle pipe sit idle before the deliberate interruption.
             time.sleep(2.5)
-            live = [item["session_id"] for item in sessions() if item["label"] == "Rune HQ connection"]
+            live = [item["session_id"] for item in sessions() if item["label"] == "Collie HQ connection"]
             assert live == forwards, "An idle lifecycle pipe replaced the healthy HQ forward"
-            suspend = os.getenv("RUNE_REX_TEST_SUSPENDED_CLIENT") == "1"
+            suspend = os.getenv("COLLIE_TEST_SUSPENDED_CLIENT") == "1"
             if suspend:
                 desktop.send_signal(signal.SIGSTOP)
             try:
@@ -387,30 +387,30 @@ LogLevel ERROR
   UserKnownHostsFile {known}
   GlobalKnownHostsFile /dev/null
 """)
-        app = root / f"Rune direct SSH {mode}.app"
+        app = root / f"Collie direct SSH {mode}.app"
         options = ["--hq-token", str(token), "--hq-port", str(hq_port)] if mode == "restart" else []
         subprocess.run([str(package), "--binary", binary, "--ssh", "fixture", "--remote-socket", rex_socket,
                         "--ssh-config", profile, *options, "--output", app], env=env, check=True, timeout=30)
-        settings = json.loads((app / "Contents/Resources/rune-rex.json").read_text())
+        settings = json.loads((app / "Contents/Resources/collie.json").read_text())
         assert "socket" not in settings and settings["ssh"]["host"] == "fixture"
         assert "client" not in settings.get("hq", {}), "Direct SSH should need no Rex CLI on the Mac"
         if mode == "restart":
-            updated = root / "Rune direct SSH updated.app"
+            updated = root / "Collie direct SSH updated.app"
             subprocess.run([str(package), "--binary", binary, "--from-app", app, "--output", updated],
                            env=env, check=True, timeout=30)
-            assert json.loads((updated / "Contents/Resources/rune-rex.json").read_text()) == settings
+            assert json.loads((updated / "Contents/Resources/collie.json").read_text()) == settings
             shutil.rmtree(app)
             app = updated
             print("PASS upgrading a direct SSH app preserves the verified SSH config and HQ token path")
         proof = root / f"proof-{mode}"
-        desktop_env = dict(env, RUNE_REX_BUNDLE_SSH_PROOF=mode)
+        desktop_env = dict(env, COLLIE_BUNDLE_SSH_PROOF=mode)
         if peer:
-            desktop_env["RUNE_REX_BUNDLE_SSH_EXPECT_SPLIT"] = peer
-        if mode == "restart" and os.environ.get("RUNE_REX_TEST_SSH_REPORT"):
-            desktop_env["RUNE_REX_BUNDLE_SSH_REPORT"] = REPORT
+            desktop_env["COLLIE_BUNDLE_SSH_EXPECT_SPLIT"] = peer
+        if mode == "restart" and os.environ.get("COLLIE_TEST_SSH_REPORT"):
+            desktop_env["COLLIE_BUNDLE_SSH_REPORT"] = REPORT
         if mode == "restart" and peer:
-            desktop_env["RUNE_REX_BUNDLE_SSH_PEER"] = peer
-        desktop = subprocess.Popen([app / "Contents/MacOS/rune-rex", "--proof", proof],
+            desktop_env["COLLIE_BUNDLE_SSH_PEER"] = peer
+        desktop = subprocess.Popen([app / "Contents/MacOS/collie", "--proof", proof],
                                    env=desktop_env)
         try:
             if mode == "restart":
@@ -423,7 +423,7 @@ LogLevel ERROR
                 assert len(relay.active) >= 2, "Rex traffic did not reach the SSH fixture"
                 time.sleep(2.5)
                 assert len(relay.active) >= 2, "An idle lifecycle pipe closed the healthy SSH forward"
-                if os.getenv("RUNE_REX_TEST_SUSPENDED_CLIENT") == "1":
+                if os.getenv("COLLIE_TEST_SUSPENDED_CLIENT") == "1":
                     desktop.send_signal(signal.SIGSTOP)
                     try:
                         relay.cut_connections()
@@ -458,6 +458,6 @@ LogLevel ERROR
 
 if __name__ == "__main__":
     with ExitStack() as stack:
-        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-launch-proof-")))
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-launch-proof-")))
         binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
         run(directory, stack, binary)

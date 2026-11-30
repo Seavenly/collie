@@ -1,11 +1,11 @@
 ---
-name: rune-retro
-description: Reviews local Rune usage and records which improvements the user wants. Use only when the user explicitly requests a Rune retrospective or invokes rune-retro.
+name: collie-retro
+description: Reviews local Collie usage and records which improvements the user wants. Use only when the user explicitly requests a Collie retrospective or invokes collie-retro.
 ---
 
-# Rune retrospective
+# Collie retrospective
 
-Run this from the Rune + Rex source checkout. Use the user's local journal
+Run this from the Collie source checkout. Use the user's local journal
 and the same profile for the full review. The default window is seven days,
 including today.
 
@@ -17,8 +17,8 @@ including today.
    most recent notes to recognize deferred and declined ideas. Revisit a
    declined idea only when new evidence changes the case.
 3. Read recent commits and the relevant code for each candidate. Include
-   examples the user shared about Rune. If the user points to a specific
-   conversation, read the parts about Rune. Keep workspace identities,
+   examples the user shared about Collie. If the user points to a specific
+   conversation, read the parts about Collie. Keep workspace identities,
    conversation text, and notes out of tracked files and shared artifacts.
 
 ## Present a short list
@@ -56,4 +56,4 @@ Send this shape as JSON on standard input to
 ```
 
 The command reports the private note's path. Keep the note in the local
-Rune profile. Summarize the choices and the saved location for the user.
+Collie profile. Summarize the choices and the saved location for the user.

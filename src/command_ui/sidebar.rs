@@ -8,8 +8,8 @@ use crate::{
     State, theme,
     ui::{anchored_menu, chrome_button, color, divider, dot, font, menu_item, with_availability},
 };
-use rune_rex_prototype::backend::Target;
-use rune_rex_prototype::worker::Connection;
+use collie::backend::Target;
+use collie::worker::Connection;
 
 pub(super) const SPACES: &str = "command-spaces-scroll";
 pub(super) const SPACES_DISCLOSURE: &str = "collapse-spaces";

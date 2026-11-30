@@ -1,5 +1,5 @@
+use collie::worker::Connection;
 use rune::{El, col, row};
-use rune_rex_prototype::worker::Connection;
 
 use super::{Detail, agents, diff, empty, overview, questions, sizing, tuicr, vertical_rule};
 use crate::{

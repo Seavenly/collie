@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from hq_review import coordinate
+import hq_legacy
 import hq_notes_git
 
 
@@ -52,9 +53,8 @@ def read_file(path, limit, directory=None):
 
 
 def today_settings():
-    settings = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     try:
-        options = json.loads(read_file(settings / "rune-rex" / "today.json", 65536))
+        options = json.loads(read_file(hq_legacy.config_directory() / "today.json", 65536))
     except FileNotFoundError:
         options = {}
     if not isinstance(options, dict):
@@ -65,7 +65,7 @@ def today_settings():
 def notes_root(options=None):
     if options is None:
         options = today_settings()
-    raw = options.get("notes_root") or os.environ.get("RUNE_REX_NOTES_DIR")
+    raw = options.get("notes_root") or os.environ.get("COLLIE_NOTES_DIR")
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw:

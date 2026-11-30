@@ -41,7 +41,7 @@ static NSUInteger generation;
 static HTMLStatus status;
 static NSUInteger findRequest;
 static FindStatus findStatus;
-static void (*wakeRune)(void);
+static void (*wakeCollie)(void);
 static void loadDocument(void);
 
 static NSEvent *handleBrowserKey(NSEvent *event) {
@@ -72,7 +72,7 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
             [event.window makeFirstResponder:host];
         }
         pendingShortcut = shortcut;
-        if (wakeRune) wakeRune();
+        if (wakeCollie) wakeCollie();
     }
     return nil;
 }
@@ -81,13 +81,13 @@ static void updateVisibility(void) {
     web.hidden = !visible || covered || status != HTMLReady;
 }
 
-void rune_html_cancel_find(void) {
+void collie_html_cancel_find(void) {
     findRequest++;
     findStatus = FindIdle;
 }
 
-int rune_html_find(const char *text, int backwards) {
-    rune_html_cancel_find();
+int collie_html_find(const char *text, int backwards) {
+    collie_html_cancel_find();
     if (status != HTMLReady) return findStatus;
     NSString *query = text ? [NSString stringWithUTF8String:text] : nil;
     if (!query.length) {
@@ -101,21 +101,21 @@ int rune_html_find(const char *text, int backwards) {
     [web findString:query withConfiguration:config completionHandler:^(WKFindResult *result) {
         if (findRequest != requested) return;
         findStatus = result.matchFound ? FindFound : FindMissing;
-        if (wakeRune) wakeRune();
+        if (wakeCollie) wakeCollie();
     }];
     return findStatus;
 }
 
-int rune_html_find_status(void) {
+int collie_html_find_status(void) {
     return findStatus;
 }
 
 static void present(HTMLStatus next) {
-    if (next != HTMLReady) rune_html_cancel_find();
+    if (next != HTMLReady) collie_html_cancel_find();
     BOOL changed = status != next;
     status = next;
     updateVisibility();
-    if (changed && wakeRune) wakeRune();
+    if (changed && wakeCollie) wakeCollie();
 }
 
 static void clearDocument(void) {
@@ -209,11 +209,11 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     if (clicked && reportID) {
         NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
         NSString *fragment = components.percentEncodedFragment;
-        if ([fragment hasPrefix:@"rune-review?"]) {
+        if ([fragment hasPrefix:@"collie-review?"] || [fragment hasPrefix:@"rune-review?"]) {
             NSData *link = [fragment dataUsingEncoding:NSUTF8StringEncoding];
             pendingReviewLink = link.length <= 4096 ? link : nil;
             decide(WKNavigationActionPolicyCancel);
-            if (wakeRune) wakeRune();
+            if (wakeCollie) wakeCollie();
             return;
         }
     }
@@ -289,7 +289,7 @@ decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
     if (view != web || !document || navigation != finished) return;
     present(HTMLReady);
     NSUInteger completed = generation;
-    const char *proof = getenv(proofReloaded ? "RUNE_REX_WEBVIEW_RELOAD_PROOF" : "RUNE_REX_WEBVIEW_PROOF");
+    const char *proof = getenv(proofReloaded ? "COLLIE_WEBVIEW_RELOAD_PROOF" : "COLLIE_WEBVIEW_PROOF");
     if (!proof || !view.URL) return;
     NSString *path = [NSString stringWithUTF8String:proof];
     [view takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *error) {
@@ -298,7 +298,7 @@ decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
         NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         if ([png writeToFile:path atomically:YES]) {
             NSLog(@"WebKit rendered HTML: %@", view.title);
-            const char *reloadProof = getenv("RUNE_REX_WEBVIEW_RELOAD_PROOF");
+            const char *reloadProof = getenv("COLLIE_WEBVIEW_RELOAD_PROOF");
             if (reloadProof && !proofReloaded) {
                 NSString *trigger = [[NSString stringWithUTF8String:reloadProof] stringByAppendingString:@".request"];
                 NSURL *loaded = document;
@@ -373,7 +373,7 @@ static void configureDocument(NSURL *url, NSString *report, BOOL browser, NSURL 
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:rules options:0 error:NULL];
     NSString *encoded = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    [[WKContentRuleListStore defaultStore] compileContentRuleListForIdentifier:@"rune-rex-html"
+    [[WKContentRuleListStore defaultStore] compileContentRuleListForIdentifier:@"collie-html"
         encodedContentRuleList:encoded completionHandler:^(WKContentRuleList *list, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (web != view || generation != requested) return;
@@ -390,7 +390,7 @@ static void configureDocument(NSURL *url, NSString *report, BOOL browser, NSURL 
     }];
 }
 
-void rune_html_attach(void *nativeView) {
+void collie_html_attach(void *nativeView) {
     NSView *next = (__bridge NSView *)nativeView;
     if (!next.window) return;
     [web removeFromSuperview];
@@ -412,7 +412,7 @@ void rune_html_attach(void *nativeView) {
         handler:^NSEvent *(NSEvent *event) { return handleBrowserKey(event); }];
 }
 
-void rune_html_layout(double x, double y, double width, double height) {
+void collie_html_layout(double x, double y, double width, double height) {
     if (!host || !web) return;
     if (width <= 0 || height <= 0) {
         visible = NO;
@@ -425,7 +425,7 @@ void rune_html_layout(double x, double y, double width, double height) {
     updateVisibility();
 }
 
-void rune_html_set_covered(int value) {
+void collie_html_set_covered(int value) {
     BOOL next = value != 0;
     if (covered == next) return;
     covered = next;
@@ -437,8 +437,8 @@ void rune_html_set_covered(int value) {
     }
 }
 
-void rune_html_park(void) {
-    rune_html_cancel_find();
+void collie_html_park(void) {
+    collie_html_cancel_find();
     visible = NO;
     pendingReviewLink = nil;
     pendingShortcut = BrowserNoShortcut;
@@ -446,21 +446,21 @@ void rune_html_park(void) {
     [host.window makeFirstResponder:host];
 }
 
-void rune_html_hide(void) {
-    rune_html_park();
+void collie_html_hide(void) {
+    collie_html_park();
     if (!localView) clearDocument();
 }
 
-void rune_html_clear(void) {
+void collie_html_clear(void) {
     localView = NO;
     clearDocument();
 }
 
-int rune_html_status(void) {
+int collie_html_status(void) {
     return status;
 }
 
-size_t rune_html_take_review_link(uint8_t *buffer, size_t capacity) {
+size_t collie_html_take_review_link(uint8_t *buffer, size_t capacity) {
     NSData *link = pendingReviewLink;
     pendingReviewLink = nil;
     if (!link.length || link.length > capacity) return 0;
@@ -468,12 +468,12 @@ size_t rune_html_take_review_link(uint8_t *buffer, size_t capacity) {
     return link.length;
 }
 
-int rune_html_focus_page(void) {
+int collie_html_focus_page(void) {
     if (!visible || covered || web.hidden || status != HTMLReady) return 0;
     return [host.window makeFirstResponder:web];
 }
 
-int rune_html_take_shortcut(void) {
+int collie_html_take_shortcut(void) {
     BrowserShortcut key = pendingShortcut;
     pendingShortcut = BrowserNoShortcut;
     return key;
@@ -486,23 +486,23 @@ static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {
     return encoded.length;
 }
 
-size_t rune_html_page_url(uint8_t *buffer, size_t capacity) {
+size_t collie_html_page_url(uint8_t *buffer, size_t capacity) {
     NSURL *url = web.URL;
     if (!browserView || status != HTMLReady || !isAllowedPage(url)) return 0;
     return copyPageText(url.absoluteString, buffer, capacity);
 }
 
-size_t rune_html_page_title(uint8_t *buffer, size_t capacity) {
+size_t collie_html_page_title(uint8_t *buffer, size_t capacity) {
     if (!browserView || status != HTMLReady || !isAllowedPage(web.URL)) return 0;
     NSString *title = [web.title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return copyPageText(title, buffer, capacity);
 }
 
-void rune_html_set_wake(void (*callback)(void)) {
-    wakeRune = callback;
+void collie_html_set_wake(void (*callback)(void)) {
+    wakeCollie = callback;
 }
 
-void rune_html_show_local(void) {
+void collie_html_show_local(void) {
     localView = YES;
     if (document == localDocument && (document || status == HTMLEmpty)) return;
     if (localDocument) {
@@ -512,7 +512,7 @@ void rune_html_show_local(void) {
     }
 }
 
-void rune_html_open(const char *path) {
+void collie_html_open(const char *path) {
     if (!host || !path) return;
     localDocument = [[NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil]
         URLByResolvingSymlinksInPath];
@@ -520,7 +520,7 @@ void rune_html_open(const char *path) {
     configureDocument(localDocument, nil, NO, nil);
 }
 
-void rune_html_open_url(const char *value) {
+void collie_html_open_url(const char *value) {
     if (!host || !value) return;
     localView = NO;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:value]];
@@ -552,7 +552,7 @@ void rune_html_open_url(const char *value) {
     if (history) backPages = history;
 }
 
-void rune_html_open_web(const char *value) {
+void collie_html_open_web(const char *value) {
     if (!host || !value) return;
     localView = NO;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:value]];
@@ -564,7 +564,7 @@ void rune_html_open_web(const char *value) {
     configureDocument(url, nil, YES, nil);
 }
 
-void rune_html_choose(void) {
+void collie_html_choose(void) {
     NSWindow *window = host.window;
     if (!window || picking || !localView) return;
     picking = YES;
@@ -575,12 +575,12 @@ void rune_html_choose(void) {
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
         picking = NO;
         if (response == NSModalResponseOK && localView && visible) {
-            rune_html_open(panel.URL.fileSystemRepresentation);
+            collie_html_open(panel.URL.fileSystemRepresentation);
         }
     }];
 }
 
-void rune_html_reload(void) {
+void collie_html_reload(void) {
     if (configured) {
         if (!localView && status == HTMLReady && isAllowedPage(web.URL)) page = web.URL;
         loadDocument();
@@ -591,23 +591,23 @@ void rune_html_reload(void) {
     }
 }
 
-int rune_html_showing_subpage(void) {
+int collie_html_showing_subpage(void) {
     return reportID && page && !samePage(page, document);
 }
 
-void rune_html_show_overview(void) {
-    if (!configured || !rune_html_showing_subpage()) return;
+void collie_html_show_overview(void) {
+    if (!configured || !collie_html_showing_subpage()) return;
     if (status == HTMLReady) rememberBackPage(web.URL);
     page = document;
     loadDocument();
 }
 
-int rune_html_can_go_back(void) {
+int collie_html_can_go_back(void) {
     return backPages.count != 0;
 }
 
-void rune_html_go_back(void) {
-    if (!rune_html_can_go_back()) return;
+void collie_html_go_back(void) {
+    if (!collie_html_can_go_back()) return;
     page = backPages.lastObject;
     [backPages removeLastObject];
     loadDocument();

@@ -1,4 +1,4 @@
-"""Read GitHub and tuicr on the Rex host for the Rune Review workspace."""
+"""Read GitHub and tuicr on the Rex host for the Collie Review workspace."""
 
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
@@ -16,6 +16,8 @@ import threading
 from tempfile import NamedTemporaryFile
 import time
 from urllib.parse import urlsplit
+
+import hq_legacy
 
 
 REPO = r"[A-Za-z0-9][A-Za-z0-9-]{0,99}/[A-Za-z0-9_.-]{1,100}"
@@ -44,7 +46,7 @@ OVERVIEW_FIELDS = (
     "additions,deletions,changedFiles,statusCheckRollup,body,labels"
 )
 ACTIVITY_QUERY = """
-query RuneReviewActivity($search: String!, $viewer: String!) {
+query CollieReviewActivity($search: String!, $viewer: String!) {
   search(query: $search, first: 50, type: ISSUE) {
     nodes {
       ... on PullRequest {
@@ -72,7 +74,7 @@ query RuneReviewActivity($search: String!, $viewer: String!) {
 }
 """
 DISCUSSION_QUERY = """
-query RuneReviewDiscussion($owner: String!, $name: String!, $number: Int!) {
+query CollieReviewDiscussion($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -95,7 +97,7 @@ query RuneReviewDiscussion($owner: String!, $name: String!, $number: Int!) {
 }
 """
 BRANCH_PULL_QUERY = """
-query RuneBranchPulls($owner: String!, $name: String!, $upOwner: String!, $upName: String!,
+query CollieBranchPulls($owner: String!, $name: String!, $upOwner: String!, $upName: String!,
                       $branch: String!, $includeUpstream: Boolean!) {
   origin: repository(owner: $owner, name: $name) {
     nameWithOwner
@@ -279,8 +281,7 @@ def focus(key, file, find):
 
 
 def config():
-    directory = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    path = directory / "rune-rex" / "review.json"
+    path = hq_legacy.config_directory() / "review.json"
     try:
         with path.open() as source:
             contents = source.read(65537)
@@ -542,7 +543,7 @@ def bot_approved_rows(run, repo, candidates, previous, ignored):
           nodes { state author { __typename login } }
         }
     """
-    pulls = github_pull_batch(run, repo, needed, "RuneBotApprovals", fields)
+    pulls = github_pull_batch(run, repo, needed, "CollieBotApprovals", fields)
     accepted, cache, incomplete = [], {}, []
     for row in candidates:
         key = row["number"], row["updated"]
@@ -573,7 +574,7 @@ def bot_timeline(run, repo, numbers, cutoff):
           }
         }
     """
-    return github_pull_batch(run, repo, numbers, "RuneBotTimeline", fields, (("since", "DateTime!", since),))
+    return github_pull_batch(run, repo, numbers, "CollieBotTimeline", fields, (("since", "DateTime!", since),))
 
 
 def bot_wait_start(pull, updated, labels, cutoff):
@@ -941,7 +942,7 @@ def thread_comment_pages(run, thread_ids, deadline):
             args.extend(("-f", f"thread{index}={thread_ids[index]}"))
             if cursor is not None:
                 args.extend(("-f", f"cursor{index}={cursor}"))
-        query = f"query RuneReviewThreadComments({', '.join(params)}) {{ {' '.join(fields)} }}"
+        query = f"query CollieReviewThreadComments({', '.join(params)}) {{ {' '.join(fields)} }}"
         try:
             raw = run("gh", "api", "graphql", "--hostname", "github.com",
                       "-f", f"query={query}", *args, timeout=min(remaining, 4))

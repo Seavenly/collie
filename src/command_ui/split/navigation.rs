@@ -1,4 +1,4 @@
-use rune_rex_prototype::backend::{Layout, Window};
+use collie::backend::{Layout, Window};
 
 const EPSILON: f32 = 0.0001;
 type Rect = [f32; 4];

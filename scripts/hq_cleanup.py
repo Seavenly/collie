@@ -682,7 +682,7 @@ def remove_checkout(expected, accept_incomplete_usage, review, rex, executable, 
 def retire_checkout(checkout, git, verify_usage, accept_incomplete_usage, *, pass_fds=(), notify_parked=None, stamp=None):
     # Git remove can silently delete ignored files. Move to a private sibling
     # first so new writes to the original path stay outside the deletion.
-    slot = Path(mkdtemp(prefix=".rune-rex-cleanup-", dir=checkout.root.parent))
+    slot = Path(mkdtemp(prefix=".collie-cleanup-", dir=checkout.root.parent))
     parked = slot / "checkout"
     parked_checkout = replace(checkout, root=parked)
     command = hq_git.git_command(git, fixed_objects=True)

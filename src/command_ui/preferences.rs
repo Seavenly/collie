@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune_rex_prototype::{backend::Target, hq::Provider};
+use collie::{backend::Target, hq::Provider};
 use serde::{Deserialize, Serialize};
 
 use crate::review_ui::GitBookmark;
@@ -190,18 +190,7 @@ impl Default for Preferences {
 }
 
 pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    let config = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support/Rune Rex")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Rune Rex")
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| home().map(|home| home.join(".config")))?
-            .join("rune-rex")
-    };
+    let config = collie::legacy::config_root()?;
     let config = match profile {
         Some(name) => config.join("profiles").join(name),
         None => config,
@@ -309,7 +298,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune_rex_prototype::worktree::DiffScope;
+    use collie::worktree::DiffScope;
     use serde_json::json;
 
     fn target(block: &str) -> Target {

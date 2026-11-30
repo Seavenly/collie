@@ -115,7 +115,9 @@ def undo_parent(root, oid, original_branch):
     if original_branch is None:
         reflog = read(root, "reflog", "show", "-n", "2000", "--format=%H%x00%gs", branch,
                       limit=256 * 1024)
-        if f"{oid}\x00inbox: Rune Today" not in reflog.splitlines():
+        # Saves made before the rename to Collie carry the Rune Today message.
+        entries = reflog.splitlines()
+        if not any(f"{oid}\x00inbox: {name} Today" in entries for name in ("Collie", "Rune")):
             raise ValueError("Switch back to the notes branch where this inbox change was saved.")
     elif branch != original_branch:
         raise ValueError(f"Switch back to {original_branch.removeprefix('refs/heads/')} to undo this inbox save.")
@@ -178,7 +180,7 @@ def prepare(root, original, updated, subject, expected=None, repository=None):
     _, blob = run(root, "hash-object", "-w", "--stdin", f"--path={INBOX}", data=updated.encode("utf-8"))
     if blob == previous:
         raise ValueError("The inbox change did not produce a new Git version.")
-    with TemporaryDirectory(prefix="rune-inbox-index-") as folder:
+    with TemporaryDirectory(prefix="collie-inbox-index-") as folder:
         scratch = Path(folder)
         index = scratch / "index"
         run(root, "read-tree", parent, index=index)
@@ -222,7 +224,7 @@ def locked_branch(root, plan, destination):
     # Preparing an update of symbolic HEAD locks both HEAD and its branch until commit.
     # That leaves Git's index merge free to reject any concurrent edit to the inbox.
     require_repository(root, plan.repository)
-    with subprocess.Popen(COMMAND + ["update-ref", "-m", "inbox: Rune Today", "--stdin"],
+    with subprocess.Popen(COMMAND + ["update-ref", "-m", "inbox: Collie Today", "--stdin"],
                           cwd=root, env=git_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=True) as ref:
         try:

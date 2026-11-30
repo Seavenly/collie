@@ -3,8 +3,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock, mpsc},
 };
 
+use collie::review_diff::{Diff, FileDiff, Kind};
 use rune::Span;
-use rune_rex_prototype::review_diff::{Diff, FileDiff, Kind};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 use crate::{theme, ui::color};

@@ -6,14 +6,14 @@ use crate::{
     theme,
     ui::{button, chrome_button, color, font, label, terminal_for},
 };
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     today::{
         self, Choice, Decision, EditorRequest, EditorSource, Item, Reference, ReferenceKind,
         SourceKind,
     },
 };
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 pub(crate) const DEFAULT_RAIL_WIDTH: u16 = 560;

@@ -1,9 +1,9 @@
-use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     terminal_screen::{SearchUpdate, ViewportMatch},
     worker::{Connection, SearchAction},
 };
+use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
 use std::collections::VecDeque;
 
 use super::{

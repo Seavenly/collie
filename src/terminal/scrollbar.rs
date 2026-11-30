@@ -1,5 +1,5 @@
+use collie::{terminal_screen::Scrollback, worker::ViewportChange};
 use rune::{Drag, El, Key, KeyEvent, Phase, Tx, col, el};
-use rune_rex_prototype::{terminal_screen::Scrollback, worker::ViewportChange};
 
 use super::{ReviewTerminal, routes::RoutedTerminal};
 use crate::{State, theme, ui::color};

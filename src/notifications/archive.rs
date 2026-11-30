@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
+use collie::{backend::Target, hq::Agent};
 use rune::{El, Tx, col, row, text};
-use rune_rex_prototype::{backend::Target, hq::Agent};
 
 use crate::{
     State, theme,

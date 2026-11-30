@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use collie::worker::{Command, Connection};
 use rune::{El, Key, LiveRegion, PopupItem, PopupMenu, Tx};
-use rune_rex_prototype::worker::{Command, Connection};
 use tokio::sync::oneshot;
 
 use super::SPACES;

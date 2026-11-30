@@ -1,4 +1,4 @@
-"""Read the epic-flow files and derive a dependency model for Rune."""
+"""Read the epic-flow files and derive a dependency model for Collie."""
 from collections import Counter, defaultdict
 from graphlib import CycleError, TopologicalSorter
 import json
@@ -349,7 +349,7 @@ class Workspace:
             self.jira = None
             self.jira_config_error = str(error)
         self.tracker = Cache("Jira", self.jira.read, 120) if self.jira else None
-        self.root = Path(root or os.environ.get("RUNE_REX_EPIC_ROOT")
+        self.root = Path(root or os.environ.get("COLLIE_EPIC_ROOT")
                          or Path.home() / ".agent-teams" / "runs").expanduser().resolve()
 
     def records(self, agents):

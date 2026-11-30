@@ -8,9 +8,9 @@ use crate::{
         relative_age, unix_time,
     },
 };
+use collie::review::{Action, AgentReview, FeedSource, Lane, Pull, pull_reference};
 use entry::{Entry, QueueSelection, RowTone};
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, memo, row, text};
-use rune_rex_prototype::review::{Action, AgentReview, FeedSource, Lane, Pull, pull_reference};
 use std::{cell::RefCell, cmp::Reverse, num::NonZeroUsize, rc::Rc};
 
 const SORT_BUTTON: &str = "review-sort";

@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use rune::{El, ScrollSpec, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     worktree::{Checkout, Repository},
 };
+use rune::{El, ScrollSpec, col, row, text};
 
 use crate::{
     State,

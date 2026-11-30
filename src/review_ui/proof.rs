@@ -10,8 +10,8 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, ensure};
+use collie::backend::Target;
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::Target;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -203,7 +203,7 @@ fn open_preview_menu(rt: &mut Runtime<State>, input: &str) -> Result<()> {
 }
 
 fn prove_tuicr_link_menu(rt: &mut Runtime<State>) -> Result<()> {
-    const URL: &str = "https://example.test/rune-review";
+    const URL: &str = "https://example.test/collie-review";
     let frame = rt
         .state
         .snapshot
@@ -483,7 +483,7 @@ pub fn local_fidelity(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     };
     let expected = format!(
         "Unstaged file in {}\nMakefile\nFile mode 100644 → 100755\n\n@@ -1,3 +1,3 @@\n verify:\n-\t@echo ready\n+    @echo ready\n \n",
-        rune_rex_prototype::review_diff::escaped_path(root)
+        collie::review_diff::escaped_path(root)
     );
     ensure!(
         clipboard.text().as_deref() == Some(&expected),
@@ -629,7 +629,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
             ensure!(!rt.state.review.open && rt.state.review.local_range.is_none());
             tap(rt, "git-resume-patch")?;
             wait(rt, pinned_head)
-                .context("Resume the same HEAD comparison after restarting Rune")?;
+                .context("Resume the same HEAD comparison after restarting Collie")?;
             ensure!(rt.state.snapshot.selected.as_ref() == Some(&source));
             screenshot(rt, &dir.join("git-head-patch-resumed-after-restart.png"))?;
             reload_fixture_patch(rt, "local-diff-refresh")?;
@@ -647,7 +647,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 "Refresh should pick up the new HEAD after reopening the saved comparison"
             );
             println!(
-                "PASS a cold Rune process shows the saved commit range and resumes it after HEAD moves"
+                "PASS a cold Collie process shows the saved commit range and resumes it after HEAD moves"
             );
             return Ok(());
         }
@@ -676,7 +676,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
         screenshot(rt, &dir.join("git-patch-resumed.png"))?;
         tap(rt, "review-back")?;
         println!(
-            "PASS a fresh Rune process resumes the exact Git patch and follows the moved line"
+            "PASS a fresh Collie process resumes the exact Git patch and follows the moved line"
         );
     }
     Ok(())
@@ -701,7 +701,7 @@ pub(crate) fn worktree_editor_focus(
 ) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
-        target: rune_rex_prototype::backend::Target,
+        target: collie::backend::Target,
         checkout: String,
         gate: std::path::PathBuf,
     }
@@ -721,7 +721,7 @@ pub(crate) fn worktree_editor_focus(
         s.open_local_diff(
             target.clone(),
             fixture.checkout.clone(),
-            rune_rex_prototype::worktree::DiffScope::Untracked(file.into()),
+            collie::worktree::DiffScope::Untracked(file.into()),
             Some(file.into()),
             tx,
         );
@@ -752,9 +752,8 @@ pub(crate) fn worktree_editor_focus(
     step(rt);
     let held = fixture.gate.join("editor-held");
     wait(rt, |_| held.is_file()).context("Hold HQ's reply after starting the real Rex editor")?;
-    let editor: rune_rex_prototype::backend::Target =
-        serde_json::from_slice(&std::fs::read(held)?)?;
-    let finder = std::env::var_os("RUNE_REX_TEST_GIT_EDITOR_FINDER").is_some();
+    let editor: collie::backend::Target = serde_json::from_slice(&std::fs::read(held)?)?;
+    let finder = std::env::var_os("COLLIE_TEST_GIT_EDITOR_FINDER").is_some();
     let expected_focus = if finder {
         tap(rt, "show-finder")?;
         rt.paste("Main");
@@ -1333,20 +1332,19 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct ReviewTask {
         #[serde(flatten)]
-        target: rune_rex_prototype::backend::Target,
+        target: collie::backend::Target,
         pr: String,
     }
 
-    let tasks: Vec<ReviewTask> =
-        serde_json::from_str(&std::env::var("RUNE_REX_PROMPT_PR_AGENTS")?)?;
+    let tasks: Vec<ReviewTask> = serde_json::from_str(&std::env::var("COLLIE_PROMPT_PR_AGENTS")?)?;
     rt.set_viewport((1040.0, 640.0), 1.0);
     step(rt);
-    if std::env::var_os("RUNE_REX_TEST_LEADER_REVIEW_PR").is_some() {
+    if std::env::var_os("COLLIE_TEST_LEADER_REVIEW_PR").is_some() {
         tap(rt, "show-shortcuts")?;
         tap(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
         for task in tasks {
-            let palette = std::env::var_os("RUNE_REX_TEST_PALETTE_REVIEW_PR").is_some();
+            let palette = std::env::var_os("COLLIE_TEST_PALETTE_REVIEW_PR").is_some();
             for use_palette in [false, true].into_iter().filter(|using| !using || palette) {
                 tap(rt, "show-review")?;
                 let distractor = "sample/alpha#2";
@@ -1395,7 +1393,7 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             }
         }
         screenshot(rt, &dir.join("prompt-leader-linked-pr.png"))?;
-        if std::env::var_os("RUNE_REX_TEST_PALETTE_REVIEW_PR").is_some() {
+        if std::env::var_os("COLLIE_TEST_PALETTE_REVIEW_PR").is_some() {
             println!(
                 "PASS the palette and Ctrl-A R both follow Claude and Codex to their linked PR"
             );
@@ -1439,7 +1437,7 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "command-task-title-{}.png",
             agent.provider.name().to_lowercase()
         );
-        let check_details = agent.provider == rune_rex_prototype::hq::Provider::Claude;
+        let check_details = agent.provider == collie::hq::Provider::Claude;
         screenshot(rt, &dir.join(proof))?;
         ensure!(
             title_node.text.as_deref() == Some(title.as_str())
@@ -1579,8 +1577,8 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
 fn prove_feed_sources(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let root = std::path::PathBuf::from(std::env::var("REVIEW_FIXTURE")?);
-    let origin: rune_rex_prototype::backend::Target =
-        serde_json::from_str(&std::env::var("RUNE_REX_REVIEW_FEED_ORIGIN")?)?;
+    let origin: collie::backend::Target =
+        serde_json::from_str(&std::env::var("COLLIE_REVIEW_FEED_ORIGIN")?)?;
     let saved = "review-saved/gh:sample/alpha/pr/1";
     tap(rt, "show-review")?;
     wait(rt, |s| {
@@ -2180,14 +2178,14 @@ fn prove_bot_gate(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_local_review_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    use rune_rex_prototype::backend::Target;
+    use collie::backend::Target;
     #[derive(serde::Deserialize)]
     struct Fixture {
         claude: Target,
         codex: Target,
         excluded: Vec<Target>,
     }
-    let data: Fixture = serde_json::from_str(&std::env::var("RUNE_REX_LOCAL_REVIEW_CHECKOUT")?)?;
+    let data: Fixture = serde_json::from_str(&std::env::var("COLLIE_LOCAL_REVIEW_CHECKOUT")?)?;
     wait(rt, |s| {
         [&data.claude, &data.codex]
             .into_iter()
@@ -2266,7 +2264,7 @@ fn prove_local_review_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()
 }
 
 fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    use rune_rex_prototype::{
+    use collie::{
         backend::Target,
         worker::{Command, TerminalInput},
     };
@@ -2281,7 +2279,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         checkout: String,
         follow: Option<Target>,
     }
-    let fixture: Fixture = serde_json::from_str(&std::env::var("RUNE_REX_REVIEW_QUESTION_OWNER")?)?;
+    let fixture: Fixture = serde_json::from_str(&std::env::var("COLLIE_REVIEW_QUESTION_OWNER")?)?;
     let original = &fixture.original;
     let owner = rt
         .state
@@ -2448,9 +2446,9 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let replaced = runtime.block_on(async {
-        let mut peer = rune_rex_prototype::backend::Backend::connect(&socket).await?;
+        let mut peer = collie::backend::Backend::connect(&socket).await?;
         peer.attach(&original.session).await?;
         peer.capture(original).await
     })?;
@@ -2548,7 +2546,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     reopen_local_question(rt, &fixture.relocated, &fixture.checkout, false)?;
     let reviewed_line = rt.state.review.highlight;
     runtime.block_on(async {
-        let mut peer = rune_rex_prototype::backend::Backend::connect(&socket).await?;
+        let mut peer = collie::backend::Backend::connect(&socket).await?;
         peer.attach(&fixture.relocated.session).await?;
         peer.close(&fixture.relocated).await
     })?;
@@ -2617,7 +2615,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             s.open_local_diff(
                 resumed_target.clone(),
                 fixture.checkout.clone(),
-                rune_rex_prototype::worktree::DiffScope::Tracked {
+                collie::worktree::DiffScope::Tracked {
                     path: path.into(),
                     original: None,
                     staged: false,
@@ -2666,7 +2664,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 && matches!(
                     s.review.selection.as_ref(),
                     Some(super::Selection::Local {
-                        scope: rune_rex_prototype::worktree::DiffScope::Unstaged,
+                        scope: collie::worktree::DiffScope::Unstaged,
                         ..
                     })
                 )
@@ -2743,11 +2741,11 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
 fn reopen_local_question(
     rt: &mut Runtime<State>,
-    target: &rune_rex_prototype::backend::Target,
+    target: &collie::backend::Target,
     root: &str,
     save: bool,
 ) -> Result<()> {
-    use rune_rex_prototype::worktree::DiffScope;
+    use collie::worktree::DiffScope;
     const PATH: &str = "src/a small b test.rs";
     const LINE: &str = "Why should the local value be 43?";
     rt.update(|s, tx| {
@@ -2932,7 +2930,7 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         })
         .context("The retry did not open the exact Review terminal")?;
         println!(
-            "PASS Rune reports the failed Review storage action in place and opens tuicr on retry"
+            "PASS Collie reports the failed Review storage action in place and opens tuicr on retry"
         );
         return Ok(());
     }
@@ -3020,19 +3018,18 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         return prove_pinned_tuicr(rt, dir, slug);
     }
     if let Some(slug) = mode.strip_prefix("restore-pinned-tuicr:") {
-        let expected: Target =
-            serde_json::from_str(&std::env::var("RUNE_REX_PINNED_TUICR_TARGET")?)?;
+        let expected: Target = serde_json::from_str(&std::env::var("COLLIE_PINNED_TUICR_TARGET")?)?;
         tap(rt, "show-review")?;
         wait(rt, |s| s.review_tuicr_target().as_ref() == Some(&expected))?;
         ensure!(
             rt.state.review.saved_review() == Some(slug)
                 && !rt.state.snapshot.review.tuicr_owns_size
                 && !rt.state.snapshot.review.tuicr_interactive,
-            "A fresh Rune restored the wrong scope or took control of the existing tuicr",
+            "A fresh Collie restored the wrong scope or took control of the existing tuicr",
         );
         screenshot(rt, &dir.join("reopened-pinned-tuicr.png"))?;
         println!(
-            "PASS a fresh Rune reattaches the exact pinned tuicr without taking input or size"
+            "PASS a fresh Collie reattaches the exact pinned tuicr without taking input or size"
         );
         return Ok(());
     }
@@ -3282,7 +3279,7 @@ fn prove_authoring_agent(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Resu
 }
 
 fn prove_review_mouse(rt: &mut Runtime<State>) -> Result<()> {
-    use rune_rex_prototype::terminal_screen::WheelBehavior;
+    use collie::terminal_screen::WheelBehavior;
     let root =
         std::path::PathBuf::from(std::env::var_os("REVIEW_FIXTURE").context("Mouse fixture root")?);
     let command = rt.state.snapshot.selected.clone();
@@ -3393,7 +3390,7 @@ fn prove_review_mouse(rt: &mut Runtime<State>) -> Result<()> {
 }
 
 fn prove_transport_recovery(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Result<()> {
-    let gate = std::path::PathBuf::from(std::env::var("RUNE_REX_REVIEW_TRANSPORT_GATE")?);
+    let gate = std::path::PathBuf::from(std::env::var("COLLIE_REVIEW_TRANSPORT_GATE")?);
     let original = rt.state.snapshot.selected.clone();
     tap_question(rt, question)?;
     let epoch = rt.state.snapshot.connection_epoch;
@@ -3452,7 +3449,7 @@ fn prove_transport_recovery(rt: &mut Runtime<State>, dir: &Path, question: &str)
 }
 
 fn prove_idle_heartbeat(rt: &mut Runtime<State>, question: &str) -> Result<()> {
-    let gate = std::path::PathBuf::from(std::env::var("RUNE_REX_REVIEW_TRANSPORT_GATE")?);
+    let gate = std::path::PathBuf::from(std::env::var("COLLIE_REVIEW_TRANSPORT_GATE")?);
     tap_question(rt, question)?;
     wait(rt, |s| {
         s.review.file().is_some()
@@ -3752,7 +3749,7 @@ fn prove_agent_context(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .any(|element| element.focused && element.key.as_deref() == Some(&key)),
             "Copying line context must focus only the linked Review terminal"
         );
-        let url = rune_rex_prototype::review::pull_url(coordinate).context("Fixture PR link")?;
+        let url = collie::review::pull_url(coordinate).context("Fixture PR link")?;
         let text = clipboard.text().context("Copied line context")?;
         ensure!(
             text.starts_with(&format!("{url}\n{anchor}\n\n    "))
@@ -3871,8 +3868,8 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
-    let mut peer = runtime.block_on(rune_rex_prototype::backend::Backend::connect(&socket))?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
+    let mut peer = runtime.block_on(collie::backend::Backend::connect(&socket))?;
     runtime.block_on(peer.take_size(&route.target, 140, 50))?;
     wait(rt, |s| {
         s.snapshot.review.agent.as_ref().is_some_and(|frame| {
@@ -3987,15 +3984,14 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>) -> Result<()> {
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     clipboard.set_content(ClipboardContent::default().with_image(image));
-    let has_path =
-        |frame: Option<&Result<rune_rex_prototype::terminal_screen::TerminalFrame, String>>| {
-            frame
-                .and_then(|result| result.as_ref().ok())
-                .is_some_and(|frame| {
-                    let contents = frame.contents().replace('\n', "");
-                    contents.contains("rune-image-") && contents.contains(".png")
-                })
-        };
+    let has_path = |frame: Option<&Result<collie::terminal_screen::TerminalFrame, String>>| {
+        frame
+            .and_then(|result| result.as_ref().ok())
+            .is_some_and(|frame| {
+                let contents = frame.contents().replace('\n', "");
+                contents.contains("rune-image-") && contents.contains(".png")
+            })
+    };
     tap(rt, "show-review")?;
     wait(rt, |s| !s.review.feed().pulls.is_empty())?;
     let selected = rt.state.snapshot.selected.clone();
@@ -4193,7 +4189,7 @@ fn prove_review_typing(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Fractional wheel deltas should accumulate without rebuilding Review. Commits: {wheel_commits:?}"
     );
     println!("PASS fractional trackpad movement stays live in Claude, Codex and tuicr");
-    if std::env::var_os("RUNE_REX_TEST_REVIEW_IME").is_some() {
+    if std::env::var_os("COLLIE_TEST_REVIEW_IME").is_some() {
         prove_review_ime(rt, dir)?;
     }
     Ok(())
@@ -4278,7 +4274,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         agent_beside_patch(&rt.state),
     );
     screenshot(rt, &dir.join("review-auto-laptop.png"))?;
-    if std::env::var_os("RUNE_REX_LAPTOP_SCALE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
         let anchor = (rt.state.review.file, rt.state.review.highlight);
         let agent = rt.state.review_agent_route().cloned();
         crate::proof::laptop_scale(rt, true);
@@ -5873,8 +5869,8 @@ fn reopen_tuicr(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         .context("Missing tuicr restore target")?;
     #[derive(serde::Deserialize)]
     struct Bookmark {
-        tuicr: rune_rex_prototype::backend::Target,
-        agent: rune_rex_prototype::backend::Target,
+        tuicr: collie::backend::Target,
+        agent: collie::backend::Target,
     }
     let Bookmark {
         tuicr: target,
@@ -5922,13 +5918,13 @@ fn reopen_tuicr(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     );
     screenshot(rt, &dir.join("review-reopened-tuicr.png"))?;
     println!(
-        "PASS reopening Rune restores the exact live tuicr and selected agent without taking focus or size"
+        "PASS reopening Collie restores the exact live tuicr and selected agent without taking focus or size"
     );
     Ok(())
 }
 
 fn fullscreen_agent_wheel(rt: &mut Runtime<State>) -> Result<()> {
-    use rune_rex_prototype::terminal_screen::WheelBehavior;
+    use collie::terminal_screen::WheelBehavior;
 
     let original = rt.state.snapshot.selected.clone();
     tap(rt, "show-review")?;
@@ -6050,7 +6046,7 @@ fn prove_inline_marks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_patch_cursor(rt: &mut Runtime<State>, layout: Layout) -> Result<()> {
-    use rune_rex_prototype::review_diff::Kind;
+    use collie::review_diff::Kind;
 
     let file = rt.state.review.file;
     rt.update(|s, tx| {
@@ -6427,7 +6423,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     wait(rt, |s| {
         s.snapshot.frame.is_some() && s.attention.agents.len() == 2
     })?;
-    if std::env::var_os("RUNE_REX_REVIEW_FULLSCREEN").is_some() {
+    if std::env::var_os("COLLIE_REVIEW_FULLSCREEN").is_some() {
         return fullscreen_agent_wheel(rt);
     }
     let original = rt.state.snapshot.selected.clone();
@@ -6739,7 +6735,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     println!("PASS the keyboard cycles the Review queue, its linked terminal, and PR details");
     tap(rt, "show-shortcuts")?;
     tap(rt, "terminal-prefix-toggle")?;
-    if std::env::var_os("RUNE_REX_TEST_LEADER_HELP").is_some() {
+    if std::env::var_os("COLLIE_TEST_LEADER_HELP").is_some() {
         let rows = rt.elements();
         let contains = |label| rows.iter().any(|item| item.text.as_deref() == Some(label));
         ensure!(
@@ -6751,7 +6747,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         );
     }
     tap(rt, "close-shortcuts")?;
-    if std::env::var_os("RUNE_REX_TEST_COMMAND_PALETTE").is_some() {
+    if std::env::var_os("COLLIE_TEST_COMMAND_PALETTE").is_some() {
         tap(rt, "review-agent-input")?;
         for query in ["split", "show shells in this space"] {
             rt.key(crate::proof::palette_chord());
@@ -6781,7 +6777,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         );
         println!("PASS the palette offers commands for Review and restores the linked terminal");
     }
-    if std::env::var_os("RUNE_REX_TEST_PREFIX_RENAME").is_some() {
+    if std::env::var_os("COLLIE_TEST_PREFIX_RENAME").is_some() {
         let name = rt
             .state
             .active_terminal_agent(&old_visit.target)
@@ -6805,7 +6801,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             "PASS Ctrl-A comma names the linked Review task and Escape returns to its terminal"
         );
     }
-    if std::env::var_os("RUNE_REX_TEST_LEADER_MAIN").is_some() {
+    if std::env::var_os("COLLIE_TEST_LEADER_MAIN").is_some() {
         tap(rt, "review-queue-toggle")?;
         tap(rt, "review-agent-input")?;
         rt.key(terminal_prefix_chord());
@@ -6853,7 +6849,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         })
     })?;
     rt.update(|s, _| {
-        s.send(rune_rex_prototype::worker::Command::ReviewAgentInput(
+        s.send(collie::worker::Command::ReviewAgentInput(
             old_visit.clone(),
             serde_json::json!({"type":"paste","payload":{"text":"REVIEW_STALE_VISIT"}}).into(),
         ));
@@ -7021,7 +7017,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     );
     rt.update(|s, _| {
         s.select_review(super::Selection::Pull("sample/beta#3".into()));
-        s.snooze_review(rune_rex_prototype::review::Snooze::Clear);
+        s.snooze_review(collie::review::Snooze::Clear);
     });
     wait(rt, |s| {
         s.review
@@ -7203,8 +7199,8 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
-    let mut peer = runtime.block_on(rune_rex_prototype::backend::Backend::connect(&socket))?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
+    let mut peer = runtime.block_on(collie::backend::Backend::connect(&socket))?;
     let agent = rt
         .state
         .review
@@ -7864,20 +7860,20 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     .context("Reconnect did not restore both Review previews")?;
     tap(rt, "connection-close")?;
     println!(
-        "PASS reconnect restores both Review previews even when Rune misses the connecting snapshot"
+        "PASS reconnect restores both Review previews even when Collie misses the connecting snapshot"
     );
     prove_wide_patch(rt, dir, wide_question)?;
     prove_slow_provider(rt)?;
     prove_review_launch(rt, dir)?;
     prove_launch_checkout(rt, dir)?;
     prove_switch_agents(rt, dir)?;
-    if let Ok(seconds) = std::env::var("RUNE_REX_REVIEW_SOAK_SECONDS") {
+    if let Ok(seconds) = std::env::var("COLLIE_REVIEW_SOAK_SECONDS") {
         let duration =
             Duration::from_secs(seconds.parse().context("invalid Review soak duration")?);
         soak(rt, question, duration)?;
     }
     println!(
-        "PASS Rune Review queue filters, provider linkage, independent tuicr, native diff views, virtual deep link, failure and refresh recovery"
+        "PASS Collie Review queue filters, provider linkage, independent tuicr, native diff views, virtual deep link, failure and refresh recovery"
     );
     Ok(())
 }
@@ -8964,7 +8960,7 @@ fn prove_review_launch_focus(
             && preview_contains(&s.snapshot.review.agent, marker)
     };
     let input = super::agent::input_key(&origin);
-    let finder = std::env::var("RUNE_REX_TEST_REVIEW_LAUNCH_FOCUS").as_deref() == Ok("finder");
+    let finder = std::env::var("COLLIE_TEST_REVIEW_LAUNCH_FOCUS").as_deref() == Ok("finder");
     let expected_focus = if finder {
         tap(rt, "show-finder")?;
         rt.paste("Main");
@@ -9106,7 +9102,7 @@ fn prove_review_launch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             });
             step(rt);
             ensure!(
-                rt.state.launch.review_depth == rune_rex_prototype::hq::ReviewDepth::Detailed,
+                rt.state.launch.review_depth == collie::hq::ReviewDepth::Detailed,
                 "Shift-R in the rail did not choose the detailed review",
             );
         }
@@ -9272,7 +9268,7 @@ fn prove_launch_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         rt.state.launch.review.as_deref() == Some("sample/beta#3")
-            && rt.state.launch.review_depth == rune_rex_prototype::hq::ReviewDepth::Walkthrough,
+            && rt.state.launch.review_depth == collie::hq::ReviewDepth::Walkthrough,
         "Return did not offer a walkthrough for the first-time Team PR"
     );
     tap(rt, "launch-start")?;
@@ -9294,7 +9290,7 @@ fn prove_launch_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         rt.state.launch.cwd.text.is_empty()
-            && rt.state.launch.review_depth == rune_rex_prototype::hq::ReviewDepth::Quick,
+            && rt.state.launch.review_depth == collie::hq::ReviewDepth::Quick,
         "R must offer a quick review and resolve the checkout for the exact PR"
     );
     tap(rt, "choose-codex")?;
@@ -9363,7 +9359,7 @@ fn prove_launch_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> {
-    let target: rune_rex_prototype::backend::Target = serde_json::from_str(raw)?;
+    let target: collie::backend::Target = serde_json::from_str(raw)?;
     wait(rt, |s| {
         s.attention
             .review_launches
@@ -9505,7 +9501,7 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
     }
     screenshot(rt, &dir.join("review-exact-companion-question.png"))?;
     println!(
-        "PASS a fresh Rune client resumes typing in the same untrusted Codex terminal after HQ restarts"
+        "PASS a fresh Collie client resumes typing in the same untrusted Codex terminal after HQ restarts"
     );
     Ok(())
 }
@@ -9652,7 +9648,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Unlinking the visible agent must immediately remove its Review terminal",
     );
     rt.update(|s, _| {
-        s.send(rune_rex_prototype::worker::Command::ReviewAgentInput(
+        s.send(collie::worker::Command::ReviewAgentInput(
             previous.clone(),
             serde_json::json!({"type":"paste","payload":{"text":"REVIEW_INPUT_AFTER_UNLINK"}})
                 .into(),
@@ -9712,14 +9708,14 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn preview_contains(
-    result: &Option<Result<rune_rex_prototype::terminal_screen::TerminalFrame, String>>,
+    result: &Option<Result<collie::terminal_screen::TerminalFrame, String>>,
     sample: &str,
 ) -> bool {
     preview_contents(result).is_some_and(|contents| contents.contains(sample))
 }
 
 fn preview_contents(
-    result: &Option<Result<rune_rex_prototype::terminal_screen::TerminalFrame, String>>,
+    result: &Option<Result<collie::terminal_screen::TerminalFrame, String>>,
 ) -> Option<String> {
     result
         .as_ref()

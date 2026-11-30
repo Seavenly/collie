@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read or save decisions from an explicitly requested Rune retrospective."""
+"""Read or save decisions from an explicitly requested Collie retrospective."""
 
 import argparse
 from datetime import date
@@ -11,7 +11,7 @@ import stat
 import sys
 import tempfile
 
-from rune_state import profile_directory, profile_name
+from collie_state import profile_directory, profile_name
 
 
 MAX_BYTES = 48 * 1024
@@ -46,7 +46,7 @@ def render(document):
     suggestions = document.get("suggestions")
     if not isinstance(suggestions, list) or not 1 <= len(suggestions) <= 7:
         raise ValueError("Record between one and seven suggestions.")
-    lines = ["# Rune retrospective", "", f"Journal window {start} to {end}"]
+    lines = ["# Collie retrospective", "", f"Journal window {start} to {end}"]
     identifiers = set()
     explicit = False
     for suggestion in suggestions:
@@ -111,7 +111,7 @@ def recent(directory):
 
 def save(directory, data):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=".rune-retro-", dir=directory)
+    descriptor, name = tempfile.mkstemp(prefix=".collie-retro-", dir=directory)
     scratch = Path(name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -138,7 +138,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("recent", "save"))
     location = parser.add_mutually_exclusive_group()
-    location.add_argument("--profile", type=profile_name, help="Use a named Rune profile")
+    location.add_argument("--profile", type=profile_name, help="Use a named Collie profile")
     location.add_argument("--dir", type=Path, help="Use a specific retrospective directory")
     args = parser.parse_args()
     directory = args.dir or profile_directory(args.profile) / "retros"

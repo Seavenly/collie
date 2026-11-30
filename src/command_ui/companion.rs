@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use rune::{El, Tx, WheelEvent, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     terminal_screen::{TerminalFrame, WheelBehavior},
     worker::{Command, Connection, PassiveTerminal},
 };
+use rune::{El, Tx, WheelEvent, col, row, text};
 
 use super::{CommandView, pane_sizes, tab_name, vertical_rule};
 use crate::{

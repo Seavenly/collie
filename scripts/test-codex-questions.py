@@ -39,7 +39,7 @@ class Model(BaseHTTPRequestHandler):
                     "arguments":json.dumps(qdata)}
         elif self.count == 3:
             item = {"type":"function_call","call_id":"approval-call","name":"exec_command",
-                    "arguments":json.dumps({"cmd":"printf 'RUNE_CODEX_APPROVAL_OUTPUT'", "login":False})}
+                    "arguments":json.dumps({"cmd":"printf 'COLLIE_CODEX_APPROVAL_OUTPUT'", "login":False})}
         else:
             if self.count == 4:
                 Model.command_output = next((item.get("output") for item in request["input"]
@@ -51,7 +51,7 @@ class Model(BaseHTTPRequestHandler):
                     "content":[{"type":"output_text","text":"Fixture completed.\n\n❓ Which fixture branch should I use?"}]}
         respond(self, response_id, item)
 
-with tempfile.TemporaryDirectory(prefix="rune-codex-test-", dir=scratch) as top:
+with tempfile.TemporaryDirectory(prefix="collie-codex-test-", dir=scratch) as top:
     temp = Path(top)
     workspace = temp / "work"
     workspace.mkdir()
@@ -71,7 +71,7 @@ sandbox_mode = "read-only"
 [analytics]
 enabled = false
 [model_providers.fixture]
-name = "Rune fixture"
+name = "Collie fixture"
 base_url = "http://127.0.0.1:{model.server_port}/v1"
 wire_api = "responses"
 request_max_retries = 0
@@ -85,7 +85,7 @@ command = "/bin/true"
 ''')
         safe = ("PATH","HOME","USER","LANG","TERM","SHELL","LD_LIBRARY_PATH","MISE_DATA_DIR","MISE_CONFIG_DIR")
         env = {key: os.environ[key] for key in safe if key in os.environ}
-        env.update(CODEX_HOME=str(codex_config), RUNE_REX_HQ_STATE=str(state),
+        env.update(CODEX_HOME=str(codex_config), COLLIE_HQ_STATE=str(state),
                    REX_SESSION="session:"+str(uuid4()), REX_BLOCK="block:"+str(uuid4()))
         cmd = ["codex","app-server", *hq["codex_flags"]()]
         with (temp/"codex.stderr").open("w+") as err:
@@ -101,7 +101,7 @@ command = "/bin/true"
                 assert len(ours) == sum(map(len, hq["codex_hooks"]().values())) and len(extra) == 1, [(h["eventName"],h["source"]) for h in listed]
                 assert all(hook["trustStatus"] == "untrusted" for hook in ours + extra)
                 assert all(hook["source"] == "sessionFlags" for hook in ours)
-                print("PASS installed Codex lists Rune's session-scoped hooks alongside pre-existing user hooks; all start untrusted",flush=True)
+                print("PASS installed Codex lists Collie's session-scoped hooks alongside pre-existing user hooks; all start untrusted",flush=True)
                 trust = api.trust(ours)
                 trusted = api.hooks(workspace)
                 assert all(hook["trustStatus"] == ("trusted" if hook["key"] in trust else "untrusted") for hook in trusted)
@@ -132,11 +132,11 @@ command = "/bin/true"
                 with hq["open_db"](state) as db:
                     pending = db.execute("SELECT kind, body FROM questions WHERE resolved IS NULL").fetchall()
                     assert len(pending) == 1 and pending[0]["kind"] == "approval", [tuple(row) for row in pending]
-                    assert "RUNE_CODEX_APPROVAL_OUTPUT" not in pending[0]["body"], "The approval exposed command arguments"
+                    assert "COLLIE_CODEX_APPROVAL_OUTPUT" not in pending[0]["body"], "The approval exposed command arguments"
                 assert not Model.after_command.is_set(), "The command returned before approval"
                 send({"id":approval["id"],"result":{"decision":"accept"}})
                 assert Model.after_command.wait(timeout=8), "Codex did not return to the model after the command"
-                assert "RUNE_CODEX_APPROVAL_OUTPUT" in json.dumps(Model.command_output), Model.command_output
+                assert "COLLIE_CODEX_APPROVAL_OUTPUT" in json.dumps(Model.command_output), Model.command_output
                 with hq["open_db"](state) as db:
                     live = db.execute("SELECT kind, body FROM questions WHERE resolved IS NULL").fetchall()
                     assert not live, "Codex approval remained open while its next model request was waiting"

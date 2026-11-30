@@ -32,7 +32,7 @@ def fixture(root, automatic):
     (notes / "wiki" / "inbox.md").write_text("## Open\n")
     (notes / "skills" / "standup").mkdir(parents=True)
     (notes / "skills" / "standup" / "SKILL.md").write_text("Write a brief from fixture sources.\n")
-    config = root / "config" / "rune-rex"
+    config = root / "config" / "collie"
     config.mkdir(parents=True)
     options = {"notes_root": str(notes), "brief_provider": "codex",
                "brief_skill": "skills/standup/SKILL.md", "brief_automatic": automatic}
@@ -162,7 +162,7 @@ def retire(process):
 
 def integration(root, binary, output, stack, provider, focus_delay):
     notes, config = fixture(root, False)
-    config_file = config / "rune-rex" / "today.json"
+    config_file = config / "collie" / "today.json"
     config_file.write_text(json.dumps(dict(json.loads(config_file.read_text()), brief_provider=provider)))
     rex = shutil.which("rex")
     socket = root / "rex.sock"
@@ -202,7 +202,7 @@ time.sleep(60)
     stub.chmod(0o700)
     state = root / "hq"
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_STATE=str(state), XDG_CONFIG_HOME=str(config),
+               COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state), XDG_CONFIG_HOME=str(config),
                XDG_STATE_HOME=str(root / "state"), BRIEF_HOST=str(HOST), BRIEF_FIXTURE=str(root))
     rex_process = subprocess.Popen([rex, "server", "run", "--listen", f"unix://{socket}",
                                     "--state-dir", str(root / "rex"), "--config", str(rex_config),
@@ -261,9 +261,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         relay_thread.start()
         stack.callback(relay_thread.join, 3)
         stack.callback(relay.shutdown)
-    proof_env = dict(env, RUNE_REX_SOCKET=str(proof_socket),
-                     RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_path),
-                     RUNE_REX_TODAY_BRIEF_PROOF=json.dumps({
+    proof_env = dict(env, COLLIE_SOCKET=str(proof_socket),
+                     COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                     COLLIE_TODAY_BRIEF_PROOF=json.dumps({
                          "ask": str(root / "ask"), "publish": str(root / "publish"),
                          "initial": initial["initial_windows"][0]["block_ids"][0],
                          "focus_delay": focus_delay,
@@ -278,14 +278,14 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     output = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/standup")
-    with tempfile.TemporaryDirectory(prefix="rune-brief-checks-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="collie-brief-checks-") as temporary:
         checks(Path(temporary))
     if binary:
-        tested_delay = os.environ.get("RUNE_REX_TEST_STANDUP_FOCUS")
+        tested_delay = os.environ.get("COLLIE_TEST_STANDUP_FOCUS")
         for provider in ("claude", "codex"):
             delay = "reply" if provider == "claude" else "catalog"
             if tested_delay is not None and tested_delay not in ("both", delay):
                 continue
-            with tempfile.TemporaryDirectory(prefix="rune-brief-rex-") as temporary, ExitStack() as stack:
+            with tempfile.TemporaryDirectory(prefix="collie-brief-rex-") as temporary, ExitStack() as stack:
                 integration(Path(temporary), binary, output / provider, stack, provider,
                             delay if tested_delay is not None else None)

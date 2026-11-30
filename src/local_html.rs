@@ -1,7 +1,7 @@
 //! The macOS workspace's browser and task report surface.
 
+use collie::{backend::Target, terminal_screen::WebLink};
 use rune::{El, Key, KeyEvent, Tx, Waker, WindowHandle, col, row, text};
-use rune_rex_prototype::{backend::Target, terminal_screen::WebLink};
 use std::path::Path;
 
 use crate::{
@@ -55,9 +55,9 @@ fn load(source: &Source) {
 
 impl View {
     pub(super) fn configured() -> Self {
-        let mode = if std::env::var_os("RUNE_REX_REPORT_URL").is_some() {
+        let mode = if collie::legacy::var_os("COLLIE_REPORT_URL").is_some() {
             Mode::ConfiguredReport
-        } else if std::env::var_os("RUNE_REX_HTML").is_some() {
+        } else if collie::legacy::var_os("COLLIE_HTML").is_some() {
             Mode::Local
         } else {
             Mode::Terminal
@@ -199,7 +199,7 @@ pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
 pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
     match &s.html.mode {
         Mode::Task(report) if report.binding.current(s) => {
-            tx.copy(format!("rune-rex://report/{}", report.binding.id));
+            tx.copy(format!("collie://report/{}", report.binding.id));
         }
         Mode::Web(link) => {
             tx.copy(native::page_url().unwrap_or_else(|| link.url.clone()));
@@ -244,10 +244,10 @@ pub(super) fn attach(window: &WindowHandle) {
     if !native::attach(window) {
         return;
     }
-    if let Some(path) = std::env::var_os("RUNE_REX_HTML") {
+    if let Some(path) = collie::legacy::var_os("COLLIE_HTML") {
         native::open_local(Path::new(&path));
     }
-    if let Ok(url) = std::env::var("RUNE_REX_REPORT_URL") {
+    if let Some(url) = collie::legacy::var("COLLIE_REPORT_URL") {
         native::open_report(&url);
     }
 }

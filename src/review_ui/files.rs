@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
+use collie::review_diff::{Diff, FileDiff, escaped_path};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use rune_rex_prototype::review_diff::{Diff, FileDiff, escaped_path};
 
 use super::{Detail, ReviewState, chip, empty, subhead};
 use crate::{

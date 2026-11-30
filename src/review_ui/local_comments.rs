@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     review::{Action, CommentScope, LocalComment, PinnedComments, PinnedRange},
     review_diff::{FileDiff, escaped_path},
 };
+use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
 
 use super::{Detail, ReviewState, chip};
 use crate::{

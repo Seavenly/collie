@@ -9,8 +9,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use collie::{hq, protocol::Control};
 use rune::{Tx, Waker};
-use rune_rex_prototype::{hq, protocol::Control};
 use serde::Deserialize;
 
 #[derive(Clone, Deserialize)]
@@ -171,10 +171,10 @@ impl Bundle {
         }
         ensure!(
             self.socket.is_none(),
-            "Choose one Rex transport in the Rune app settings."
+            "Choose one Rex transport in the Collie app settings."
         );
         let dir = tempfile::Builder::new()
-            .prefix("rune-rx.")
+            .prefix("collie-rx.")
             .tempdir_in("/tmp")
             .context("Cannot create a private Rex socket directory")?;
         self.socket = Some(
@@ -189,7 +189,7 @@ impl Bundle {
 
     pub fn check_connection() -> Result<()> {
         let mut bundle = Self::discover()?
-            .context("Run --check-connection with the executable inside a packaged Rune app.")?;
+            .context("Run --check-connection with the executable inside a packaged Collie app.")?;
         ensure!(
             !bundle.demo,
             "This is a demo app. Package an app with a Rex connection to check it."
@@ -208,7 +208,7 @@ impl Bundle {
         let socket = bundle
             .socket
             .as_deref()
-            .context("The Rune app has no Rex socket.")?;
+            .context("The Collie app has no Rex socket.")?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -264,13 +264,16 @@ impl Bundle {
         let Some(resources) = resources_for(&executable) else {
             return Ok(None);
         };
-        let settings = match std::fs::read(resources.join("rune-rex.json")) {
+        // Bundles packaged as Rune Rex name their settings rune-rex.json.
+        let settings = match std::fs::read(resources.join("collie.json"))
+            .or_else(|_| std::fs::read(resources.join("rune-rex.json")))
+        {
             Ok(settings) => settings,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e).context("Cannot open Rune app settings"),
+            Err(e) => return Err(e).context("Cannot open Collie app settings"),
         };
         let mut bundle: Self =
-            serde_json::from_slice(&settings).context("Invalid Rune app settings")?;
+            serde_json::from_slice(&settings).context("Invalid Collie app settings")?;
         bundle.resources = resources;
         Ok(Some(bundle))
     }
@@ -279,45 +282,45 @@ impl Bundle {
         let socket = self
             .socket
             .as_ref()
-            .context("The Rune app has no Rex socket.")?;
+            .context("The Collie app has no Rex socket.")?;
         let mut command = if let Some(ssh) = &self.ssh {
             let mut command = Command::new(self.resources.join("scripts/forward-ssh.sh"));
             command
-                .env("RUNE_REX_SSH_HOST", &ssh.host)
-                .env("RUNE_REX_SSH_SOCKET", &ssh.socket)
-                .env_remove("RUNE_REX_SSH_CONFIG")
-                .env_remove("RUNE_REX_LOCAL_HQ_PORT");
+                .env("COLLIE_SSH_HOST", &ssh.host)
+                .env("COLLIE_SSH_SOCKET", &ssh.socket)
+                .env_remove("COLLIE_SSH_CONFIG")
+                .env_remove("COLLIE_LOCAL_HQ_PORT");
             if let Some(config) = &ssh.config {
-                command.env("RUNE_REX_SSH_CONFIG", config);
+                command.env("COLLIE_SSH_CONFIG", config);
             }
             if let Some(hq) = &self.hq {
                 let port = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
                     .local_addr()?
                     .port();
                 command
-                    .env("RUNE_REX_LOCAL_HQ_PORT", port.to_string())
-                    .env("RUNE_REX_HQ_PORT", hq.port.to_string());
+                    .env("COLLIE_LOCAL_HQ_PORT", port.to_string())
+                    .env("COLLIE_HQ_PORT", hq.port.to_string());
             }
             command
         } else {
             let hq = self
                 .hq
                 .as_ref()
-                .context("The Rune app has no HQ configuration.")?;
+                .context("The Collie app has no HQ configuration.")?;
             let client = hq
                 .client
                 .as_ref()
-                .context("The Rune app has no Rex CLI path.")?;
+                .context("The Collie app has no Rex CLI path.")?;
             let mut command = Command::new(self.resources.join("scripts/run-with-rex.sh"));
             command
                 .arg("--forward-only")
-                .env("RUNE_REX_CLIENT", client)
-                .env("RUNE_REX_HQ_TOKEN_FILE", &hq.token)
-                .env("RUNE_REX_HQ_PORT", hq.port.to_string());
+                .env("COLLIE_CLIENT", client)
+                .env("COLLIE_HQ_TOKEN_FILE", &hq.token)
+                .env("COLLIE_HQ_PORT", hq.port.to_string());
             command
         };
         let mut helper = command
-            .env("RUNE_REX_SOCKET", socket)
+            .env("COLLIE_SOCKET", socket)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -347,7 +350,7 @@ impl Bundle {
             if self.ssh.is_some() {
                 "SSH forward unavailable."
             } else {
-                "Rex HQ forward unavailable. Connect to the host in Rex before opening Rune."
+                "Rex HQ forward unavailable. Connect to the host in Rex before opening Collie."
             }
         );
         Ok(Forward {

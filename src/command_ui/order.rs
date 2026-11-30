@@ -66,10 +66,7 @@ impl Reordering {
 
 pub(crate) fn reconcile(s: &mut State) {
     if s.snapshot.sessions.is_empty()
-        || !matches!(
-            s.snapshot.connection,
-            rune_rex_prototype::worker::Connection::Online(_)
-        )
+        || !matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
     {
         return;
     }

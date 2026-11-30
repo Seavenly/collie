@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
+use collie::epic::{Model, Status, Story};
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
-use rune_rex_prototype::epic::{Model, Status, Story};
 
 use crate::{
     State, theme,

@@ -1,5 +1,5 @@
+use collie::worktree::DiffScope;
 use rune::{Align, El, Key, KeyEvent, Side, Tx, row};
-use rune_rex_prototype::worktree::DiffScope;
 
 use super::{
     Detail, FileRail, Layout, PatchContext, Selection, diff, drafts, files, local_comments, sizing,

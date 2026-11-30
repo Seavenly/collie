@@ -295,7 +295,7 @@ def load_pulls(gh, keys, ignored):
             f'p{i}: repository(owner: "{owner}", name: "{name}") {{ '
             f"pullRequest(number: {number}) {{ {FIELDS} }} }}"
         )
-    query = "query RuneWatchedPulls { " + " ".join(selections) + " }"
+    query = "query CollieWatchedPulls { " + " ".join(selections) + " }"
     raw = json.loads(hq_review.read_command(
         [gh, "api", "graphql", "-f", f"query={query}"], hq_review.FEED_LIMIT,
         accept_partial=True,

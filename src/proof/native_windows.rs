@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
+use collie::backend::Target;
 use rune::Runtime;
-use rune_rex_prototype::backend::Target;
 use serde::Deserialize;
 
 use super::{command, palette_chord, step, tap, wait};

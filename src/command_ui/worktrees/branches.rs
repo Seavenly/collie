@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     review_diff::escaped_path,
     worktree::{
@@ -9,6 +8,7 @@ use rune_rex_prototype::{
         qualified_branch_name,
     },
 };
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::WorktreeView;
 use crate::{

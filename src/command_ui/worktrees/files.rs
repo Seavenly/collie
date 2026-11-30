@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use collie::worktree::Repository;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
-use rune_rex_prototype::worktree::Repository;
 
 use super::{SCROLL, WorktreeView, file_diff, file_row_key};
 use crate::{

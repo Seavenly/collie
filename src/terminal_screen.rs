@@ -202,7 +202,10 @@ impl WebLink {
 }
 
 fn report_link_id(url: &str) -> Option<&str> {
-    let id = url.strip_prefix("rune-rex://report/")?;
+    // HQ printed rune-rex:// links before the rename to Collie.
+    let id = url
+        .strip_prefix("collie://report/")
+        .or_else(|| url.strip_prefix("rune-rex://report/"))?;
     (id.len() == 48
         && id
             .bytes()
@@ -583,6 +586,7 @@ fn text_links<'a>(
             offset += 1;
             let prefixes: &[&[u8]] = match cell(start).text.as_str() {
                 "h" => &[b"http://", b"https://"],
+                "c" => &[b"collie://report/"],
                 "r" => &[b"rune-rex://report/"],
                 _ => continue,
             };
@@ -794,8 +798,28 @@ mod tests {
             Some(id.as_str())
         );
         assert!(WebLink::parse(&format!("{report}/index.html")).is_none());
-        assert!(WebLink::parse("rune-rex://report/123").is_none());
+        assert!(WebLink::parse("collie://report/123").is_none());
         assert!(WebLink::parse("file:///private/index.html").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn collie_and_rune_rex_report_links_open_the_same_report() -> Result<()> {
+        let target = Target {
+            session: "session:scheme".into(),
+            block: "block:scheme".into(),
+        };
+        let id = "c".repeat(48);
+        let payload =
+            format!("collie://report/{id}\r\nrune-rex://report/{id}\r\nnotcollie://report/{id}");
+        let frame = TerminalScreen::from_vt(&target, 120, 4, payload.as_bytes())?;
+        for row in 0..2 {
+            assert_eq!(
+                frame.rows[row].web_link_at(3).unwrap().report_id(),
+                Some(id.as_str())
+            );
+        }
+        assert!(frame.rows[2].web_link_at(6).is_none());
         Ok(())
     }
 

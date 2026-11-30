@@ -12,7 +12,7 @@ import time
 def prove(binary, delay, limit):
     rex = shutil.which("rex")
     assert rex, "Rex is required for this proof"
-    with tempfile.TemporaryDirectory(prefix="rune-catalog-proof-") as directory:
+    with tempfile.TemporaryDirectory(prefix="collie-catalog-proof-") as directory:
         root = Path(directory)
         socket = root / "rex.sock"
         config = root / "init.lua"

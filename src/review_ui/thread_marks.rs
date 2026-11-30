@@ -1,10 +1,10 @@
 use std::{collections::BTreeMap, fmt::Write};
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
-use rune_rex_prototype::{
+use collie::{
     review::{Discussion, pull_url},
     review_diff::FileDiff,
 };
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 
 use super::{Anchor, Detail, ReviewState, chip, diff, linked_file, overview};
 use crate::{

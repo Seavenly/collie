@@ -26,7 +26,7 @@ def stop(process):
 
 def run(root, stack, binary=None, output=None):
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-               RUNE_REX_HQ_STATE=str(root / "hq"), XDG_CONFIG_HOME=str(root / "config"),
+               COLLIE_HQ_STATE=str(root / "hq"), XDG_CONFIG_HOME=str(root / "config"),
                XDG_STATE_HOME=str(root / "state"), HOME=str(root / "home"),
                CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
     Path(env["HOME"]).mkdir()
@@ -161,7 +161,7 @@ else:
     socket = root / "rex.sock"
     config = root / "rex.lua"
     config.touch()
-    env.update(REX_SERVER=str(socket), RUNE_REX_SOCKET=str(socket))
+    env.update(REX_SERVER=str(socket), COLLIE_SOCKET=str(socket))
     server = subprocess.Popen(
         [rex, "server", "run", "--listen", f"unix://{socket}", "--config", str(config),
          "--restore=false", "--state-dir", str(root / "rex")],
@@ -201,7 +201,7 @@ else:
     other_session, (other,) = space("Another task", pane(alias, "Terminal in the same checkout"))
     main_session, (main_block,) = space("Protected main", pane(main, "Main checkout"))
     host = [sys.executable, str(Path(__file__).with_name("hq-host.py"))]
-    clock = root / "archive-clock" if os.environ.get("RUNE_REX_TEST_ARCHIVE_GENERATION") else None
+    clock = root / "archive-clock" if os.environ.get("COLLIE_TEST_ARCHIVE_GENERATION") else None
     service_command = host
     if clock is not None:
         env["HQ_TEST_ARCHIVE_CLOCK"] = str(clock)
@@ -380,8 +380,8 @@ main()
         fixture = {"target": address(close_primary, space=close_session), "owner": old_owner, "gate": str(gate)}
         exact_close = subprocess.Popen(
             [binary, "--proof", output], env=dict(
-                env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                RUNE_REX_EXACT_CLOSE_PROOF=json.dumps(fixture),
+                env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                COLLIE_EXACT_CLOSE_PROOF=json.dumps(fixture),
             ),
         )
         stack.callback(stop, exact_close)
@@ -495,8 +495,8 @@ main()
                    "changed_file": str(linked / "private.env"),
                    "confirmations": [index for index, row in enumerate(fresh["steps"]) if row["confirmation"]]}
         subprocess.run([binary, "--proof", output], check=True, timeout=55,
-                       env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                                RUNE_REX_TASK_CLEANUP_PROOF=json.dumps(fixture)))
+                       env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                                COLLIE_TASK_CLEANUP_PROOF=json.dumps(fixture)))
     else:
         request["receipt"] = fresh["receipt"]
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -609,7 +609,7 @@ main()
     assert worktree_result["status"] == "failed" and "changed while it was closing" in worktree_result["detail"]
     assert (linked / "private.env").read_text() == "created while Git moved the worktree"
     assert git(linked, "branch", "--show-current") == "feature"
-    assert not list(root.glob(".rune-rex-cleanup-*")), "The restored checkout should leave no empty holding folder."
+    assert not list(root.glob(".collie-cleanup-*")), "The restored checkout should leave no empty holding folder."
     print("PASS a late ignored file restores the same moved checkout and leaves the branch intact")
 
     (linked / "private.env").unlink()
@@ -708,8 +708,8 @@ main()
     if binary:
         fixture = {"old": old, "invalid": invalid, "recent": recent}
         subprocess.run([binary, "--proof", output], check=True, timeout=30,
-                       env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                                RUNE_REX_ARCHIVE_RETENTION_PROOF=json.dumps(fixture)))
+                       env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                                COLLIE_ARCHIVE_RETENTION_PROOF=json.dumps(fixture)))
     else:
         assert http("/v1/archive/hide-old", {"entries": selection}) == {"hidden": 2}
         assert {identifier for identifier, row in visible_archive().items() if row["archive_hidden"]} == {old, invalid}
@@ -855,8 +855,8 @@ main()
             fixture = {"agent": owner, "worktree": str(directory),
                        "confirmations": [index for index, row in enumerate(plan["steps"]) if row["confirmation"]]}
             subprocess.run([binary, "--proof", output], check=True, timeout=35,
-                           env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                                    RUNE_REX_ARCHIVED_CLEANUP_PROOF=json.dumps(fixture)))
+                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                                    COLLIE_ARCHIVED_CLEANUP_PROOF=json.dumps(fixture)))
             result = http(result_path)["progress"]
         else:
             result = read_result(http("/v1/task-cleanup/start", selection))
@@ -943,8 +943,8 @@ main()
             fixture = {"agent": scope["agent"], "worktree": str(directory),
                        "confirm": last_step["confirmation"], "provider": provider}
             subprocess.run([binary, "--proof", output], check=True, timeout=45,
-                           env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                                    RUNE_REX_CLEANUP_RECHECK_PROOF=json.dumps(fixture)))
+                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                                    COLLIE_CLEANUP_RECHECK_PROOF=json.dumps(fixture)))
         else:
             result = read_result(http("/v1/task-cleanup/start", dict(
                 scope, receipt=remaining["receipt"], steps=[last_step["id"]],
@@ -995,8 +995,8 @@ main()
         fixture = {"agent": owner, "folder": str(parked), "protected_folder": str(protected),
                    "protected": address(protected_block, space=protected_session)}
         subprocess.run([binary, "--proof", output], check=True, timeout=35,
-                       env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                                RUNE_REX_CLEANUP_FOLDER_PROOF=json.dumps(fixture)))
+                       env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                                COLLIE_CLEANUP_FOLDER_PROOF=json.dumps(fixture)))
         assert (protected / "private.env").read_text() == "This ignored file must stay"
     print("PASS archived cleanup recovers its exact report after an HQ restart without moving the worktree again")
 
@@ -1005,8 +1005,8 @@ main()
         if binary:
             fixture = {"agent": owner, "folder": str(parked), "archived": archived, "verified": verified}
             subprocess.run([binary, "--proof", output], check=True, timeout=35,
-                           env=dict(env, RUNE_REX_HQ_URL=endpoint, RUNE_REX_HQ_TOKEN_FILE=str(token_file),
-                                    RUNE_REX_CLEANUP_RECOVERY_PROOF=json.dumps(fixture)))
+                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                                    COLLIE_CLEANUP_RECOVERY_PROOF=json.dumps(fixture)))
 
     resumed = http(f"/v1/agents/{owner}/resume", {})
     deadline = time.monotonic() + 8
@@ -1125,7 +1125,7 @@ time.sleep(60)
 
     assert history_step()["available"]
     git(main, "config", "extensions.worktreeConfig", "true")
-    git(history_checkout, "config", "--worktree", "rune.fixture-note", "worktree-specific setting")
+    git(history_checkout, "config", "--worktree", "collie.fixture-note", "worktree-specific setting")
     assert git(history_checkout, "status", "--porcelain") == ""
     worktree = history_step()
     assert not worktree["available"] and "Worktree-local Git configuration would be lost." in worktree["reasons"], worktree
@@ -1134,11 +1134,11 @@ time.sleep(60)
     local_config.write_text("")
     assert history_step()["available"]
     print("PASS a clean worktree retains its private Git configuration and an empty configuration adds no protection")
-    git(history_checkout, "update-ref", "refs/worktree/rune-fixture", "HEAD")
+    git(history_checkout, "update-ref", "refs/worktree/collie-fixture", "HEAD")
     assert git(history_checkout, "status", "--porcelain") == ""
     worktree = history_step()
     assert not worktree["available"] and "Worktree-local Git references would be lost." in worktree["reasons"], worktree
-    git(history_checkout, "update-ref", "-d", "refs/worktree/rune-fixture")
+    git(history_checkout, "update-ref", "-d", "refs/worktree/collie-fixture")
     git(history_checkout, "switch", "-q", "--detach")
     git(history_checkout, "commit", "--allow-empty", "-qm", "Local draft")
     draft = git(history_checkout, "rev-parse", "HEAD")

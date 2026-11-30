@@ -1,8 +1,8 @@
-use rune::{El, Tx};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     review::{Action, WorktreeLine},
 };
+use rune::{El, Tx};
 
 use crate::{
     State,

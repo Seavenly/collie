@@ -1,5 +1,5 @@
+use collie::worker::{Command, Connection};
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::worker::{Command, Connection};
 
 use crate::{
     State, theme,
@@ -24,7 +24,7 @@ fn status(s: &State) -> (&'static str, &'static str) {
         Connection::Online(_)
             if s.hq_worker
                 .as_ref()
-                .and_then(rune_rex_prototype::hq::Worker::last_read)
+                .and_then(collie::hq::Worker::last_read)
                 .is_none() =>
         {
             ("Connecting to HQ", "working")
@@ -99,7 +99,7 @@ pub(super) fn reconnect(s: &mut State, _: &mut Tx) {
 }
 
 fn fields(s: &State) -> Vec<(&'static str, String)> {
-    let mut fields = vec![("Rune", env!("CARGO_PKG_VERSION").into())];
+    let mut fields = vec![("Collie", env!("CARGO_PKG_VERSION").into())];
     if let Some(profile) = &s.profile {
         fields.push(("Profile", profile.clone()));
     }
@@ -115,7 +115,7 @@ fn fields(s: &State) -> Vec<(&'static str, String)> {
     {
         fields.push(("Catalog", format!("Retrying session list · {error}")));
     }
-    if let Ok(socket) = std::env::var("RUNE_REX_SOCKET") {
+    if let Some(socket) = collie::legacy::var("COLLIE_SOCKET") {
         fields.push(("Rex socket", socket));
     } else if let Some(bundle) = &s.bundle {
         if let Some((host, socket)) = bundle.ssh_destination() {

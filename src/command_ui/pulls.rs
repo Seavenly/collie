@@ -4,12 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune::{El, Key, KeyEvent, Tx, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::Agent,
     review::{Action, Lane, Overview, Pull, pull_url},
 };
+use rune::{El, Key, KeyEvent, Tx, col, row, text};
 
 use crate::{
     State,

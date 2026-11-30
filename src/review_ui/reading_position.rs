@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 
-use rune::Tx;
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     review::PinnedRange,
     review_diff::{Line, escaped_path},
     worktree::DiffScope,
 };
+use rune::Tx;
 use serde::{Deserialize, Serialize};
 
 use super::{Detail, LineMatch, PatchContext, ReviewState, Selection, diff, diff_key, match_line};

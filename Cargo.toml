@@ -1,8 +1,8 @@
 [package]
-name = "rune-rex-prototype"
+name = "collie"
 version = "0.508.0"
 edition = "2024"
-default-run = "rune-rex"
+default-run = "collie"
 
 [features]
 default = ["desktop"]
@@ -40,7 +40,7 @@ accesskit_windows = { path = ".deps/rune/vendor/accesskit_windows" }
 accesskit_atspi_common = { path = ".deps/rune/vendor/accesskit_atspi_common" }
 
 [[bin]]
-name = "rune-rex"
+name = "collie"
 path = "src/main.rs"
 required-features = ["desktop"]
 

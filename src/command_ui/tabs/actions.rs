@@ -3,11 +3,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx};
-use rune_rex_prototype::{
+use collie::{
     backend::{Session, Target, Window},
     worker::{Command, Connection},
 };
+use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use tokio::sync::oneshot;
 
 use crate::{

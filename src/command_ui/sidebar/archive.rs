@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
+use collie::hq::Agent;
 use rune::{El, GrowthSpec, Tx, col, el, row, text};
-use rune_rex_prototype::hq::Agent;
 
 use super::{AGENTS, CommandView, GROUP_ROW, pane_sizes};
 use crate::{

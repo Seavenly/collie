@@ -1,8 +1,8 @@
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     hq::ReviewDepth,
     review::{Labels, Snooze},
 };
+use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 
 use super::{
     Filter, Selection, Sort, clear_filter, cycle_sort, move_focus, open_scope, refresh, set_author,

@@ -9,12 +9,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use rune::Tx;
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{AgentPhase, Provider},
     worker::Connection,
 };
+use rune::Tx;
 use serde::Serialize;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
@@ -372,16 +372,7 @@ fn expire(directory: &Path, now: SystemTime) {
 }
 
 pub(super) fn directory(profile: Option<&str>) -> Option<PathBuf> {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    let root = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support/Rune Rex")
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| home().map(|home| home.join(".local/state")))?
-            .join("rune-rex")
-    };
+    let root = collie::legacy::state_root()?;
     Some(match profile {
         Some(name) => root.join("profiles").join(name).join("journal"),
         None => root.join("journal"),

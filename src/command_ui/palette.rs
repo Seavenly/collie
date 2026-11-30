@@ -1,12 +1,12 @@
 use std::time::Duration;
 
+use collie::{
+    backend::{Axis, Target},
+    worker::Connection,
+};
 use rune::{
     Chord, ChordKey, ChordMod, Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
     text_input,
-};
-use rune_rex_prototype::{
-    backend::{Axis, Target},
-    worker::Connection,
 };
 
 use super::{Group, finder, leader, navigation, pane_sizes, rename, repositories, split};

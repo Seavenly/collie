@@ -198,7 +198,7 @@ class GitHub:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ValueError("GitHub background read timed out.")
-        query = "query RuneEpicPulls { " + " ".join(fields) + " } " + PR_FIELDS
+        query = "query CollieEpicPulls { " + " ".join(fields) + " } " + PR_FIELDS
         raw = read_command(
             [self.executable("gh"), "api", "graphql", "--hostname", "github.com", "-f", f"query={query}"],
             FEED_LIMIT, timeout=min(8, remaining), accept_partial=True,
@@ -227,7 +227,7 @@ class Jira:
     @classmethod
     def configured(cls):
         settings = [os.environ.get(key) for key in
-                    ("RUNE_REX_EPIC_JIRA_URL", "RUNE_REX_EPIC_JIRA_EMAIL", "RUNE_REX_EPIC_JIRA_TOKEN_FILE")]
+                    ("COLLIE_EPIC_JIRA_URL", "COLLIE_EPIC_JIRA_EMAIL", "COLLIE_EPIC_JIRA_TOKEN_FILE")]
         return cls(*settings) if all(settings) else None
 
     def get(self, path, params, deadline):

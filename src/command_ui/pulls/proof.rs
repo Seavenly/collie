@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use collie::backend::Target;
 use rune::{Key, Runtime};
-use rune_rex_prototype::backend::Target;
 use serde::Deserialize;
 
 use crate::{
@@ -55,7 +55,7 @@ fn prove_sidebar_age_alignment(
         for agent in &mut s.attention.agents {
             if &agent.target == claude || &agent.target == codex {
                 snapshots.push(agent.clone());
-                agent.phase = rune_rex_prototype::hq::AgentPhase::Working;
+                agent.phase = collie::hq::AgentPhase::Working;
                 agent.phase_changed_at = Some(crate::ui::unix_time().saturating_sub(120));
                 agent.review_pr = (&agent.target == claude).then(|| CLAUDE.to_owned());
             }
@@ -257,7 +257,7 @@ fn prove_branch_link(rt: &mut Runtime<State>, dir: &Path, codex: &Target) -> Res
         step(rt);
     }
     ensure!(
-        has_text(rt, "Open PRs for rune/branch-lookup") && typed(&rt.state),
+        has_text(rt, "Open PRs for collie/branch-lookup") && typed(&rt.state),
         "Lookup should display exact branch results and preserve manual text"
     );
     ensure!(
@@ -338,7 +338,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
         .context("Conflict fixture PR")?
         .clone();
     signals.signals.conflicts = false;
-    signals.signals.checks = Some(rune_rex_prototype::review::PullChecks::Failing);
+    signals.signals.checks = Some(collie::review::PullChecks::Failing);
     signals.unanswered = Some(3);
     let cue = |pull: &_| crate::review_ui::PullStatus::new(pull).command_attention();
     ensure!(cue(&signals) == Some(("Checks failing", 2)));

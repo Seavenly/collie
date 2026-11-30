@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
+use collie::{backend::Target, hq::Notification};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::{backend::Target, hq::Notification};
 
 use super::notification_dot;
 use crate::{

@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use rune::{El, Key, KeyEvent, Tx, col, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::{Axis, Target},
     worker::Connection,
 };
+use rune::{El, Key, KeyEvent, Tx, col, row, text};
 
 use super::{
     CommandView, finder, navigation, palette, pane_sizes, rename, repositories, shortcuts, sidebar,

@@ -45,10 +45,13 @@ import sys
 
 script, previous, binary, output = sys.argv[1:]
 bundle = Path(previous)
-settings = bundle / "Contents" / "Resources" / "rune-rex.json"
+settings = bundle / "Contents" / "Resources" / "collie.json"
+if not settings.exists():
+    # A bundle packaged as Rune Rex, before the rename to Collie.
+    settings = settings.with_name("rune-rex.json")
 
 def invalid():
-    sys.exit("Could not read connection settings from the existing Rune app.")
+    sys.exit("Could not read connection settings from the existing Collie app.")
 
 try:
     with settings.open("rb") as stream:
@@ -124,7 +127,7 @@ fi
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || { echo "Invalid HQ server port." >&2; exit 64; }
 version=$(awk -F '"' '/^version = "/ { print $2; exit }' "$source_dir/Cargo.toml")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid app version." >&2; exit 65; }
-output=${output:-"$HOME/Applications/Rune Rex $version.app"}
+output=${output:-"$HOME/Applications/Collie $version.app"}
 [[ "$output" == /* && "$output" == *.app ]] || { echo "Output must be an absolute .app path." >&2; exit 64; }
 [[ ! -e "$output" ]] || { echo "An app already exists at $output" >&2; exit 73; }
 if [[ -z "$binary" ]]; then
@@ -132,13 +135,13 @@ if [[ -z "$binary" ]]; then
     cd "$source_dir"
     ./scripts/bootstrap.sh
     export ZIG="${ZIG:-$PWD/.deps/zig-0.17.0/zig}"
-    rustup run 1.99.1 cargo build --locked --bin rune-rex
+    rustup run 1.99.1 cargo build --locked --bin collie
   )
   target_dir=${CARGO_TARGET_DIR:-"$source_dir/target"}
   [[ "$target_dir" == /* ]] || target_dir="$source_dir/$target_dir"
-  binary="$target_dir/debug/rune-rex"
+  binary="$target_dir/debug/collie"
 fi
-[[ -x "$binary" ]] || { echo "The Rune binary is missing or not executable." >&2; exit 66; }
+[[ -x "$binary" ]] || { echo "The Collie binary is missing or not executable." >&2; exit 66; }
 python3 - "$binary" "$version" <<'PYTHON'
 import os
 import subprocess
@@ -149,18 +152,18 @@ try:
     output = subprocess.check_output([os.path.abspath(binary), "--version"], encoding="utf-8",
                                      stderr=subprocess.DEVNULL, timeout=4).strip()
 except (OSError, subprocess.SubprocessError, UnicodeError):
-    sys.exit("Cannot read the version of this Rune binary. Build the native binary from this source.")
-if output != f"rune-rex {version}":
-    sys.exit(f"The Rune binary version does not match source version {version}.")
+    sys.exit("Cannot read the version of this Collie binary. Build the native binary from this source.")
+if output != f"collie {version}":
+    sys.exit(f"The Collie binary version does not match source version {version}.")
 PYTHON
 parent=$(dirname "$output")
 mkdir -p "$parent"
-stage=$(mktemp -d "$parent/.rune-rex-stage.XXXXXX")
+stage=$(mktemp -d "$parent/.collie-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-bundle="$stage/Rune Rex.app"
+bundle="$stage/Collie.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/scripts"
-install -m 755 "$binary" "$contents/MacOS/rune-rex"
+install -m 755 "$binary" "$contents/MacOS/collie"
 install -m 755 "$source_dir/scripts/run-with-rex.sh" "$contents/Resources/scripts/run-with-rex.sh"
 install -m 755 "$source_dir/scripts/forward-ssh.sh" "$contents/Resources/scripts/forward-ssh.sh"
 python3 - "$contents" "$version" "$socket" "$token" "$client" "$port" "$demo" "$ssh_host" "$ssh_config" "$remote_socket" <<'PY'
@@ -173,11 +176,11 @@ contents, version, socket, token, client, port, demo, ssh_host, ssh_config, remo
 contents = Path(contents)
 info = {
     "CFBundleDevelopmentRegion": "en",
-    "CFBundleDisplayName": "Rune + Rex",
-    "CFBundleExecutable": "rune-rex",
-    "CFBundleIdentifier": "local.rune-rex.desktop",
+    "CFBundleDisplayName": "Collie",
+    "CFBundleExecutable": "collie",
+    "CFBundleIdentifier": "local.collie.desktop",
     "CFBundleInfoDictionaryVersion": "6.0",
-    "CFBundleName": "Rune Rex",
+    "CFBundleName": "Collie",
     "CFBundlePackageType": "APPL",
     "CFBundleShortVersionString": version,
     "CFBundleVersion": version,
@@ -196,7 +199,7 @@ if token:
         settings["hq"]["client"] = client
 with (contents / "Info.plist").open("wb") as file:
     plistlib.dump(info, file)
-with (contents / "Resources" / "rune-rex.json").open("w", encoding="utf-8") as file:
+with (contents / "Resources" / "collie.json").open("w", encoding="utf-8") as file:
     json.dump(settings, file)
 PY
 codesign --force --sign - "$bundle"

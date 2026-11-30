@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Answer Claude and approve Codex in one Rune window using disposable local models."""
+"""Answer Claude and approve Codex in one Collie window using disposable local models."""
 
 from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,8 +22,8 @@ from codex_test_api import AppServer, respond
 SCRIPTS = Path(__file__).resolve().parent
 CLAUDE = runpy.run_path(str(SCRIPTS / "test-claude-review.py"))
 HOST = runpy.run_path(str(SCRIPTS / "hq-host.py"))
-CODEX_MARKER = "RUNE_CODEX_PAIR_RESULT"
-CODEX_PROMPT = "Use the synthetic approval command in this isolated Rune fixture."
+CODEX_MARKER = "COLLIE_CODEX_PAIR_RESULT"
+CODEX_PROMPT = "Use the synthetic approval command in this isolated Collie fixture."
 CODEX_APPROVAL = "Approve Bash in the Codex terminal."
 CODEX_REPLY = "The isolated Codex approval completed."
 
@@ -55,7 +55,7 @@ class CodexModel(BaseHTTPRequestHandler):
             cls.command_output = output
             reply = CODEX_REPLY
         else:
-            reply = "Disposable Rune fixture session."
+            reply = "Disposable Collie fixture session."
         if output is None and "exec_command" in tools and CODEX_PROMPT in json.dumps(payload["input"]):
             item = {"type": "function_call", "name": "exec_command", "call_id": "pair-approval",
                     "arguments": json.dumps({"cmd": f"printf '{CODEX_MARKER}'", "login": False})}
@@ -103,7 +103,7 @@ enabled = false
 [projects.{json.dumps(str(cwd))}]
 trust_level = "trusted"
 [model_providers.fixture]
-name = "Rune fixture"
+name = "Collie fixture"
 base_url = "http://127.0.0.1:{port}/v1"
 wire_api = "responses"
 request_max_retries = 0
@@ -129,7 +129,7 @@ def run(binary, captures, root):
     base = {key: value for key, value in os.environ.items() if key in keep}
     base.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
                 XDG_STATE_HOME=str(home / "state"), XDG_CACHE_HOME=str(home / "cache"),
-                CODEX_HOME=str(config), RUNE_REX_HQ_STATE=str(state), REX_SERVER=str(sock),
+                CODEX_HOME=str(config), COLLIE_HQ_STATE=str(state), REX_SERVER=str(sock),
                 TERM="xterm-256color")
     with ExitStack() as resources:
         claude_model = resources.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), CLAUDE["Messages"]))
@@ -141,7 +141,7 @@ def run(binary, captures, root):
             claude = HOST["agent_command"]("claude")
             codex = HOST["agent_command"]("codex")
             env = CLAUDE["fixture_environment"](root, claude_model.server_port)
-        for key in ("REX_SESSION", "REX_BLOCK", "RUNE_REX_HQ_REVIEW", "RUNE_REX_HQ_TITLE"):
+        for key in ("REX_SESSION", "REX_BLOCK", "COLLIE_HQ_REVIEW", "COLLIE_HQ_TITLE"):
             env.pop(key, None)
         errors = resources.enter_context((captures / "codex-setup.log").open("w"))
         setup_codex(config, codex_model.server_port, work, codex, env, errors)
@@ -207,9 +207,9 @@ def run(binary, captures, root):
 
         try:
             await_state(requests_are_ready, "two real pending provider requests")
-            assert not CLAUDE["Messages"].received_answer, "Claude reported an answer before Rune opened its prompt"
+            assert not CLAUDE["Messages"].received_answer, "Claude reported an answer before Collie opened its prompt"
             assert CodexModel.command_output is None, (
-                "Codex returned command output before Rune approved the command", CodexModel.command_output,
+                "Codex returned command output before Collie approved the command", CodexModel.command_output,
             )
             hq_errors = resources.enter_context((captures / "hq.log").open("w"))
             hq = resources.enter_context(child(
@@ -224,8 +224,8 @@ def run(binary, captures, root):
                 "codex": {"target": codex_target, "prompt": CODEX_APPROVAL, "reply": CODEX_REPLY},
             }
             subprocess.run([str(binary), "--proof", str(captures)], timeout=50, check=True, env=dict(
-                env, RUNE_REX_SOCKET=str(sock), RUNE_REX_HQ_URL="http://" + listen.split()[-1],
-                RUNE_REX_HQ_TOKEN_FILE=str(state / "token"), RUNE_REX_CLI_PAIR_PROOF=json.dumps(fixture),
+                env, COLLIE_SOCKET=str(sock), COLLIE_HQ_URL="http://" + listen.split()[-1],
+                COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_CLI_PAIR_PROOF=json.dumps(fixture),
             ))
             assert CLAUDE["Messages"].received_answer, "The real Claude model never received its choice"
             assert CODEX_MARKER in json.dumps(CodexModel.command_output), "The real Codex command never ran"
@@ -242,5 +242,5 @@ def run(binary, captures, root):
 if __name__ == "__main__":
     binary, captures = map(lambda path: Path(path).resolve(), sys.argv[1:])
     captures.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="rune-provider-pair-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="collie-provider-pair-") as scratch:
         run(binary, captures, Path(scratch))

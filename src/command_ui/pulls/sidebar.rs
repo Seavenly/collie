@@ -1,8 +1,8 @@
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     review::{Overview, Pull},
 };
+use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 
 use crate::{
     State,

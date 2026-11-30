@@ -1,5 +1,5 @@
+use collie::terminal_screen::WebLink;
 use rune::{PointerPress, PopupItem, PopupMenu, Tx};
-use rune_rex_prototype::terminal_screen::WebLink;
 
 use super::{
     ReviewTerminal, TerminalVisit, copy_selection, input_target, jump_live, jump_to_live,
@@ -49,9 +49,9 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
             Some("live") => jump_live(s, tx),
             Some("side-panels") => pane_sizes::toggle_focus(s, tx),
             #[cfg(target_os = "macos")]
-            Some("open-rune-link") => {
+            Some("open-collie-link") => {
                 if let Some(link) = web_link {
-                    open_in_rune(s, &RoutedTerminal::Main(visit), &link, tx);
+                    open_in_collie(s, &RoutedTerminal::Main(visit), &link, tx);
                 }
             }
             _ => {
@@ -74,7 +74,7 @@ fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: boo
     if let Some(link) = web_link {
         menu = menu.separator();
         if preview {
-            menu = menu.item(PopupItem::new("open-rune-link", "Open in Rune"));
+            menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
         }
         if link.report_id().is_none() {
             menu = menu.item(PopupItem::new(
@@ -101,7 +101,12 @@ fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Resu
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn open_in_rune(s: &mut State, terminal: &RoutedTerminal, link: &WebLink, tx: &mut Tx) {
+pub(super) fn open_in_collie(
+    s: &mut State,
+    terminal: &RoutedTerminal,
+    link: &WebLink,
+    tx: &mut Tx,
+) {
     if !terminal.current(s) || !can_preview(s, terminal) {
         return;
     }
@@ -166,9 +171,9 @@ pub(super) fn review(
             Some("find") => search::open_target(s, tx, target),
             Some("live") => jump_to_live(s, tx, &target),
             #[cfg(target_os = "macos")]
-            Some("open-rune-link") => {
+            Some("open-collie-link") => {
                 if let Some(link) = link {
-                    open_in_rune(s, &target, &link, tx);
+                    open_in_collie(s, &target, &link, tx);
                 }
             }
             _ => {

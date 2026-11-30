@@ -1,8 +1,8 @@
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
-use rune_rex_prototype::{
+use collie::{
     hq::{Provider, ReviewDepth},
     worker::Connection,
 };
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::repositories;
 use crate::{
@@ -328,11 +328,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                 .wrap()
                 .color(color("#f5b497")),
         );
-        if let Some(url) = draft
-            .review
-            .as_deref()
-            .and_then(rune_rex_prototype::review::pull_url)
-        {
+        if let Some(url) = draft.review.as_deref().and_then(collie::review::pull_url) {
             problem = problem.child(row().child(button(
                 "launch-open-review-github",
                 "Open PR on GitHub",

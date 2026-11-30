@@ -26,8 +26,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
+# Collie was called Rune Rex. Honour settings under the old names, before the
+# HQ modules below read the environment.
+for _name in [name for name in os.environ if name.startswith(("RUNE_REX_", "RUNE_HQ_"))]:
+    os.environ.setdefault(
+        _name.replace("RUNE_REX_", "COLLIE_", 1) if _name.startswith("RUNE_REX_")
+        else _name.replace("RUNE_HQ_", "COLLIE_HQ_", 1),
+        os.environ[_name])
+
 import hq_activity
 import hq_archive
+import hq_legacy
 import hq_brief
 import hq_brief_document
 import hq_clipboard
@@ -52,8 +61,10 @@ REVIEW_DEPTHS = ("walkthrough", "quick", "detailed", "feedback")
 
 
 def workspace():
+    if "COLLIE_HQ_STATE" in os.environ:
+        return Path(os.environ["COLLIE_HQ_STATE"])
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    return Path(os.environ.get("RUNE_REX_HQ_STATE", state / "rune-rex-hq"))
+    return hq_legacy.migrated(state / "rune-rex-hq", state / "collie-hq")
 
 
 @contextmanager
@@ -712,12 +723,12 @@ def register_agent(db, provider, payload, background_viewer=False):
     if not isinstance(cwd, str) or not Path(cwd).is_absolute():
         raise ValueError("The agent's working directory must be an absolute path.")
     checkout = read_checkout(cwd)
-    title = payload.get("session_title") or os.environ.get("RUNE_REX_HQ_TITLE")
+    title = payload.get("session_title") or os.environ.get("COLLIE_HQ_TITLE")
     if not isinstance(title, str) or not title.strip():
         name = "Claude" if provider == "claude" else "Codex"
         title = f"{name} · {Path(cwd).name}" if Path(cwd).name else name
     review_pr = None
-    if review := os.environ.get("RUNE_REX_HQ_REVIEW"):
+    if review := os.environ.get("COLLIE_HQ_REVIEW"):
         repo, number = hq_review.coordinate(review)
         review_pr = f"{repo}#{number}"
     hq_task_attention.lock(db)
@@ -2236,7 +2247,7 @@ def agent_command(provider, session_id=None):
 
 
 def agent_environment(root, title):
-    return dict(os.environ, RUNE_REX_HQ_STATE=str(root), RUNE_REX_HQ_TITLE=title)
+    return dict(os.environ, COLLIE_HQ_STATE=str(root), COLLIE_HQ_TITLE=title)
 
 
 @contextmanager
@@ -2670,7 +2681,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             if patch:
                 body = value.encode("utf-8")
-                headers = list(zip(("X-Rune-Git-Base", "X-Rune-Git-Head"), pinned)) if pinned else ()
+                # Older apps read the X-Rune names; send both until they are gone.
+                headers = [header for prefix in ("X-Collie-Git", "X-Rune-Git")
+                           for header in zip((f"{prefix}-Base", f"{prefix}-Head"), pinned)] if pinned else ()
                 self.respond("text/plain; charset=utf-8", len(body), headers=headers)
                 self.wfile.write(body)
             else:
@@ -3294,7 +3307,7 @@ def main():
         prompt = consume_prompt(args.state, args.prompt_ticket) if args.prompt_ticket else ""
         if args.review is not None:
             repo, number = hq_review.coordinate(args.review)
-            env["RUNE_REX_HQ_REVIEW"] = f"{repo}#{number}"
+            env["COLLIE_HQ_REVIEW"] = f"{repo}#{number}"
             url = f"https://github.com/{repo}/pull/{number}"
             if args.review_depth == "detailed":
                 review_prompt = (
@@ -3325,7 +3338,7 @@ def main():
             prompt = f"{review_prompt}\n\n{prompt}" if prompt else review_prompt
         if prompt:
             command.extend(("--", prompt))
-        with track_review_launch(args.state, env.get("RUNE_REX_HQ_REVIEW") if args.review else None,
+        with track_review_launch(args.state, env.get("COLLIE_HQ_REVIEW") if args.review else None,
                                  args.provider, address):
             raise SystemExit(subprocess.run(command, env=env, check=False).returncode)
     root = workspace()

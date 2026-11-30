@@ -493,12 +493,12 @@ pub struct Worker {
 
 impl Worker {
     pub fn from_environment(wake: impl Fn() + Send + Sync + 'static) -> Result<Option<Self>> {
-        let Some(origin) = std::env::var_os("RUNE_REX_HQ_URL") else {
+        let Some(origin) = crate::legacy::var_os("COLLIE_HQ_URL") else {
             return Ok(None);
         };
         let origin = origin.to_str().context("Invalid HQ URL")?;
         let token =
-            std::env::var_os("RUNE_REX_HQ_TOKEN_FILE").context("HQ token file is missing")?;
+            crate::legacy::var_os("COLLIE_HQ_TOKEN_FILE").context("HQ token file is missing")?;
         Self::start(origin, token.as_ref(), wake).map(Some)
     }
 
@@ -1311,7 +1311,7 @@ impl Client {
                     )?;
                     ensure!(
                         response.status().as_u16() != 404,
-                        "Update HQ on the Rex host to open lazygit from Rune."
+                        "Update HQ on the Rex host to open lazygit from Collie."
                     );
                     decode(response, 64 * 1024)
                 })()

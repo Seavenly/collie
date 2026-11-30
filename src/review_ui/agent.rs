@@ -1,9 +1,9 @@
-use rune::{El, Key, ScrollSpec, Tx, col};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{Agent, Provider, ReviewLaunch},
     worker::{Command, Connection, ReviewAgentRoute, TerminalInput},
 };
+use rune::{El, Key, ScrollSpec, Tx, col};
 
 use super::chip;
 use crate::{
@@ -34,7 +34,7 @@ impl Request {
 #[derive(Clone, Copy)]
 pub(super) enum Companion<'a> {
     Tracked(&'a Agent),
-    Starting(&'a ReviewLaunch, &'a rune_rex_prototype::backend::Block),
+    Starting(&'a ReviewLaunch, &'a collie::backend::Block),
 }
 
 impl<'a> Companion<'a> {
@@ -79,9 +79,11 @@ impl<'a> Companion<'a> {
             Self::Tracked(_) => None,
             Self::Starting(receipt, _) => Some(match receipt.provider {
                 Provider::Codex => {
-                    "Tracking pending. To enable it, use /hooks in this terminal to review Rune’s hooks, then send a prompt."
+                    "Tracking pending. To enable it, use /hooks in this terminal to review Collie’s hooks, then send a prompt."
                 }
-                Provider::Claude => "Tracking starts when Claude reports its conversation to Rune.",
+                Provider::Claude => {
+                    "Tracking starts when Claude reports its conversation to Collie."
+                }
             }),
         }
     }

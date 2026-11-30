@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
+use collie::review_diff::Diff;
 use rune::Tx;
-use rune_rex_prototype::review_diff::Diff;
 use serde::{Deserialize, Serialize};
 
 use crate::{

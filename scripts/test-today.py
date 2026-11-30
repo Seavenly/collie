@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Today with a disposable notes repository, Rex and native Rune controls."""
+"""Verify Today with a disposable notes repository, Rex and native Collie controls."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import date, datetime, time as day_time, timedelta, timezone
@@ -908,7 +908,7 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
     eventually(lambda: any(json.loads(file.read_text())["key"] == parallel for file in observed.iterdir()))
     if binary:
         typing = targets["codex"]
-        if os.environ.get("RUNE_REX_TEST_TODAY_CONVERSATIONS") == "typing":
+        if os.environ.get("COLLIE_TEST_TODAY_CONVERSATIONS") == "typing":
             shell = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
                 "shell": "none", "cwd": str(checkout), "command": [
                     "/bin/sh", "-c", "echo TODAY_CODEX_TERMINAL; stty raw -echo; exec /bin/cat",
@@ -917,9 +917,9 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
             coding = rpc("session.create", {"label": "Ongoing input fixture",
                                             "initial_windows": [{"layout": shell}]})
             typing = {"session": coding["session_id"], "block": coding["initial_windows"][0]["block_ids"][0]}
-        proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=origin,
-                         RUNE_REX_HQ_TOKEN_FILE=str(root / "hq/token"),
-                         RUNE_REX_TODAY_CONVERSATION_PROOF=json.dumps({
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
+                         COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"),
+                         COLLIE_TODAY_CONVERSATION_PROOF=json.dumps({
                              **refs, "background": background_ui["sessionId"],
                              "rapid_first": env["TODAY_CONVERSATION_RAPID_FIRST"],
                              "rapid_second": env["TODAY_CONVERSATION_RAPID_SECOND"],
@@ -959,8 +959,8 @@ def run(root, binary, artifacts, stack):
     notes = root / "notes"
     notes.mkdir()
     config = root / "config"
-    (config / "rune-rex").mkdir(parents=True)
-    settings = config / "rune-rex/today.json"
+    (config / "collie").mkdir(parents=True)
+    settings = config / "collie/today.json"
     socket = root / "rex.sock"
     fake_bin = root / "bin"
     fake_bin.mkdir()
@@ -974,15 +974,15 @@ def run(root, binary, artifacts, stack):
     codex.chmod(0o700)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(root / "state"),
-               XDG_DATA_HOME=str(root / "data"), RUNE_REX_HQ_STATE=str(root / "hq"))
-    env.pop("RUNE_REX_NOTES_DIR", None)
-    conversation_test = os.environ.get("RUNE_REX_TEST_TODAY_CONVERSATIONS") and sys.platform.startswith("linux")
+               XDG_DATA_HOME=str(root / "data"), COLLIE_HQ_STATE=str(root / "hq"))
+    env.pop("COLLIE_NOTES_DIR", None)
+    conversation_test = os.environ.get("COLLIE_TEST_TODAY_CONVERSATIONS") and sys.platform.startswith("linux")
     if conversation_test:
         # The provider fixtures must be in the environment before Rex starts.
         fixture_path = root / "conversation-brief.json"
         fixture_path.write_text('{"did":[{"refs":[]}]}')
         conversation_fixture_data = conversation_fixture(root, fake_bin, env, notes, fixture_path)
-    edit_test = os.environ.get("RUNE_REX_TEST_TODAY_EDITOR")
+    edit_test = os.environ.get("COLLIE_TEST_TODAY_EDITOR")
     if edit_test:
         log = root / "editor-launches"
         log.mkdir()
@@ -1048,7 +1048,7 @@ hq_conversations.find = delayed
 sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name="__main__")
 """, host[1]]
-    if os.environ.get("RUNE_REX_TEST_SLOW_TODAY") or os.environ.get("RUNE_REX_TEST_INBOX_COMMITS"):
+    if os.environ.get("COLLIE_TEST_SLOW_TODAY") or os.environ.get("COLLIE_TEST_INBOX_COMMITS"):
         env["PYTHONPATH"] = str(repo)
         env["TODAY_SLOW_FIXTURE"] = str(root / "slow-brief")
         env["TODAY_INBOX_WRITE_GATE"] = str(root / "hold-inbox-write")
@@ -1128,7 +1128,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                input=json.dumps(scratch), env=env)
     day = date.today()
     inbox, yday, before = snapshot_fixture(notes, day, ids)
-    copy_test = os.environ.get("RUNE_REX_TEST_COPY_BRIEF")
+    copy_test = os.environ.get("COLLIE_TEST_COPY_BRIEF")
     if copy_test:
         (notes / "briefs" / f"{yday}.json").write_text(json.dumps({
             "version": 1, "date": yday,
@@ -1203,8 +1203,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         assert not historical["triage"]["brief"]
         assert [row["title"] for row in historical["brief"]["items"]] == ["Check yesterday's decision"]
         if binary:
-            ui = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=origin,
-                      RUNE_REX_HQ_TOKEN_FILE=str(root / "hq/token"), RUNE_REX_TODAY_PROOF=f"copy:{yday}")
+            ui = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
+                      COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=f"copy:{yday}")
             subprocess.run([str(binary), "--profile", "fixture-today-copy", "--proof", str(artifacts)],
                            env=ui, check=True, timeout=30)
         assert invoke(["git", "status", "--porcelain"], cwd=notes) == ""
@@ -1260,10 +1260,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         settings.write_text(json.dumps({"notes_root": str(notes),
                                         "notes_editor": ["nvim", "+{line}", "--", "{file}"]}))
         if binary:
-            editor_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=origin,
-                              RUNE_REX_HQ_TOKEN_FILE=str(root / "hq/token"), RUNE_REX_TODAY_PROOF=due)
+            editor_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
+                              COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
             subprocess.run([str(binary), "--profile", "today-editor-focus", "--proof", str(artifacts)],
-                           env=dict(editor_env, RUNE_REX_TODAY_EDITOR_PROOF="focus"),
+                           env=dict(editor_env, COLLIE_TODAY_EDITOR_PROOF="focus"),
                            check=True, timeout=45)
             briefs = notes / "briefs"
             for name, mode in ((f"{yday}.md", "repair"), (f"{day}.json", "missing")):
@@ -1272,7 +1272,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 path.unlink()
                 try:
                     subprocess.run([str(binary), "--profile", f"today-editor-{mode}", "--proof", str(artifacts)],
-                                   env=dict(editor_env, RUNE_REX_TODAY_EDITOR_PROOF=mode),
+                                   env=dict(editor_env, COLLIE_TODAY_EDITOR_PROOF=mode),
                                    check=True, timeout=45)
                 finally:
                     path.write_bytes(content)
@@ -1280,17 +1280,17 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         assert invoke(["git", "rev-parse", "HEAD"], cwd=notes) == commit
         assert invoke(["git", "status", "--porcelain"], cwd=notes) == ""
         return
-    if os.environ.get("RUNE_REX_TEST_INBOX_COMMITS"):
+    if os.environ.get("COLLIE_TEST_INBOX_COMMITS"):
         verify_inbox_commits(root, notes, inbox, settings, first, http, start)
         if binary:
             before_ui = invoke(["git", "rev-parse", "HEAD"], cwd=notes).strip()
             hook = notes / ".git/hooks/pre-commit"
             hook.write_text('#!/bin/sh\necho "Review the inbox wording before saving" >&2\nexit 1\n')
             hook.chmod(0o755)
-            proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=origin,
-                             RUNE_REX_HQ_TOKEN_FILE=str(root / "hq/token"), RUNE_REX_TODAY_PROOF=due,
-                             RUNE_REX_TODAY_INBOX_COMMIT_PROOF="1",
-                             RUNE_REX_TODAY_INBOX_HOOK=str(hook))
+            proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
+                             COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due,
+                             COLLIE_TODAY_INBOX_COMMIT_PROOF="1",
+                             COLLIE_TODAY_INBOX_HOOK=str(hook))
             subprocess.run([str(binary), "--profile", "fixture-today-git", "--proof", str(artifacts)],
                            env=proof_env, check=True, timeout=50)
             assert not hook.exists()
@@ -1298,11 +1298,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             assert invoke(["git", "rev-list", "--count", f"{before_ui}..HEAD"], cwd=notes).strip() == "4"
         return
     if binary:
-        proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=origin,
-                         RUNE_REX_HQ_TOKEN_FILE=str(root / "hq/token"), RUNE_REX_TODAY_PROOF=due)
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
+                         COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / "app-home")
-        seconds = int(env.get("RUNE_REX_TODAY_SOAK_SECONDS", "0"))
+        seconds = int(env.get("COLLIE_TODAY_SOAK_SECONDS", "0"))
         app = [str(binary), "--profile", "fixture-today", "--proof", str(artifacts)]
         subprocess.run(app, env=proof_env, check=True, timeout=55 + seconds)
         observed = http()
@@ -1314,7 +1314,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             print("PASS the new day resets visible triage and preserves the prior day's saved action")
             return
         assert observed["triage"]["handled"] == 1
-        if os.environ.get("RUNE_REX_TEST_TODAY_REVIEW_RETURN"):
+        if os.environ.get("COLLIE_TEST_TODAY_REVIEW_RETURN"):
             path = notes / "briefs" / f"{before}.json"
             current_path = notes / "briefs" / f"{day}.json"
             current_contents = current_path.read_bytes()
@@ -1331,8 +1331,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             current_path.write_text(json.dumps(current))
             try:
                 subprocess.run([str(binary), "--profile", "fixture-today-back", "--proof", str(artifacts)],
-                               env=dict(proof_env, RUNE_REX_TODAY_PROOF=f"review-return:{before}",
-                                        RUNE_REX_TODAY_REWRITE_FILE=str(path)),
+                               env=dict(proof_env, COLLIE_TODAY_PROOF=f"review-return:{before}",
+                                        COLLIE_TODAY_REWRITE_FILE=str(path)),
                                check=True, timeout=30)
             finally:
                 path.unlink(missing_ok=True)
@@ -1347,7 +1347,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
         eventually(lambda: codex_agent()["archived_at"])
         subprocess.run(app, check=True, timeout=30,
-                       env=dict(proof_env, RUNE_REX_TODAY_RESUME_PROOF="1", RUNE_REX_TODAY_SAVED_WIDTH="1"))
+                       env=dict(proof_env, COLLIE_TODAY_RESUME_PROOF="1", COLLIE_TODAY_SAVED_WIDTH="1"))
         resumed = codex_agent()
         assert resumed["block"] != old["block"] and resumed["archived_at"] is None
         print("PASS archived Codex opens the same conversation from a Today session reference")
@@ -1459,7 +1459,7 @@ def verify_day_rollover(environment, day, due):
     timezone_offset = timezone.utc
     first = datetime.combine(day, datetime.min.time(), tzinfo=timezone_offset) + timedelta(hours=12)
     tomorrow = first + timedelta(days=1)
-    state = Path(environment["RUNE_REX_HQ_STATE"])
+    state = Path(environment["COLLIE_HQ_STATE"])
     with patch.dict(os.environ, environment), host["open_db"](state) as db:
         current = hq_today.snapshot(db, now=first)
         db.commit()
@@ -1548,5 +1548,5 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     artifacts = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/today")
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-today-")))
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-today-")))
         run(root, binary, artifacts, stack)

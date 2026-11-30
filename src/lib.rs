@@ -2,6 +2,7 @@
 pub mod backend;
 pub mod epic;
 pub mod hq;
+pub mod legacy;
 pub mod protocol;
 pub mod repos;
 pub mod review;

@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
-use rune::{Cursor, Drag, El, Live, Phase, Tx, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::{Layout, Session, Target, Window},
     worker::Connection,
 };
+use rune::{Cursor, Drag, El, Live, Phase, Tx, el, row, text};
 
 use super::{Direction, layers, selected_window};
 use crate::{

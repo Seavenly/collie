@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 
-use rune::Tx;
-use rune_rex_prototype::{
+use collie::{
     backend::{Session, Target},
     worker::Connection,
 };
+use rune::Tx;
 
 use crate::{State, command_ui::Catalog};
 

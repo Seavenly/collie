@@ -1,4 +1,4 @@
-use rune_rex_prototype::review_diff::{Diff, FileDiff, Kind, Line, Status};
+use collie::review_diff::{Diff, FileDiff, Kind, Line, Status};
 
 use super::Anchor;
 

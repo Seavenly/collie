@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
+use collie::worker::{Command, Connection};
 use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, el};
-use rune_rex_prototype::worker::{Command, Connection};
 
 use super::{Completion, Visit, selected_window, showing_shell_workspace, submit};
 use crate::{

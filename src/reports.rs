@@ -1,14 +1,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use percent_encoding::percent_decode_str;
-use rune::Tx;
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::Report,
     review::{commit_id, pull_reference},
     worker::Connection,
     worktree::{DiffScope, ReportPatch},
 };
+use percent_encoding::percent_decode_str;
+use rune::Tx;
 
 use crate::State;
 
@@ -190,7 +190,12 @@ impl PatchLink {
         let mut line_text = None;
         let mut also = Vec::new();
         let mut hunks = Vec::new();
-        for pair in fragment.strip_prefix("rune-review?")?.split('&') {
+        for pair in fragment
+            .strip_prefix("collie-review?")
+            // Reports written before the rename to Collie link with rune-review.
+            .or_else(|| fragment.strip_prefix("rune-review?"))?
+            .split('&')
+        {
             let (key, value) = pair.split_once('=')?;
             let value = percent_decode_str(value).decode_utf8().ok()?;
             match key {
@@ -345,21 +350,31 @@ pub(super) fn open_patch_link(
 #[cfg(test)]
 mod tests {
     use super::{Patch, PatchLink};
-    use rune_rex_prototype::worktree::DiffScope;
+    use collie::worktree::DiffScope;
 
     #[test]
     fn a_patch_link_preserves_encoded_paths_and_line_side() {
         let link = PatchLink::parse(
-            "rune-review?pr=Org%2FRepo%2342&file=docs%2Fcaf%C3%A9%20%26%20v%2B%25.md&line=9&side=old",
+            "collie-review?pr=Org%2FRepo%2342&file=docs%2Fcaf%C3%A9%20%26%20v%2B%25.md&line=9&side=old",
         ).unwrap();
         assert_eq!(link.patch, Patch::Pull("org/repo#42".into()));
         assert_eq!(link.file, "docs/café & v+%.md");
         assert_eq!(link.line, Some(9));
         assert!(link.old);
-        let guarded =
-            PatchLink::parse("rune-review?pr=org/repo%2342&file=src/a&line=3&text=%09a%20%26%20b")
-                .unwrap();
+        let guarded = PatchLink::parse(
+            "collie-review?pr=org/repo%2342&file=src/a&line=3&text=%09a%20%26%20b",
+        )
+        .unwrap();
         assert_eq!(guarded.line_text.as_deref(), Some("a & b"));
+    }
+
+    #[test]
+    fn reports_from_before_the_rename_keep_working_links() {
+        let link = PatchLink::parse("rune-review?pr=org/repo%2342&file=src/a.rs&line=3").unwrap();
+        assert_eq!(link.patch, Patch::Pull("org/repo#42".into()));
+        assert_eq!(link.file, "src/a.rs");
+        assert_eq!(link.line, Some(3));
+        assert!(PatchLink::parse("other-review?pr=org/repo%2342&file=src/a.rs").is_none());
     }
 
     #[test]
@@ -383,7 +398,7 @@ mod tests {
             "pr=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F42&file=src/file.rs",
         ] {
             assert!(
-                PatchLink::parse(&format!("rune-review?{fields}")).is_none(),
+                PatchLink::parse(&format!("collie-review?{fields}")).is_none(),
                 "{fields}"
             );
         }
@@ -392,12 +407,12 @@ mod tests {
 
     #[test]
     fn pull_links_keep_an_ordered_group_of_distinct_paths() {
-        let route = "rune-review?pr=org/repo%2342&file=src/a&also=docs/caf%C3%A9&also=src/c";
+        let route = "collie-review?pr=org/repo%2342&file=src/a&also=docs/caf%C3%A9&also=src/c";
         let link = PatchLink::parse(route).unwrap();
         assert_eq!(link.file, "src/a");
         assert_eq!(link.also, ["docs/café", "src/c"]);
         let too_many = (0..16).fold(
-            "rune-review?pr=org/repo%2342&file=src/a".to_owned(),
+            "collie-review?pr=org/repo%2342&file=src/a".to_owned(),
             |route, index| format!("{route}&also=src/{index}"),
         );
         assert!(PatchLink::parse(&too_many).is_none());
@@ -406,7 +421,7 @@ mod tests {
     #[test]
     fn a_worktree_link_uses_an_exact_checkout_and_patch_scope() {
         let link = PatchLink::parse(
-            "rune-review?root=%2Fwork%2Fcaf%C3%A9&scope=untracked&file=src%2Fnew.rs&line=2",
+            "collie-review?root=%2Fwork%2Fcaf%C3%A9&scope=untracked&file=src%2Fnew.rs&line=2",
         )
         .unwrap();
         assert_eq!(
@@ -427,7 +442,7 @@ mod tests {
             "root=%2Fwork%00&scope=staged",
         ] {
             assert!(
-                PatchLink::parse(&format!("rune-review?{fields}&file=src/new.rs")).is_none(),
+                PatchLink::parse(&format!("collie-review?{fields}&file=src/new.rs")).is_none(),
                 "{fields}"
             );
         }
@@ -438,7 +453,7 @@ mod tests {
         let base = "a".repeat(40);
         let head = "b".repeat(40);
         let link = PatchLink::parse(&format!(
-            "rune-review?root=%2Fwork&scope=committed&file=src/lib.rs&base={base}&head={head}"
+            "collie-review?root=%2Fwork&scope=committed&file=src/lib.rs&base={base}&head={head}"
         ))
         .unwrap();
         assert_eq!(
@@ -459,7 +474,7 @@ mod tests {
         ] {
             assert!(
                 PatchLink::parse(&format!(
-                    "rune-review?root=%2Fwork&file=src/lib.rs&{fields}"
+                    "collie-review?root=%2Fwork&file=src/lib.rs&{fields}"
                 ))
                 .is_none()
             );

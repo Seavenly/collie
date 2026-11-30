@@ -183,11 +183,11 @@ def prove(binary, proof, root, mode):
                 thread.start()
                 try:
                     env = os.environ.copy()
-                    env.pop("RUNE_REX_HQ_URL", None)
-                    env.update(RUNE_REX_SOCKET=str(front), RUNE_REX_CATALOG_PROOF=mode,
-                               RUNE_REX_CATALOG_ROOT=str(root))
+                    env.pop("COLLIE_HQ_URL", None)
+                    env.update(COLLIE_SOCKET=str(front), COLLIE_CATALOG_PROOF=mode,
+                               COLLIE_CATALOG_ROOT=str(root))
                     if hidden is not None:
-                        env["RUNE_REX_CATALOG_HIDDEN_BLOCK"] = hidden
+                        env["COLLIE_CATALOG_HIDDEN_BLOCK"] = hidden
                     subprocess.run([binary, "--proof", proof], env=env, timeout=45, check=True)
                     if mode == "mutation":
                         assert (root / "mutation-count").read_text().splitlines() == ["1"]
@@ -202,5 +202,5 @@ def prove(binary, proof, root, mode):
 if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input")
-    with tempfile.TemporaryDirectory(prefix="rune-catalog-recovery-") as directory:
+    with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

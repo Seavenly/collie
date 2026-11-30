@@ -1,10 +1,10 @@
 use super::{app_chord, screenshot, step, tap, wait};
 use anyhow::{Context, Result, ensure};
-use rune::Runtime;
-use rune_rex_prototype::{
+use collie::{
     backend::{Backend, Target},
     terminal_screen::TerminalFrame,
 };
+use rune::Runtime;
 use serde::Deserialize;
 use serde_json::json;
 use std::{path::Path, process::Command};
@@ -83,7 +83,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     check_position(rt)?;
     ensure!(
         rt.find(&rear_layer).is_some() && rt.find(&hidden_layer).is_none(),
-        "Rune should render both visible layers and leave the minimized layer hidden"
+        "Collie should render both visible layers and leave the minimized layer hidden"
     );
     wait(rt, |s| {
         s.snapshot.split_panes.get(&passive).is_some_and(|output| {
@@ -95,7 +95,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let mut peer = runtime.block_on(Backend::connect(&socket))?;
     runtime.block_on(peer.take_size(&floating, 141, 45))?;
     tap(rt, &format!("split-focus/{}", floating.block))?;
@@ -356,7 +356,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         }
     }
     println!(
-        "PASS Rune follows Rex floating bounds, shared input, internal split resize, zoom, minimize and restore"
+        "PASS Collie follows Rex floating bounds, shared input, internal split resize, zoom, minimize and restore"
     );
     Ok(())
 }
@@ -582,10 +582,7 @@ fn type_into_moved_pane(rt: &mut Runtime<State>, selected: &Target, marker: &str
     })
 }
 
-fn owner_window<'a>(
-    s: &'a State,
-    target: &Target,
-) -> Option<&'a rune_rex_prototype::backend::Window> {
+fn owner_window<'a>(s: &'a State, target: &Target) -> Option<&'a collie::backend::Window> {
     s.snapshot
         .sessions
         .iter()

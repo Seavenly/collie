@@ -73,7 +73,7 @@ def patch_fragment(query, file, line, side, line_text, for_html, also=(), hunks=
         query["text"] = line_text
     if selections:
         query["hunk"] = selections
-    fragment = "#rune-review?" + urlencode(query, doseq=True, quote_via=quote)
+    fragment = "#collie-review?" + urlencode(query, doseq=True, quote_via=quote)
     if len(fragment) > 4097:
         raise ValueError("The patch reference is too long. Use a shorter line excerpt or file path.")
     return escape(fragment, quote=True) if for_html else fragment
@@ -155,9 +155,9 @@ def publish(root, db, address, source):
 
 
 def terminal_url(report_id):
-    return f"rune-rex://report/{report_id}"
+    return f"collie://report/{report_id}"
 
 
 def terminal_link(report_id):
     url = terminal_url(report_id)
-    return f"\x1b]8;;{url}\x1b\\Open task report in Rune\x1b]8;;\x1b\\"
+    return f"\x1b]8;;{url}\x1b\\Open task report in Collie\x1b]8;;\x1b\\"

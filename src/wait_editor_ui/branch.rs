@@ -1,5 +1,5 @@
+use collie::hq::{BranchPulls, PrCondition};
 use rune::{El, Tx, col};
-use rune_rex_prototype::hq::{BranchPulls, PrCondition};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use crate::{

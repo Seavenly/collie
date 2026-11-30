@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use collie::backend::{Session, Target, Window};
 use rune::{Color, El, Tx, col, el, row, text};
-use rune_rex_prototype::backend::{Session, Target, Window};
 
 use super::{Catalog, CommandView, Tab, navigation::PRIMARY};
 

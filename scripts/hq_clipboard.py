@@ -39,7 +39,8 @@ class Images:
     def prune(self, now):
         count = size = 0
         for path in self.path.iterdir():
-            if not re.fullmatch(r"rune-image-[0-9a-f]{32}\.png", path.name):
+            # rune-image- files were written before the rename to Collie.
+            if not re.fullmatch(r"(?:collie|rune)-image-[0-9a-f]{32}\.png", path.name):
                 continue
             try:
                 metadata = path.lstat()
@@ -77,7 +78,7 @@ class Images:
             if (count >= MAX_FILES or stored + len(data) > STORAGE_BYTES
                     or free - len(data) < DISK_RESERVE_BYTES):
                 raise ValueError("The Rex clipboard image folder is out of space.")
-            path = self.path / f"rune-image-{uuid4().hex}.png"
+            path = self.path / f"collie-image-{uuid4().hex}.png"
             descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             try:
                 with os.fdopen(descriptor, "wb") as file:

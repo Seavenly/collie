@@ -13,10 +13,10 @@ mod terminal_menu;
 
 use crate::{State, init, poll, setup, ui};
 use anyhow::{Context, Result, ensure};
+use collie::{backend::Backend, worker::Connection};
 use rune::render::cpu_boot::{self, Scene, Target};
 use rune::text::TextSystem;
 use rune::{Env, Key, Runtime};
-use rune_rex_prototype::{backend::Backend, worker::Connection};
 use serde_json::json;
 use std::{
     cell::Cell,
@@ -225,7 +225,7 @@ pub(super) fn fractional_wheel_commits(rt: &mut Runtime<State>, key: &str) -> Re
 fn prove_passive_history(
     rt: &mut Runtime<State>,
     surface: &str,
-    expected_active: &rune_rex_prototype::backend::Target,
+    expected_active: &collie::backend::Target,
     history: impl Fn(&State) -> Option<bool>,
 ) -> Result<()> {
     let commits = fractional_wheel_commits(rt, surface)?;
@@ -283,13 +283,13 @@ fn capture_presented(rt: &mut Runtime<State>, path: &Path) -> Result<(Vec<u8>, u
 pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut state = if profile.is_some()
-        || std::env::var_os("RUNE_REX_PANELS_PROOF").is_some()
-        || std::env::var_os("RUNE_REX_UI_SCALE_PROOF").is_some()
-        || std::env::var_os("RUNE_REX_JOURNAL_PROOF").is_some()
-        || std::env::var_os("RUNE_REX_TAB_SCOPE_PROOF").is_some()
-        || std::env::var_os("RUNE_REX_REPO_PROOF").is_some()
-        || std::env::var_os("RUNE_REX_REPO_CONCURRENT_PROOF").is_some()
-        || std::env::var_os("RUNE_REX_REVIEW_RESTORE_PROOF").is_some()
+        || std::env::var_os("COLLIE_PANELS_PROOF").is_some()
+        || std::env::var_os("COLLIE_UI_SCALE_PROOF").is_some()
+        || std::env::var_os("COLLIE_JOURNAL_PROOF").is_some()
+        || std::env::var_os("COLLIE_TAB_SCOPE_PROOF").is_some()
+        || std::env::var_os("COLLIE_REPO_PROOF").is_some()
+        || std::env::var_os("COLLIE_REPO_CONCURRENT_PROOF").is_some()
+        || std::env::var_os("COLLIE_REVIEW_RESTORE_PROOF").is_some()
     {
         crate::desktop_init(profile)
     } else {
@@ -297,7 +297,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     };
     let demo = state.demo;
     setup(&mut state, Arc::new(|| {}));
-    PROOF_VIEW_BUILDS.set(std::env::var_os("RUNE_REX_TEST_PREVIEW_RESIZE").map(|_| 0));
+    PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
     let mut rt = Runtime::with_text(
         state,
         |s, cx| {
@@ -322,14 +322,14 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         println!("PASS: demo UI laid out and CPU-rendered using Rune");
         return Ok(());
     }
-    if let Ok(mode) = std::env::var("RUNE_REX_BUNDLE_SSH_PROOF") {
+    if let Ok(mode) = std::env::var("COLLIE_BUNDLE_SSH_PROOF") {
         return prove_ssh_bundle(&mut rt, dir, &mode);
     }
     wait(&mut rt, |s| {
         matches!(s.snapshot.connection, Connection::Online(_))
     })
     .context("Initial UI connection")?;
-    if let Ok(mode) = std::env::var("RUNE_REX_CATALOG_PROOF") {
+    if let Ok(mode) = std::env::var("COLLIE_CATALOG_PROOF") {
         if mode == "mutation" {
             return prove_control_recovery(&mut rt, dir);
         }
@@ -344,85 +344,85 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         }
         return prove_catalog_recovery(&mut rt, dir, &mode);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_GIT_BOOKMARK_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_GIT_BOOKMARK_PROOF") {
         return crate::review_ui::proof::local_bookmark(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_LAZYGIT_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_LAZYGIT_PROOF") {
         return lazygit::run(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_GIT_EDITOR_FOCUS_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_GIT_EDITOR_FOCUS_PROOF") {
         return crate::review_ui::proof::worktree_editor_focus(&mut rt, dir, &fixture);
     }
-    if let Ok(blocks) = std::env::var("RUNE_REX_WORKTREE_PROOF") {
+    if let Ok(blocks) = std::env::var("COLLIE_WORKTREE_PROOF") {
         return prove_worktree(&mut rt, dir, &blocks);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_EXACT_CLOSE_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_EXACT_CLOSE_PROOF") {
         return task_cleanup::exact_close(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_TASK_CLEANUP_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_TASK_CLEANUP_PROOF") {
         return task_cleanup::run(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ARCHIVED_CLEANUP_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ARCHIVED_CLEANUP_PROOF") {
         return task_cleanup::archived_worktree(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_CLEANUP_FOLDER_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_CLEANUP_FOLDER_PROOF") {
         return task_cleanup::retained_folder(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_CLEANUP_RECOVERY_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_CLEANUP_RECOVERY_PROOF") {
         return task_cleanup::recovery_history(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_CLEANUP_RECHECK_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_CLEANUP_RECHECK_PROOF") {
         return task_cleanup::recheck_history(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ARCHIVE_RETENTION_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ARCHIVE_RETENTION_PROOF") {
         return task_cleanup::retention(&mut rt, dir, &fixture);
     }
-    if let Ok(block) = std::env::var("RUNE_REX_WORKTREE_TRACKED_FILE_PROOF") {
+    if let Ok(block) = std::env::var("COLLIE_WORKTREE_TRACKED_FILE_PROOF") {
         return prove_tracked_file(&mut rt, dir, &block);
     }
-    if let Ok(block) = std::env::var("RUNE_REX_LOCAL_FIDELITY_PROOF") {
+    if let Ok(block) = std::env::var("COLLIE_LOCAL_FIDELITY_PROOF") {
         return crate::review_ui::proof::local_fidelity(&mut rt, dir, &block);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_SPLIT_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_SPLIT_PROOF") {
         return prove_splits(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_FLOATING_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_FLOATING_PROOF") {
         return floating::run(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_CLI_PAIR_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_CLI_PAIR_PROOF") {
         return provider_pair::run(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_TAB_SCOPE_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_TAB_SCOPE_PROOF") {
         return prove_tab_scope(&mut rt, dir, &fixture);
     }
-    if let Ok(visit) = std::env::var("RUNE_REX_PANELS_PROOF") {
+    if let Ok(visit) = std::env::var("COLLIE_PANELS_PROOF") {
         return prove_panel_preferences(&mut rt, dir, &visit);
     }
-    if let Ok(visit) = std::env::var("RUNE_REX_UI_SCALE_PROOF") {
+    if let Ok(visit) = std::env::var("COLLIE_UI_SCALE_PROOF") {
         return prove_interface_size(&mut rt, dir, &visit);
     }
-    if std::env::var_os("RUNE_REX_JOURNAL_PROOF").is_some() {
+    if std::env::var_os("COLLIE_JOURNAL_PROOF").is_some() {
         return prove_usage_journal(&mut rt);
     }
-    if let Ok(blocks) = std::env::var("RUNE_REX_REPORT_PROOF") {
+    if let Ok(blocks) = std::env::var("COLLIE_REPORT_PROOF") {
         return prove_report(&mut rt, dir, &blocks);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_NATIVE_WINDOWS_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_NATIVE_WINDOWS_PROOF") {
         return native_windows::run(&mut rt, &fixture);
     }
-    if let Ok(path) = std::env::var("RUNE_REX_REPO_PROOF") {
+    if let Ok(path) = std::env::var("COLLIE_REPO_PROOF") {
         return prove_repositories(&mut rt, dir, &path);
     }
-    if let Ok(gate) = std::env::var("RUNE_REX_REPO_CONCURRENT_PROOF") {
+    if let Ok(gate) = std::env::var("COLLIE_REPO_CONCURRENT_PROOF") {
         return prove_concurrent_repository_pin(&mut rt, dir, Path::new(&gate));
     }
-    if let Ok(rows) = std::env::var("RUNE_REX_LARGE_SIDEBAR_PROOF") {
+    if let Ok(rows) = std::env::var("COLLIE_LARGE_SIDEBAR_PROOF") {
         return prove_sidebar(&mut rt, dir, &rows);
     }
-    if let Some(gate) = std::env::var_os("RUNE_REX_HQ_READ_PROOF") {
+    if let Some(gate) = std::env::var_os("COLLIE_HQ_READ_PROOF") {
         return prove_hq_reads(&mut rt, dir, Path::new(&gate));
     }
-    if std::env::var_os("RUNE_REX_BUNDLE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_BUNDLE_PROOF").is_some() {
         wait(&mut rt, |s| {
             s.attention_loaded
                 && s.bundle_tunnel
@@ -469,7 +469,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         let connected = positions(&rt)?;
         screenshot(&mut rt, &dir.join("hq-connected-command.png"))?;
         tap(&mut rt, &format!("question-resolve/{question}"))?;
-        if let Some(release) = std::env::var_os("RUNE_REX_HQ_ACTION_RELEASE") {
+        if let Some(release) = std::env::var_os("COLLIE_HQ_ACTION_RELEASE") {
             let later = "bdec".repeat(8);
             tap(&mut rt, "terminal")?;
             rt.paste("INPUT_DURING_PENDING_HQ_ACTION");
@@ -635,19 +635,19 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         );
         return Ok(());
     }
-    if std::env::var_os("RUNE_REX_EPIC_PROOF").is_some() {
+    if std::env::var_os("COLLIE_EPIC_PROOF").is_some() {
         return crate::epic_ui::proof::run(&mut rt, dir);
     }
-    if let Ok(targets) = std::env::var("RUNE_REX_TERMINAL_MENU_PROOF") {
+    if let Ok(targets) = std::env::var("COLLIE_TERMINAL_MENU_PROOF") {
         return terminal_menu::prove(&mut rt, dir, &targets);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_TERMINAL_IME_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_TERMINAL_IME_PROOF") {
         return terminal_ime::prove(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_CLIPBOARD_IMAGE_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_CLIPBOARD_IMAGE_PROOF") {
         return clipboard_image::prove(&mut rt, dir, &fixture);
     }
-    if let Ok(mode) = std::env::var("RUNE_REX_TERMINAL_INPUT_PROOF") {
+    if let Ok(mode) = std::env::var("COLLIE_TERMINAL_INPUT_PROOF") {
         if mode == "leader" {
             return prove_terminal_prefix(&mut rt, dir);
         }
@@ -674,95 +674,95 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         }
         return prove_terminal_input(&mut rt, dir, &mode);
     }
-    if let Ok(block) = std::env::var("RUNE_REX_EXIT_PROOF") {
+    if let Ok(block) = std::env::var("COLLIE_EXIT_PROOF") {
         return prove_terminal_exit(&mut rt, &block);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_TODAY_BRIEF_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_TODAY_BRIEF_PROOF") {
         return crate::today_ui::proof::generate(&mut rt, dir, &fixture);
     }
-    if std::env::var_os("RUNE_REX_TODAY_RESUME_PROOF").is_some() {
+    if std::env::var_os("COLLIE_TODAY_RESUME_PROOF").is_some() {
         return crate::today_ui::proof::archived(&mut rt);
     }
-    if let Ok(ids) = std::env::var("RUNE_REX_TODAY_CONVERSATION_PROOF") {
+    if let Ok(ids) = std::env::var("COLLIE_TODAY_CONVERSATION_PROOF") {
         return crate::today_ui::proof::conversations(&mut rt, dir, &ids);
     }
-    if let Ok(item) = std::env::var("RUNE_REX_TODAY_PROOF") {
+    if let Ok(item) = std::env::var("COLLIE_TODAY_PROOF") {
         return crate::today_ui::proof::run(&mut rt, dir, &item);
     }
-    if let Ok(rows) = std::env::var("RUNE_REX_NOTIFICATION_SCALE_PROOF") {
+    if let Ok(rows) = std::env::var("COLLIE_NOTIFICATION_SCALE_PROOF") {
         return prove_notification_scale(&mut rt, dir, &rows);
     }
-    if let Ok(routes) = std::env::var("RUNE_REX_NOTIFICATION_ROUTE_PROOF") {
+    if let Ok(routes) = std::env::var("COLLIE_NOTIFICATION_ROUTE_PROOF") {
         return prove_notification_routes(&mut rt, dir, &routes);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ARCHIVE_RESUME_FOCUS_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ARCHIVE_RESUME_FOCUS_PROOF") {
         return prove_archive_resume_focus(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_CATCH_UP_SCALE_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_CATCH_UP_SCALE_PROOF") {
         return prove_catch_up_scale(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ACTIVITY_PRIORITY_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ACTIVITY_PRIORITY_PROOF") {
         return prove_activity_priority(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ATTENTION_SCALE_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ATTENTION_SCALE_PROOF") {
         return prove_attention_scale(&mut rt, dir, &fixture);
     }
-    if let Ok(alerts) = std::env::var("RUNE_REX_REVIEW_ALERT_PROOF") {
+    if let Ok(alerts) = std::env::var("COLLIE_REVIEW_ALERT_PROOF") {
         return prove_review_alerts(&mut rt, dir, &alerts);
     }
-    if let Ok(event) = std::env::var("RUNE_REX_PR_ALERT_RESUME_PROOF") {
+    if let Ok(event) = std::env::var("COLLIE_PR_ALERT_RESUME_PROOF") {
         return prove_wait_resume(&mut rt, &event);
     }
-    if std::env::var_os("RUNE_REX_PR_WAIT_PROOF").is_some() {
+    if std::env::var_os("COLLIE_PR_WAIT_PROOF").is_some() {
         return prove_pr_wait(&mut rt, dir);
     }
-    if let Ok(mode) = std::env::var("RUNE_REX_REVIEW_RESTORE_PROOF") {
+    if let Ok(mode) = std::env::var("COLLIE_REVIEW_RESTORE_PROOF") {
         return crate::review_ui::proof::reopen(&mut rt, dir, &mode);
     }
-    if let Ok(target) = std::env::var("RUNE_REX_REVIEW_PENDING_PROOF") {
+    if let Ok(target) = std::env::var("COLLIE_REVIEW_PENDING_PROOF") {
         return crate::review_ui::proof::reopen_pending_agent(&mut rt, dir, &target);
     }
-    if std::env::var_os("RUNE_REX_REVIEW_FEEDBACK_PROOF").is_some() {
+    if std::env::var_os("COLLIE_REVIEW_FEEDBACK_PROOF").is_some() {
         return crate::review_ui::proof::my_pr_feedback(&mut rt, dir);
     }
-    if let Ok(owners) = std::env::var("RUNE_REX_INSPECTOR_PRS_PROOF") {
+    if let Ok(owners) = std::env::var("COLLIE_INSPECTOR_PRS_PROOF") {
         return crate::command_ui::pulls::proof::run(&mut rt, dir, &owners);
     }
-    if let Ok(question) = std::env::var("RUNE_REX_REVIEW_PROOF") {
+    if let Ok(question) = std::env::var("COLLIE_REVIEW_PROOF") {
         return crate::review_ui::proof::run(&mut rt, dir, &question);
     }
-    if std::env::var_os("RUNE_REX_REVIEW_QUEUE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_REVIEW_QUEUE_PROOF").is_some() {
         return crate::review_ui::proof::large_queue(&mut rt, dir);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_AGENT_LAUNCH_FOCUS_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_AGENT_LAUNCH_FOCUS_PROOF") {
         return prove_launch_focus(&mut rt, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_AGENT_SPLIT_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_AGENT_SPLIT_PROOF") {
         return prove_agent_split(&mut rt, dir, &fixture);
     }
-    if let Ok(cwd) = std::env::var("RUNE_REX_LAUNCH_PROOF_CWD") {
+    if let Ok(cwd) = std::env::var("COLLIE_LAUNCH_PROOF_CWD") {
         return prove_launch(&mut rt, dir, &cwd);
     }
-    if let Ok(cwd) = std::env::var("RUNE_REX_SHELL_LAUNCH_PROOF_CWD") {
+    if let Ok(cwd) = std::env::var("COLLIE_SHELL_LAUNCH_PROOF_CWD") {
         return prove_shell_launch(&mut rt, dir, &cwd);
     }
-    if let Ok(cwd) = std::env::var("RUNE_REX_SHELL_COLD_PROOF_CWD") {
+    if let Ok(cwd) = std::env::var("COLLIE_SHELL_COLD_PROOF_CWD") {
         return prove_first_shell(&mut rt, &cwd);
     }
-    if std::env::var_os("RUNE_REX_LAUNCH_PREFERENCE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAUNCH_PREFERENCE_PROOF").is_some() {
         wait(&mut rt, |s| {
             s.snapshot.frame.is_some() && s.hq_worker.is_some()
         })?;
         tap_sidebar_new(&mut rt, "new-agent")?;
         ensure!(
-            rt.state.launch.provider == rune_rex_prototype::hq::Provider::Codex,
+            rt.state.launch.provider == collie::hq::Provider::Codex,
             "A new process should default to the last successfully launched provider",
         );
         tap(&mut rt, "choose-claude")?;
         tap(&mut rt, "launch-cancel")?;
         tap_sidebar_new(&mut rt, "new-agent")?;
         ensure!(
-            rt.state.launch.provider == rune_rex_prototype::hq::Provider::Codex,
+            rt.state.launch.provider == collie::hq::Provider::Codex,
             "Canceling a draft should keep the most recent successful provider",
         );
         println!(
@@ -770,46 +770,46 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         );
         return Ok(());
     }
-    if let Ok(id) = std::env::var("RUNE_REX_ACTIVITY_PROOF") {
+    if let Ok(id) = std::env::var("COLLIE_ACTIVITY_PROOF") {
         return prove_agent_activity(&mut rt, dir, &id);
     }
-    if let Ok(draft) = std::env::var("RUNE_REX_AGENT_RENAME_PROOF") {
+    if let Ok(draft) = std::env::var("COLLIE_AGENT_RENAME_PROOF") {
         return prove_agent_rename(&mut rt, dir, &draft);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ARCHIVE_ATTENTION_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ARCHIVE_ATTENTION_PROOF") {
         return prove_attention_during_archive(&mut rt, dir, &fixture);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_ARCHIVE_FINDER_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_ARCHIVE_FINDER_PROOF") {
         return prove_visible_archive_finder(&mut rt, dir, &fixture);
     }
-    if let Ok(last) = std::env::var("RUNE_REX_ARCHIVE_SCALE_PROOF") {
+    if let Ok(last) = std::env::var("COLLIE_ARCHIVE_SCALE_PROOF") {
         return prove_archive_scale(&mut rt, dir, &last);
     }
-    if let Ok(ids) = std::env::var("RUNE_REX_ARCHIVE_PROOF") {
+    if let Ok(ids) = std::env::var("COLLIE_ARCHIVE_PROOF") {
         return prove_archive(&mut rt, dir, &ids);
     }
-    if let Ok(id) = std::env::var("RUNE_REX_COMMAND_PREVIEW_PROOF") {
+    if let Ok(id) = std::env::var("COLLIE_COMMAND_PREVIEW_PROOF") {
         return prove_approval_preview(&mut rt, dir, &id);
     }
-    if let Ok(id) = std::env::var("RUNE_REX_APPROVAL_ACTION_PROOF") {
+    if let Ok(id) = std::env::var("COLLIE_APPROVAL_ACTION_PROOF") {
         return prove_approval_action(&mut rt, dir, &id);
     }
-    if let Ok(options) = std::env::var("RUNE_REX_ATTENTION_OPTIONS") {
+    if let Ok(options) = std::env::var("COLLIE_ATTENTION_OPTIONS") {
         return prove_attention_options(&mut rt, dir, &options);
     }
-    if let Ok(fixture) = std::env::var("RUNE_REX_QUESTION_NOTICE_PROOF") {
+    if let Ok(fixture) = std::env::var("COLLIE_QUESTION_NOTICE_PROOF") {
         return prove_live_question_notice(&mut rt, dir, &fixture);
     }
-    if let Ok(tasks) = std::env::var("RUNE_REX_TASK_STANDING_PROOF") {
+    if let Ok(tasks) = std::env::var("COLLIE_TASK_STANDING_PROOF") {
         return prove_task_standing(&mut rt, dir, &tasks);
     }
-    if let Ok(questions) = std::env::var("RUNE_REX_HQ_PROOF_QUESTIONS") {
+    if let Ok(questions) = std::env::var("COLLIE_HQ_PROOF_QUESTIONS") {
         let (first, second) = questions
             .split_once(',')
             .context("Supply two HQ question IDs")?;
         return prove_attention(&mut rt, dir, first, second);
     }
-    println!("PASS: Rune receives Rex catalog through the background worker");
+    println!("PASS: Collie receives Rex catalog through the background worker");
     let before = rt
         .state
         .snapshot
@@ -833,7 +833,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             .any(|el| el.focused && el.key.as_deref() == Some("terminal")),
         "A new space did not focus its terminal"
     );
-    println!("PASS: Rune New button receives an interactive terminal");
+    println!("PASS: Collie New button receives an interactive terminal");
     let target = rt
         .state
         .snapshot
@@ -852,7 +852,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .is_some_and(|f| f.contents().contains("NATIVE_UI_CONNECTED"))
         })?;
         println!(
-            "PASS: Rune button creates real session; terminal paste and Enter render Rex output"
+            "PASS: Collie button creates real session; terminal paste and Enter render Rex output"
         );
         wait(&mut rt, |s| {
             s.snapshot
@@ -860,7 +860,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .as_ref()
                 .is_some_and(|f| (f.columns, f.height()) == s.terminal_size)
         })?;
-        println!("PASS: terminal fits the rendered Rune viewport");
+        println!("PASS: terminal fits the rendered Collie viewport");
         prove_rename(&mut rt, &target)?;
 
         let wide = rt.state.terminal_size.0;
@@ -912,7 +912,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         prove_panes(&mut rt, dir)?;
         command(
             &mut rt,
-            "printf '\\033]7501;app=rune-proof:state=blocked:kind=question:msg=UmVhZHkgZm9yIHlvdXIgaW5wdXQ=\\007'; sleep 30",
+            "printf '\\033]7501;app=collie-proof:state=blocked:kind=question:msg=UmVhZHkgZm9yIHlvdXIgaW5wdXQ=\\007'; sleep 30",
         )?;
         wait(&mut rt, |s| {
             s.snapshot
@@ -922,7 +922,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .any(|b| b.block_id == target.block && b.activity() == "blocked")
         })?;
         screenshot(&mut rt, &dir.join("live.png"))?;
-        println!("PASS: structured agent attention appears in the actual Rune inspector");
+        println!("PASS: structured agent attention appears in the actual Collie inspector");
         tap(&mut rt, "new-terminal")?;
         wait(&mut rt, |s| {
             s.snapshot.interactive
@@ -932,7 +932,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                     .is_some_and(|t| t.session == target.session && t.block != target.block)
                 && s.snapshot.frame.is_some()
         })
-        .context("Create second terminal through Rune")?;
+        .context("Create second terminal through Collie")?;
         std::thread::sleep(Duration::from_millis(500));
         command(&mut rt, "printf 'SECOND_UI_%s\\n' 'CONNECTED'")?;
         wait(&mut rt, |s| {
@@ -1038,7 +1038,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         eprintln!("UI notice: {}", rt.state.notice);
     }
     // This exact identity came from the New button above; no pre-existing session is closed.
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let cleanup = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -1058,7 +1058,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
 }
 
 fn prove_catalog_recovery(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
-    let root = std::path::PathBuf::from(std::env::var("RUNE_REX_CATALOG_ROOT")?);
+    let root = std::path::PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
     let contains = |s: &State, text: &str| {
         s.snapshot
             .frame
@@ -1141,7 +1141,7 @@ fn prove_catalog_recovery(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Re
 }
 
 fn prove_new_space_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let root = std::path::PathBuf::from(std::env::var("RUNE_REX_CATALOG_ROOT")?);
+    let root = std::path::PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.contents().contains("CATALOG_PTY_READY")
@@ -1214,10 +1214,10 @@ fn prove_new_space_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_restore_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    use rune_rex_prototype::backend::Backend;
+    use collie::backend::Backend;
 
-    let root = PathBuf::from(std::env::var("RUNE_REX_CATALOG_ROOT")?);
-    let hidden = std::env::var("RUNE_REX_CATALOG_HIDDEN_BLOCK")?;
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let hidden = std::env::var("COLLIE_CATALOG_HIDDEN_BLOCK")?;
     wait(rt, |s| {
         s.snapshot
             .frame
@@ -1334,7 +1334,7 @@ fn prove_restore_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Resul
 }
 
 fn prove_split_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let root = PathBuf::from(std::env::var("RUNE_REX_CATALOG_ROOT")?);
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
     wait(rt, |s| {
         s.snapshot
             .frame
@@ -1460,9 +1460,9 @@ fn prove_split_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Result<
 }
 
 fn prove_control_recovery(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    use rune_rex_prototype::worker::{Command, InputRequirement};
+    use collie::worker::{Command, InputRequirement};
 
-    let root = std::path::PathBuf::from(std::env::var("RUNE_REX_CATALOG_ROOT")?);
+    let root = std::path::PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
     let contains = |s: &State, text: &str| {
         s.snapshot
             .frame
@@ -1621,7 +1621,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
                 );
                 ensure!(
                     rt.state.worker.is_none(),
-                    "Rune started a Rex connection through an untrusted SSH host"
+                    "Collie started a Rex connection through an untrusted SSH host"
                 );
                 println!("PASS: the bundle respects SSH host key trust and surfaces the failure");
                 return Ok(());
@@ -1643,7 +1643,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
                 s.hq_worker.is_some() && s.hq_error.is_none() && s.attention_loaded
             }
     };
-    let expected_peer = std::env::var("RUNE_REX_BUNDLE_SSH_EXPECT_SPLIT").ok();
+    let expected_peer = std::env::var("COLLIE_BUNDLE_SSH_EXPECT_SPLIT").ok();
     wait(rt, |s| {
         ready(s)
             && expected_peer.as_ref().is_none_or(|peer| {
@@ -1666,16 +1666,16 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         .selected
         .clone()
         .context("No terminal over the SSH forward")?;
-    let report = std::env::var("RUNE_REX_BUNDLE_SSH_REPORT").ok();
+    let report = std::env::var("COLLIE_BUNDLE_SSH_REPORT").ok();
     if let Some(id) = &report {
         prove_forwarded_report(&rt.state, &primary, id)?;
     }
-    let peer = std::env::var("RUNE_REX_BUNDLE_SSH_PEER").ok().map(|block| {
-        rune_rex_prototype::backend::Target {
+    let peer = std::env::var("COLLIE_BUNDLE_SSH_PEER")
+        .ok()
+        .map(|block| collie::backend::Target {
             session: primary.session.clone(),
             block,
-        }
-    });
+        });
     if let Some(peer) = &peer {
         prove_ssh_peer_before_drop(rt, dir, peer)?;
     }
@@ -1740,11 +1740,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     Ok(())
 }
 
-fn prove_forwarded_report(
-    s: &State,
-    target: &rune_rex_prototype::backend::Target,
-    id: &str,
-) -> Result<()> {
+fn prove_forwarded_report(s: &State, target: &collie::backend::Target, id: &str) -> Result<()> {
     use crate::reports::{Binding, Source};
 
     let binding = Binding {
@@ -1773,7 +1769,7 @@ fn prove_forwarded_report(
             && response
                 .body_mut()
                 .read_to_string()?
-                .contains("RUNE_SSH_REPORT_FIXTURE"),
+                .contains("COLLIE_SSH_REPORT_FIXTURE"),
         "The forwarded report did not return its HTML"
     );
     Ok(())
@@ -1782,7 +1778,7 @@ fn prove_forwarded_report(
 fn prove_ssh_peer_before_drop(
     rt: &mut Runtime<State>,
     dir: &Path,
-    peer: &rune_rex_prototype::backend::Target,
+    peer: &collie::backend::Target,
 ) -> Result<()> {
     wait(rt, |s| {
         s.snapshot.split_panes.get(peer).is_some_and(|output| {
@@ -1822,8 +1818,8 @@ fn prove_ssh_peer_before_drop(
 fn prove_ssh_peer_after_drop(
     rt: &mut Runtime<State>,
     dir: &Path,
-    peer: &rune_rex_prototype::backend::Target,
-    primary: &rune_rex_prototype::backend::Target,
+    peer: &collie::backend::Target,
+    primary: &collie::backend::Target,
 ) -> Result<()> {
     ensure!(
         rt.find("rex-window-panes").is_none()
@@ -1939,7 +1935,7 @@ fn prove_agent_rename(rt: &mut Runtime<State>, dir: &Path, draft: &str) -> Resul
         tap(rt, &format!("agent-rename/{id}"))?;
     } else {
         tap(rt, &task_row)?;
-        if std::env::var_os("RUNE_REX_TEST_PREFIX_RENAME").is_some() {
+        if std::env::var_os("COLLIE_TEST_PREFIX_RENAME").is_some() {
             let old_name = rt
                 .state
                 .tracked_agent(id)
@@ -1969,7 +1965,7 @@ fn prove_agent_rename(rt: &mut Runtime<State>, dir: &Path, draft: &str) -> Resul
             && el.label.as_deref() == Some(name)), "The renamed task is missing from Command");
     }
     screenshot(rt, &dir.join("task-renamed.png"))?;
-    println!("PASS: Rune renames a tracked task without moving its terminal");
+    println!("PASS: Collie renames a tracked task without moving its terminal");
     Ok(())
 }
 
@@ -2003,9 +1999,9 @@ pub(super) fn open_prefix_rename(
 }
 
 fn prove_agent_activity(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Result<()> {
-    use rune_rex_prototype::hq::AgentPhase;
+    use collie::hq::AgentPhase;
 
-    fn agent<'a>(state: &'a State, id: &str) -> Option<&'a rune_rex_prototype::hq::Agent> {
+    fn agent<'a>(state: &'a State, id: &str) -> Option<&'a collie::hq::Agent> {
         state.attention.agents.iter().find(|agent| agent.id == id)
     }
 
@@ -2092,14 +2088,14 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         }
         anyhow::bail!("The Git inspector did not show {key}");
     }
-    if let Ok(mode) = std::env::var("RUNE_REX_TEST_INSPECTOR_REOPEN") {
+    if let Ok(mode) = std::env::var("COLLIE_TEST_INSPECTOR_REOPEN") {
         if mode == "terminal-only" {
             expect_element(rt, "inspector-activity-scroll")?;
             ensure!(rt.find("inspector-git").is_none(), "Git tab requires HQ");
         } else {
             expect_element(rt, "inspector-git-scroll")?;
         }
-        println!("PASS a fresh Rune process restores the inspector view for {mode}");
+        println!("PASS a fresh Collie process restores the inspector view for {mode}");
         return Ok(());
     }
     expect_element(rt, "inspector-panel-picker")?;
@@ -2328,7 +2324,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     );
     screenshot(rt, &dir.join("review-untracked-file.png"))?;
     let fixture_root = PathBuf::from(
-        std::env::var_os("RUNE_REX_WORKTREE_EDITOR_PROOF").context("Git editor receipt folder")?,
+        std::env::var_os("COLLIE_WORKTREE_EDITOR_PROOF").context("Git editor receipt folder")?,
     );
     let checkout = fixture_root.join("Main checkout");
     let file = checkout.join("odd\nname.txt");
@@ -2766,7 +2762,7 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     );
     tap(rt, "git-file-search-open")?;
     rt.paste("draft-000");
-    let marker = std::env::var("RUNE_REX_TEST_GIT_SEARCH_MARKER")?;
+    let marker = std::env::var("COLLIE_TEST_GIT_SEARCH_MARKER")?;
     wait(rt, |_| Path::new(&marker).is_file())?;
     for _ in 0.."draft-000".len() {
         rt.key(Key::Backspace.into());
@@ -2971,7 +2967,7 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
     rt.state.snapshot.sessions = catalog;
     rt.state.snapshot.connection = previous;
     rt.state.hq_worker = worker;
-    if let Some(signal) = std::env::var_os("RUNE_REX_REPORT_VERSION_READY") {
+    if let Some(signal) = std::env::var_os("COLLIE_REPORT_VERSION_READY") {
         let modified = published(&rt.state, owner).and_then(|report| report.modified);
         std::fs::write(signal, b"ready\n")?;
         wait(rt, |s| {
@@ -2980,7 +2976,7 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
                 && !binding.keeps_loaded(s, &loaded, &Source::current(s, owner, id))
         })
         .context(
-            "Rune did not notice the same-timestamp replacement at the report's existing URL",
+            "Collie did not notice the same-timestamp replacement at the report's existing URL",
         )?;
         println!("PASS replacing a report at the same display timestamp updates the exact source");
     }
@@ -3028,7 +3024,7 @@ pub(super) fn terminal_link_point(
     review_agent: bool,
 ) -> Result<(f32, f32)> {
     let coordinates = |s: &State| {
-        let frame: &rune_rex_prototype::terminal_screen::TerminalFrame = if review_agent {
+        let frame: &collie::terminal_screen::TerminalFrame = if review_agent {
             s.snapshot.review.agent.as_ref()?.as_ref().ok()?
         } else {
             s.snapshot.frame.as_ref()?
@@ -3067,7 +3063,7 @@ fn prove_terminal_report_link(
     id: &str,
     belongs: bool,
 ) -> Result<()> {
-    let url = format!("rune-rex://report/{id}");
+    let url = format!("collie://report/{id}");
     let (x, y) = terminal_link_point(rt, &url, false)?;
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -3076,7 +3072,7 @@ fn prove_terminal_report_link(
     step(rt);
     ensure!(
         rt.resolve_popup(Some("open-link")).is_err(),
-        "A private task report should stay inside Rune"
+        "A private task report should stay inside Collie"
     );
     rt.resolve_popup(Some("copy-link"))?;
     ensure!(
@@ -3166,7 +3162,7 @@ fn prove_terminal_report_link(
             rt.secondary_down(x, y);
             rt.secondary_up(x, y);
             step(rt);
-            rt.resolve_popup(Some("open-rune-link"))?;
+            rt.resolve_popup(Some("open-collie-link"))?;
             step(rt);
             ensure!(rt.find("local-html-surface").is_some());
             #[cfg(target_os = "macos")]
@@ -3309,7 +3305,7 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
             !pinned(rt) && rt.find("repo-picker").is_some(),
             "Unpinning changed the active workspace"
         );
-        println!("PASS a new Rune process retains and can remove the pinned repository");
+        println!("PASS a new Collie process retains and can remove the pinned repository");
         return Ok(());
     }
     tap(rt, &pin_key)?;
@@ -3385,12 +3381,12 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
     );
     rt.key(Key::Escape.into());
     step(rt);
-    command(rt, "cd src && printf 'RUNE_CHILD_%s\\n' READY")?;
+    command(rt, "cd src && printf 'COLLIE_CHILD_%s\\n' READY")?;
     wait(rt, |s| {
         s.snapshot
             .frame
             .as_ref()
-            .is_some_and(|frame| frame.contents().contains("RUNE_CHILD_READY"))
+            .is_some_and(|frame| frame.contents().contains("COLLIE_CHILD_READY"))
     })?;
     tap(rt, "new-terminal")?;
     wait(rt, |s| {
@@ -3441,7 +3437,7 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
             .iter()
             .any(|session| session.blocks.iter().any(|item| item.block_id == block))
     })?;
-    let key = if std::env::var_os("RUNE_REX_EXIT_SAME_SPACE").is_some() {
+    let key = if std::env::var_os("COLLIE_EXIT_SAME_SPACE").is_some() {
         format!("terminal-tab/{block}")
     } else {
         format!("block/{block}")
@@ -3454,23 +3450,22 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
     })?;
     tap(rt, "terminal")?;
     wait(rt, |s| s.snapshot.interactive)?;
-    if std::env::var_os("RUNE_REX_CLOSE_LAST").is_some() {
+    if std::env::var_os("COLLIE_CLOSE_LAST").is_some() {
         return prove_close_last(rt);
     }
     command(rt, "exit the disposable terminal")?;
-    if std::env::var_os("RUNE_REX_EXIT_NO_BACKUP").is_some() {
+    if std::env::var_os("COLLIE_EXIT_NO_BACKUP").is_some() {
         wait(rt, |s| {
             matches!(s.snapshot.connection, Connection::Online(_)) && s.snapshot.selected.is_none()
         })
         .context("The only terminal exited")?;
         tap_sidebar_new(rt, "new-session")?;
         wait(rt, |s| s.snapshot.interactive && s.snapshot.frame.is_some())?;
-        command(rt, "echo RUNE_EMPTY_RECOVERED")?;
+        command(rt, "echo COLLIE_EMPTY_RECOVERED")?;
         wait(rt, |s| {
-            s.snapshot
-                .frame
-                .as_ref()
-                .is_some_and(|frame| frame.contents().matches("RUNE_EMPTY_RECOVERED").count() >= 2)
+            s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.contents().matches("COLLIE_EMPTY_RECOVERED").count() >= 2
+            })
         })?;
         println!("PASS an empty Rex workspace stays online and can start the next terminal");
         return Ok(());
@@ -3481,7 +3476,7 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
                 frame.target.block != block && frame.contents().contains("BACKUP_TERMINAL_READY")
             })
     })
-    .context("Rune should stay connected as the selected terminal exits")?;
+    .context("Collie should stay connected as the selected terminal exits")?;
     ensure!(
         rt.find("tab-scope").is_none() && rt.find("new-terminal").is_some(),
         "The only remaining space should keep New Terminal without a shell scope control"
@@ -3520,7 +3515,7 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
             .is_some_and(|frame| frame.contents().matches("BACKUP_TERMINAL_CONTROLS").count() >= 2)
     })?;
     println!(
-        "PASS actual terminal exit leaves Rune connected and ready to control the surviving terminal"
+        "PASS actual terminal exit leaves Collie connected and ready to control the surviving terminal"
     );
     Ok(())
 }
@@ -3560,10 +3555,7 @@ fn prove_close_last(rt: &mut Runtime<State>) -> Result<()> {
     Ok(())
 }
 
-fn prove_rename(
-    rt: &mut Runtime<State>,
-    target: &rune_rex_prototype::backend::Target,
-) -> Result<()> {
+fn prove_rename(rt: &mut Runtime<State>, target: &collie::backend::Target) -> Result<()> {
     for (button, name) in [
         ("rename-space", "Daily workspace"),
         ("rename-terminal", "Build shell"),
@@ -3599,9 +3591,8 @@ fn prove_rename(
         rt.find("rename-dialog").is_none(),
         "Escape left the rename editor open"
     );
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
-    let restored =
-        rune_rex_prototype::worker::Worker::start_for(socket, Some(target.clone()), || {});
+    let socket = std::env::var("COLLIE_SOCKET")?;
+    let restored = collie::worker::Worker::start_for(socket, Some(target.clone()), || {});
     let start = Instant::now();
     loop {
         if let Some((_, snapshot)) = restored.snapshot(0)
@@ -3783,8 +3774,8 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
             rt.find(&format!("space/{}", f.home)).is_some() && live(&rt.state, &f.remote_shell),
             "Return should reopen Spaces without moving the terminal"
         );
-        println!("PASS the Spaces disclosure survives restarting Rune with the same Rex shell");
-        println!("PASS the tab scope survives restarting Rune");
+        println!("PASS the Spaces disclosure survives restarting Collie with the same Rex shell");
+        println!("PASS the tab scope survives restarting Collie");
         return Ok(());
     }
     let pick_claude = format!("block/{}", f.claude);
@@ -3823,7 +3814,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         all_shells(rt),
         "The fresh strip should list shells from every space and keep agent-only tabs in Agents"
     );
-    let preview = rune_rex_prototype::backend::Target {
+    let preview = collie::backend::Target {
         session: f.home.clone(),
         block: f.codex.clone(),
     };
@@ -3925,7 +3916,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     let remote_tab = key(&f.remote_shell);
     let east_window = ui::terminal_for(
         &rt.state,
-        &rune_rex_prototype::backend::Target {
+        &collie::backend::Target {
             session: f.home.clone(),
             block: f.east.clone(),
         },
@@ -3968,7 +3959,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         })
     })
     .context("Reordering shell tabs stole the active agent's keyboard")?;
-    let active = rune_rex_prototype::backend::Target {
+    let active = collie::backend::Target {
         session: f.home.clone(),
         block: f.claude.clone(),
     };
@@ -4205,7 +4196,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
 
 fn prove_split_takeover(
     rt: &mut Runtime<State>,
-    target: &rune_rex_prototype::backend::Target,
+    target: &collie::backend::Target,
     trace: &Path,
 ) -> Result<()> {
     tap(rt, "terminal")?;
@@ -4213,7 +4204,7 @@ fn prove_split_takeover(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut other = runtime.block_on(Backend::connect(&std::env::var("RUNE_REX_SOCKET")?))?;
+    let mut other = runtime.block_on(Backend::connect(&std::env::var("COLLIE_SOCKET")?))?;
     runtime.block_on(other.take_size(target, 88, 17))?;
     wait(rt, |s| {
         s.snapshot.terminal_owned_elsewhere
@@ -4271,7 +4262,7 @@ fn assert_active_pane_caret(rt: &Runtime<State>, active: &str) -> Result<()> {
 }
 
 fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
-    use rune_rex_prototype::{
+    use collie::{
         backend::Target,
         worker::{Command, InputRequirement},
     };
@@ -4418,18 +4409,16 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         ("approval", "Approval", "Approval requested"),
     ] {
         rt.update(|s, _| {
-            s.attention
-                .questions
-                .push(rune_rex_prototype::hq::Question {
-                    id: format!("split-fixture-{kind}"),
-                    agent: None,
-                    target: right_target.clone(),
-                    body: "Fixture only".into(),
-                    created: 0,
-                    kind: kind.into(),
-                    review: None,
-                    details: None,
-                });
+            s.attention.questions.push(collie::hq::Question {
+                id: format!("split-fixture-{kind}"),
+                agent: None,
+                target: right_target.clone(),
+                body: "Fixture only".into(),
+                created: 0,
+                kind: kind.into(),
+                review: None,
+                details: None,
+            });
         });
         step(rt);
         rt.frame(0.35);
@@ -4496,7 +4485,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     let b = rect(rt, &right_key)?;
     ensure!(
         a[0] + a[2] <= b[0] + 1.0 && a[2] > b[2] && (a[3] - b[3]).abs() < 1.0,
-        "Rune did not honor the proportions or direction of the Rex split: {a:?} {b:?}"
+        "Collie did not honor the proportions or direction of the Rex split: {a:?} {b:?}"
     );
     ensure!(
         rt.find(&format!("terminal-window/{window}")).is_some()
@@ -4613,11 +4602,11 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     );
     rt.key(app_chord('1'));
     wait(rt, |s| live(s, &right)).context("The split tab did not restore its last focused pane")?;
-    if std::env::var_os("RUNE_REX_TEST_PANE_DRAG").is_some() {
+    if std::env::var_os("COLLIE_TEST_PANE_DRAG").is_some() {
         prove_pane_drag(rt, dir, &right_target, &left_target, &window)?;
     }
-    let leader_proof = std::env::var_os("RUNE_REX_TEST_SPLIT_LEADER").is_some();
-    let swap_proof = std::env::var_os("RUNE_REX_TEST_PANE_SWAP").is_some();
+    let leader_proof = std::env::var_os("COLLIE_TEST_SPLIT_LEADER").is_some();
+    let swap_proof = std::env::var_os("COLLIE_TEST_PANE_SWAP").is_some();
     let leader = |rt: &mut Runtime<State>, key: Key| {
         rt.key(terminal_prefix_chord());
         let mut event: rune::KeyEvent = key.into();
@@ -4799,8 +4788,8 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     rt.key(arrows(Key::Down));
     wait(rt, |s| live(s, &added.block))
         .with_context(|| format!("Down did not select the pane below ({})", split_state(rt)))?;
-    if std::env::var_os("RUNE_REX_TEST_PANE_RECENCY").is_some() {
-        use rune_rex_prototype::backend::{Axis, SplitBoundary};
+    if std::env::var_os("COLLIE_TEST_PANE_RECENCY").is_some() {
+        use collie::backend::{Axis, SplitBoundary};
         let nested = |s: &State| {
             let top = s
                 .snapshot
@@ -4834,8 +4823,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let mut external =
-            runtime.block_on(Backend::connect(&std::env::var("RUNE_REX_SOCKET")?))?;
+        let mut external = runtime.block_on(Backend::connect(&std::env::var("COLLIE_SOCKET")?))?;
         for ratio in [0.72, 0.5] {
             runtime.block_on(external.resize_split(&boundary, ratio))?;
             wait(rt, |s| {
@@ -5019,7 +5007,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     tap(rt, "rename-default")?;
     wait(rt, |s| tab_name(s).is_none())
         .context("Resetting a tab name did not restore the Rex default")?;
-    let name = if std::env::var_os("RUNE_REX_TEST_PREFIX_RENAME").is_some() {
+    let name = if std::env::var_os("COLLIE_TEST_PREFIX_RENAME").is_some() {
         if !leader_proof {
             tap(rt, "show-shortcuts")?;
             tap(rt, "terminal-prefix-toggle")?;
@@ -5121,7 +5109,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
             "PASS Ctrl-A moves between panes, searches output, splits both ways, and zooms the active pane"
         );
     }
-    if std::env::var_os("RUNE_REX_TEST_PANE_DOCK").is_some() {
+    if std::env::var_os("COLLIE_TEST_PANE_DOCK").is_some() {
         rt.key(app_chord('2'));
         wait(rt, |s| live(s, &right))?;
         prove_pane_dock(rt, dir, &right_target, &left_target, &window)?;
@@ -5209,8 +5197,8 @@ fn prove_preview_resize(rt: &mut Runtime<State>, key: &str) -> Result<()> {
 fn prove_pane_drag(
     rt: &mut Runtime<State>,
     dir: &Path,
-    active: &rune_rex_prototype::backend::Target,
-    peer: &rune_rex_prototype::backend::Target,
+    active: &collie::backend::Target,
+    peer: &collie::backend::Target,
     window: &str,
 ) -> Result<()> {
     let grip = format!("swap-pane-grip/{}", active.block);
@@ -5286,11 +5274,11 @@ fn prove_pane_drag(
 fn prove_pane_dock(
     rt: &mut Runtime<State>,
     dir: &Path,
-    active: &rune_rex_prototype::backend::Target,
-    peer: &rune_rex_prototype::backend::Target,
+    active: &collie::backend::Target,
+    peer: &collie::backend::Target,
     window: &str,
 ) -> Result<()> {
-    use rune_rex_prototype::backend::{Axis, Split, SplitBoundary};
+    use collie::backend::{Axis, Split, SplitBoundary};
 
     fn split_in<'a>(s: &'a State, session: &str, window: &str) -> Option<&'a Split> {
         s.snapshot
@@ -5338,7 +5326,7 @@ fn prove_pane_dock(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let mut backend = runtime.block_on(Backend::connect(&socket))?;
     let edge = drag_to_edge(rt)?;
     ensure!(
@@ -5428,7 +5416,7 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
             && s.attention
                 .agents
                 .iter()
-                .filter(|a| a.phase == rune_rex_prototype::hq::AgentPhase::Working)
+                .filter(|a| a.phase == collie::hq::AgentPhase::Working)
                 .count()
                 >= 30
     })?;
@@ -5533,8 +5521,8 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
     screenshot(rt, &dir.join("busy-command-sidebar.png"))?;
     rt.set_viewport((1040.0, 640.0), 1.0);
     screenshot(rt, &dir.join("narrow-command-sidebar.png"))?;
-    if std::env::var_os("RUNE_REX_SIDEBAR_BENCH").is_some() {
-        let fixture = rune_rex_prototype::backend::Target {
+    if std::env::var_os("COLLIE_SIDEBAR_BENCH").is_some() {
+        let fixture = collie::backend::Target {
             session: space.trim_start_matches("space/").into(),
             block: shell.trim_start_matches("block/").into(),
         };
@@ -5549,8 +5537,8 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
         measure_terminal_render(rt)?;
     }
     for (title, provider) in [
-        ("Sidebar task 20", rune_rex_prototype::hq::Provider::Claude),
-        ("Sidebar task 21", rune_rex_prototype::hq::Provider::Codex),
+        ("Sidebar task 20", collie::hq::Provider::Claude),
+        ("Sidebar task 21", collie::hq::Provider::Codex),
     ] {
         let target = rt
             .state
@@ -5695,8 +5683,8 @@ fn prove_sidebar_wait_order(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
 fn prove_view_history(
     rt: &mut Runtime<State>,
-    first: &rune_rex_prototype::backend::Target,
-    second: &rune_rex_prototype::backend::Target,
+    first: &collie::backend::Target,
+    second: &collie::backend::Target,
 ) -> Result<()> {
     let history_key = |rt: &mut Runtime<State>, letter| {
         let mut event = app_chord(letter);
@@ -6141,7 +6129,7 @@ fn prove_stale_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let mut external = runtime.block_on(Backend::connect(&socket))?;
     runtime.block_on(external.close(&closing))?;
     wait(rt, |s| {
@@ -6220,8 +6208,8 @@ fn prove_stale_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()
 fn prove_finder(
     rt: &mut Runtime<State>,
     dir: &Path,
-    first: &rune_rex_prototype::backend::Target,
-    second: &rune_rex_prototype::backend::Target,
+    first: &collie::backend::Target,
+    second: &collie::backend::Target,
 ) -> Result<()> {
     let focused = |rt: &Runtime<State>, key: &str| {
         rt.elements()
@@ -6229,10 +6217,10 @@ fn prove_finder(
             .any(|element| element.focused && element.key.as_deref() == Some(key))
     };
     ensure!(focused(rt, "terminal"), "Tab did not focus the terminal");
-    if std::env::var_os("RUNE_REX_TEST_COMMAND_PALETTE").is_some() {
+    if std::env::var_os("COLLIE_TEST_COMMAND_PALETTE").is_some() {
         prove_command_palette(rt, dir)?;
     }
-    if std::env::var_os("RUNE_REX_TEST_PALETTE_STALE").is_some() {
+    if std::env::var_os("COLLIE_TEST_PALETTE_STALE").is_some() {
         prove_stale_command_palette(rt, dir)?;
     }
     rt.key(app_chord('/'));
@@ -6272,7 +6260,7 @@ fn prove_finder(
         contains(rt, "No matching shortcuts"),
         "Empty filter results need a visible message"
     );
-    if std::env::var_os("RUNE_REX_TEST_LEADER_HELP").is_some() {
+    if std::env::var_os("COLLIE_TEST_LEADER_HELP").is_some() {
         tap(rt, "clear-shortcut-filter")?;
         tap(rt, "terminal-prefix-toggle")?;
         ensure!(
@@ -6449,9 +6437,9 @@ pub(super) fn drag_terminal(rt: &mut Runtime<State>, from: (f32, f32), to: (f32,
 fn prove_sidebar_agent_preview(
     rt: &mut Runtime<State>,
     dir: &Path,
-    target: &rune_rex_prototype::backend::Target,
+    target: &collie::backend::Target,
 ) -> Result<()> {
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -7103,7 +7091,7 @@ fn prove_panel_preferences(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> 
         })?;
         std::fs::write(gate.join("prefs-responsive"), "interactive")?;
         println!(
-            "PASS Rune redraws and sends terminal input while another process holds its settings lock"
+            "PASS Collie redraws and sends terminal input while another process holds its settings lock"
         );
         return Ok(());
     }
@@ -7146,7 +7134,7 @@ fn prove_panel_preferences(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> 
                 && width(&rt.state, Pane::Sidebar) == expected_width.parse::<f32>()?,
             "Restoring the sidebar after restart lost its saved width"
         );
-        println!("PASS: a fresh Rune process kept the saved sidebar visibility and width");
+        println!("PASS: a fresh Collie process kept the saved sidebar visibility and width");
         return Ok(());
     }
     rt.set_viewport((1040.0, 640.0), 1.0);
@@ -7310,8 +7298,8 @@ fn prove_panel_preferences(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> 
 fn prove_companion(
     rt: &mut Runtime<State>,
     dir: &Path,
-    primary: &rune_rex_prototype::backend::Target,
-    pinned: &rune_rex_prototype::backend::Target,
+    primary: &collie::backend::Target,
+    pinned: &collie::backend::Target,
 ) -> Result<()> {
     tap(rt, "terminal")?;
     let mut clear_line: rune::KeyEvent = Key::Text("u".into()).into();
@@ -7358,7 +7346,7 @@ fn prove_companion(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let mut owner = runtime.block_on(Backend::connect(&socket))?;
     runtime.block_on(owner.resize(pinned, 92, 33))?;
     rt.set_viewport((1040.0, 640.0), 1.0);
@@ -7602,7 +7590,7 @@ fn prove_terminal_copy(rt: &mut Runtime<State>) -> Result<()> {
         )
     })?;
     println!(
-        "PASS: Rune copies wide and combining text, soft-wrapped lines, and double-clicked words from the terminal"
+        "PASS: Collie copies wide and combining text, soft-wrapped lines, and double-clicked words from the terminal"
     );
     Ok(())
 }
@@ -7681,7 +7669,7 @@ fn measure_terminal_render(rt: &mut Runtime<State>) -> Result<()> {
 }
 
 fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let target = rt
         .state
         .snapshot
@@ -7762,7 +7750,7 @@ fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
         "Panning unexpectedly took another client's size ownership"
     );
     println!(
-        "PASS: Rune follows the live cursor and pans an oversized shared terminal without changing its size"
+        "PASS: Collie follows the live cursor and pans an oversized shared terminal without changing its size"
     );
     Ok(())
 }
@@ -7780,7 +7768,7 @@ fn prove_terminal_font(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .as_ref()
             .is_some_and(|frame| frame.contents().contains("TERMINAL_INPUT_READY"))
     })?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -7842,8 +7830,8 @@ fn prove_terminal_font(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use collie::worker::Command;
     use ghostty_vt::style::RgbColor;
-    use rune_rex_prototype::worker::Command;
 
     let background = RgbColor::parse(crate::theme::PANEL)?;
     let foreground = RgbColor::parse(crate::theme::TEXT)?;
@@ -7998,7 +7986,7 @@ fn prove_terminal_cursor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     screenshot(rt, &dir.join("steady-block.png"))?;
     println!(
-        "PASS: Ghostty cursor honors VT style, visibility and blinking in the focused Rune terminal"
+        "PASS: Ghostty cursor honors VT style, visibility and blinking in the focused Collie terminal"
     );
     Ok(())
 }
@@ -8152,7 +8140,7 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .selected
         .clone()
         .context("Missing selected terminal")?;
-    let socket = std::env::var("RUNE_REX_SOCKET")?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -8413,12 +8401,12 @@ pub(super) fn echoed_hex(contents: &str, bytes: [&str; 3]) -> bool {
 }
 
 fn prove_terminal_pointer(rt: &mut Runtime<State>) -> Result<()> {
-    use rune_rex_prototype::terminal_screen::WheelBehavior;
+    use collie::terminal_screen::WheelBehavior;
     let trace = std::path::PathBuf::from(
-        std::env::var_os("RUNE_REX_MOUSE_TRACE").context("Mouse byte trace")?,
+        std::env::var_os("COLLIE_MOUSE_TRACE").context("Mouse byte trace")?,
     );
-    let other = std::env::var("RUNE_REX_MOUSE_OTHER")?;
-    let active = std::env::var("RUNE_REX_MOUSE_ACTIVE")?;
+    let other = std::env::var("COLLIE_MOUSE_OTHER")?;
+    let active = std::env::var("COLLIE_MOUSE_ACTIVE")?;
     wait(rt, |s| {
         s.snapshot
             .sessions
@@ -8582,7 +8570,7 @@ fn prove_terminal_pointer(rt: &mut Runtime<State>) -> Result<()> {
 pub(super) fn mouse_geometry(
     rt: &Runtime<State>,
     grid: &str,
-    frame: &rune_rex_prototype::terminal_screen::TerminalFrame,
+    frame: &collie::terminal_screen::TerminalFrame,
 ) -> Result<[f32; 4]> {
     let [x, y, width, height] = rt
         .elements()
@@ -8605,7 +8593,7 @@ pub(super) fn mouse_point([x, y, width, height]: [f32; 4], column: f32, row: f32
 pub(super) fn prove_mouse_reports(
     rt: &mut Runtime<State>,
     grid: &str,
-    frame: impl Fn(&State) -> Option<&rune_rex_prototype::terminal_screen::TerminalFrame>,
+    frame: impl Fn(&State) -> Option<&collie::terminal_screen::TerminalFrame>,
     trace: &Path,
 ) -> Result<&'static [u8]> {
     let geometry = |rt: &Runtime<State>| {
@@ -8666,7 +8654,7 @@ pub(super) fn prove_mouse_reports(
 fn prove_passive_momentum(
     rt: &mut Runtime<State>,
     dir: &Path,
-    active: &rune_rex_prototype::backend::Target,
+    active: &collie::backend::Target,
     surface: &str,
     capture: &str,
     return_live: &str,
@@ -8767,13 +8755,10 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .iter()
             .find(|session| session.label == name)
             .and_then(|session| {
-                session
-                    .blocks
-                    .first()
-                    .map(|block| rune_rex_prototype::backend::Target {
-                        session: session.session_id.clone(),
-                        block: block.block_id.clone(),
-                    })
+                session.blocks.first().map(|block| collie::backend::Target {
+                    session: session.session_id.clone(),
+                    block: block.block_id.clone(),
+                })
             })
             .context("Missing momentum terminal")?;
         rt.update(|s, tx| {
@@ -8885,7 +8870,7 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let socket = std::env::var("RUNE_REX_SOCKET")?;
+        let socket = std::env::var("COLLIE_SOCKET")?;
         let target = rt
             .state
             .snapshot
@@ -8963,7 +8948,7 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
             "Returning to live output requested ownership or left scrollback active"
         );
         rt.update(|s, _| {
-            s.send(rune_rex_prototype::worker::Command::TerminalViewport {
+            s.send(collie::worker::Command::TerminalViewport {
                 target: s
                     .snapshot
                     .selected
@@ -8971,7 +8956,7 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
                     .expect("Active fixture terminal"),
                 connection: s.snapshot.connection_epoch,
                 selection: s.snapshot.selection_ack.wrapping_sub(1),
-                change: rune_rex_prototype::worker::ViewportChange::Scroll(-120),
+                change: collie::worker::ViewportChange::Scroll(-120),
             });
         });
         for _ in 0..12 {
@@ -9141,7 +9126,7 @@ fn prove_first_shell(rt: &mut Runtime<State>, cwd: &str) -> Result<()> {
 }
 
 fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
-    use rune_rex_prototype::hq::Provider;
+    use collie::hq::Provider;
 
     let ctrl_t = rune::KeyEvent {
         key: Key::Command('t'),
@@ -9373,7 +9358,7 @@ pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) 
 }
 
 fn prove_launch_focus(rt: &mut Runtime<State>, fixture: &str) -> Result<()> {
-    use rune_rex_prototype::backend::Target;
+    use collie::backend::Target;
 
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -9502,7 +9487,7 @@ fn prove_launch_focus(rt: &mut Runtime<State>, fixture: &str) -> Result<()> {
 }
 
 fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
-    use rune_rex_prototype::{backend::Target, hq::Provider};
+    use collie::{backend::Target, hq::Provider};
 
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -9562,7 +9547,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut external = runtime.block_on(Backend::connect(&std::env::var("RUNE_REX_SOCKET")?))?;
+    let mut external = runtime.block_on(Backend::connect(&std::env::var("COLLIE_SOCKET")?))?;
     runtime.block_on(external.close(&fixture.stale))?;
     wait(rt, |s| {
         ui::terminal_for(s, &fixture.stale).is_none() && live(s, &fixture.anchor)
@@ -9699,7 +9684,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
 }
 
 fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
-    use rune_rex_prototype::hq::Provider;
+    use collie::hq::Provider;
     for (provider, button_key) in [
         (Provider::Claude, "choose-claude"),
         (Provider::Codex, "choose-codex"),
@@ -9822,7 +9807,7 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
             screenshot(rt, &dir.join("launch-failed.png"))?;
             return Err(error).with_context(|| {
                 format!(
-                    "Starting {} from Rune (launch error: {:?}, HQ error: {:?}, terminal: {:?})",
+                    "Starting {} from Collie (launch error: {:?}, HQ error: {:?}, terminal: {:?})",
                     provider.name(),
                     rt.state.launch.error,
                     rt.state.hq_error,
@@ -9839,7 +9824,7 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
             "Successful launch left the first message in the editor"
         );
         println!(
-            "PASS: start and track {} from Rune after composing a multiline first message",
+            "PASS: start and track {} from Collie after composing a multiline first message",
             provider.name()
         );
     }
@@ -10090,8 +10075,8 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
         first_question: String,
         first_wait: String,
         last_wait: String,
-        keep: rune_rex_prototype::backend::Target,
-        last: rune_rex_prototype::backend::Target,
+        keep: collie::backend::Target,
+        last: collie::backend::Target,
     }
     let fixture: Fixture = serde_json::from_str(fixture)?;
     let first = format!("question-card/{}", fixture.first_question);
@@ -10171,7 +10156,7 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
 fn prove_activity_priority(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
-        keep: rune_rex_prototype::backend::Target,
+        keep: collie::backend::Target,
         question: String,
         ready: String,
         update: String,
@@ -10225,7 +10210,7 @@ fn prove_activity_priority(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
         })?;
         ensure!(
             rt.find("attention-parked-waits").is_none(),
-            "Parked waits should remain collapsed when Rune restarts"
+            "Parked waits should remain collapsed when Collie restarts"
         );
         select_inspector_panel(rt, "inspector-activity")?;
         let (x, y) = rt
@@ -10389,7 +10374,7 @@ fn prove_catch_up_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
     struct Fixture {
         count: usize,
         last: String,
-        keep: rune_rex_prototype::backend::Target,
+        keep: collie::backend::Target,
     }
     let fixture: Fixture = serde_json::from_str(fixture)?;
     let last = format!("standing-agent/{}", fixture.last);
@@ -10503,7 +10488,7 @@ fn prove_archive_resume_focus(rt: &mut Runtime<State>, dir: &Path, fixture: &str
     #[derive(serde::Deserialize)]
     struct Fixture {
         agent: String,
-        keep: rune_rex_prototype::backend::Target,
+        keep: collie::backend::Target,
         ready: PathBuf,
         release: PathBuf,
         go_to_today: bool,
@@ -10951,7 +10936,7 @@ fn prove_archive(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
             );
         }
         println!(
-            "PASS: archive and resume {} through Rune",
+            "PASS: archive and resume {} through Collie",
             entry.provider_name()
         );
         if index == 0 {
@@ -11099,7 +11084,7 @@ fn prove_attention_during_archive(
     struct Saved {
         id: String,
         title: String,
-        provider: rune_rex_prototype::hq::Provider,
+        provider: collie::hq::Provider,
         archived_at: u64,
     }
     #[derive(serde::Deserialize)]
@@ -11226,9 +11211,7 @@ fn prove_attention_during_archive(
         .archive
         .agents
         .iter()
-        .find(|agent| {
-            agent.archive_hidden && agent.provider == rune_rex_prototype::hq::Provider::Claude
-        })
+        .find(|agent| agent.archive_hidden && agent.provider == collie::hq::Provider::Claude)
         .context("Hidden Claude row")?
         .id
         .clone();
@@ -11535,7 +11518,7 @@ fn prove_archive_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Re
         .ok()
         .context("Missing Archive proof count or stable terminal")?;
     let count: usize = count.parse().context("Invalid Archive proof count")?;
-    let live = rune_rex_prototype::backend::Target {
+    let live = collie::backend::Target {
         session: session.to_owned(),
         block: block.to_owned(),
     };
@@ -12144,7 +12127,7 @@ fn prove_review_alerts(rt: &mut Runtime<State>, dir: &Path, alerts: &str) -> Res
     rt.key(shortcut);
     step(rt);
     screenshot(rt, &dir.join("review-notifications.png"))?;
-    if std::env::var_os("RUNE_REX_LAPTOP_SCALE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
         let viewport = rt.window_viewport();
         laptop_scale(rt, true);
         visible_controls(
@@ -12298,11 +12281,11 @@ fn prove_wait_resume(rt: &mut Runtime<State>, id: &str) -> Result<()> {
 fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
-        claude: rune_rex_prototype::backend::Target,
-        codex: rune_rex_prototype::backend::Target,
+        claude: collie::backend::Target,
+        codex: collie::backend::Target,
     }
     let Fixture { claude, codex } =
-        serde_json::from_str(&std::env::var("RUNE_REX_PR_WAIT_TARGETS")?)?;
+        serde_json::from_str(&std::env::var("COLLIE_PR_WAIT_TARGETS")?)?;
     wait(rt, |s| {
         s.snapshot.frame.is_some()
             && [&claude, &codex].into_iter().all(|target| {
@@ -12420,7 +12403,7 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         (0.0..1040.0).contains(&x) && (0.0..640.0).contains(&y),
         "Toast controls are offscreen at minimum size"
     );
-    if std::env::var_os("RUNE_REX_LAPTOP_SCALE_PROOF").is_some() {
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
         laptop_scale(rt, true);
         visible_controls(
             rt,
@@ -12538,7 +12521,7 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Dismissed event lost"
     );
     println!(
-        "PASS Rune parks a PR wait, opens the associated PR and terminal, and keeps dismissed events"
+        "PASS Collie parks a PR wait, opens the associated PR and terminal, and keeps dismissed events"
     );
     Ok(())
 }
@@ -12592,16 +12575,12 @@ fn prove_wait_calendar(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["wait-save", "wait-cancel"])?;
     screenshot(rt, &dir.join("park-task-calendar-picker.png"))?;
     println!(
-        "PASS the 125% calendar reads Rex's date and previews the exact date and quarter hour picked in Rune"
+        "PASS the 125% calendar reads Rex's date and previews the exact date and quarter hour picked in Collie"
     );
     Ok(())
 }
 
-fn prove_wait(
-    rt: &mut Runtime<State>,
-    dir: &Path,
-    target: &rune_rex_prototype::backend::Target,
-) -> Result<()> {
+fn prove_wait(rt: &mut Runtime<State>, dir: &Path, target: &collie::backend::Target) -> Result<()> {
     let side_key = format!("block/{}", target.block);
     let shortcut = |rt: &mut Runtime<State>, key: &str| {
         rt.update(|_, tx| tx.focus(&side_key, true));
@@ -12796,7 +12775,7 @@ fn prove_wait(
     tap_terminal_action(rt, "park-task")?;
     rt.paste("Check tomorrow");
     step(rt);
-    if let Some(marker) = std::env::var_os("RUNE_REX_TEST_WAIT_CLOCK_MARKER") {
+    if let Some(marker) = std::env::var_os("COLLIE_TEST_WAIT_CLOCK_MARKER") {
         tap(rt, "wait-time")?;
         rt.paste("in 3h17m");
         step(rt);
@@ -13021,7 +13000,7 @@ fn prove_live_question_notice(rt: &mut Runtime<State>, dir: &Path, fixture: &str
     #[derive(serde::Deserialize)]
     struct Fixture {
         other: String,
-        target: rune_rex_prototype::backend::Target,
+        target: collie::backend::Target,
         ready: std::path::PathBuf,
         body: String,
     }
@@ -13934,7 +13913,7 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         tap(rt, "toggle-inspector")?;
     }
     println!("PASS the compact terminal header opens its exact request by click or Return");
-    let agent_only = std::env::var_os("RUNE_REX_TEST_COMMAND_WIDTH").is_some();
+    let agent_only = std::env::var_os("COLLIE_TEST_COMMAND_WIDTH").is_some();
     if agent_only {
         let layout = rt.elements();
         let top = |key: &str| {
@@ -14727,7 +14706,7 @@ fn prove_attention(rt: &mut Runtime<State>, dir: &Path, first: &str, second: &st
                 })
             })
     })
-    .context("Waiting for the two questions written while Rune was closed")?;
+    .context("Waiting for the two questions written while Collie was closed")?;
     for id in [second, first] {
         let address = rt
             .state

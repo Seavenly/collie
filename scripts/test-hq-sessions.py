@@ -109,7 +109,7 @@ def verify_clipboard_images(root, binary, rpc, origin, token, proof_env, gate):
     output.mkdir(parents=True, exist_ok=True)
     scenario = json.dumps(dict(targets, image=str(fixture), gate=str(gate), directory=str(directory)))
     subprocess.run([str(binary), "--proof", str(output)],
-                   env=dict(proof_env, RUNE_REX_CLIPBOARD_IMAGE_PROOF=scenario),
+                   env=dict(proof_env, COLLIE_CLIPBOARD_IMAGE_PROOF=scenario),
                    check=True, timeout=35)
     assert not staged.exists() and unrelated.read_text() == "Leave this alone."
     assert all(path.read_bytes() == png for path in directory.glob("rune-image-*.png"))
@@ -215,7 +215,7 @@ def verify_early_question_ownership(root):
         incoming = str(uuid4())
         registered = str(uuid4()) if outcome == "different" else incoming
         env = dict(os.environ, HOME=str(folder), XDG_CONFIG_HOME=str(folder),
-                   XDG_STATE_HOME=str(folder), RUNE_REX_HQ_STATE=str(folder),
+                   XDG_STATE_HOME=str(folder), COLLIE_HQ_STATE=str(folder),
                    REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
 
         def hook(provider, event, conversation, **parts):
@@ -264,7 +264,7 @@ def run(root, binary, stack):
     shell_config.mkdir()
     (shell_config / ".zshrc").touch()
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               RUNE_REX_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), RUNE_REX_PROJECTS_DIR=str(work_dir),
+               COLLIE_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
                ZDOTDIR=str(shell_config), CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
     for provider in ("claude", "codex"):
         stub = fake_bin / provider
@@ -320,7 +320,7 @@ time.sleep(120)
     config = root / "init.lua"
     config.touch()
     rex_env = env
-    if os.environ.get("RUNE_REX_TEST_ARCHIVE_CONFIG"):
+    if os.environ.get("COLLIE_TEST_ARCHIVE_CONFIG"):
         rex_env = dict(env, CLAUDE_CONFIG_DIR=str(root / "different-claude"),
                        CODEX_HOME=str(root / "different-codex"))
     srv = subprocess.Popen([rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir",
@@ -335,13 +335,13 @@ time.sleep(120)
                                                  input=json.dumps(params), text=True))
 
     service_command = host
-    agent_split = os.environ.get("RUNE_REX_TEST_AGENT_SPLIT") if binary else None
-    launch_gate = root / "launch-admission" if binary and os.environ.get("RUNE_REX_TEST_LAUNCH_PENDING") else None
-    clipboard_gate = root / "clipboard-upload" if binary and os.environ.get("RUNE_REX_TEST_CLIPBOARD_IMAGE") else None
-    archive_scale = os.environ.get("RUNE_REX_TEST_ARCHIVE_ATTENTION")
-    resume_settling = sys.platform.startswith("linux") and os.environ.get("RUNE_REX_TEST_RESUME_SETTLING")
-    resume_focus = binary and os.environ.get("RUNE_REX_TEST_ARCHIVE_RESUME_FOCUS")
-    resume_gate = root / "resume-admission" if resume_focus or os.environ.get("RUNE_REX_TEST_RESUME_ADMISSION") else None
+    agent_split = os.environ.get("COLLIE_TEST_AGENT_SPLIT") if binary else None
+    launch_gate = root / "launch-admission" if binary and os.environ.get("COLLIE_TEST_LAUNCH_PENDING") else None
+    clipboard_gate = root / "clipboard-upload" if binary and os.environ.get("COLLIE_TEST_CLIPBOARD_IMAGE") else None
+    archive_scale = os.environ.get("COLLIE_TEST_ARCHIVE_ATTENTION")
+    resume_settling = sys.platform.startswith("linux") and os.environ.get("COLLIE_TEST_RESUME_SETTLING")
+    resume_focus = binary and os.environ.get("COLLIE_TEST_ARCHIVE_RESUME_FOCUS")
+    resume_gate = root / "resume-admission" if resume_focus or os.environ.get("COLLIE_TEST_RESUME_ADMISSION") else None
     if launch_gate is not None:
         launch_gate.mkdir()
         env["HQ_TEST_LAUNCH_PENDING"] = str(launch_gate)
@@ -419,8 +419,8 @@ hq_conversations.archived_transcript = pause_first_lookup
 sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name="__main__")
 """, host[1]]
-    elif os.environ.get("RUNE_REX_TEST_SLOW_WAIT_CLOCK"):
-        env["RUNE_REX_TEST_WAIT_CLOCK_MARKER"] = str(root / "slow-clock-request")
+    elif os.environ.get("COLLIE_TEST_SLOW_WAIT_CLOCK"):
+        env["COLLIE_TEST_WAIT_CLOCK_MARKER"] = str(root / "slow-clock-request")
         env["PYTHONPATH"] = str(Path(host[1]).parent)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
@@ -430,7 +430,7 @@ import hq_wait
 deadline = hq_wait.time_deadline
 def slow_clock(seconds=None, when=None, now=None):
     if when == 'in 3h17m':
-        Path(os.environ['RUNE_REX_TEST_WAIT_CLOCK_MARKER']).touch()
+        Path(os.environ['COLLIE_TEST_WAIT_CLOCK_MARKER']).touch()
         time.sleep(.95)
     return deadline(seconds, when, now)
 
@@ -481,13 +481,13 @@ module["main"]()
     url = "http://" + service.stdout.readline().split()[-1]
     token_file = root / "hq" / "token"
     token = token_file.read_text().strip()
-    proof_env = dict(env, RUNE_REX_SOCKET=str(socket), RUNE_REX_HQ_URL=url,
-                     RUNE_REX_HQ_TOKEN_FILE=str(token_file), XDG_CONFIG_HOME=str(root / "proof-config"))
+    proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
+                     COLLIE_HQ_TOKEN_FILE=str(token_file), XDG_CONFIG_HOME=str(root / "proof-config"))
     if sys.platform == "darwin":
         proof_env["HOME"] = str(root / "proof-home")
     if launch_gate is not None:
         subprocess.run([str(binary), "--proof", "artifacts/launch-pending"], check=True, timeout=45,
-                       env=dict(proof_env, RUNE_REX_LAUNCH_PROOF_CWD=str(work_dir)))
+                       env=dict(proof_env, COLLIE_LAUNCH_PROOF_CWD=str(work_dir)))
         prompt = "--first line: $fixture\nSecond line ‘literal’"
         for provider in ("claude", "codex"):
             launches = [json.loads(path.read_text()) for path in root.glob(f"{provider}-*.json")]
@@ -524,7 +524,7 @@ module["main"]()
             else:
                 raise AssertionError(f"Conflicting split destination accepted by {endpoint}")
         subprocess.run([str(binary), "--proof", "artifacts/agent-split"], check=True, timeout=65,
-                       env=dict(proof_env, RUNE_REX_AGENT_SPLIT_PROOF=json.dumps({
+                       env=dict(proof_env, COLLIE_AGENT_SPLIT_PROOF=json.dumps({
                            "anchor": anchor, "stale": stale, "window": window_id, "cwd": str(work_dir),
                            "legacy": agent_split == "legacy",
                        })))
@@ -543,7 +543,7 @@ module["main"]()
             assert records[0]["argv"][-1] == "Inspect the fixture without changing files."
         print("PASS split launch keeps provider prompts, cwd, and all four terminal blocks in one Rex window")
         return
-    if binary and os.environ.get("RUNE_REX_TEST_LAUNCH_FOCUS"):
+    if binary and os.environ.get("COLLIE_TEST_LAUNCH_FOCUS"):
         relay_app = runpy.run_path(str(Path(__file__).with_name("test-catalog-recovery.py")))["CatalogRelay"]
         windows = []
         for index in (1, 2):
@@ -562,20 +562,20 @@ module["main"]()
             thread.start()
             try:
                 subprocess.run([str(binary), "--proof", "artifacts/launch-focus"], check=True, timeout=40,
-                               env=dict(proof_env, RUNE_REX_SOCKET=str(front),
-                                        RUNE_REX_AGENT_LAUNCH_FOCUS_PROOF=json.dumps({
+                               env=dict(proof_env, COLLIE_SOCKET=str(front),
+                                        COLLIE_AGENT_LAUNCH_FOCUS_PROOF=json.dumps({
                                             "directory": str(root), "targets": targets,
                                         })))
             finally:
                 relay.shutdown()
                 thread.join(timeout=3)
         return
-    command_width = os.environ.get("RUNE_REX_TEST_COMMAND_WIDTH")
-    catch_up_scale = binary and os.environ.get("RUNE_REX_TEST_CATCH_UP_SCALE")
-    attention_scale = binary and os.environ.get("RUNE_REX_TEST_ATTENTION_SCALE")
+    command_width = os.environ.get("COLLIE_TEST_COMMAND_WIDTH")
+    catch_up_scale = binary and os.environ.get("COLLIE_TEST_CATCH_UP_SCALE")
+    attention_scale = binary and os.environ.get("COLLIE_TEST_ATTENTION_SCALE")
     if binary and not any((command_width, resume_focus, catch_up_scale, attention_scale, archive_scale)):
         cold_env = dict(proof_env, XDG_CONFIG_HOME=str(root / "cold-config"),
-                        RUNE_REX_SHELL_COLD_PROOF_CWD=str(work_dir))
+                        COLLIE_SHELL_COLD_PROOF_CWD=str(work_dir))
         if sys.platform == "darwin":
             cold_env["HOME"] = str(root / "cold-home")
         subprocess.run([str(binary), "--profile", "fixture-shell-cold", "--proof", str(root / "cold-proof")],
@@ -596,13 +596,13 @@ module["main"]()
         if sys.platform == "darwin":
             launch_env["HOME"] = str(root / "app-home")
         app = [str(binary), "--profile", "fixture-providers", "--proof", "artifacts/providers"]
-        subprocess.run(app, env=dict(launch_env, RUNE_REX_LAUNCH_PROOF_CWD=str(work_dir)),
+        subprocess.run(app, env=dict(launch_env, COLLIE_LAUNCH_PROOF_CWD=str(work_dir)),
                        check=True, timeout=45)
-        subprocess.run(app, env=dict(launch_env, RUNE_REX_LAUNCH_PREFERENCE_PROOF="1"),
+        subprocess.run(app, env=dict(launch_env, COLLIE_LAUNCH_PREFERENCE_PROOF="1"),
                        check=True, timeout=15)
         shell_dir = root / "shell checkout"
         shell_dir.mkdir()
-        subprocess.run(app, env=dict(launch_env, RUNE_REX_SHELL_LAUNCH_PROOF_CWD=str(shell_dir)),
+        subprocess.run(app, env=dict(launch_env, COLLIE_SHELL_LAUNCH_PROOF_CWD=str(shell_dir)),
                        check=True, timeout=45)
         prompt = "--first line: $fixture\nSecond line ‘literal’"
         for provider in ("claude", "codex"):
@@ -777,12 +777,12 @@ module["main"]()
                          last_waits_gate=str(last_waits_gate))
             args = [str(binary), "--profile", "activity-priority", "--proof", "artifacts/activity-priority"]
             subprocess.run(args,
-                           timeout=35, check=True, env=dict(proof_env, RUNE_REX_ACTIVITY_PRIORITY_PROOF=json.dumps(scope)))
+                           timeout=35, check=True, env=dict(proof_env, COLLIE_ACTIVITY_PRIORITY_PROOF=json.dumps(scope)))
             with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
                 db.execute("UPDATE waits SET result = NULL, until = ? WHERE id = ?",
                            (int(time.time()) + 300, first_parked))
             subprocess.run(args, timeout=35, check=True, env=dict(
-                proof_env, RUNE_REX_ACTIVITY_PRIORITY_PROOF=json.dumps(dict(scope, reopen=True))))
+                proof_env, COLLIE_ACTIVITY_PRIORITY_PROOF=json.dumps(dict(scope, reopen=True))))
             return
         if attention_scale:
             keep_session, keep_block = terminals[0]
@@ -790,12 +790,12 @@ module["main"]()
                      "last_wait": hold, "keep": {"session": keep_session, "block": keep_block},
                      "last": {"session": session, "block": block}}
             subprocess.run([str(binary), "--profile", "activity-scale", "--proof", "artifacts/activity-scale"],
-                           timeout=45, check=True, env=dict(proof_env, RUNE_REX_ATTENTION_SCALE_PROOF=json.dumps(proof)))
+                           timeout=45, check=True, env=dict(proof_env, COLLIE_ATTENTION_SCALE_PROOF=json.dumps(proof)))
             return
         stable = fixture["claude"][1]
         print(f"Testing Catch up with {count} real Rex terminals")
         subprocess.run([str(binary), "--profile", "catch-up-scale", "--proof", "artifacts/catch-up"],
-                       timeout=40, check=True, env=dict(proof_env, RUNE_REX_CATCH_UP_SCALE_PROOF=json.dumps(
+                       timeout=40, check=True, env=dict(proof_env, COLLIE_CATCH_UP_SCALE_PROOF=json.dumps(
                            {"count": count, "last": identity, "keep": stable})))
         return
 
@@ -818,7 +818,7 @@ module["main"]()
             try:
                 subprocess.run([str(binary), "--profile", f"resume-focus-{provider}", "--proof",
                                 f"artifacts/resume-focus-{provider}"], timeout=25, check=True,
-                               env=dict(proof_env, RUNE_REX_ARCHIVE_RESUME_FOCUS_PROOF=json.dumps(proof)))
+                               env=dict(proof_env, COLLIE_ARCHIVE_RESUME_FOCUS_PROOF=json.dumps(proof)))
             finally:
                 resume_gate.unlink()
                 ready.unlink(missing_ok=True)
@@ -925,7 +925,7 @@ Should I start a canary after review?
                  "❓ Should the changes go to the fixture branch?")
             done = phase("done")
             subprocess.run([str(binary), "--proof", f"artifacts/agent-activity-{provider}"],
-                           env=dict(proof_env, RUNE_REX_ACTIVITY_PROOF=done["id"]), check=True, timeout=40)
+                           env=dict(proof_env, COLLIE_ACTIVITY_PROOF=done["id"]), check=True, timeout=40)
             phase("idle")
             card, = reply_cards()
             request(f"/v1/questions/{card['id']}/resolve", post=True)
@@ -959,9 +959,9 @@ Should I start a canary after review?
         if binary:
             output = Path(command_width or "artifacts/command-polish").resolve()
             subprocess.run([str(binary), "--profile", "command-preview", "--proof", str(output)],
-                           env=dict(proof_env, RUNE_REX_COMMAND_PREVIEW_PROOF=approval["id"]), check=True, timeout=35)
+                           env=dict(proof_env, COLLIE_COMMAND_PREVIEW_PROOF=approval["id"]), check=True, timeout=35)
             subprocess.run([str(binary), "--profile", "codex-approval-action", "--proof", str(output)],
-                           env=dict(proof_env, RUNE_REX_APPROVAL_ACTION_PROOF=approval["id"]), check=True, timeout=30)
+                           env=dict(proof_env, COLLIE_APPROVAL_ACTION_PROOF=approval["id"]), check=True, timeout=30)
         emit("PostToolUse", "a", tool_name="request_user_input", tool_use_id="call")
         assert len(prompts()) == 2
         emit("Interrupt", "a")
@@ -1070,7 +1070,7 @@ Should I start a canary after review?
         if binary:
             selector = json.dumps({"manual": manual, **ids})
             subprocess.run([str(binary), "--proof", "artifacts/attention-options"],
-                           env=dict(proof_env, RUNE_REX_ATTENTION_OPTIONS=selector), check=True, timeout=35)
+                           env=dict(proof_env, COLLIE_ATTENTION_OPTIONS=selector), check=True, timeout=35)
             assert all(q["id"] != ids["codex"] for q in attention()["questions"])
         for identifier in (manual, *ids.values()):
             request(f"/v1/questions/{identifier}/resolve", post=True)
@@ -1100,7 +1100,7 @@ Should I start a canary after review?
         assert len(first_ids) == 1 and marker.is_file()
         if binary:
             subprocess.run([str(binary), "--profile", "claude-approval-action", "--proof", "artifacts/command-polish"],
-                           env=dict(proof_env, RUNE_REX_APPROVAL_ACTION_PROOF=next(iter(first_ids))),
+                           env=dict(proof_env, COLLIE_APPROVAL_ACTION_PROOF=next(iter(first_ids))),
                            check=True, timeout=30)
         emit("PermissionRequest", dict(reversed(list(first.items()))))
         assert active() == first_ids
@@ -1128,7 +1128,7 @@ Should I start a canary after review?
                           "ready": str(ready), "body": body}
         with ExitStack() as notice_stack:
             ui = subprocess.Popen([str(binary), "--proof", "artifacts/question-notice"],
-                                  env=dict(proof_env, RUNE_REX_QUESTION_NOTICE_PROOF=json.dumps(fixture_notice)))
+                                  env=dict(proof_env, COLLIE_QUESTION_NOTICE_PROOF=json.dumps(fixture_notice)))
             notice_stack.callback(lambda: stop(ui) if ui.poll() is None else None)
             eventually(ready.exists)
             hook_env = dict(env, REX_SESSION=address["session"], REX_BLOCK=address["block"])
@@ -1197,7 +1197,7 @@ Should I start a canary after review?
             assert [(entry["id"], entry["body"], entry["answer"]) for entry in closed] == expected_closed[-1:-7:-1]
             assert all(entry["resolved"] > 0 for entry in closed)
         subprocess.run([str(binary), "--proof", "artifacts/task-standing"],
-                       env=dict(proof_env, RUNE_REX_TASK_STANDING_PROOF=known), check=True, timeout=45)
+                       env=dict(proof_env, COLLIE_TASK_STANDING_PROOF=known), check=True, timeout=45)
         for question in catch_up:
             request(f"/v1/questions/{question}/resolve", post=True)
     names = {}
@@ -1215,7 +1215,7 @@ Should I start a canary after review?
         name = names[provider] = f"{provider.title()} · Release triage"
         if binary:
             subprocess.run([str(binary), "--proof", f"artifacts/agent-renamed-{provider}"], check=True, timeout=30,
-                           env=dict(proof_env, RUNE_REX_AGENT_RENAME_PROOF=f"{entry},{name}"))
+                           env=dict(proof_env, COLLIE_AGENT_RENAME_PROOF=f"{entry},{name}"))
         else:
             request(path, post=True, payload={"name":name})
         hook_env = dict(env, REX_SESSION=addr["session"], REX_BLOCK=addr["block"])
@@ -1227,7 +1227,7 @@ Should I start a canary after review?
     if binary:
         proof_ids = ",".join(agent(provider, archived=False)["id"] for provider in fixture)
         subprocess.run([str(binary), "--proof", "artifacts/archive"],
-                       env=dict(proof_env, RUNE_REX_ARCHIVE_PROOF=proof_ids), check=True, timeout=50)
+                       env=dict(proof_env, COLLIE_ARCHIVE_PROOF=proof_ids), check=True, timeout=50)
     for provider, (agent_id, original) in fixture.items():
         row = agent(provider, archived=False)
         current = {key: row[key] for key in ("session", "block")}
@@ -1251,7 +1251,7 @@ Should I start a canary after review?
             name = names[provider] = "Codex · Follow-up review"
             if binary:
                 subprocess.run([str(binary), "--proof", "artifacts/agent-renamed-archive"], check=True, timeout=30,
-                               env=dict(proof_env, RUNE_REX_AGENT_RENAME_PROOF=f"{archived['id']},{name}"))
+                               env=dict(proof_env, COLLIE_AGENT_RENAME_PROOF=f"{archived['id']},{name}"))
             else:
                 request(f"/v1/agents/{archived['id']}/name", post=True, payload={"name":name})
             assert agent(provider, archived=True)["title"] == name
@@ -1632,7 +1632,7 @@ Should I start a canary after review?
         print(f"PASS {provider} conversation reuse isolates and resumes its pins, waits and HTML")
 
     if binary:
-        archive_count = 1200 if os.environ.get("RUNE_REX_TEST_LARGE_ARCHIVE") else 84
+        archive_count = 1200 if os.environ.get("COLLIE_TEST_LARGE_ARCHIVE") else 84
         shell = rpc("session.create", {"label": "Archive browse fixture", "initial_windows": [{
             "layout": {"block": {"flavor": "com.superlogical.terminal.shell",
                                  "options": {"shell": "none", "command": ["/bin/cat"]}}},
@@ -1651,14 +1651,14 @@ Should I start a canary after review?
                       f"Archive scale fixture {index:02}", str(work_dir), stamp - index))
         proof = subprocess.run([str(binary), "--proof", "artifacts/archive-scale"], timeout=45, text=True,
                                capture_output=True, env=dict(proof_env, RUNE_PERF_WARN="1",
-                               RUNE_REX_ARCHIVE_SCALE_PROOF=f"{identity},{archive_count},{live_session},{live_block}"))
+                               COLLIE_ARCHIVE_SCALE_PROOF=f"{identity},{archive_count},{live_session},{live_block}"))
         sys.stdout.write(proof.stdout)
         sys.stderr.write(proof.stderr)
         proof.check_returncode()
         assert not any("virtualized list" in line and " built " in line
                        for line in proof.stderr.splitlines()), "Archive built offscreen row controls"
 
-    if binary and os.environ.get("RUNE_REX_TEST_LARGE_SIDEBAR"):
+    if binary and os.environ.get("COLLIE_TEST_LARGE_SIDEBAR"):
         first = None
         for index in range(54):
             provider = ("claude", "codex")[index % 2]
@@ -1682,12 +1682,12 @@ Should I start a canary after review?
                     deadline = ["--until-cleared"] if index < 52 else ["--seconds", str((index - 51) * 1200)]
                     subprocess.run(host + ["wait", *deadline, f"Sidebar hold {index}"], env=hook_env, check=True)
         subprocess.run([str(binary), "--proof", "artifacts/large-command-sidebar"], check=True, timeout=35,
-                       env=dict(proof_env, RUNE_REX_LARGE_SIDEBAR_PROOF=",".join(first)))
+                       env=dict(proof_env, COLLIE_LARGE_SIDEBAR_PROOF=",".join(first)))
 
 
 def verify_scaled_archive(root, work, binary, env, proof_env, host, fixture, request, attention):
     count = 18_000
-    finder_only = os.environ.get("RUNE_REX_TEST_ARCHIVE_ATTENTION") == "finder"
+    finder_only = os.environ.get("COLLIE_TEST_ARCHIVE_ATTENTION") == "finder"
     rows = [(uuid4().hex, ("claude", "codex")[index % 2], str(uuid4()),
              f"session:{uuid4()}", f"block:{uuid4()}", f"Archive backlog fixture {index:05d}",
              str(work), 1700000000 + index) for index in range(count)]
@@ -1717,7 +1717,7 @@ def verify_scaled_archive(root, work, binary, env, proof_env, host, fixture, req
     if finder_only:
         proof = dict(deep[-1], count=count, other=deep[0])
         subprocess.run([str(binary), "--proof", "artifacts/archive-finder"], check=True, timeout=60,
-                       env=dict(proof_env, RUNE_REX_ARCHIVE_FINDER_PROOF=json.dumps(proof)))
+                       env=dict(proof_env, COLLIE_ARCHIVE_FINDER_PROOF=json.dumps(proof)))
         return
 
     def live():
@@ -1767,9 +1767,9 @@ def verify_scaled_archive(root, work, binary, env, proof_env, host, fixture, req
         return
     profile = "archive-attention"
     if sys.platform == "darwin":
-        config = Path(proof_env["HOME"]) / "Library/Application Support/Rune Rex"
+        config = Path(proof_env["HOME"]) / "Library/Application Support/Collie"
     else:
-        config = Path(proof_env["XDG_CONFIG_HOME"]) / "rune-rex"
+        config = Path(proof_env["XDG_CONFIG_HOME"]) / "collie"
     settings = config / "profiles" / profile / "command.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(json.dumps({"task_order": [deep[0]["id"], deep[1]["block"]]}))
@@ -1791,7 +1791,7 @@ def verify_scaled_archive(root, work, binary, env, proof_env, host, fixture, req
         try:
             subprocess.run([str(binary), "--profile", profile, "--proof", "artifacts/archive-attention"],
                            check=True, timeout=50,
-                           env=dict(proof_env, RUNE_REX_ARCHIVE_ATTENTION_PROOF=json.dumps(proof)))
+                           env=dict(proof_env, COLLIE_ARCHIVE_ATTENTION_PROOF=json.dumps(proof)))
             added.result()
         finally:
             gate.unlink(missing_ok=True)
@@ -1811,7 +1811,7 @@ if __name__ == "__main__":
     verify_reply_questions()
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="rune-archive-")))
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-archive-")))
         verify_db_lifetime(root / "connection-lifetime")
         verify_attention_migration(root / "legacy-attention")
         verify_early_question_ownership(root / "early-questions")

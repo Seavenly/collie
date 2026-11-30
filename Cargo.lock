@@ -2809,7 +2809,7 @@ name = "rune-motion"
 version = "0.1.0"
 
 [[package]]
-name = "rune-rex-prototype"
+name = "collie"
 version = "0.508.0"
 dependencies = [
  "anyhow",

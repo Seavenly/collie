@@ -44,7 +44,7 @@ class AppServer:
 
     def initialize(self):
         self.call("initialize", {
-            "clientInfo": {"name": "rune-integration-test", "version": "0.0.1"},
+            "clientInfo": {"name": "collie-integration-test", "version": "0.0.1"},
             "capabilities": {"experimentalApi": True},
         })
         self.send({"method": "initialized"})

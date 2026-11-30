@@ -177,7 +177,7 @@ def write_document(root, day, contents):
         except FileExistsError:
             pass
     with hq_today.notes_folder(root, "briefs") as folder:
-        temporary = f".rune-brief-{uuid4().hex}.tmp"
+        temporary = f".collie-brief-{uuid4().hex}.tmp"
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as file:

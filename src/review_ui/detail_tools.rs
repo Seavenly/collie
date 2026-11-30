@@ -1,5 +1,5 @@
+use collie::review::{Lane, Snooze, pull_url};
 use rune::{El, Tx, text};
-use rune_rex_prototype::review::{Lane, Snooze, pull_url};
 
 use super::Detail;
 use crate::{

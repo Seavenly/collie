@@ -1,11 +1,11 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use rune::{Key, Runtime};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     hq::{AgentPhase, Provider},
 };
+use rune::{Key, Runtime};
 use serde::Deserialize;
 
 use crate::State;
@@ -67,7 +67,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         "Keep the existing patch?",
         Some(&approval_id),
     )
-    .context("Answering the live Claude question through Rune")?;
+    .context("Answering the live Claude question through Collie")?;
     wait(rt, |s| {
         s.active_terminal_agent(&claude.target)
             .is_some_and(|agent| agent.phase == AgentPhase::Done)
@@ -90,7 +90,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     println!("PASS unread Claude replies appear above open Codex approvals in Command");
     answer(rt, &codex, &approval_id, "Yes, proceed", None)
-        .context("Approving the live Codex command through Rune")?;
+        .context("Approving the live Codex command through Collie")?;
     wait(rt, |s| {
         s.active_terminal_agent(&codex.target).is_some_and(|agent| {
             agent.phase == AgentPhase::Done
@@ -115,7 +115,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     screenshot(rt, &dir.join("codex-after-approval.png"))?;
     inspect_completed_task(rt, dir, &codex.target)?;
     preview_unread_reply(rt, dir, &claude)?;
-    println!("PASS Rune answers Claude and approves Codex through two exact live Rex terminals");
+    println!("PASS Collie answers Claude and approves Codex through two exact live Rex terminals");
     Ok(())
 }
 

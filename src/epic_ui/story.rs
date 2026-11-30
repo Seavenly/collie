@@ -10,14 +10,14 @@ use crate::{
     theme,
     ui::{button, chrome_button, color, divider, font, label},
 };
-use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     epic::{ChangedFile, Model, Pull, Status, Story},
     hq::Question,
     review::pull_url,
     review_diff::escaped_path,
 };
+use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
 
 pub(super) const MORE_FILES: &str = "epic-open-more-files";
 pub(super) const PR_REVIEW: &str = "epic-open-pr";

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the installed Claude CLI and Rune's hooks against a local Messages fixture."""
+"""Verify the installed Claude CLI and Collie's hooks against a local Messages fixture."""
 
 import json
 import os
@@ -21,7 +21,7 @@ REPLY_QUESTION = "Which fixture branch should I use?"
 INTERACTIVE = "Ask me to choose how to review the synthetic patch."
 QUESTION = "Keep the existing patch?"
 PERMISSION = "Use Bash to run the synthetic marker."
-PRIVATE_COMMAND = "python3 -c 'print(\"RUNE_PERMISSION_FIXTURE_OK\")'"
+PRIVATE_COMMAND = "python3 -c 'print(\"COLLIE_PERMISSION_FIXTURE_OK\")'"
 
 
 class Messages(BaseHTTPRequestHandler):
@@ -47,14 +47,14 @@ class Messages(BaseHTTPRequestHandler):
                 for message in messages if isinstance(message.get("content"), list)
                 for item in message["content"] if item.get("type") == "tool_result"
             }
-            answered = "toolu_rune_fixture" in returned
-            approved = "toolu_rune_permission" in returned
+            answered = "toolu_collie_fixture" in returned
+            approved = "toolu_collie_permission" in returned
             awaiting_answer = INTERACTIVE in content and not answered
             awaiting_permission = PERMISSION in content and not approved
             Messages.received_answer |= INTERACTIVE in content and answered
             Messages.received_permission_result |= PERMISSION in content and approved
             message = {
-                "id": "msg_rune_fixture", "type": "message", "role": "assistant",
+                "id": "msg_collie_fixture", "type": "message", "role": "assistant",
                 "model": payload["model"], "content": [], "stop_reason": None,
                 "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1},
             }
@@ -64,7 +64,7 @@ class Messages(BaseHTTPRequestHandler):
                 delta["text"] += f"\n\n❓ {REPLY_QUESTION}"
             stop = "end_turn"
             if awaiting_answer:
-                block = {"type": "tool_use", "id": "toolu_rune_fixture",
+                block = {"type": "tool_use", "id": "toolu_collie_fixture",
                          "name": "AskUserQuestion", "input": {}}
                 choice = {"questions": [{
                     "question": QUESTION, "header": "Decision", "multiSelect": False,
@@ -76,7 +76,7 @@ class Messages(BaseHTTPRequestHandler):
                 delta = {"type": "input_json_delta", "partial_json": json.dumps(choice)}
                 stop = "tool_use"
             elif awaiting_permission:
-                block = {"type": "tool_use", "id": "toolu_rune_permission",
+                block = {"type": "tool_use", "id": "toolu_collie_permission",
                          "name": "Bash", "input": {}}
                 delta = {"type": "input_json_delta", "partial_json": json.dumps({
                     "command": PRIVATE_COMMAND, "description": "Print the private fixture marker",
@@ -114,12 +114,12 @@ def fixture_environment(root, port):
     env.update(
         CLAUDE_CONFIG_DIR=str(root / "claude"),
         ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}",
-        ANTHROPIC_API_KEY="rune-synthetic-key",
+        ANTHROPIC_API_KEY="collie-synthetic-key",
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
         DISABLE_TELEMETRY="1",
-        RUNE_REX_HQ_STATE=str(root / "hq"),
-        RUNE_REX_HQ_TITLE="Installed Claude fixture",
-        RUNE_REX_HQ_REVIEW="fixture/repo#42",
+        COLLIE_HQ_STATE=str(root / "hq"),
+        COLLIE_HQ_TITLE="Installed Claude fixture",
+        COLLIE_HQ_REVIEW="fixture/repo#42",
         REX_SESSION=f"session:{uuid4()}",
         REX_BLOCK=f"block:{uuid4()}",
     )
@@ -185,7 +185,7 @@ def accept_onboarding(screen, keys, accepted):
         if stage in accepted or not any(phrase in screen for phrase in phrases):
             continue
         if stage == "key":
-            if "rune-synthetic-key" not in screen:
+            if "collie-synthetic-key" not in screen:
                 raise RuntimeError("The custom API key was not the fixture credential.")
             if "❯ 1. yes" not in screen:
                 if "❯ 2. no" in screen and "key-up" not in accepted:
@@ -269,10 +269,10 @@ def interactive(root, work, env, command):
                         JOIN question_notices n ON q.id = n.question WHERE q.block = ?
                     """, (block,)).fetchall()
                     assert len(event) == 1 and event[0][0] == "approval"
-                    assert "RUNE_PERMISSION_FIXTURE_OK" not in repr(event)
+                    assert "COLLIE_PERMISSION_FIXTURE_OK" not in repr(event)
                 keys("enter")
                 until(lambda: question() and question()[1] is not None and Messages.received_permission_result)
-                assert "RUNE_PERMISSION_FIXTURE_OK" in terminal()
+                assert "COLLIE_PERMISSION_FIXTURE_OK" in terminal()
                 print("PASS installed Claude surfaced an exact Bash approval and cleared it after the user approved")
             except RuntimeError:
                 print("Disposable Claude terminal tail:", terminal()[-1400:])
@@ -283,5 +283,5 @@ def interactive(root, work, env, command):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="rune-claude-test-") as top:
+    with tempfile.TemporaryDirectory(prefix="collie-claude-test-") as top:
         run(Path(top))

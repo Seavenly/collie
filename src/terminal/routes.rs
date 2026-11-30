@@ -1,4 +1,4 @@
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     terminal_screen::TerminalFrame,
     worker::{

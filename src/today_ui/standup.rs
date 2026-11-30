@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use rune::{El, Tx, col, row};
-use rune_rex_prototype::{
+use collie::{
     backend::Target,
     today::{self, Format, RunStatus},
 };
+use rune::{El, Tx, col, row};
 
 use super::{TodayVisit, warning};
 use crate::{

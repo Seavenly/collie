@@ -1,5 +1,5 @@
-#ifndef RUNE_REX_REPORT_PATHS_H
-#define RUNE_REX_REPORT_PATHS_H
+#ifndef COLLIE_REPORT_PATHS_H
+#define COLLIE_REPORT_PATHS_H
 
 #include <stdbool.h>
 #include <stddef.h>

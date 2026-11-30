@@ -1,9 +1,9 @@
 use std::ops::RangeInclusive;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use collie::terminal_screen::{FrameCursor, FrameRow, TerminalFrame, ViewportMatch};
 use ghostty_vt::render::CursorVisualStyle;
 use rune::{Color, GridRow, Span, TextStyle};
-use rune_rex_prototype::terminal_screen::{FrameCursor, FrameRow, TerminalFrame, ViewportMatch};
 
 use super::{color, style, terminal_color};
 
