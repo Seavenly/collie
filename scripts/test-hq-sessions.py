@@ -31,6 +31,12 @@ from hq_reply_questions import reply_questions
 
 
 
+def provider_dir(env, provider):
+    """Where a provider started with env keeps its conversations."""
+    key, default = ("CLAUDE_CONFIG_DIR", ".claude") if provider == "claude" else ("CODEX_HOME", ".codex")
+    return Path(env.get(key) or Path(env["HOME"]) / default)
+
+
 def same_dir(path, expected):
     """macOS reports a temporary folder as /private/var/... or /var/... depending on who asks."""
     return Path(path).resolve() == Path(expected).resolve()
@@ -354,6 +360,15 @@ def run(root, binary, stack):
         alias = root / "state alias"
         alias.symlink_to(root / "hq")
         env["COLLIE_HQ_STATE"] = str(alias)
+    # With COLLIE_TEST_DEFAULT_CONFIG, HQ runs with the provider variables unset, so its
+    # conversations live in the default directories under HOME.
+    default_config = bool(os.environ.get("COLLIE_TEST_DEFAULT_CONFIG"))
+    if default_config:
+        env.update(HOME=str(root))
+        # Rex starts terminals with the account's home, so the login profile moves it here.
+        with (shell_config / ".zprofile").open("a") as profile:
+            profile.write(f'export HOME="{root}"\n')
+        del env["CLAUDE_CONFIG_DIR"], env["CODEX_HOME"]
     # HQ prefers mise shims over PATH. Never launch a real provider in this fixture.
     env["MISE_DATA_DIR"] = str(root / "mise")
     for provider in ("claude", "codex"):
@@ -361,7 +376,8 @@ def run(root, binary, stack):
         stub.write_text(f"#!{python}\n" + '''
 import json, os, pathlib, shlex, subprocess, sys, time, tomllib, uuid
 provider = pathlib.Path(sys.argv[0]).name
-config = os.environ["CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"]
+config_key, default = ("CLAUDE_CONFIG_DIR", ".claude") if provider == "claude" else ("CODEX_HOME", ".codex")
+config = os.environ.get(config_key) or str(pathlib.Path(os.environ["HOME"]) / default)
 if sys.argv[1:] == ["--fixture-unidentified"]:
     print("HQ_UNKNOWN_FIXTURE", flush=True)
     time.sleep(120)
@@ -382,6 +398,7 @@ if provider == "claude" and sys.argv[1:] == ["agents", "--json"]:
 result = pathlib.Path(os.environ["HQ_PROOF_DIR"]) / f"{provider}-{os.getpid()}.json"
 pending = result.with_suffix(".pending")
 pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
+                               "config_set":config_key in os.environ,
                                "launch":os.environ.get("COLLIE_HQ_LAUNCH"),
                                "parent":os.readlink(f"/proc/{os.getppid()}/exe") if sys.platform == "linux" else None,
                                "path":os.environ.get("PATH", "")}))
@@ -1530,9 +1547,12 @@ Should I start a canary after review?
             assert Path(record["parent"]).resolve() == Path(server).resolve(), record["parent"]
         flags = ["--resume", agent_id] if provider == "claude" else ["resume", agent_id]
         assert record["argv"][:2] == flags and same_dir(record["cwd"], work_dir)
-        config_key = "CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"
-        assert same_dir(record["config"], env[config_key]), \
+        assert same_dir(record["config"], provider_dir(env, provider)), \
             f"{provider} resumed under Rex's different provider configuration"
+        # Claude Code reads ~/.claude.json, with the user's MCP servers, only while
+        # CLAUDE_CONFIG_DIR is unset, so the default directory must not be named.
+        assert record["config_set"] != default_config, \
+            f"{provider} resumed with its config variable {'set' if record['config_set'] else 'unset'}"
         assert any(wait["block"] == target["block"] and wait["note"] == f"{provider} wait"
                    for wait in attention()["waits"])
         assert resume(None) == target
@@ -1692,10 +1712,10 @@ Should I start a canary after review?
         recovery = f"/v1/agents/{agent['id']}/recovery"
         assert request(recovery) == {"status": "missing"}
         if provider == "claude":
-            transcript = Path(env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / f"{conversation}.jsonl"
+            transcript = provider_dir(env, "claude") / "projects" / "fixture" / f"{conversation}.jsonl"
             header = {"type": "user", "sessionId": conversation, "cwd": str(main)}
         else:
-            transcript = Path(env["CODEX_HOME"]) / "sessions/2026/11/24" / f"rollout-test-{conversation}.jsonl"
+            transcript = provider_dir(env, "codex") / "sessions/2026/11/24" / f"rollout-test-{conversation}.jsonl"
             header = {"type": "session_meta", "payload": {"id": conversation, "cwd": str(main)}}
         transcript.parent.mkdir(parents=True, exist_ok=True)
         transcript.write_text(json.dumps(header).replace(conversation, str(uuid4())) + "\n")
@@ -2073,10 +2093,10 @@ def verify_scaled_archive(root, work, binary, env, proof_env, host, fixture, req
         title = f"Deep archive {provider.title()}"
         request(f"/v1/agents/{identifier}/name", post=True, payload={"name": title})
         if provider == "claude":
-            path = Path(env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / f"{conversation}.jsonl"
+            path = provider_dir(env, "claude") / "projects" / "fixture" / f"{conversation}.jsonl"
             header = {"type": "user", "sessionId": conversation, "cwd": str(work)}
         else:
-            path = Path(env["CODEX_HOME"]) / "sessions/2026/11/24" / f"rollout-fixture-{conversation}.jsonl"
+            path = provider_dir(env, "codex") / "sessions/2026/11/24" / f"rollout-fixture-{conversation}.jsonl"
             header = {"type": "session_meta", "payload": {"id": conversation, "cwd": str(work)}}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(header) + "\n")

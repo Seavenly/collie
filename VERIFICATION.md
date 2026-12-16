@@ -56,6 +56,13 @@ sizes, with no physical hinge or vendor keyboard.
   providers in isolated Linux process and network namespaces. Running
   this on a host with unrelated Codex processes can correctly prevent
   resume. Keep the production guard enabled.
+- Run `python3 scripts/test-hq-sessions.py target/debug/collie` with
+  `COLLIE_TEST_DEFAULT_CONFIG=1`, with `COLLIE_TEST_ARCHIVE_CONFIG=1`, and
+  with both. A conversation in the default provider directory must resume
+  with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` unset, even when Rex names
+  another directory: Claude Code reads the user's MCP servers from
+  `~/.claude.json` only while the variable is unset. A conversation in any
+  other directory must resume with that directory named.
 
 ### Mobile data
 

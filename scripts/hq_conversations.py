@@ -84,7 +84,7 @@ def migrate(db):
 def background_jobs(program, config):
     try:
         result = subprocess.run([program, "agents", "--json"], cwd=Path.home(),
-                                env=dict(os.environ, CLAUDE_CONFIG_DIR=str(config)),
+                                env=provider_environment("claude", config),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=2)
         if result.returncode or len(result.stdout) > HEADER_BYTES:
@@ -136,6 +136,20 @@ def config_dir(provider, environment=None):
     key, default = PROVIDER_CONFIG[provider]
     home = Path(environment.get("HOME") or Path.home())
     return Path(environment.get(key) or home / default).resolve()
+
+
+def provider_environment(provider, config, environment=None):
+    """The child environment that runs a provider under config, applied to a copy of
+    environment (os.environ by default). Claude Code reads its global settings, including
+    user-scoped MCP servers, from ~/.claude.json only while CLAUDE_CONFIG_DIR is unset: set
+    to ~/.claude, it reads ~/.claude/.claude.json. So the default directory is selected by
+    leaving the variable out, and only another directory is named."""
+    env = dict(os.environ if environment is None else environment)
+    key, _ = PROVIDER_CONFIG[provider]
+    env.pop(key, None)
+    if Path(config).resolve() != config_dir(provider, env):
+        env[key] = str(config)
+    return env
 
 
 def children(path, deadline):

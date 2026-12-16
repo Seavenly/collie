@@ -2817,16 +2817,15 @@ def claim_resume(root, ticket, background_job=None, provider_config=None):
         except (ValueError, OSError):
             clear_resume_ticket(db, ticket)
             raise
-    key, _ = hq_conversations.PROVIDER_CONFIG[provider]
-    return run_resumed_agent(root, row["id"], address, row["title"], command, {key: str(config)},
-                             None if background else provider)
+    return run_resumed_agent(root, row["id"], address, row["title"], command,
+                             (provider, config), None if background else provider)
 
 
-def run_resumed_agent(root, agent, address, title, command, environment=None, provider=None):
+def run_resumed_agent(root, agent, address, title, command, configuration, provider=None):
+    # configuration is the (provider, config dir) holding the conversation's transcript.
+    # Rex's or HQ's own environment may name a different directory, or the default one.
     try:
-        env = agent_environment(root, title, provider)
-        if environment:
-            env.update(environment)
+        env = hq_conversations.provider_environment(*configuration, agent_environment(root, title, provider))
         return subprocess.run(command, env=env, check=False).returncode
     finally:
         with open_db(root) as db:
@@ -2871,9 +2870,8 @@ def claim_conversation(root, ticket):
             with db:
                 db.execute("DELETE FROM conversation_opens WHERE ticket = ?", (ticket,))
             raise
-    key, _ = hq_conversations.PROVIDER_CONFIG[provider]
-    return run_resumed_agent(root, agent, address, pending["title"], command, {key: str(config)},
-                             None if background else provider)
+    return run_resumed_agent(root, agent, address, pending["title"], command,
+                             (provider, config), None if background else provider)
 
 
 def agent_runtime(rows, inventory, archive=False):
