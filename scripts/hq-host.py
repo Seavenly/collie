@@ -4004,8 +4004,15 @@ def main():
     pr_wait.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     commands.add_parser("show-wait", help="show this terminal's current wait")
     commands.add_parser("clear-wait", help="clear this terminal's wait")
-    commands.add_parser("report-dir", help="print the directory in which to write index.html and assets")
-    report = commands.add_parser("publish-report", help="publish an HTML file to this terminal's task report")
+    widgets = ("JavaScript in the report page never runs. For a chart or other widget that needs a "
+               "script, write the report to report-dir and put the widget, with inline JavaScript, in a "
+               "file beside index.html whose name ends in .interactive.html. Embed it with <iframe "
+               'sandbox="allow-scripts" src="NAME.interactive.html">. The widget runs in a sandbox: it '
+               "can't fetch data, load other sites, or reach the report around it.")
+    commands.add_parser("report-dir", help="print the directory in which to write index.html, assets "
+                        "and .interactive.html widgets", description=widgets)
+    report = commands.add_parser("publish-report", help="publish an HTML file to this terminal's task report",
+                                 description=widgets)
     report.add_argument("file", type=Path)
     report.add_argument("--url", action="store_true", help="print only the portable report URL")
     report_link = commands.add_parser("report-patch-link", help="print a review link for a hosted task report")

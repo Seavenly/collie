@@ -60,3 +60,11 @@ For a PR, associate it with the current task using `collie-hq link-pr 'owner/rep
 Generate a separate link for each patch source when the finding spans staged, unstaged, or untracked changes. A grouped link can select files from one patch source.
 
 Keep the report self-contained with HTML and inline CSS. For several pages or local images, use `collie-hq report-dir` and place the assets next to `index.html`. Publishing again from the same task updates its existing report link.
+
+JavaScript in the report page never runs, so draw static content as HTML or SVG. For a widget that needs a script, such as an interactive chart, write the report to `collie-hq report-dir`. Put the widget's HTML and inline JavaScript in a file next to `index.html` whose name ends in `.interactive.html`, and embed it:
+
+```html
+<iframe sandbox="allow-scripts" src="timeline.interactive.html" title="Timeline"></iframe>
+```
+
+The widget runs in a sandbox. It can update its own content, but it can't fetch data, load other sites, or reach the report around it. Keep links to Review in the report itself.
