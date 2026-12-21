@@ -694,6 +694,7 @@ def land_turn_brief(db, job, brief):
         SELECT id, event_key FROM questions
         WHERE agent = ? AND substr(event_key, 1, ?) = ?
     """, (job["agent"], len(prefix), prefix))}
+    kept = set()
     for ask in brief["asks"]:
         body, details = hq_turn_briefs.card(ask)
         fingerprint = reply_question_fingerprint(ask["ref"], ask["question"])
@@ -703,10 +704,20 @@ def land_turn_brief(db, job, brief):
                 INSERT INTO question_details (question, value) VALUES (?, ?)
                 ON CONFLICT(question) DO UPDATE SET value = excluded.value
             """, (identifier, json.dumps(details, ensure_ascii=False)))
+            kept.add(identifier)
         else:
             key = f"brief:{fingerprint}"
             known[key] = question(db, body, prefix + key, kind="reply", details=details,
                                   notify=True, address=address)
+    # The reply parser's cards are a quick first pass over the same reply. Once the
+    # writer has found the turn's questions, a parser card it didn't match is a
+    # duplicate or a misread heading. With no asks, the parser's cards stay.
+    if brief["asks"]:
+        db.execute("""
+            UPDATE questions SET resolved = ? WHERE agent = ? AND kind = 'reply' AND resolved IS NULL
+            AND substr(event_key, 1, ?) = ? AND substr(event_key, ? + 1, 6) != 'brief:'
+            AND id NOT IN (SELECT value FROM json_each(?))
+        """, (int(time.time()), job["agent"], len(prefix), prefix, len(prefix), json.dumps(sorted(kept))))
 
 
 def claude_hook(db):

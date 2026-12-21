@@ -97,6 +97,11 @@ try:
     event = f"reply:claude:{identity}:2:" + sha256(b"#q2").hexdigest()
     db.execute("""INSERT INTO questions(id,session,block,event_key,body,created,resolved,kind,agent)
                VALUES('keep',?,?,?,'Old',1,2,'reply',?)""", (session, block, event, key))
+    # The reply parser's first pass: a misread heading this turn, and a card from an earlier turn.
+    for name, turn, mark in (("heading", 2, "#1"), ("earlier", 1, "#1")):
+        db.execute("""INSERT INTO questions(id,session,block,event_key,body,created,kind,agent)
+                   VALUES(?,?,?,?,?,1,'reply',?)""", (name, session, block,
+                   f"reply:claude:{identity}:{turn}:" + sha256(mark.encode()).hexdigest(), "1: A heading", key))
     other = agent("codex")[0]
     configure("claude")
     until((root / "writing").exists)
@@ -115,7 +120,9 @@ try:
     saved = db.execute("""SELECT body,resolved,value FROM questions JOIN question_details ON question=id
                         WHERE id='keep'""").fetchone()
     assert saved[:2] == (body, 2) and json.loads(saved[2]) == details
-    assert db.execute("SELECT count(*) FROM questions WHERE agent=?", (key,)).fetchone() == (2,)
+    assert db.execute("SELECT count(*) FROM questions WHERE agent=?", (key,)).fetchone() == (4,)
+    states = dict(db.execute("SELECT id,resolved IS NULL FROM questions WHERE agent=? AND id IN ('heading','earlier')", (key,)))
+    assert states == {"heading": 0, "earlier": 1}, states
     (root / "fail").touch()
     configure("codex")
     until(lambda: db.execute("SELECT failed FROM turn_brief_jobs WHERE agent=? AND failed IS NOT NULL", (other,)).fetchone())

@@ -113,8 +113,8 @@ def verify_brief_enrichment():
                 assert any(alert["question"] == original and alert["dismissed"] is None
                            for alert in agent_alerts(db))
                 missing = dict(ask, ref="Q2", question="Can we delete the fallback?")
-                host["land_turn_brief"](db, job, {"asks": [missing]})
-                host["land_turn_brief"](db, job, {"asks": [missing]})
+                host["land_turn_brief"](db, job, {"asks": [ask, missing]})
+                host["land_turn_brief"](db, job, {"asks": [ask, missing]})
                 notice = db.execute("""
                     SELECT q.resolved, n.dismissed FROM questions q JOIN question_notices n ON n.question = q.id
                     WHERE q.event_key LIKE ? AND q.id != ?
@@ -126,11 +126,63 @@ def verify_brief_enrichment():
                                   (original,)).fetchone()[0] is None
             if disposition == "dismissed":
                 missing = dict(ask, ref="Q2", question="Can we delete the fallback?")
-                host["land_turn_brief"](db, job, {"asks": [missing]})
+                host["land_turn_brief"](db, job, {"asks": [ask, missing]})
                 reopened = next(alert for alert in agent_alerts(db) if alert["id"] == original)
                 assert reopened["question"] != original and reopened["dismissed"] is None, reopened
                 assert reopened["body"] == "Q2: Can we delete the fallback?", reopened
     print("PASS turn brief enrichment retains the original card, notice and disposition and alerts for new asks")
+
+
+DECISIONS_REPLY = """Both briefs are ready.
+
+## ABC-11: Settings changes queue a sync
+- **What it builds:** each settings change writes a sync request in the same transaction.
+
+## Three decisions for you
+1. **ABC-11, the "link account" action:** the story names add, change and remove, but a link also
+   changes what the worker sees, so I recommend it queues a sync too.
+2. **ABC-12, dead requests:** a change revives a dead request, which can alert again. I recommend
+   accepting that: it's rare.
+3. **Running both at once:** they may edit the same test file. I recommend running both in parallel.
+
+Should I launch both runs with all three recommendations: include the link, accept the revival,
+and run them in parallel?"""
+
+
+def verify_brief_supersedes_parser_cards():
+    """A reply listing decisions and a closing go-ahead ends as the brief's one card."""
+    job = dict(agent=AGENT, provider="claude", conversation="conversation-1",
+               session=ADDRESS[0], block=ADDRESS[1], revision=1)
+    go_ahead = dict(ref="", question="Should I launch both runs with all three recommendations?",
+                    context="1: include the link. 2: accept the revival. 3: run in parallel.",
+                    options=[dict(ref="", text="Launch with all three"), dict(ref="", text="Hold")],
+                    recommended="Launch with all three")
+
+    def open_cards(db):
+        return [row["body"] for row in db.execute(
+            "SELECT body FROM questions WHERE agent = ? AND resolved IS NULL ORDER BY rowid", (AGENT,))]
+
+    for asks in ([go_ahead], []):
+        with tempfile.TemporaryDirectory() as directory, host["open_db"](Path(directory)) as db:
+            db.execute("""
+                INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+                VALUES (?, 'claude', 'conversation-1', ?, ?, '/work/app', 'Sync stories')
+            """, (AGENT, *ADDRESS))
+            db.execute("INSERT INTO agent_activity (agent, phase, revision) VALUES (?, 'working', 0)", (AGENT,))
+            earlier = host["question"](db, "Merge the earlier fix?", "reply:claude:conversation-1:0:x",
+                                       kind="reply", notify=True, address=ADDRESS)
+            host["finish_agent_turn"](db, "claude", "conversation-1", ADDRESS, interrupted=False,
+                                      reply=DECISIONS_REPLY)
+            parsed = open_cards(db)
+            assert len(parsed) == 5, parsed
+            host["land_turn_brief"](db, job, {"asks": asks})
+            remaining = open_cards(db)
+            if asks:
+                assert remaining == ["Merge the earlier fix?", go_ahead["question"]], remaining
+            else:
+                assert remaining == parsed, remaining
+            assert db.execute("SELECT resolved FROM questions WHERE id = ?", (earlier,)).fetchone()[0] is None
+    print("PASS a brief's asks replace that turn's parser cards, and a brief with none leaves them")
 
 
 def verify_history_keeps_reply_together():
@@ -189,5 +241,6 @@ def verify_agent_history_counts_replies():
 if __name__ == "__main__":
     main()
     verify_brief_enrichment()
+    verify_brief_supersedes_parser_cards()
     verify_history_keeps_reply_together()
     verify_agent_history_counts_replies()
