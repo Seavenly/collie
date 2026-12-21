@@ -817,6 +817,16 @@ def hook_command(provider):
     # A running agent keeps its launch command across upgrades and rollback.
     # Pick the active installation before consuming stdin. Never replay an
     # event on a nonzero exit. Positional arguments keep paths out of shell code.
+    # Use the interpreter the release pinned, as Collie Server does. On macOS
+    # sys.executable resolves Homebrew and mise shims to a versioned path that
+    # an interpreter upgrade removes.
+    try:
+        with (source.parent / "collie-hq-worker").open() as worker:
+            pinned = worker.readline().strip().removeprefix("#!")
+        if Path(pinned).is_absolute():
+            interpreter = pinned
+    except OSError:
+        pass
     home = Path.home() / ".local"
     return shlex.join([
         "/bin/sh", "-c",

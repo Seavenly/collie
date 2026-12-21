@@ -45,6 +45,15 @@ pub fn provider_config(key: &str, config: &Path) -> Result<Option<PathBuf>> {
     Ok((resolve(config)? != resolve(&default)?).then(|| config.to_owned()))
 }
 
+/// This executable's resolved path. Linux reports it resolved through
+/// /proc/self/exe. macOS reports the path it was started through, such as
+/// the ~/.local/bin symlink, so resolve it there too. Callers find files
+/// beside the binary in its own release.
+pub fn current_exe() -> Result<PathBuf> {
+    let exe = env::current_exe()?;
+    Ok(exe.canonicalize().unwrap_or(exe))
+}
+
 pub fn create(path: &Path) -> Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)?;
     Ok(())

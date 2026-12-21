@@ -198,7 +198,7 @@ pub(crate) fn open(service: &Service, data: &Value) -> Result<Value> {
     let destination = destination(root, &db, &data["anchor"], &cwd, &title)?;
     let key = Uuid::new_v4().simple().to_string();
     let program = vec![
-        text(&std::env::current_exe()?)?.into(),
+        text(&crate::host::current_exe()?)?.into(),
         "conversation-ticket".into(),
         key.clone(),
         "--state".into(),

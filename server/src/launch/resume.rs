@@ -266,7 +266,7 @@ fn launch(root: &Path, db: &mut Connection, initial: Agent, ticket: &str) -> Res
     )?;
     tx.commit()?;
     let mut command = vec![
-        std::env::current_exe()?
+        host::current_exe()?
             .to_str()
             .context("Invalid server path")?
             .into(),

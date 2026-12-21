@@ -23,7 +23,7 @@ pub(super) fn quote(s: &str) -> String {
 }
 
 fn hook(provider: &str) -> Result<(String, Option<String>)> {
-    let exe = std::env::current_exe()?;
+    let exe = host::current_exe()?;
     let home = host::home()?.join(".local");
     let current = home.join("lib/collie-server");
     let action = format!("{provider}-hook");

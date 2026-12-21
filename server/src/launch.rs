@@ -165,7 +165,7 @@ impl Launch {
             destination,
         } = self;
         let mut command = Vec::new();
-        let binary = std::env::current_exe()?;
+        let binary = crate::host::current_exe()?;
         command.extend([
             binary.to_str().context("Invalid server path")?.to_owned(),
             "launch-interactive".into(),

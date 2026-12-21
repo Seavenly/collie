@@ -10,7 +10,7 @@ use std::{
 // An installed executable always uses the compatibility script from its
 // own release. A concurrent upgrade cannot mix the old service and new modules.
 fn compatibility_script() -> Result<Process> {
-    let script = std::env::current_exe()?.with_file_name("collie-hq-worker");
+    let script = collie_server::current_exe()?.with_file_name("collie-hq-worker");
     let installed = script
         .parent()
         .and_then(|p| p.parent())
@@ -30,7 +30,7 @@ fn compatibility_script() -> Result<Process> {
     let mut command = Process::new("python3");
     command
         .arg(script)
-        .env("COLLIE_PRIVATE_NATIVE_EXE", std::env::current_exe()?);
+        .env("COLLIE_PRIVATE_NATIVE_EXE", collie_server::current_exe()?);
     Ok(command)
 }
 

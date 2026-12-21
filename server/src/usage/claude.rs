@@ -3,7 +3,7 @@ use crate::host;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
+    fs,
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
@@ -88,7 +88,7 @@ fn quote(path: &Path) -> Result<String> {
 pub fn setup() -> Result<()> {
     let root = host::state()?;
     host::create(&root)?;
-    let binary = env::current_exe()?;
+    let binary = crate::host::current_exe()?;
     let command = format!(
         "{} record-claude {}",
         quote(&binary)?,

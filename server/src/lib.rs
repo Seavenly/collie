@@ -19,7 +19,7 @@ mod provider;
 mod publish;
 mod push;
 mod rex;
-pub use host::prepare;
+pub use host::{current_exe, prepare};
 mod reports;
 mod review;
 mod runtime;
