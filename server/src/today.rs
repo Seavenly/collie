@@ -2,6 +2,7 @@
 //! A background refresh must never consume an interrupted Git write receipt.
 mod checkout;
 mod document;
+pub(crate) mod edit;
 mod journal;
 mod splice;
 mod triage;
@@ -56,6 +57,7 @@ fn project(
         return Ok(json!({"configured":false,"today":date,"day":day,"days":[date]}));
     };
     let scope = notes::scope(root);
+    let policy = triage::Policy::read(&settings.options)?;
     let mut write_issue = None;
     let mut result = if counts_only {
         if db
@@ -138,6 +140,7 @@ fn project(
             hold,
             branch: branch.as_ref(),
             pending: pending.as_ref(),
+            policy,
         };
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut triage = slice.project(&tx)?;
@@ -173,7 +176,7 @@ fn project(
                     );
                 }
             }
-            if matches!(kind, "done_git" | "keep") || undo.is_some() {
+            if matches!(kind, "done_git" | "drop_git" | "keep") || undo.is_some() {
                 if let Some(error) = write_issue {
                     anyhow::bail!(error);
                 }

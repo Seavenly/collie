@@ -386,6 +386,20 @@ git diff --quiet -- wiki/inbox.md || {
     assert original_again["restored_item"] == due
     print("PASS concurrent Done produces one inbox-only commit and Undo restores the exact notes bytes")
 
+    if os.environ.get("COLLIE_TEST_SERVER"):
+        listed = {entry["id"]: entry for entry in original_again["triage"]["inbox"]}
+        assert listed[due]["state"] == "today"
+        dropped = receipt(http(payload=dict(body(original_again, "drop_git", due),
+                                            reason="No longer **needed**")), "drop_git")
+        assert git("log", "-1", "--format=%s").startswith("inbox: drop ")
+        assert due not in hq_today.read_inbox(notes)
+        line = inbox.read_text().split("## Done\n", 1)[1].splitlines()[0]
+        assert line.startswith("- [-]") and line.endswith(
+            f"**Dropped {first['today']}:** No longer needed"), line
+        original_again = undo(dropped)
+        assert original_again["restored_item"] == due
+        print("PASS Drop closes an inbox line with its reason in one commit and Undo reopens it")
+
     completed = receipt(send(original_again, "done_git", due), "done_git")
     undo_token = completed["triage"]["undo"]["token"]
     branch = git("branch", "--show-current")

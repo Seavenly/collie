@@ -1,5 +1,6 @@
 //! Freeze at most seven ranked inbox tasks per day. A user decision owns
 //! its slot through midnight, but an external removal releases the slot.
+//! The thresholds are personal policy, read from `today.json`.
 use crate::{
     host,
     notes::inbox::{Task, Tasks},
@@ -21,18 +22,92 @@ fn age(days: i64) -> String {
     }
 }
 
+/// When an item earns a Triage slot. Days are whole local days.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Policy {
+    /// Slots frozen per day.
+    pub slots: usize,
+    /// A due date this many days ahead or fewer counts as due.
+    pub due_ahead: i64,
+    /// Overdue items stop counting as due after this many days.
+    pub overdue: i64,
+    /// Items raised this many days ago or fewer count as new.
+    pub new: i64,
+    /// A #waiting item with no update for this many days needs a nudge.
+    pub waiting: i64,
+    /// A #mine item with no update for this many days is stale.
+    pub stale: i64,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            slots: 7,
+            due_ahead: 2,
+            overdue: 14,
+            new: 3,
+            waiting: 5,
+            stale: 14,
+        }
+    }
+}
+
+impl Policy {
+    /// Read the optional `triage` object from `today.json`. Unknown keys and
+    /// values out of range are errors, so a typo never silently changes Today.
+    pub fn read(options: &Value) -> Result<Self> {
+        let mut policy = Self::default();
+        let Some(map) = options.get("triage").filter(|v| !v.is_null()) else {
+            return Ok(policy);
+        };
+        let map = map
+            .as_object()
+            .context("Set triage in today.json to an object.")?;
+        for (key, value) in map {
+            let n = value
+                .as_u64()
+                .with_context(|| format!("Set triage.{key} in today.json to a whole number."))?;
+            let (field, range): (&mut i64, std::ops::RangeInclusive<u64>) = match key.as_str() {
+                "slots" => {
+                    ensure!(
+                        (1..=20).contains(&n),
+                        "Set triage.slots in today.json from 1 to 20."
+                    );
+                    policy.slots = n as usize;
+                    continue;
+                }
+                "due_ahead_days" => (&mut policy.due_ahead, 0..=60),
+                "overdue_days" => (&mut policy.overdue, 0..=365),
+                "new_days" => (&mut policy.new, 0..=60),
+                "waiting_days" => (&mut policy.waiting, 1..=365),
+                "stale_days" => (&mut policy.stale, 1..=365),
+                _ => anyhow::bail!("today.json has an unknown triage setting: {key}."),
+            };
+            ensure!(
+                range.contains(&n),
+                "Set triage.{key} in today.json from {} to {}.",
+                range.start(),
+                range.end()
+            );
+            *field = n as i64;
+        }
+        Ok(policy)
+    }
+}
+
 impl Task {
-    fn rank(&self, today: Date) -> Option<(usize, i64, String)> {
+    fn rank(&self, today: Date, policy: &Policy) -> Option<(usize, i64, String)> {
         if self.tag == "fyi" {
             return None;
         }
         if let Some(due) = self.due {
             let delta = today.duration_until(due).as_secs() / 86400;
-            if (-14..=2).contains(&delta) {
+            if (-policy.overdue..=policy.due_ahead).contains(&delta) {
                 let label = match delta {
                     0 => "Due today".to_owned(),
                     1 => "Due tomorrow".to_owned(),
-                    2 => format!("Due {}", due.strftime("%a")),
+                    2..=6 => format!("Due {}", due.strftime("%a")),
+                    7.. => format!("Due {}", due.strftime("%b %-d")),
                     _ => format!("Overdue {}d", -delta),
                 };
                 return Some((0, delta, label));
@@ -40,7 +115,7 @@ impl Task {
         }
         let elapsed = |date: Date| date.duration_until(today).as_secs() / 86400;
         let days = self.raised.map_or(999, elapsed);
-        if (0..=3).contains(&days) && self.due.is_none_or(|d| d <= today) {
+        if (0..=policy.new).contains(&days) && self.due.is_none_or(|d| d <= today) {
             return Some((1, days, "New".into()));
         }
         let recent = self
@@ -51,8 +126,10 @@ impl Task {
             .max();
         let quiet = recent.map_or(999, elapsed);
         match self.tag.as_str() {
-            "waiting" if quiet >= 5 => Some((2, -quiet, format!("No update {}", age(quiet)))),
-            "mine" if quiet >= 14 => Some((3, -quiet, format!("Stale {}", age(quiet)))),
+            "waiting" if quiet >= policy.waiting => {
+                Some((2, -quiet, format!("No update {}", age(quiet))))
+            }
+            "mine" if quiet >= policy.stale => Some((3, -quiet, format!("Stale {}", age(quiet)))),
             _ => None,
         }
     }
@@ -68,13 +145,18 @@ impl Task {
     }
 }
 
-fn pick<'a>(items: impl Iterator<Item = &'a Task>, today: Date, mut cap: usize) -> Vec<String> {
+fn pick<'a>(
+    items: impl Iterator<Item = &'a Task>,
+    today: Date,
+    policy: &Policy,
+    mut cap: usize,
+) -> Vec<String> {
     if cap == 0 {
         return Vec::new();
     }
     let mut groups = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for item in items {
-        if let Some((index, score, _)) = item.rank(today) {
+        if let Some((index, score, _)) = item.rank(today, policy) {
             groups[index].push((score, item.line, &item.id));
         }
     }
@@ -115,6 +197,7 @@ pub(super) struct Day<'a> {
     pub hold: bool,
     pub branch: Option<&'a super::checkout::Branch>,
     pub pending: Option<&'a Value>,
+    pub policy: Policy,
 }
 
 impl Day<'_> {
@@ -139,10 +222,20 @@ impl Day<'_> {
         let mut seen = HashSet::new();
         actions.retain(|a| seen.insert(a["item"].clone()));
         let handled: HashSet<_> = actions.iter().filter_map(|a| a["item"].as_str()).collect();
-        let mut snoozed = db
-            .prepare("SELECT item FROM today_actions WHERE root=? AND day<=? AND snooze>?")?
-            .query_map(params![self.scope, day, day], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        let mut until = std::collections::HashMap::<String, String>::new();
+        for row in db
+            .prepare("SELECT item,snooze FROM today_actions WHERE root=? AND day<=? AND snooze>?")?
+            .query_map(params![self.scope, day, day], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+        {
+            let (item, date) = row?;
+            let latest = until.entry(item).or_default();
+            if date > *latest {
+                *latest = date;
+            }
+        }
+        let mut snoozed: HashSet<String> = until.keys().cloned().collect();
         for action in &actions {
             if action["action"] == "keep"
                 && let Some(edit) = action["edit"].as_str()
@@ -177,7 +270,7 @@ impl Day<'_> {
                     .filter(|a| !self.brief.iter().any(|b| b["id"] == a["item"]))
                     .filter_map(|a| a["item"].as_str().map(str::to_owned))
                     .collect(),
-                7,
+                self.policy.slots,
             ),
         };
         if self.issue.is_none() && self.pending.is_none() {
@@ -191,6 +284,7 @@ impl Day<'_> {
                     .copied()
                     .filter(|i| !slots.contains(&i.id)),
                 self.today,
+                &self.policy,
                 cap.saturating_sub(slots.len()),
             );
             slots.extend(add);
@@ -208,7 +302,35 @@ impl Day<'_> {
             .iter()
             .filter_map(|id| self.inbox.get(id))
             .filter(|i| available(&i.id) && i.tag != "fyi")
-            .map(|i| i.view(&i.rank(self.today).map_or_else(|| "Today".into(), |r| r.2)))
+            .map(|i| {
+                i.view(
+                    &i.rank(self.today, &self.policy)
+                        .map_or_else(|| "Today".into(), |r| r.2),
+                )
+            })
+            .collect();
+        // Every open line, in file order, for the full inbox view.
+        let mut open: Vec<_> = self.inbox.values().collect();
+        open.sort_unstable_by_key(|t| t.line);
+        let inbox: Vec<_> = open
+            .into_iter()
+            .map(|t| {
+                let reason = t.rank(self.today, &self.policy).map(|r| r.2);
+                let mut view = t.view(reason.as_deref().unwrap_or_default());
+                // A snooze made today is also among today's handled actions.
+                let state = if snoozed.contains(&t.id) {
+                    "snoozed"
+                } else if handled.contains(t.id.as_str()) {
+                    "handled"
+                } else if t.tag != "fyi" && slots.contains(&t.id) {
+                    "today"
+                } else {
+                    "open"
+                };
+                view["state"] = state.into();
+                view["snooze_until"] = until.get(&t.id).cloned().into();
+                view
+            })
             .collect();
         let brief: Vec<_> = self
             .brief
@@ -219,14 +341,14 @@ impl Day<'_> {
         let skim: Vec<_> = fyi.iter().take(10).map(|i| i.view("")).collect();
         let history:Vec<_>=actions.iter().take(20).map(|a|{
             let valid=a["at"].as_i64().is_some_and(|at|(self.now-600..=self.now).contains(&at));
-            json!({"item":a["item"],"title":a["title"],"snooze_until":a["snooze"],"undo_token":valid.then_some(&a["token"]),"commit":a["oid"],"state_scope":a["root"]})
+            json!({"item":a["item"],"title":a["title"],"action":a["action"],"snooze_until":a["snooze"],"undo_token":valid.then_some(&a["token"]),"commit":a["oid"],"state_scope":a["root"]})
         }).collect();
         let undo = history
             .iter()
             .find(|e| !e["undo_token"].is_null())
             .map(|e| json!({"token":e["undo_token"],"title":e["title"]}));
         Ok(
-            json!({"items":items,"brief":brief,"skim":skim,"fyi":fyi.len(),"more":actionable.len().saturating_sub(items.len()),
+            json!({"items":items,"brief":brief,"skim":skim,"inbox":inbox,"fyi":fyi.len(),"more":actionable.len().saturating_sub(items.len()),
             "handled":actions.len(),"had_items":!slots.is_empty()||!self.brief.is_empty()||!actions.is_empty(),
             "issue":self.issue,"undo":undo,"history":history}),
         )
@@ -261,10 +383,12 @@ impl Day<'_> {
             "done" => None,
             "tomorrow" => Some(1),
             "week" => Some(8 - self.today.weekday().to_monday_one_offset()),
-            "done_git" | "keep" => anyhow::bail!("Inbox commits are disabled on the Rex host."),
+            "done_git" | "drop_git" | "keep" => {
+                anyhow::bail!("Inbox commits are disabled on the Rex host.")
+            }
             _ => anyhow::bail!("Choose done, tomorrow, or next week."),
         };
-        let item = ["items", "brief", "skim"]
+        let item = ["items", "brief", "skim", "inbox"]
             .iter()
             .flat_map(|key| triage[*key].as_array().unwrap())
             .find(|item| item["id"] == action["item"])
@@ -340,6 +464,7 @@ mod tests {
             hold: true,
             branch: None,
             pending: None,
+            policy: Policy::default(),
         };
         assert_eq!(day.project(&db)?["items"].as_array().unwrap().len(), 1);
         body.push_str("- [ ] 2026-11-10 #waiting Ask ops\n");
@@ -372,6 +497,7 @@ mod tests {
             hold: false,
             branch: None,
             pending: None,
+            policy: Policy::default(),
         };
         for n in 0..22 {
             db.execute(
@@ -402,6 +528,99 @@ mod tests {
             assert!(undo(token).is_err());
         }
         assert_eq!(day.project(&db)?["handled"], 20);
+        Ok(())
+    }
+
+    #[test]
+    fn policy_reads_known_settings_and_rejects_typos() -> Result<()> {
+        assert_eq!(Policy::read(&json!({}))?, Policy::default());
+        let policy = Policy::read(&json!({"triage":{"slots":5,"stale_days":30,"waiting_days":7}}))?;
+        assert_eq!(
+            (policy.slots, policy.stale, policy.waiting, policy.new),
+            (5, 30, 7, 3)
+        );
+        for bad in [
+            json!({"triage":{"stale":30}}),
+            json!({"triage":{"slots":0}}),
+            json!({"triage":{"new_days":-1}}),
+            json!({"triage":[]}),
+        ] {
+            assert!(Policy::read(&bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inbox_lists_every_open_item_with_its_state() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../schema.sql"))?;
+        let body = "## Open\n- [ ] 2026-10-01 #mine Renew the staging certificate ^aa11bb\n\
+            - [ ] 2026-10-02 #mine Clean up old dashboards ^bb22cc\n\
+            - [ ] 2026-10-03 #mine Archive the test bucket ^cc33dd\n\
+            - [ ] 2026-11-20 #fyi Watch the release train ^dd44ee\n";
+        let tasks = inbox::parse(body);
+        let day = Day {
+            scope: "notes",
+            today: "2026-11-24".parse()?,
+            now: 1000,
+            inbox: &tasks,
+            brief: &[],
+            issue: None,
+            hold: false,
+            branch: None,
+            pending: None,
+            policy: Policy {
+                slots: 1,
+                ..Policy::default()
+            },
+        };
+        let view = day.project(&db)?;
+        let states = |v: &Value| {
+            v["inbox"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    (
+                        i["title"].as_str().unwrap().to_owned(),
+                        i["state"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(view["items"].as_array().unwrap().len(), 1);
+        assert_eq!(view["inbox"][0]["reason"], "Stale 8w");
+        let first = view["items"][0]["id"].clone();
+        let slotted = states(&view)
+            .into_iter()
+            .filter(|(_, s)| s == "today")
+            .count();
+        assert_eq!(slotted, 1);
+        // An item outside today's slots can still be snoozed from the inbox view.
+        let other = view["inbox"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] != first && i["tag"] == "mine")
+            .unwrap()["id"]
+            .clone();
+        day.decide(&db, &view, &json!({"action":"tomorrow","item":other}))?;
+        day.decide(&db, &view, &json!({"action":"done","item":first}))?;
+        let view = day.project(&db)?;
+        let by_id = |id: &Value| {
+            view["inbox"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| &i["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(by_id(&first)["state"], "handled");
+        assert_eq!(by_id(&other)["state"], "snoozed");
+        assert_eq!(by_id(&other)["snooze_until"], "2026-11-25");
+        assert_eq!(view["inbox"][3]["state"], "open");
+        assert_eq!(view["inbox"][3]["tag"], "fyi");
         Ok(())
     }
 }

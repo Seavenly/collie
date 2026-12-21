@@ -354,8 +354,23 @@ class Item:
         return None
 
 
+# A trailing block ID such as ^k3f9a2 is the item's identity. It needs a digit,
+# so a caret before a word stays prose. This matches Collie Server.
+BLOCK = re.compile(r"(?<![^ \t])\^([a-z0-9]{6})(?![^ \t])")
+
+
+def split_block(raw):
+    found = [m for m in BLOCK.finditer(raw) if any(c.isdigit() for c in m[1])]
+    if not found:
+        return raw, None
+    last = found[-1]
+    rest = raw[:last.start()].rstrip()
+    after = raw[last.end():].strip()
+    return (rest + " " + after if after else rest), last[1]
+
+
 def extract_item(raw, number):
-    text = raw
+    text, block = split_block(raw)
     marked = DATE_PREFIX.match(text)
     raised = optional_date(marked[1]) if marked else None
     if marked:
@@ -400,7 +415,8 @@ def extract_item(raw, number):
         boundary = re.search(r"(?<=.{20})(?:: | - |; |\. )|(?<=.{40}), ", display)
         title = display[:boundary.start()] if boundary else display
         body = display[boundary.end():] if boundary else ""
-    return Item(identifier("i", display), tag, title[:240], body[:4000], number,
+    key = identifier("i", "^" + block) if block else identifier("i", display)
+    return Item(key, tag, title[:240], body[:4000], number,
                 raised, due, source, tuple(updates))
 
 
