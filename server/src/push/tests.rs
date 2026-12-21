@@ -40,9 +40,15 @@ fn android_push_envelope() -> Result<()> {
     Ok(())
 }
 
+// The push registry refuses to open through a symlink. On macOS the system
+// temporary directory is under /var, a symlink to /private/var.
+fn state() -> Result<tempfile::TempDir> {
+    Ok(tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?)
+}
+
 #[tokio::test]
 async fn authenticated_registration_validates_before_replacing() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = state()?;
     database::initialize(root.path())?;
     let fake = Fake::default();
     let (push, _) = Push::open(root.path(), "fixture".into(), fake.clone())?;
@@ -131,7 +137,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
 
 #[tokio::test]
 async fn queued_completion_tracks_rotation_retries_and_restarts() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = state()?;
     let db = database::initialize(root.path())?;
     let fake = Fake::default();
     let (push, mut watch) = Push::open(root.path(), "fixture".into(), fake.clone())?;
@@ -190,7 +196,7 @@ async fn queued_completion_tracks_rotation_retries_and_restarts() -> Result<()> 
 
 #[tokio::test]
 async fn grouped_questions_dismissals_waits_and_retirement() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = state()?;
     let db = database::initialize(root.path())?;
     let fake = Fake::default();
     let (push, mut watch) = Push::open(root.path(), "fixture".into(), fake.clone())?;

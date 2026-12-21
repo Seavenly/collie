@@ -94,4 +94,5 @@ sys.exit(17)
 
 
 with tempfile.TemporaryDirectory() as temp:
-    exercise(Path(temp))
+    # The server reports its own resolved path. On macOS /tmp is a symlink.
+    exercise(Path(temp).resolve())

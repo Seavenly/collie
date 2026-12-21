@@ -1,3 +1,4 @@
+mod support;
 use anyhow::{Context, Result, ensure};
 use collie_protocol::{Event, PATH, Request, SUBPROTOCOL};
 use futures_util::{SinkExt, StreamExt};
@@ -17,7 +18,11 @@ use tokio_tungstenite::{
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn isolated(binary: &str, root: &Path) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = if binary == "python3" {
+        Command::new(support::python())
+    } else {
+        Command::new(binary)
+    };
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -101,7 +106,7 @@ async fn ask(root: &Path, prompt: &str) -> Result<()> {
 #[tokio::test]
 async fn native_server_starts_and_streams_without_python_before_and_after_migration() -> Result<()>
 {
-    let home = tempfile::tempdir()?;
+    let home = support::tempdir()?;
     let root = home.path();
     let empty = root.join("empty-bin");
     std::fs::create_dir(&empty)?;
@@ -144,7 +149,7 @@ async fn native_server_starts_and_streams_without_python_before_and_after_migrat
 
 #[tokio::test]
 async fn live_http_parity_external_writes_resume_and_recovery() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let (mut child, address) = start(root.path()).await?;
     let file = std::fs::read_to_string(root.path().join("token"))?;
     let token = file.trim();
@@ -225,7 +230,7 @@ assert conn.getresponse().status in (200, 204)
 
 #[tokio::test]
 async fn native_live_reader_matches_python_and_conditional_http() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let (mut child, address) = start(root.path()).await?;
     let status = isolated("python3", root.path())
         .args(["tests/parity.py", &address])
@@ -239,7 +244,7 @@ async fn native_live_reader_matches_python_and_conditional_http() -> Result<()> 
 #[tokio::test]
 async fn workspace_changes_share_attention_stream_and_recover_independently() -> Result<()> {
     use collie_protocol::Workspace::{Review, Today};
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let config = root.path().join(".config/collie");
     let notes = root.path().join("notes");
     std::fs::create_dir_all(&config)?;
@@ -363,7 +368,7 @@ async fn workspace_changes_share_attention_stream_and_recover_independently() ->
 
 #[tokio::test]
 async fn review_state_and_mutations_match_python() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     ensure!(
         isolated("python3", root.path())
             .args(["tests/review.py", "prepare"])
@@ -387,7 +392,7 @@ async fn review_state_and_mutations_match_python() -> Result<()> {
 
 #[tokio::test]
 async fn native_waits_survive_restarts_and_slow_providers() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = timeout(
         Duration::from_secs(35),
         isolated("python3", root.path())
@@ -401,7 +406,7 @@ async fn native_waits_survive_restarts_and_slow_providers() -> Result<()> {
 
 #[tokio::test]
 async fn timer_completion_reaches_live_and_reconnecting_subscribers() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let (mut child, address) = start(root.path()).await?;
     let token = std::fs::read_to_string(root.path().join("token"))?;
     let mut client = connect(&address, token.trim(), SUBPROTOCOL).await?;
@@ -460,7 +465,7 @@ async fn timer_completion_reaches_live_and_reconnecting_subscribers() -> Result<
 
 #[tokio::test]
 async fn tool_hooks_interoperate_across_upgrade_without_python_on_path() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/hooks.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -471,7 +476,7 @@ async fn tool_hooks_interoperate_across_upgrade_without_python_on_path() -> Resu
 
 #[tokio::test]
 async fn registration_tracks_worktree_ownership_and_cleanup() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/registration.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -482,7 +487,7 @@ async fn registration_tracks_worktree_ownership_and_cleanup() -> Result<()> {
 
 #[tokio::test]
 async fn session_handoffs_match_offline_without_python_on_path() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/session.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -493,7 +498,7 @@ async fn session_handoffs_match_offline_without_python_on_path() -> Result<()> {
 
 #[tokio::test]
 async fn report_patch_links_match_across_upgrades() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/patch.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -504,7 +509,7 @@ async fn report_patch_links_match_across_upgrades() -> Result<()> {
 
 #[tokio::test]
 async fn offline_brief_validation_and_publication() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/brief.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -515,7 +520,7 @@ async fn offline_brief_validation_and_publication() -> Result<()> {
 
 #[tokio::test]
 async fn standup_claims_and_recovery_survive_restart() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/scheduler.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -526,7 +531,7 @@ async fn standup_claims_and_recovery_survive_restart() -> Result<()> {
 
 #[tokio::test]
 async fn provider_launches_and_hooks_match_without_python_on_path() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/provider.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -537,7 +542,7 @@ async fn provider_launches_and_hooks_match_without_python_on_path() -> Result<()
 
 #[tokio::test]
 async fn project_discovery_matches_host_and_refreshes() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let (mut child, address) = start(root.path()).await?;
     let status = isolated("python3", root.path())
         .args(["tests/projects.py", &address])
@@ -552,7 +557,7 @@ async fn project_discovery_matches_host_and_refreshes() -> Result<()> {
 async fn native_attention_and_missed_stop_survive_stalled_maintenance() -> Result<()> {
     use rusqlite::{Connection, params};
     use std::fs;
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let dir = root.path();
     use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("fixture-bin");
@@ -624,7 +629,7 @@ async fn native_attention_and_missed_stop_survive_stalled_maintenance() -> Resul
 
 #[tokio::test]
 async fn engineering_editions_use_verified_sources_and_preserve_saved_stories() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/engineering.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -637,7 +642,7 @@ async fn engineering_editions_use_verified_sources_and_preserve_saved_stories() 
 async fn engineering_watch_observes_a_save_from_another_client() -> Result<()> {
     use collie_protocol::Workspace::Engineering;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let (mut child, address) = start(root.path()).await?;
     let token = std::fs::read_to_string(root.path().join("token"))?;
     let token = token.trim();
@@ -699,7 +704,7 @@ async fn engineering_watch_observes_a_save_from_another_client() -> Result<()> {
 
 #[tokio::test]
 async fn turn_briefs_preserve_question_ids_and_superseded_jobs() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/turn_briefs.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()
@@ -712,7 +717,7 @@ async fn turn_briefs_preserve_question_ids_and_superseded_jobs() -> Result<()> {
 async fn epic_observes_external_ledger_writes_and_reconnects() -> Result<()> {
     use collie_protocol::Workspace::Epic;
     use std::fs;
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let runs = root.path().join(".agent-teams/runs");
     fs::create_dir_all(runs.join("epic-TASK-1"))?;
     fs::create_dir_all(runs.join("run1/gate"))?;
@@ -764,7 +769,7 @@ async fn epic_observes_external_ledger_writes_and_reconnects() -> Result<()> {
 
 #[tokio::test]
 async fn epic_sources_reuse_links_and_survive_rollback() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = support::tempdir()?;
     let status = isolated("python3", root.path())
         .args(["tests/epic.py", env!("CARGO_BIN_EXE_collie-server")])
         .status()

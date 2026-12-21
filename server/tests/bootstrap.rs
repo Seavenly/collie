@@ -1,4 +1,5 @@
 //! Commands from running terminals must work before the service has started.
+mod support;
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use std::{
@@ -26,7 +27,7 @@ fn publisher(root: &Path) -> Command {
 
 #[test]
 fn simultaneous_first_publish_without_python() -> Result<()> {
-    let home = tempfile::tempdir()?;
+    let home = support::tempdir()?;
     let root = home.path();
     let mut children = Vec::new();
     let mut pages = HashSet::new();
@@ -91,7 +92,7 @@ fn simultaneous_first_publish_without_python() -> Result<()> {
 #[test]
 fn no_bootstrap_over_unknown_data() -> Result<()> {
     for version in [0, 1, 10, 99] {
-        let home = tempfile::tempdir()?;
+        let home = support::tempdir()?;
         let path = home.path().join("attention.sqlite3");
         let db = Connection::open(&path)?;
         db.execute_batch(
@@ -132,7 +133,7 @@ fn bootstrap_matches_current_migrations() -> Result<()> {
 
 #[test]
 fn offline_pins_and_notification_batches_without_python() -> Result<()> {
-    let home = tempfile::tempdir()?;
+    let home = support::tempdir()?;
     let root = home.path();
     let cli = |args: &[&str]| -> Result<String> {
         let output = publisher(root).args(args).output()?;
@@ -222,7 +223,7 @@ fn offline_pins_and_notification_batches_without_python() -> Result<()> {
 
 #[test]
 fn task_handoff_tracks_current_terminal_owner_without_python() -> Result<()> {
-    let home = tempfile::tempdir()?;
+    let home = support::tempdir()?;
     let update = |args: &[&str]| {
         publisher(home.path())
             .arg("update-task")
@@ -281,7 +282,7 @@ fn task_handoff_tracks_current_terminal_owner_without_python() -> Result<()> {
 
 #[test]
 fn command_help_needs_neither_python_nor_host_state() -> Result<()> {
-    let home = tempfile::tempdir()?;
+    let home = support::tempdir()?;
     let root = home.path();
     let output = publisher(root).arg("--help").output()?;
     ensure!(output.status.success());
@@ -330,8 +331,8 @@ fn command_help_needs_neither_python_nor_host_state() -> Result<()> {
 
 #[test]
 fn historical_upgrades_match_legacy_without_python_in_the_client_path() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let status = Command::new("python3")
+    let home = support::tempdir()?;
+    let status = Command::new(support::python())
         .env_clear()
         .env("HOME", home.path())
         .env("PATH", "/usr/bin:/bin")

@@ -76,6 +76,13 @@ class LocalService(Systemd):
                                             env=self.env, stdout=subprocess.DEVNULL)
 
 
+def legacy_host(path):
+    """Install hq-host.py as the legacy installer did, with a pinned interpreter.
+    Under the restricted PATH, /usr/bin/env python3 is 3.9 on macOS."""
+    body = (SCRIPTS / "hq-host.py").read_text().split("\n", 1)[1]
+    path.write_text(f"#!{sys.executable}\n{body}")
+
+
 class TestInstall(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory(prefix="collie upgrade ")
@@ -157,7 +164,7 @@ class TestInstall(unittest.TestCase):
     def test_legacy_upgrade(self):
         for file in SCRIPTS.glob("hq_*.py"):
             shutil.copy(file, self.manager.bin)
-        shutil.copy(SCRIPTS / "hq-host.py", self.paths["hq"])
+        legacy_host(self.paths["hq"])
         self.paths["hq"].chmod(0o755)
         self.paths["unit"].parent.mkdir(parents=True)
         self.paths["unit"].write_bytes((SCRIPTS / "collie-hq.service").read_bytes())
@@ -210,7 +217,7 @@ class TestInstall(unittest.TestCase):
     def test_running_hook_survives_upgrade_and_rollback(self):
         for file in SCRIPTS.glob("hq_*.py"):
             shutil.copy(file, self.manager.bin)
-        shutil.copy(SCRIPTS / "hq-host.py", self.paths["hq"])
+        legacy_host(self.paths["hq"])
         self.paths["hq"].chmod(0o755)
         self.paths["unit"].parent.mkdir(parents=True)
         self.paths["unit"].write_bytes((SCRIPTS / "collie-hq.service").read_bytes())

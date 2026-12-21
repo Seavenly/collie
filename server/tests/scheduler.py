@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,7 +25,7 @@ session = "session:" + str(uuid4())
 block = "block:" + str(uuid4())
 bin_dir = root / "bin"
 bin_dir.mkdir()
-(bin_dir / "codex").symlink_to("/bin/false")
+(bin_dir / "codex").symlink_to(shutil.which("false"))  # /usr/bin/false on macOS
 rex = bin_dir / "rex"
 rex.write_text(f"#!{sys.executable}\n" + """
 import json, os, sys, time
