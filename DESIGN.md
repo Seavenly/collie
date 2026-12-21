@@ -238,6 +238,12 @@ When a compact window is too short for both panes, give Brief and Triage separat
 
 Name the inbox separately from today's triage list. While the list is active, show how many additional items are in the inbox. After the list is complete, use one message and keep the remaining inbox count in that message.
 
+The count of remaining items opens the whole inbox in the Triage pane. Keep the switch back to today's list in the same header slot. Search and the tag filters sit above the rows, on one line when the pane is wide. Each tag names its count for the current search. A row adds where the item stands today: in today's list, snoozed until a date, or dismissed. Out-of-play rows read quieter. Compact rows shorten the standing and keep the full wording in help and the accessible name. Selecting a row reuses the Triage row's actions. Up from the first row reaches search, and Escape clears the search before it returns to today's list. Android Back returns too.
+
+Name Done for what it does. With inbox commits an inbox item offers **Done & commit** and **Drop**. Without them, **Dismiss for today** explains in help that the line stays open and how to enable commits. Keep Drop after the snoozes, away from the main action. Undo is its confirmation.
+
+Capture these with `COLLIE_DEMO=1 COLLIE_TODAY_INBOX_PROOF=1` and `--proof`: `today-inbox-entry.png`, `today-inbox.png`, `today-inbox-search.png`, `today-inbox-125.png`, `today-dismiss-for-today.png` and the `today-inbox-phone-*.png` pair at 390 and 320 points.
+
 Page Up and Page Down follow keyboard focus between Brief and Triage. Arrow keys continue to move between Brief rows and references, or between inbox items in Triage.
 
 When a Brief link regains focus after Review, keep the full link in view as contextual shortcuts appear. If the brief changes, follow the same reference to its new position when it is unique.

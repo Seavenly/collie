@@ -230,6 +230,7 @@ fn panel(s: &State, origin: &str) -> Option<Layer> {
                 keys: vec![
                     ("↑ ↓".into(), "Move through inbox items"),
                     ("U".into(), "Undo the last action"),
+                    ("I".into(), "Switch to the whole inbox"),
                     ("F".into(), "Show or hide skim items"),
                     ("R".into(), "Show or hide recent actions"),
                     focus_panes(),

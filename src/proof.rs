@@ -457,6 +457,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
     let adaptive_phone = std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some()
+        || std::env::var_os("COLLIE_TODAY_INBOX_PROOF").is_some()
         || [
             "COLLIE_EPIC_PROOF",
             "COLLIE_TODAY_PROOF",
@@ -503,6 +504,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if demo {
         if std::env::var_os("COLLIE_ENGINEERING_PROOF").is_some() {
             return crate::today_ui::proof::engineering(&mut rt, dir);
+        }
+        if std::env::var_os("COLLIE_TODAY_INBOX_PROOF").is_some() {
+            return crate::today_ui::proof::inbox(&mut rt, dir);
         }
         if std::env::var_os("COLLIE_PERFORMANCE_PROOF").is_some() {
             return performance::run(&mut rt, dir, started);

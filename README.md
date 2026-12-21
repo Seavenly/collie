@@ -1486,6 +1486,9 @@ python3 scripts/check-offline.py
 # Deterministic UI fixture rendered by Rune, without a GPU.
 COLLIE_DEMO=1 ./target/debug/collie --proof artifacts
 
+# Today's whole-inbox view and Done, Dismiss and Drop, from a fake inbox fixture.
+COLLIE_DEMO=1 COLLIE_TODAY_INBOX_PROOF=1 ./target/debug/collie --proof artifacts
+
 # Real UI-to-Rex integration, using a local or SSH-forwarded socket.
 COLLIE_SOCKET=/absolute/path/server.sock ./target/debug/collie --proof artifacts
 
@@ -2411,26 +2414,41 @@ The host uses Neovim or Vim by default. Set `notes_editor` in `today.json`
 to an argument list for another editor. For example, use
 `["nvim", "+{line}", "--", "{file}"]`.
 
-In Triage, use arrows or `j` and `k` to select, `d` for **Done today**,
-`s` to snooze until tomorrow, **Shift-S** for next Monday, `u` to undo the
+In Triage, use arrows or `j` and `k` to select, `d` for the item's Done
+action, `s` to snooze until tomorrow, **Shift-S** for next Monday, `u` to undo the
 latest action, or `f` to toggle skim. The `t` and `w` snooze shortcuts also
-work. Press `r` or click the handled count for the last 20 actions
+work. With inbox commits, `x` or **Drop** marks an inbox item as won't do.
+Press `r` or click the handled count for the last 20 actions
 today, with individual undo available for ten minutes.
 The short Undo notification follows you when you switch workspaces.
+
+Choose the count of items left in the inbox at the end of the Triage
+heading, or **Inbox** when there is no count to show, or press `i` to see
+every open item in `wiki/inbox.md`, not only today's picks. Each row shows its
+tag and ranking reason, and whether it is in today's list, snoozed and until
+when, or dismissed today. Search titles,
+notes and sources with `/`, and filter by **All**, **Mine**, **Waiting** or
+**FYI**. A selected row has the same actions and links as in today's list.
+Press `i`, `Escape` or **Today** to return. Hosts from before the inbox view
+leave the count as plain text.
 
 Choose **Draft task…** or press **A** on an item to open an editable agent
 task in the configured notes directory. The first message includes the
 selected item. Choose Claude or Codex and start it when the draft is ready.
 
-HQ stores dispositions in its private database. **Done today** holds a slot
-until the host date rolls over. Snoozes last through the next local midnight
+HQ stores dispositions in its private database. Without inbox commits, an
+inbox item's Done action is **Dismiss for today**: it hides the item until the
+host date rolls over and leaves the line open in your notes. A brief item's
+**Done today** works the same way. Either holds its slot for the day.
+Snoozes last through the next local midnight
 or until the next Monday. Removing a line outside Collie can free its slot.
 
 Set `"inbox_git": true` in the host's `today.json` to enable inbox commits.
 Point `notes_root` at the root of a checkout on a Git branch, with a clean
 `wiki/inbox.md`.
-**Done & commit** moves an inbox entry into `## Done`. **Keep in inbox** or
-**Shift-K** adds the selected brief item under `## Open`. Both create a local
+**Done & commit** moves an inbox entry into `## Done`. **Drop** or `x` moves
+it there too, marked as dropped, for an item you won't do. **Keep in inbox** or
+**Shift-K** adds the selected brief item under `## Open`. Each creates a local
 commit for `wiki/inbox.md` using the checkout's Git identity and signing
 settings. Git hooks check the inbox change in a temporary worktree. A rejected
 check keeps the triage item available and shows the hook's reason. Undo creates
@@ -2439,6 +2457,15 @@ Git decisions stay with the notes repository and branch where you made them.
 After switching branches, refresh Today before committing from the new branch.
 The ordinary Done action on a brief item and both snooze actions stay in HQ.
 The recent actions list shows which decisions created Git commits.
+
+Each open inbox line ends with a block ID such as `^k3f9a2`, which Today uses
+as the item's identity, so rewording a line keeps its snooze and history.
+Agents edit the inbox with `collie-server inbox` (`add`, `update`, `done`,
+`drop`, `retag`, a batch `apply`, `list` and `validate --fix`), which keeps the
+format valid and never commits. Set the `triage` object in `today.json` to
+change how many items Today picks and when an item counts as new, waiting or
+stale. [docs/notes-inbox.md](docs/notes-inbox.md) specifies the format, the
+commands and the settings.
 
 
 ## Epic workspace

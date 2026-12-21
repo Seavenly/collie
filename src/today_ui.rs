@@ -105,6 +105,7 @@ pub(super) struct Today {
     opening_conversation: Option<OpeningConversation>,
     undo_offer: Option<decision_toast::Offer>,
     standup: standup::View,
+    inbox: inbox_view::Browser,
 }
 
 struct OpeningConversation {
@@ -170,6 +171,7 @@ pub(crate) fn triage_focus(key: &str) -> bool {
     matches!(key, "today-triage" | SKIM | "today-undo")
         || key.starts_with("triage/")
         || history_focus(key)
+        || inbox_view::owns_focus(key)
 }
 
 pub(crate) fn brief_focus(key: &str) -> bool {
@@ -311,7 +313,14 @@ impl State {
             engineering::close(self, tx);
             return true;
         }
-        self.today.close_more(tx)
+        if self.today.close_more(tx) {
+            return true;
+        }
+        if self.today.browsing_inbox() && self.today.reading_pane == ReadingPane::Triage {
+            self.today.close_inbox(tx);
+            return true;
+        }
+        false
     }
 
     pub(super) fn hide_today(&mut self) {
@@ -388,7 +397,9 @@ impl State {
                     if !current {
                         continue;
                     }
-                    if self.today.snapshot.as_ref().map(|old| &old.scope) != Some(&snapshot.scope) {
+                    let scope_changed =
+                        self.today.snapshot.as_ref().map(|old| &old.scope) != Some(&snapshot.scope);
+                    if scope_changed {
                         self.today.source = None;
                         self.today.show_history = false;
                         self.today.updates_open = None;
@@ -422,6 +433,7 @@ impl State {
                     }
                     self.today.snapshot = Some(snapshot);
                     self.today.error = None;
+                    self.today.sync_inbox(scope_changed);
                     if let Some(id) = restored {
                         if self.today.open {
                             self.today.reveal_restored(id, restore_focus, tx);
@@ -884,7 +896,11 @@ impl Today {
         })
     }
 
+    /// The rows Triage shows: today's list, or the inbox while it is open.
     fn visible_items(&self) -> Vec<&Item> {
+        if let Some(rows) = self.inbox_rows() {
+            return rows.into_iter().map(|entry| &entry.item).collect();
+        }
         let Some(triage) = self.triage() else {
             return Vec::new();
         };
@@ -941,7 +957,8 @@ impl Today {
             .into_iter()
             .map(|item| TriageRow::Item(item.id.as_str()))
             .collect();
-        if triage.fyi > 0 {
+        let browsing = self.browsing_inbox();
+        if triage.fyi > 0 && !browsing {
             rows.insert(triage.items.len() + triage.brief.len(), TriageRow::Skim);
         }
         let selected = if tx.focused() == Some(SKIM) {
@@ -953,6 +970,11 @@ impl Today {
                 .map(TriageRow::Item)
         };
         let current = selected.and_then(|selected| rows.iter().position(|row| *row == selected));
+        // Above the first inbox row are its search and tag filters.
+        if browsing && !forward && current == Some(0) {
+            self.focus_inbox_search(tx);
+            return;
+        }
         let index = match (current, forward) {
             (None, true) => 0,
             (None, false) => rows.len().saturating_sub(1),
@@ -973,7 +995,7 @@ impl Today {
     }
 
     fn toggle_skim(&mut self, tx: &mut Tx) {
-        if self.triage().is_none_or(|triage| triage.fyi == 0) {
+        if self.browsing_inbox() || self.triage().is_none_or(|triage| triage.fyi == 0) {
             return;
         }
         self.show_skim = !self.show_skim;
@@ -1060,24 +1082,8 @@ impl Today {
         let Some(snapshot) = &self.snapshot else {
             return false;
         };
-        let Some(scope) = &snapshot.scope else {
+        let Some(choice) = choice(snapshot, self.day.clone(), action, item) else {
             return false;
-        };
-        let action = if matches!(action, Decision::Done)
-            && snapshot.inbox_revision.is_some()
-            && item.starts_with('i')
-        {
-            Decision::DoneGit
-        } else {
-            action
-        };
-        let choice = Choice {
-            action,
-            item,
-            day: snapshot.today.clone(),
-            date: self.day.clone(),
-            scope: scope.clone(),
-            inbox_revision: snapshot.inbox_revision.clone(),
         };
         self.submit(choice)
     }
@@ -1159,6 +1165,32 @@ impl Today {
         brief_panel::reset(tx);
         true
     }
+}
+
+/// The request for a Triage decision. With inbox commits, Done on an inbox
+/// item completes its line in the notes. Drop needs inbox commits.
+fn choice(
+    snapshot: &today::Snapshot,
+    date: Option<String>,
+    action: Decision,
+    item: String,
+) -> Option<Choice> {
+    let scope = snapshot.scope.as_ref()?;
+    let commits = snapshot.inbox_revision.is_some() && item.starts_with('i');
+    let action = match action {
+        Decision::Done if commits => Decision::DoneGit,
+        Decision::DropGit if !commits => return None,
+        action => action,
+    };
+    Some(Choice {
+        action,
+        item,
+        day: snapshot.today.clone(),
+        date,
+        scope: scope.clone(),
+        inbox_revision: snapshot.inbox_revision.clone(),
+        reason: None,
+    })
 }
 
 fn heading(title: &str) -> El {
@@ -1811,6 +1843,7 @@ const HQ_OFFLINE: &str = "Connect to Collie Server to load Today.";
 
 mod brief_panel;
 pub(crate) use brief_panel::reveal_focused_link as reveal_focused_brief_link;
+mod inbox_view;
 mod triage_panel;
 pub(crate) use brief_panel::{BriefAction, actions_menu as brief_actions_menu};
 
@@ -1826,3 +1859,36 @@ mod engineering;
 pub(crate) use engineering::open as open_engineering;
 mod decision_toast;
 pub(crate) use decision_toast::{card as undo_toast, dismiss as dismiss_undo_toast};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(revision: Option<&str>) -> today::Snapshot {
+        serde_json::from_value(serde_json::json!({
+            "configured": true, "scope": "scope", "notes_cwd": null, "inbox_revision": revision,
+            "inbox_write_issue": null, "inbox_receipt": null, "today": "2026-12-21",
+            "day": "2026-12-21", "clock": null, "days": [], "brief": null, "brief_run": null,
+            "triage": null, "issue": null, "restored_item": null,
+        }))
+        .expect("snapshot")
+    }
+
+    fn action(snapshot: &today::Snapshot, action: Decision, item: &str) -> Option<String> {
+        let choice = choice(snapshot, None, action, item.into())?;
+        Some(serde_json::to_value(choice).expect("choice")["action"].as_str()?.to_owned())
+    }
+
+    #[test]
+    fn done_commits_inbox_items_only_when_the_host_commits_the_inbox() {
+        let commits = snapshot(Some("revision"));
+        let plain = snapshot(None);
+        assert_eq!(action(&commits, Decision::Done, "i1").as_deref(), Some("done_git"));
+        assert_eq!(action(&commits, Decision::Done, "b1").as_deref(), Some("done"));
+        assert_eq!(action(&plain, Decision::Done, "i1").as_deref(), Some("done"));
+        assert_eq!(action(&commits, Decision::DropGit, "i1").as_deref(), Some("drop_git"));
+        assert_eq!(action(&commits, Decision::DropGit, "b1"), None);
+        assert_eq!(action(&plain, Decision::DropGit, "i1"), None);
+        assert_eq!(action(&commits, Decision::Week, "i1").as_deref(), Some("week"));
+    }
+}

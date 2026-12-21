@@ -1,11 +1,11 @@
 //! The Today queue, including its inline update history and recent actions.
 use crate::ui::ActionAvailability;
-use collie::today::{self, Decision, EditorSource, Item, SourceKind};
+use collie::today::{self, Decision, EditorSource, InboxEntry, InboxState, Item, SourceKind};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::{
-    HistoryFocus, SKIM, Today, can_open, copy, history_focus, panel_heading, plain_key, prefix_key,
-    refs, scroll, section_heading, surface, triage_reference, triage_row_id, warning,
+    HistoryFocus, SKIM, Today, can_open, copy, history_focus, inbox_view, panel_heading, plain_key,
+    prefix_key, refs, scroll, section_heading, surface, triage_reference, triage_row_id, warning,
 };
 use crate::{
     State, theme,
@@ -13,6 +13,10 @@ use crate::{
 };
 
 const SCROLL: &str = "today-triage-scroll";
+const DONE_GIT_HELP: &str = "Move this line to Done in the notes and commit it (D)";
+const DISMISS_HELP: &str = "Hide this item until midnight. It stays open in the notes. \
+    Set \"inbox_git\": true in the host's today.json so Done completes it in the notes (D)";
+const DROP_HELP: &str = "Won't do: move this line to Done, marked dropped, and commit it (X)";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum HintFocus {
@@ -71,7 +75,8 @@ impl Today {
     }
 }
 
-fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
+/// One Triage row. In the inbox, `entry` adds where the item stands today.
+fn triage_item(s: &State, item: &Item, entry: Option<&InboxEntry>, compact: bool, touch: bool) -> El {
     let action_height = target_size(touch, 28.0);
     let saving = s
         .today
@@ -90,11 +95,20 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
         .then(|| item_metadata(item, inbox_context))
         .filter(|metadata| !metadata.is_empty());
     let key = format!("triage/{id}");
+    let standing = entry.and_then(|entry| inbox_view::standing(entry, compact));
     let mut accessible_title = if item.reason.is_empty() {
         item.title.clone()
     } else {
         format!("{}, {}", item.title, item.reason)
     };
+    if let Some(standing) = &standing {
+        accessible_title.push_str(", ");
+        accessible_title.push_str(&standing.full);
+    }
+    // Dismissed and snoozed items are out of play today, so they read quieter.
+    let resting = entry.is_some_and(|entry| {
+        matches!(entry.state, InboxState::Handled | InboxState::Snoozed)
+    });
     if compact && let Some(metadata) = &metadata {
         accessible_title.push_str(", ");
         accessible_title.push_str(metadata);
@@ -104,7 +118,7 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
         .grow(1.0)
         .min_w(0.0)
         .font(font(12.5, if expanded { 630.0 } else { 510.0 }))
-        .color(color(if item.tag == "fyi" && !expanded {
+        .color(color(if (item.tag == "fyi" || resting) && !expanded {
             theme::MUTED
         } else {
             theme::TEXT
@@ -151,6 +165,15 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
     } else {
         title.truncate().help_when_truncated(&item.title)
     };
+    let standing = standing.filter(|_| !saving).map(|standing| {
+        label(&standing.caption)
+            .key(format!("{key}/state"))
+            .font(font(11.5, 560.0))
+            .max_w(if compact { 96.0 } else { 150.0 })
+            .truncate()
+            .help(&standing.full)
+            .color(color(standing.tone))
+    });
     let status = if saving {
         Some(label("Saving…")
             .font(crate::ui::type_scale::metadata())
@@ -176,10 +199,18 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
             )))
     };
     let head = if stacked {
-        head.child(title.w_full().grow(0.0))
-            .child(row().w_full().items_center().child(tag).child(el().grow(1.0)).children(status))
+        head.child(title.w_full().grow(0.0)).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(tag)
+                .child(el().grow(1.0))
+                .children(status)
+                .children(standing),
+        )
     } else {
-        let head = head.child(tag).child(title).children(status);
+        let head = head.child(tag).child(title).children(status).children(standing);
         if expanded { head.items_start() } else { head.items_center() }
     };
     let mut card = col().key(format!("{key}/card")).w_full().radius(4.0).child(head);
@@ -232,16 +263,31 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
             .snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.inbox_revision.is_some());
-        let done = if can_commit && item.id.starts_with('i') {
-            "Done & commit"
+        let inbox_item = item.id.starts_with('i');
+        let (done, done_help) = if can_commit && inbox_item {
+            ("Done & commit", DONE_GIT_HELP)
+        } else if inbox_item {
+            ("Dismiss for today", DISMISS_HELP)
         } else {
-            "Done today"
+            ("Done today", "Mark this brief item done for today (D)")
         };
-        for (name, title, decision) in [
-            ("done", done, Decision::Done),
-            ("tomorrow", "Tomorrow", Decision::Tomorrow),
-            ("week", "Next Monday", Decision::Week),
+        // An item already dismissed today has nothing more to dismiss.
+        let dismissed = !can_commit
+            && entry.is_some_and(|entry| entry.state == InboxState::Handled);
+        for (name, title, help, decision) in [
+            ("done", done, done_help, Decision::Done),
+            ("tomorrow", "Tomorrow", "Snooze until tomorrow (S)", Decision::Tomorrow),
+            ("week", "Next Monday", "Snooze until next Monday (Shift-S)", Decision::Week),
+            ("drop", "Drop", DROP_HELP, Decision::DropGit),
         ] {
+            let available = match decision {
+                Decision::Done => !dismissed,
+                Decision::DropGit => can_commit && inbox_item,
+                _ => true,
+            };
+            if !available {
+                continue;
+            }
             let id = item.id.clone();
             let click = move |s: &mut State, _: &mut Tx| {
                 s.today.change(decision, id.clone());
@@ -252,7 +298,7 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
             } else {
                 chrome_button(&key, title, false, click).press_on_return()
             };
-            actions = actions.child(action.h(action_height));
+            actions = actions.child(action.h(action_height).help(help));
         }
         if can_commit && item.id.starts_with('b') {
             let id = item.id.clone();
@@ -537,6 +583,8 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         } else if s.today.show_history && history_focus(focus) {
             s.today.toggle_history(tx);
             tx.focus_when_shown("today-history", true);
+        } else if s.today.browsing_inbox() {
+            s.today.close_inbox(tx);
         } else {
             tx.focus("terminal", false);
         }
@@ -588,15 +636,32 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(letter) => letter.as_str(),
         _ => return false,
     };
-    if tx.key_repeat() && matches!(letter, "d" | "s" | "S" | "t" | "w" | "u" | "K" | "f" | "r") {
+    if tx.key_repeat()
+        && matches!(letter, "d" | "s" | "S" | "t" | "w" | "u" | "K" | "f" | "r" | "x" | "i" | "/")
+    {
         return true;
     }
     let focus = tx.focused().unwrap_or_default();
     let item_focused = focus == "today-triage" || triage_row_id(focus).is_some();
+    let commits = s
+        .today
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.inbox_revision.is_some());
     match letter {
         "j" | "k" => s.today.select_next(letter == "j", tx),
         "f" => s.today.toggle_skim(tx),
         "r" => s.today.toggle_history(tx),
+        "i" if s.today.triage().is_some_and(|triage| triage.inbox.is_some()) => {
+            s.today.toggle_inbox(tx);
+        }
+        "/" if s.today.browsing_inbox() => s.today.focus_inbox_search(tx),
+        "x" if item_focused && commits => {
+            if let Some(id) = s.today.action_item(focus).filter(|id| id.starts_with('i')) {
+                s.today.selected = Some(id.clone());
+                s.today.change(Decision::DropGit, id);
+            }
+        }
         "a" if item_focused => {
             if let Some(id) = s.today.action_item(focus) {
                 s.today.selected = Some(id.clone());
@@ -625,12 +690,7 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.today.undo(undo.token.clone(), item_focused, tx);
             }
         }
-        "K" if item_focused
-            && s.today
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.inbox_revision.is_some()) =>
-        {
+        "K" if item_focused && commits => {
             if let Some(id) = s.today.action_item(focus).filter(|id| id.starts_with('b')) {
                 s.today.selected = Some(id.clone());
                 s.today.change(Decision::Keep, id);
@@ -666,6 +726,11 @@ fn last_undo(s: &State, triage: &today::Triage, touch: bool) -> Option<El> {
 
 fn triage_footer(s: &State, touch: bool, show_hints: bool) -> Option<El> {
     let today = &s.today;
+    let browsing = today.browsing_inbox();
+    let commits = today
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.inbox_revision.is_some());
     let (keys, caption): (&str, &[(&str, &str)]) = match (
         today.triage_hint,
         today.snapshot.as_ref(),
@@ -682,9 +747,29 @@ fn triage_footer(s: &State, touch: bool, show_hints: bool) -> Option<El> {
             "Return undoes the focused decision. Escape closes recent actions.",
             &[("↵", "Undo")],
         ),
+        _ if browsing && commits => (
+            "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  X Drop  ·  / Search  ·  Esc Today",
+            &[("↑↓", ""), ("D", "Done"), ("S/⇧S", "Snooze"), ("X", "Drop"), ("/", "Search")],
+        ),
+        _ if browsing => (
+            "↑↓ Items  ·  D Dismiss  ·  S Tomorrow  ·  ⇧S Next Monday  ·  / Search  ·  Esc Today",
+            &[("↑↓", ""), ("D", "Dismiss"), ("S/⇧S", "Snooze"), ("/", "Search")],
+        ),
+        (HintFocus::InboxRow, Some(snapshot)) if snapshot.notes_editor && commits => (
+            "↑↓ Items  ·  D Done  ·  ↵ Edit  ·  S Tomorrow  ·  ⇧S Next Monday  ·  X Drop  ·  I Inbox  ·  Esc Terminal",
+            &[("↑↓", ""), ("D", "Done"), ("↵", "Edit"), ("S/⇧S", "Snooze"), ("X", "Drop"), ("I", "Inbox")],
+        ),
         (HintFocus::InboxRow, Some(snapshot)) if snapshot.notes_editor => (
-            "↑↓ Items  ·  D Done  ·  ↵ Edit  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
-            &[("↑↓", ""), ("D", "Done"), ("↵", "Edit"), ("S/⇧S", "Snooze")],
+            "↑↓ Items  ·  D Dismiss  ·  ↵ Edit  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
+            &[("↑↓", ""), ("D", "Dismiss"), ("↵", "Edit"), ("S/⇧S", "Snooze")],
+        ),
+        (HintFocus::InboxRow, Some(_)) if commits => (
+            "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  X Drop  ·  Esc Terminal",
+            &[("↑↓", ""), ("D", "Done"), ("S/⇧S", "Snooze"), ("X", "Drop")],
+        ),
+        (HintFocus::InboxRow, Some(_)) => (
+            "↑↓ Items  ·  D Dismiss  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
+            &[("↑↓", ""), ("D", "Dismiss"), ("S/⇧S", "Snooze")],
         ),
         (HintFocus::BriefItem, Some(snapshot)) if snapshot.inbox_revision.is_some() => (
             "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  ⇧K Keep  ·  Esc Terminal",
@@ -702,6 +787,8 @@ fn triage_footer(s: &State, touch: bool, show_hints: bool) -> Option<El> {
     };
     let escape = if matches!(today.triage_hint, HintFocus::History(_)) && today.show_history {
         "Close recent actions"
+    } else if browsing {
+        "Back to today's triage"
     } else {
         "Focus the terminal"
     };
@@ -718,7 +805,8 @@ fn triage_footer(s: &State, touch: bool, show_hints: bool) -> Option<El> {
     else {
         return hints;
     };
-    if triage.handled == 0 && triage.fyi == 0 && snapshot.inbox_receipt.is_none() {
+    let fyi = if browsing { 0 } else { triage.fyi };
+    if triage.handled == 0 && fyi == 0 && snapshot.inbox_receipt.is_none() {
         return hints;
     }
     let mut controls = row().flex_wrap().gap(5.0).items_center().justify_end();
@@ -747,6 +835,7 @@ fn triage_footer(s: &State, touch: bool, show_hints: bool) -> Option<El> {
         let message = match receipt.action.as_str() {
             "keep" => "Kept in inbox",
             "undo" => "Inbox change undone",
+            "drop_git" => "Drop committed",
             _ => "Inbox committed",
         };
         controls = controls.child(
@@ -756,7 +845,7 @@ fn triage_footer(s: &State, touch: bool, show_hints: bool) -> Option<El> {
                 .help(format!("Commit {}", receipt.commit)),
         );
     }
-    if triage.fyi > 0 {
+    if fyi > 0 {
         let (indicator, action) = if s.today.show_skim {
             ("▾", "Hide")
         } else {
@@ -793,15 +882,19 @@ fn recent_actions(history: &[today::HistoryEntry], touch: bool) -> El {
     for entry in history {
         let key = format!("today-history/{}", entry.item);
         let detail = if let Some(oid) = &entry.commit {
-            let action = if entry.item.starts_with('b') {
-                "Kept in inbox"
-            } else {
-                "Inbox committed"
+            let action = match entry.action.as_deref() {
+                Some("drop_git") => "Dropped and committed",
+                Some("done_git") => "Done and committed",
+                _ if entry.item.starts_with('b') => "Kept in inbox",
+                _ => "Inbox committed",
             };
             format!("{action} · {}", oid.get(..8).unwrap_or(oid))
         } else {
             entry.snooze_until.as_ref().map_or_else(
-                || "Done today".to_owned(),
+                || {
+                    if entry.item.starts_with('i') { "Dismissed today" } else { "Done today" }
+                        .to_owned()
+                },
                 |date| format!("Snoozed until {date}"),
             )
         };
@@ -836,8 +929,44 @@ fn recent_actions(history: &[today::HistoryEntry], touch: bool) -> El {
     content
 }
 
+/// Today's triage list: the inbox items picked for today, then the brief's
+/// and, when shown, Skim.
+fn picks(s: &State, triage: &today::Triage, mut content: El, compact: bool, touch: bool) -> El {
+    for item in &triage.items {
+        content = content.child(triage_item(s, item, None, compact, touch));
+    }
+    if !triage.brief.is_empty() {
+        content = content.child(
+            section_heading(format!("From the brief · {}", triage.brief.len()))
+                .key("today-triage-brief-heading")
+                .px(8.0)
+                .pt(9.0)
+                .pb(4.0),
+        );
+        for item in &triage.brief {
+            content = content.child(triage_item(s, item, None, compact, touch));
+        }
+    }
+    if s.today.show_skim && triage.fyi > 0 {
+        content = content.child(
+            section_heading("Skim").key("today-triage-skim-heading").px(8.0).pt(9.0).pb(4.0),
+        );
+        for item in &triage.skim {
+            content = content.child(triage_item(s, item, None, compact, touch));
+        }
+        if triage.fyi > triage.skim.len() {
+            content = content.child(
+                label(format!("{} more in the notes inbox", triage.fyi - triage.skim.len()))
+                    .key("today-triage-skim-remainder"),
+            );
+        }
+    }
+    content
+}
+
 pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show_hints: bool, single_reading: bool) -> El {
     let compact = width <= if touch { 440.0 } else { 410.0 };
+    let browsing = s.today.browsing_inbox();
     let mut header = row()
         .w_full()
         .min_h(target_size(s.compact_layout, 28.0))
@@ -845,7 +974,9 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
         .items_center()
         .child(panel_heading(
             s,
-            if s.today.browsing_history() {
+            if browsing {
+                "Inbox"
+            } else if s.today.browsing_history() {
                 "Triage today"
             } else {
                 "Triage"
@@ -856,6 +987,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
         .w_full()
         .gap(2.0)
         .py(if s.compact_layout { 1.0 } else { 3.0 });
+    let mut filters = None;
     if let Some(triage) = s
         .today
         .snapshot
@@ -869,15 +1001,24 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
             // Keep Undo in the same header after the notification expires.
             // This also keeps it reachable when the footer scrolls off screen.
             let undo = s.compact_layout.then(|| last_undo(s, triage, touch)).flatten();
-            let summary = (count > 0 && triage.more > 0 && (undo.is_none() || width >= 320.0))
+            let tally = if browsing {
+                inbox_view::count(&s.today)
+            } else {
+                (count > 0).then(|| format!("{count} to look at"))
+            };
+            // The switch to the whole inbox takes the place of its count.
+            let roomy = width >= if undo.is_some() { 420.0 } else { 360.0 };
+            let switch = inbox_view::switch(s, triage, count, roomy, touch);
+            let summary = (switch.is_none()
+                && count > 0
+                && triage.more > 0
+                && (undo.is_none() || width >= 320.0))
                 .then(|| format!("{} more in inbox", triage.more));
             header = header
-                .children(
-                    (count > 0).then(|| {
-                        label(format!("{count} to look at")).key("today-triage-count")
-                            .font(font(11.5, 560.0)).min_w(0.0).shrink().truncate()
-                    }),
-                )
+                .children(tally.map(|tally| {
+                    label(tally).key("today-triage-count")
+                        .font(font(11.5, 560.0)).min_w(0.0).shrink().truncate()
+                }))
                 .child(el().grow(1.0))
                 .children(summary.map(|caption| {
                     label(caption)
@@ -888,7 +1029,11 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
                         .truncate()
                         .help("Items outside today's triage list")
                 }))
+                .children(switch)
                 .children(undo);
+        }
+        if browsing {
+            filters = inbox_view::filters(s, width, touch);
         }
         if let Some(issue) = &triage.issue {
             content = content.child(warning(issue).key("today-triage-issue"));
@@ -904,7 +1049,12 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
         if s.today.show_history && !triage.history.is_empty() {
             content = content.child(recent_actions(&triage.history, touch));
         }
-        if count == 0 && triage.issue.is_none() {
+        if let Some(rows) = s.today.inbox_rows().filter(|_| browsing) {
+            content = content.children(inbox_view::empty(s));
+            for entry in rows {
+                content = content.child(triage_item(s, &entry.item, Some(entry), compact, touch));
+            }
+        } else if count == 0 && triage.issue.is_none() {
             let message = if triage.had_items {
                 "Today's list is complete."
             } else {
@@ -917,34 +1067,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
             };
             content = content.child(copy(&message).key("today-triage-empty"));
         }
-        for item in &triage.items {
-            content = content.child(triage_item(s, item, compact, touch));
-        }
-        if !triage.brief.is_empty() {
-            content = content.child(
-                section_heading(format!("From the brief · {}", triage.brief.len()))
-                    .key("today-triage-brief-heading")
-                    .px(8.0)
-                    .pt(9.0)
-                    .pb(4.0),
-            );
-            for item in &triage.brief {
-                content = content.child(triage_item(s, item, compact, touch));
-            }
-        }
-        if s.today.show_skim && triage.fyi > 0 {
-            content = content.child(
-                section_heading("Skim").key("today-triage-skim-heading").px(8.0).pt(9.0).pb(4.0),
-            );
-            for item in &triage.skim {
-                content = content.child(triage_item(s, item, compact, touch));
-            }
-            if triage.fyi > triage.skim.len() {
-                content = content.child(
-                    label(format!("{} more in the notes inbox", triage.fyi - triage.skim.len()))
-                        .key("today-triage-skim-remainder"),
-                );
-            }
+        if !browsing {
+            content = picks(s, triage, content, compact, touch);
         }
     } else if s.today.pending {
         content = content.child(crate::ui::controls::Feedback::Loading.row("Reading the inbox…").key("today-triage-loading"));
@@ -980,6 +1104,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
         .on_key(triage_key)
         .child(header)
         .child(crate::ui::divider())
+        .children(filters)
         .children(s.today.decision_error.as_ref().map(|error| {
             crate::ui::controls::Feedback::Error.text(error).wrap()
                 .key("today-triage-error")
