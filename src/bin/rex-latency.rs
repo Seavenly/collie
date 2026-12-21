@@ -402,6 +402,11 @@ async fn measure(socket: &str, delay: u64, target: &Target) -> Result<Vec<f64>> 
             .is_some_and(|frame| frame.contents().contains("RECOVERED_INPUT"))
     })
     .await?;
+    println!(
+        "first-input-echo: {:.1}ms after reconnect, size-owned={}",
+        reconnect.elapsed().as_secs_f64() * 1000.0,
+        recovered.interactive
+    );
     let contents = recovered
         .frame
         .context("Missing recovered output")?

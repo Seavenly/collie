@@ -52,6 +52,7 @@ fn sheet<const ZOOM: u8>(_: &State, cx: &mut Cx<State>) -> El {
             ui::chrome_button("close", "Close", false, noop),
             touch,
             width,
+            search_bar_height(touch, width, cx.window_size().1),
         ))
         .child(
             col()

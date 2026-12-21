@@ -16,6 +16,7 @@ pub(crate) struct Paste {
 struct Pending {
     visit: RoutedTerminal,
     revision: u64,
+    from_draft: bool,
     reply: oneshot::Receiver<Result<String, String>>,
 }
 
@@ -30,7 +31,8 @@ pub(super) fn pending_for(s: &State, target: &collie::backend::Target) -> bool {
 }
 
 pub(crate) fn uploading_here(s: &State) -> bool {
-    !s.epic.open
+    !s.today.open
+        && !s.epic.open
         && !s.show_notifications
         && !s.connection_details.open
         && s.clipboard_image
@@ -54,7 +56,7 @@ pub(super) fn stage(
         return;
     }
     let image = image.clone();
-    stage_image(s, visit, revision, tx, || Ok(image));
+    stage_image(s, visit, revision, false, tx, || Ok(image));
 }
 
 pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool {
@@ -66,6 +68,7 @@ pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool 
 
 pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let revision = s.terminal_interaction_revision;
+    let from_draft = super::picker_from_draft(s, tx);
     let options =
         rune::FileDialogOptions::new().filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
     tx.pick_file(options, move |s: &mut State, result, tx| {
@@ -94,8 +97,8 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
             }
             return;
         }
-        tx.focus_when_shown(visit.focus(), false);
-        stage_image(s, visit, revision, tx, move || read_image(file));
+        tx.focus_when_shown(if from_draft { "compact-terminal-input" } else { visit.focus() }, false);
+        stage_image(s, visit, revision, from_draft, tx, move || read_image(file));
     });
 }
 
@@ -158,6 +161,7 @@ fn stage_image(
     s: &mut State,
     visit: RoutedTerminal,
     revision: u64,
+    from_draft: bool,
     tx: &mut Tx,
     load: impl FnOnce() -> Result<ClipboardImage, String> + Send + 'static,
 ) {
@@ -167,7 +171,7 @@ fn stage_image(
     if s.clipboard_image.pending.is_some() {
         navigation::set_feedback(
             s,
-            "A clipboard image is already being saved on Rex.".into(),
+            "An image is already being saved on Rex.".into(),
             tx,
         );
         return;
@@ -175,7 +179,7 @@ fn stage_image(
     let Some((worker, wake)) = s.hq_worker.as_ref().zip(s.clipboard_image.wake.as_ref()) else {
         navigation::set_feedback(
             s,
-            "Pasting an image needs the HQ connection to Rex.".into(),
+            "Connect to Collie Server to paste an image.".into(),
             tx,
         );
         return;
@@ -196,15 +200,17 @@ fn stage_image(
             wake();
         }) {
         Ok(_) => {
+            navigation::clear_upload_receipt(s);
             s.clipboard_image.pending = Some(Pending {
                 visit,
                 revision,
+                from_draft,
                 reply,
             })
         }
         Err(error) => navigation::set_feedback(
             s,
-            format!("Could not start saving the clipboard image. {error}"),
+            format!("Could not start saving the image. {error}"),
             tx,
         ),
     }
@@ -218,7 +224,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Ok(result) => result,
         Err(oneshot::error::TryRecvError::Empty) => return false,
         Err(oneshot::error::TryRecvError::Closed) => {
-            Err("Clipboard image upload ended early.".into())
+            Err("The image upload ended early.".into())
         }
     };
     let was_visible = uploading_here(s);
@@ -227,7 +233,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .pending
         .take()
         .expect("clipboard image request");
-    if !pending.visit.current(s) || tx.focused() != Some(pending.visit.focus()) {
+    let expected = if pending.from_draft { "compact-terminal-input" } else { pending.visit.focus() };
+    if !pending.visit.current(s) || tx.focused() != Some(expected) {
         return was_visible;
     }
     if s.terminal_interaction_revision != pending.revision {
@@ -242,14 +249,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     match result {
         Ok(path) => {
-            let text = quote_path(&path);
+            // Keep consecutive attachments and the typed prompt separate.
+            let text = format!("{} ", quote_path(&path));
             if pending.visit.input(s, paste_event(&text).into()) {
                 follow_clipboard(s, tx, pending.visit.preview());
+                if let RoutedTerminal::Main(_) = &pending.visit {
+                    let destination = navigation::upload_destination(s, pending.visit.target());
+                    navigation::confirm_upload(s, &destination, tx);
+                }
             }
         }
         Err(error) => navigation::set_feedback(
             s,
-            format!("Could not paste the clipboard image. {error}"),
+            format!("Could not attach the image. {error}"),
             tx,
         ),
     }

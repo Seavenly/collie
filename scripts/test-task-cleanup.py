@@ -231,8 +231,14 @@ main.__globals__["time"] = Clock()
 main()
 """, host[1]]
 
+    native = os.environ.get("COLLIE_TEST_SERVER")
+    if native and clock is not None:
+        raise ValueError("The injected Python clock requires the legacy service.")
+    hooks = [native] if native else host
+
     def start_service():
-        service = subprocess.Popen([*service_command, "serve", "--port", "0"], stdout=subprocess.PIPE, env=env, text=True)
+        command = [native, "serve"] if native else [*service_command, "serve"]
+        service = subprocess.Popen([*command, "--port", "0"], stdout=subprocess.PIPE, env=env, text=True)
         stack.callback(stop, service)
         return service, "http://" + service.stdout.readline().split()[-1]
 
@@ -331,7 +337,7 @@ main()
         identity = str(uuid4())
         hook = {"hook_event_name": "SessionStart", "source": "startup", "session_id": identity,
                 "cwd": str(directory), "session_title": f"{provider} cleanup fixture"}
-        subprocess.run([*host, f"{provider}-hook"], input=json.dumps(hook), text=True, check=True,
+        subprocess.run([*hooks, f"{provider}-hook"], input=json.dumps(hook), text=True, check=True,
                        env=dict(env, REX_SESSION=space, REX_BLOCK=block), stdout=subprocess.DEVNULL)
         with sqlite3.connect(state) as db:
             row, = db.execute("SELECT id FROM agent_sessions WHERE agent_id = ?", (identity,)).fetchall()
@@ -412,9 +418,44 @@ main()
             "session_id": close_session,
         })["blocks"]}
 
+    shell = dict(address(close_peer, space=close_session), background_viewer=False)
+    assert http(close_route, dict(shell, verify_only=True)) == {}
+    for invalid in (dict(close_body, verify_only=True), dict(shell, verify_only=1),
+                    dict(shell, background_viewer=0), {k: v for k, v in shell.items() if k != "agent"}):
+        http(close_route, invalid, status=409)
+    markers = []
+    for provider in ("claude", "codex"):
+        path = state.parent / f"{provider}-permissions" / f"{close_session}_{close_primary}"
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        markers.append(path)
+    previous = int(time.time()) + 10
+    approval = uuid4().hex
+    with sqlite3.connect(state) as db:
+        db.execute("UPDATE agent_sessions SET last_archived_at=? WHERE id=?", (previous, new_owner))
+        db.execute("""INSERT INTO questions (id,session,block,event_key,body,created,kind,agent)
+                    VALUES (?,?,?,'close-proof','Confirm?',?,'approval',?)""",
+                   (approval, close_session, close_primary, int(time.time()), new_owner))
+        if native:
+            db.execute("""CREATE TRIGGER refuse_archive BEFORE UPDATE OF archived_at ON agent_sessions
+                       WHEN NEW.archived_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'archive refused'); END""")
+    if native:
+        rejected = http(close_route, close_body, status=409)
+        assert "archive refused" in rejected["message"], rejected
+        with sqlite3.connect(state) as db:
+            db.execute("DROP TRIGGER refuse_archive")
+            assert db.execute("SELECT resolved FROM questions WHERE id=?", (approval,)).fetchone() == (None,)
+        assert all(path.exists() for path in markers)
     assert open_blocks() == {close_primary, close_peer}
     assert http(close_route, close_body) == {}
     assert open_blocks() == {close_peer}
+    with sqlite3.connect(state) as db:
+        archived, generation, position = db.execute(
+            "SELECT archived_at,last_archived_at,window_position FROM agent_sessions WHERE id=?",
+            (new_owner,)).fetchone()
+        assert archived == generation and archived > previous and position == 0
+        assert db.execute("SELECT resolved FROM questions WHERE id=?", (approval,)).fetchone()[0]
+    assert not any(path.exists() for path in markers)
     waits = http("/v1/attention")["archived_waits"]
     assert waits[new_owner]["note"] == "Keep my archived wait", waits
     assert http(close_route, dict(address(close_peer, space=close_session), background_viewer=False)) == {}
@@ -579,7 +620,7 @@ main()
     assert "finishing cleanup" in http(resume, {}, status=409)["message"]
     release_review.touch()
     recovered = read_result(interrupted_run)
-    assert "HQ restarted" in recovered["error"], recovered
+    assert ("Collie Server restarted" if native else "HQ restarted") in recovered["error"], recovered
     assert [row["status"] for row in recovered["steps"]] == ["done", "failed", "skipped", "done"], recovered
     assert linked.exists() and registry.read_text() == entry
     with sqlite3.connect(state) as db:

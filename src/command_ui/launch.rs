@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use collie::{
     hq::{Provider, ReviewDepth},
     worker::Connection,
@@ -220,9 +221,25 @@ fn destination(s: &State, height: f32, width: f32) -> El {
         let key = format!("launch-server/{id}");
         picker = picker.child(chrome_button(&key, &server.name, selected, move |s,tx| choose_server(s, &id, tx))
             .h(height).max_w(width).border(1.0, color(theme::BORDER)).checked(selected)
-            .disabled(draft.pending || !server.enabled).press_on_return());
+            .disable_action_if(draft.pending || !server.enabled).press_on_return());
     }
     picker
+}
+
+/// Button presses and keyboard shortcuts must agree about the destination.
+pub(crate) fn unavailable(s: &State) -> Option<&'static str> {
+    let draft = &s.launch;
+    if draft.shell {
+        if draft.server != crate::servers::active(s) {
+            return Some("Select server");
+        }
+        if !matches!(s.snapshot.connection, Connection::Online(_)) {
+            return Some("Rex offline");
+        }
+    } else if !s.hq_worker.as_ref().is_some_and(|h| h.has_server(&draft.server)) {
+        return Some("Needs server");
+    }
+    None
 }
 
 pub(crate) fn view(
@@ -286,7 +303,7 @@ pub(crate) fn view(
             .role("radio")
             .checked(selected)
             .press_on_return()
-            .disabled(draft.pending),
+            .disable_action_if(draft.pending),
         );
     }
     if draft.review.is_none() {
@@ -300,7 +317,7 @@ pub(crate) fn view(
             .px(if narrow { 5.0 } else { 8.0 })
             .checked(draft.shell)
             .press_on_return()
-            .disabled(draft.pending)
+            .disable_action_if(draft.pending)
             .shortcut_hint("Ctrl-T"),
         );
     }
@@ -348,7 +365,7 @@ pub(crate) fn view(
             .label(format!("Space destination, {destination}"))
             .border(1.0, color(theme::BORDER))
             .checked(draft.new_session)
-            .disabled(draft.pending)
+            .disable_action_if(draft.pending)
             .max_w((width - 2.0 * (inset + content_pad)).clamp(0.0, 225.0))
             .help("Switch between a tab in the existing space and a new space"),
         );
@@ -389,7 +406,7 @@ pub(crate) fn view(
     .h(choice_height)
     .border(1.0, color(theme::BORDER))
     .press_on_return()
-    .disabled(draft.pending);
+    .disable_action_if(draft.pending);
     let directory = col()
         .gap(5.0)
         .child(label("Working directory on Rex"))
@@ -438,9 +455,10 @@ pub(crate) fn view(
     };
     // Keep the inner text scroller entirely inside the outer form. Otherwise
     // its caret can move behind the fixed action bar when the keyboard opens.
-    let show_label = !touch || field_space >= 68.0;
+    let prompt_error = draft.prompt_error();
+    let show_label = !touch || field_space >= 68.0 || prompt_error.is_some();
     let editor = auto_grow(prompt, 4, 12);
-    let editor = if touch && field_space < 220.0 {
+    let editor = if field_space < 240.0 {
         let available = (field_space - if show_label { 24.0 } else { 0.0 }).max(1.0);
         editor.min_h(available.min(64.0)).max_h(available)
     } else {
@@ -450,6 +468,13 @@ pub(crate) fn view(
         .key(PROMPT_REGION)
         .gap(5.0)
         .children(show_label.then(|| {
+            if let Some(error) = &prompt_error {
+                return label(error)
+                    .key(ERROR_REGION)
+                    .role("alert")
+                    .color(color(theme::WORKING))
+                    .wrap();
+            }
             label(if draft.review.is_some() {
                 "Additional instructions"
             } else {
@@ -477,9 +502,6 @@ pub(crate) fn view(
         .gap(12.0);
     if crate::servers::multiple(s) {
         fields = fields.child(destination(s, choice_height, (width - 2.0 * (inset + content_pad)).clamp(0.0, 250.0)));
-        if !draft.shell && !s.hq_worker.as_ref().is_some_and(|h| h.has_server(&draft.server)) {
-            fields = fields.child(label("Connect HQ on this server to start agents.").wrap());
-        }
     }
     fields = fields.child(choices)
         .child(directory);
@@ -520,7 +542,7 @@ pub(crate) fn view(
                 .role("radio")
                 .checked(selected)
                 .press_on_return()
-                .disabled(draft.pending),
+                .disable_action_if(draft.pending),
             );
         }
         fields = fields.child(
@@ -534,7 +556,7 @@ pub(crate) fn view(
                 )
                 .child(
                     row().child(
-                        chrome_button(
+                        crate::ui::controls::setting_switch(
                             "launch-another-review",
                             "Use a separate agent",
                             !draft.reuse_review,
@@ -545,11 +567,9 @@ pub(crate) fn view(
                             },
                         )
                         .h(choice_height)
-                        .role("checkbox")
-                        .checked(!draft.reuse_review)
                         .help("Start a fresh agent even when a review session already exists")
                         .press_on_return()
-                        .disabled(draft.pending),
+                        .disable_action_if(draft.pending),
                     ),
                 ),
         );
@@ -557,7 +577,7 @@ pub(crate) fn view(
     if !draft.shell {
         fields = fields.child(prompt);
     }
-    if let Some(error) = &draft.error {
+    if prompt_error.is_none() && let Some(error) = &draft.error {
         let mut problem = col().key(ERROR_REGION).gap(6.0).child(
             text(error)
                 .role("alert")
@@ -585,6 +605,7 @@ pub(crate) fn view(
         }
         fields = fields.child(problem);
     }
+    let reason = (!draft.pending).then(|| unavailable(s)).flatten();
     let mut actions = row()
         .w_full()
         .h(ACTIONS_HEIGHT)
@@ -603,11 +624,6 @@ pub(crate) fn view(
             .role("status"),
         );
     } else {
-        let ready = if draft.shell {
-            matches!(s.snapshot.connection, Connection::Online(_)) && draft.server == crate::servers::active(s)
-        } else {
-            s.hq_worker.as_ref().is_some_and(|h| h.has_server(&draft.server))
-        };
         actions = actions
             .child(
                 chrome_button("launch-cancel", "Cancel", false, State::cancel_launch)
@@ -629,7 +645,7 @@ pub(crate) fn view(
                 .min_w(if touch { 64.0 } else { 0.0 })
                 .px(if narrow { 6.0 } else { 10.0 })
                 .h(target_size(touch, 30.0)),
-                ready,
+                reason.is_none(),
             ));
     }
 
@@ -645,6 +661,13 @@ pub(crate) fn view(
                 .min_w(0.0)
                 .truncate(),
         )
+        .children(reason.map(|message| {
+            label(message)
+                .key("launch-unavailable")
+                .role("status")
+                .color(color(theme::WORKING))
+                .font(crate::ui::type_scale::metadata())
+        }))
         .children(draft.review.as_deref().map(|review| {
             text(review)
                 .key("launch-review-reference")

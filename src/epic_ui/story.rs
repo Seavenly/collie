@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::collections::HashMap;
 
 use super::{
@@ -193,7 +194,7 @@ pub(super) fn view(
                     )
                     .press_on_return()
                     .h(target_size(touch, 27.0))
-                    .disabled(s.review.worker.is_none()),
+                    .disable_action_if(s.review.worker.is_none()),
                 ),
             );
         }
@@ -522,10 +523,10 @@ fn patch_action(s: &State, pr: &str, action: StoryReviewAction, control: El) -> 
         .role("button")
         .focusable(true)
         .press_on_return()
-        .disabled(s.review.worker.is_none())
         .on_press_tx(crate::journal::press("story-open", move |s, tx| {
             s.open_epic_pull(&pr, &action, tx)
         }))
+        .disable_action_if(s.review.worker.is_none())
 }
 
 fn changed_file(s: &State, key: &str, file: &ChangedFile, touch: bool) -> El {
@@ -727,7 +728,7 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str, touch: bool
             })
             .press_on_return()
             .h(target_size(touch, 24.0))
-            .disabled(s.review.worker.is_none()),
+            .disable_action_if(s.review.worker.is_none()),
         );
     if let Some(url) = pull_url(key) {
         actions = actions.child(

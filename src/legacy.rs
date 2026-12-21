@@ -25,7 +25,7 @@ pub fn var(name: &str) -> Option<String> {
 /// `LOCALAPPDATA` on Windows, `XDG_CONFIG_HOME` elsewhere.
 pub fn config_root() -> Option<PathBuf> {
     #[cfg(all(target_os = "android", feature = "android-client"))]
-    if let Some(root) = crate::android_ssh::private_directory() {
+    if let Some(root) = crate::ssh::private_directory() {
         return Some(root.join("config"));
     }
     let (old, new) = if cfg!(target_os = "macos") {
@@ -46,7 +46,7 @@ pub fn config_root() -> Option<PathBuf> {
 /// `XDG_STATE_HOME` elsewhere.
 pub fn state_root() -> Option<PathBuf> {
     #[cfg(all(target_os = "android", feature = "android-client"))]
-    if let Some(root) = crate::android_ssh::private_directory() {
+    if let Some(root) = crate::ssh::private_directory() {
         return Some(root.join("state"));
     }
     if cfg!(target_os = "macos") {

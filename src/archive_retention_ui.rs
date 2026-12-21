@@ -120,7 +120,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let result = match pending.try_recv() {
         Ok(result) => result,
-        Err(TryRecvError::Disconnected) => Err("HQ stopped responding to Archive.".into()),
+        Err(TryRecvError::Disconnected) => Err("Collie Server stopped responding to Archive.".into()),
         Err(TryRecvError::Empty) => {
             tx.wake_after(POLL);
             return false;

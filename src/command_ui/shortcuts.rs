@@ -21,7 +21,7 @@ pub(super) struct Dialog {
     origin: Option<(String, bool)>,
     query: TextEdit,
     displayed_query: String,
-    standalone: bool,
+    opened_in_settings: bool,
     settings_open: bool,
     theme_open: bool,
 }
@@ -77,7 +77,7 @@ fn open_dialog(s: &mut State, tx: &mut Tx, settings_open: bool) {
         origin,
         query: TextEdit::new(""),
         displayed_query: String::new(),
-        standalone: settings_open,
+        opened_in_settings: settings_open,
         settings_open,
         theme_open: false,
     });
@@ -749,42 +749,51 @@ impl Shortcut {
         })
     }
 
-    fn row(self) -> El {
-        row()
-            .h(27.0)
-            .w_full()
-            .gap(14.0)
-            .items_center()
-            .child(
-                text(self.action)
-                    .font(font(12.0, 500.0))
-                    .color(color(theme::TEXT))
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate()
-                    .help_when_truncated(self.action),
-            )
-            .child(
-                text(crate::ui::keycap(&self.keys).into_owned())
-                    .font(font(11.0, 550.0).mono())
-                    .color(color(theme::PROSE)),
-            )
+    fn row(self, stacked: bool) -> El {
+        let action = text(self.action)
+            .font(font(12., 500.))
+            .color(color(theme::TEXT))
+            .wrap();
+        let keys = text(crate::ui::keycap(&self.keys).into_owned())
+            .font(font(11., 550.).mono())
+            .color(color(theme::PROSE));
+        if stacked {
+            col()
+                .w_full()
+                .py(3.)
+                .gap(2.)
+                .child(action)
+                .child(keys.wrap())
+        } else {
+            row()
+                .min_h(27.)
+                .py(4.)
+                .w_full()
+                .gap(14.)
+                .items_center()
+                .child(action.grow(1.).min_w(0.))
+                .child(keys)
+        }
     }
 }
 
-fn section(title: &str, shortcuts: Vec<Shortcut>, query: &str, chord: bool) -> Option<(El, usize)> {
+fn section(
+    title: &str,
+    shortcuts: Vec<Shortcut>,
+    query: &str,
+    chord: bool,
+    stacked: bool,
+) -> Option<El> {
     let rows: Vec<_> = shortcuts
         .into_iter()
         .filter(|row| row.matches(query, chord))
         .collect();
     (!rows.is_empty()).then(|| {
-        let count = rows.len();
-        let content = col()
+        col()
             .w_full()
             .gap(3.0)
             .child(label(title).color(color(theme::ACCENT)))
-            .children(rows.into_iter().map(Shortcut::row));
-        (content, count)
+            .children(rows.into_iter().map(|item| item.row(stacked)))
     })
 }
 
@@ -806,14 +815,17 @@ fn toggle_settings(s: &mut State, tx: &mut Tx) {
             s.command.traffic.refresh();
         }
         dialog.theme_open = false;
-        tx.focus_when_shown(SETTINGS, tx.by_keys());
+        // Entering Shortcuts from Settings by keyboard should allow immediate
+        // typing. Returning to a parent restores its launcher instead.
+        let search = dialog.opened_in_settings && !dialog.settings_open && tx.by_keys();
+        tx.focus_when_shown(if search { INPUT } else { SETTINGS }, tx.by_keys());
     }
 }
 
 fn dismiss(s: &mut State, tx: &mut Tx) {
     match s.command.shortcuts.as_ref() {
         Some(dialog) if dialog.theme_open => close_theme(s, tx),
-        Some(dialog) if dialog.settings_open && !dialog.standalone => toggle_settings(s, tx),
+        Some(dialog) if dialog.settings_open != dialog.opened_in_settings => toggle_settings(s, tx),
         _ => toggle(s, tx),
     }
 }
@@ -839,31 +851,50 @@ fn open_theme(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn theme_control(s: &State, open: bool, touch: bool) -> El {
+fn theme_control(s: &State, open: bool, touch: bool, available: f32) -> El {
     let current = s.command.interface_theme();
-    chrome_button(
-        THEME,
-        &format!("Theme · {} ▾", current.name()),
-        open,
-        open_theme,
-    )
-    .label(format!(
-        "Interface theme. Current theme is {}",
-        current.name()
-    ))
-    .has_popup(rune::HasPopup::Menu)
-    .controls(THEME_MENU)
-    .expanded(open)
-    .press_on_return()
-    .h(if touch { 44.0 } else { 28.0 })
+    let button = if available < 195. {
+        chrome_button(
+            THEME,
+            &format!("Theme · {} ▾", current.name()),
+            open,
+            open_theme,
+        )
+    } else {
+        chrome_button(THEME, "Theme", open, open_theme)
+            .gap(5.)
+            .justify_start()
+            .child(el().grow(1.))
+            .child(label(current.name()))
+            .children((available >= 235.).then(|| theme_swatches(current)))
+            .child(label("▾"))
+    };
+    button
+        .px(4.)
+        .grow(1.)
+        .label(format!(
+            "Interface theme. Current theme is {}",
+            current.name()
+        ))
+        .has_popup(rune::HasPopup::Menu)
+        .controls(THEME_MENU)
+        .expanded(open)
+        .press_on_return()
+        .h(if touch { 44.0 } else { 28.0 })
 }
 
 fn theme_menu(current: theme::Theme, touch: bool) -> El {
     let menu = anchored_menu(THEME_MENU, "Interface theme", THEME)
         .anchored_fit(THEME, rune::Side::Bottom, rune::Align::End, 4.0)
         .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false });
-    let menu = if touch { menu.gap(0.).padding(4.) } else { menu };
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    let menu = if touch {
+        menu.gap(0.).padding(4.)
+    } else {
+        menu
+    };
     // The card is shorter than the list at larger zoom levels. Use the
     // full safe pane, which still excludes hinges and the keyboard.
     menu.anchored_in("shortcuts-overlay")
@@ -896,7 +927,17 @@ fn theme_menu(current: theme::Theme, touch: bool) -> El {
         }))
 }
 
-fn data_settings(s: &State) -> El {
+fn settings_heading(title: &str) -> El {
+    label(title)
+        .color(color(theme::TEXT))
+        .font(crate::ui::type_scale::result_title())
+}
+
+fn profile_control(control: El, height: f32) -> El {
+    control.h(height).px(5.).w(126.).grow(1.).justify_between()
+}
+
+fn data_settings(s: &State, narrow: bool) -> El {
     let enabled = s.command.data_saver();
     let metered = s.command.saver_metered_only();
     let hint = if enabled && metered {
@@ -905,108 +946,144 @@ fn data_settings(s: &State) -> El {
         #[cfg(not(all(target_os = "android", collie_webview)))]
         let saving = true;
         if saving {
-            "Saving data now. Busy previews can pause in the background."
+            "Saving data on this metered network."
         } else {
             "Unmetered network. Normal checks are active."
         }
+    } else if enabled {
+        "Saving data on all networks."
     } else {
-        "Refresh less often. Pause busy previews in the background."
+        "Reduce refreshes and pause busy previews."
     };
+    let saver = crate::ui::controls::setting_switch("data-saver", "Data saver", enabled, |s, _| {
+        let next = !s.command.data_saver();
+        super::CommandView::change(s, move |prefs| prefs.data_saver = next);
+        s.command.apply_data_policy();
+    });
+    let networks = crate::ui::controls::setting_switch(
+        "saver-metered", "Metered only", metered, |s, _| {
+            let next = !s.command.saver_metered_only();
+            super::CommandView::change(s, move |prefs| prefs.saver_metered_only = next);
+            s.command.apply_data_policy();
+        },
+    )
+    .help("Use Android’s network status to resume normal refreshes on unmetered Wi-Fi.");
     col()
         .w_full()
         .gap(4.0)
         .child(divider())
-        .child(label("Data usage"))
+        .child(settings_heading("Data usage"))
         .child(
-            row().flex_wrap().gap(4.0).child(
-                crate::ui::controls::setting_switch("data-saver", "Data saver", enabled, |s, _| {
-                    let next = !s.command.data_saver();
-                    super::CommandView::change(s, move |prefs| prefs.data_saver = next);
-                    s.command.apply_data_policy();
-                })
-                .h(44.0)
-                .help(hint),
-            ).children(enabled.then(|| {
-                crate::ui::controls::setting_switch("saver-metered", "Metered only", metered, |s, _| {
-                    let next = !s.command.saver_metered_only();
-                    super::CommandView::change(s, move |prefs| prefs.saver_metered_only = next);
-                    s.command.apply_data_policy();
-                })
-                .h(44.0)
-                .help("Use Android’s network status to resume normal refreshes on unmetered Wi-Fi.")
-            })),
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(6.0)
+                .child(profile_control(saver.help(hint), 44.))
+                .child(profile_control(crate::ui::with_availability(networks, enabled), 44.)),
         )
         .child(label(hint).wrap())
-        .children(s.command.traffic.view())
+        .children(s.command.traffic.view(narrow))
+        .children(cfg!(target_os = "android").then(|| {
+            chrome_button("saved-reading", "Offline reading and savings", false, |s, tx| {
+                #[cfg(all(target_os = "android", collie_webview))]
+                {
+                    toggle(s, tx);
+                    let _ = crate::android_host::dispatch("dispatchCollieWebCommand", r#"{"op":"savedReading"}"#);
+                }
+                #[cfg(not(all(target_os = "android", collie_webview)))]
+                let _ = (s, tx);
+            }).h(44.0)
+        }))
 }
 
-fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
+fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
     let control_height = crate::ui::controls::target_size(touch, 28.0);
     let switches = row()
+        .w_full()
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(super::leader::setting(s).h(control_height))
+        .child(profile_control(super::leader::setting(s), control_height))
         .child(
-            crate::ui::controls::setting_switch(
-                "panel-key-hints",
-                "Panel hints",
-                s.command.panel_hints(),
-                |s, _| {
-                    let visible = !s.command.panel_hints();
-                    super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
-                },
+            profile_control(
+                crate::ui::controls::setting_switch(
+                    "panel-key-hints",
+                    "Panel hints",
+                    s.command.panel_hints(),
+                    |s, _| {
+                        let visible = !s.command.panel_hints();
+                        super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
+                    },
+                ),
+                control_height,
             )
-            .h(control_height)
             .help("Show shortcut hints at the bottom of workspace panes"),
         )
-        .children((!s.demo).then(|| crate::journal::setting(s).h(control_height)));
+        .children((!s.demo).then(|| profile_control(crate::journal::setting(s), control_height)));
     let link = |key: &str, title: &str, detail: String, about: bool| {
         crate::ui::controls::settings_link(key, title, &detail, control_height, move |s, tx| {
             crate::connection_ui::from_settings(s, tx, about)
         })
     };
-    let servers = crate::servers::counts(s).map_or_else(
+    let servers = crate::servers::summary(s).as_ref().map_or_else(
         || crate::servers::name(s, "").unwrap_or_default().into(),
-        |(online, total)| format!("{online}/{total} online"),
+        crate::connection_ui::server_caption,
     );
     #[cfg(collie_webview)]
     let alerts = crate::notifications::system::controls(s).map(|control| {
-        col()
+        let section = col()
             .w_full()
             .gap(4.)
             .child(divider())
-            .child(label("Notifications"))
-            .child(row().child(control.key("settings-alerts")))
+            .child(settings_heading("Notifications"))
+            .child(row().child(control.key("settings-alerts")));
+        #[cfg(target_os = "android")]
+        let section = section.children(crate::notifications::android::delivery_status(s));
+        section
     });
     #[cfg(not(collie_webview))]
     let alerts: Option<El> = None;
+    let motion = crate::ui::controls::setting_switch(
+        "reduce-motion",
+        "Reduce motion",
+        s.command.reduce_motion(),
+        |s, _| {
+            super::CommandView::change(s, |prefs| prefs.reduce_motion = !prefs.reduce_motion);
+        },
+    )
+    .px(5.)
+    .gap(4.)
+    .h(control_height)
+    .min_w(132.)
+    .grow(1.)
+    .justify_between();
+    // Keep both size and theme above a tall keyboard on wider panes.
+    let inset = if width < 285. { 4. } else { 12. };
+    let available = (width - 2. * inset).min(470.) - 26.;
+    let (beside, below) = if available >= 350. {
+        (
+            theme_control(s, dialog.theme_open, touch, available - 176.),
+            motion,
+        )
+    } else {
+        (
+            motion,
+            theme_control(s, dialog.theme_open, touch, available),
+        )
+    };
     col()
         .gap(6.0)
-        .child(label("Appearance"))
+        .child(settings_heading("Appearance"))
         .child(
             row()
-                .gap(12.0)
+                .w_full()
+                .gap(6.)
                 .items_center()
                 .flex_wrap()
                 .child(super::ui_scale::controls(s, touch))
-                .child(theme_control(s, dialog.theme_open, touch)),
+                .child(beside),
         )
-        .child(
-            row().child(
-                crate::ui::controls::setting_switch(
-                    "reduce-motion",
-                    "Reduce motion",
-                    s.command.reduce_motion(),
-                    |s, _| {
-                        super::CommandView::change(s, |prefs| {
-                            prefs.reduce_motion = !prefs.reduce_motion
-                        });
-                    },
-                )
-                .h(control_height),
-            ),
-        )
+        .child(row().w_full().child(below))
         .children(alerts)
         .children(crate::notifications::channel_settings(s))
         .child(divider())
@@ -1018,12 +1095,15 @@ fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
             true,
         ))
         .child(divider())
-        .child(label("This profile"))
+        .child(settings_heading("This profile"))
         .child(switches)
         .children((!s.demo).then(|| {
             label("The local journal records workspace focus, agent waits and shortcut use.").wrap()
         }))
-        .children((s.command.traffic.available() || (s.demo && touch)).then(|| data_settings(s)))
+        .children(
+            (s.command.traffic.available() || (s.demo && touch))
+                .then(|| data_settings(s, width < 256.)),
+        )
         .key(CONTROLS)
         .role("group")
         .label("Settings")
@@ -1047,74 +1127,80 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .split_whitespace()
             .any(|word| matches!(word, "control" | "command" | "alt" | "shift"));
     let (workspace, local) = context(s, dialog.origin.as_ref().map(|(key, _)| key.as_str()));
+    let stacked = width < 300.;
     let sections: Vec<_> = [
-        section(workspace, local, &query, chord),
-        section("Ctrl-A prefix", prefix(s), &query, chord),
-        section("Global", common(s), &query, chord),
+        section(workspace, local, &query, chord, stacked),
+        section("Ctrl-A prefix", prefix(s), &query, chord, stacked),
+        section("Global", common(s), &query, chord, stacked),
     ]
     .into_iter()
     .flatten()
     .collect();
-    let matches: usize = sections.iter().map(|(_, count)| count).sum();
-    let max_results = (height - 184.0).clamp(72.0, 464.0);
-    let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
     let contents = if sections.is_empty() {
         col()
             .w_full()
             .padding(13.0)
-            .child(label("No matching shortcuts"))
+            .child(label("No matching shortcuts").role("status").wrap())
     } else {
         col()
             .w_full()
             .padding(13.0)
             .gap(14.0)
-            .children(sections.into_iter().map(|(content, _)| content))
+            .children(sections)
     };
-    let mut filter_row = row()
-        .gap(8.0)
-        .w_full()
-        .px(13.0)
-        .h(46.0)
-        .items_center()
-        .child(
-            text_input(&dialog.query, font(13.0, 500.0))
-                .key(INPUT)
-                .role("searchbox")
-                .label("Find a shortcut")
-                .single_line()
-                .align_y(rune::Align::Center)
-                .h(crate::ui::controls::target_size(touch, 32.0))
-                .px(9.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .radius(5.0)
-                .border(1.0, color(theme::BORDER))
-                .fill(color(theme::PANEL))
-                .color(color(theme::TEXT))
-                .placeholder("Find an action or key combination…", color(theme::MUTED))
-                .on_edit(|s: &mut State| {
-                    &mut s
-                        .command
-                        .shortcuts
-                        .as_mut()
-                        .expect("shortcuts are open")
-                        .query
-                })
-                .on_input_key(page),
-        );
-    if !dialog.query.text.is_empty() {
-        filter_row = filter_row.child(
-            chrome_button("clear-shortcut-filter", "Clear", false, |s, tx| {
-                if let Some(dialog) = &mut s.command.shortcuts {
-                    dialog.query = TextEdit::new("");
-                    tx.focus(INPUT, false);
-                }
-            })
-            .h(crate::ui::controls::target_size(touch, 28.0)),
-        );
-    }
+    let clear = (!dialog.query.text.is_empty()).then(|| {
+        crate::ui::controls::clear_search("clear-shortcut-filter", INPUT, touch, |s, _| {
+            if let Some(dialog) = &mut s.command.shortcuts {
+                dialog.query = TextEdit::new("");
+            }
+        })
+    });
+    let query = text_input(&dialog.query, font(13.0, 500.0))
+        .key(INPUT)
+        .role("searchbox")
+        .label("Find a shortcut")
+        .single_line()
+        .align_y(rune::Align::Center)
+        .px(9.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .radius(5.0)
+        .border(1.0, color(theme::BORDER))
+        .fill(color(theme::PANEL))
+        .color(color(theme::TEXT))
+        .placeholder(
+            if stacked {
+                "Find shortcut…"
+            } else {
+                "Find action or key…"
+            },
+            color(theme::MUTED),
+        )
+        .on_edit(|s: &mut State| {
+            &mut s
+                .command
+                .shortcuts
+                .as_mut()
+                .expect("shortcuts are open")
+                .query
+        })
+        .on_input_key(page);
+    let filter_row =
+        row()
+            .w_full()
+            .px(13.)
+            .h(46.)
+            .items_center()
+            .child(crate::ui::controls::search_field(
+                query,
+                clear,
+                crate::ui::controls::target_size(touch, 32.),
+                touch,
+            ));
+    let narrow = width < 256.;
     let heading_label = text(match (width < 320.0, settings_only) {
         (true, true) => "Settings",
+        (true, false) if width < 225. => "Keys",
         (true, false) => "Shortcuts",
         _ => title,
     })
@@ -1136,15 +1222,15 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     .press_on_return();
     let heading = row()
         .h(45.0)
-        .px(13.0)
-        .gap(6.0)
+        .px(if narrow { 5. } else { 13. })
+        .gap(if narrow { 2. } else { 6. })
         .items_center()
         .child(heading_label)
         .child(
             chrome_button(
                 SETTINGS,
                 if settings_only {
-                    "Shortcuts"
+                    if narrow { "Keys" } else { "Shortcuts" }
                 } else {
                     "Settings"
                 },
@@ -1152,8 +1238,12 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 toggle_settings,
             )
             .h(header_control_height)
-            .label(if settings_only {
+            .label(if settings_only && dialog.opened_in_settings {
+                "Keyboard shortcuts"
+            } else if settings_only {
                 "Return to keyboard shortcuts"
+            } else if dialog.opened_in_settings {
+                "Return to Settings"
             } else {
                 "Settings"
             })
@@ -1161,7 +1251,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .press_on_return(),
         )
         .child(close);
-    let standalone = settings_only && dialog.standalone;
+    let standalone = settings_only && dialog.opened_in_settings;
     let overlay = if standalone {
         crate::ui::form_overlay("shortcuts-overlay", bounds).py(if height < 270. {
             4.
@@ -1173,7 +1263,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     };
     Some(
         overlay
-            .px(if standalone && width < 285. { 4. } else { 12. })
+            .px(if width < 285. { 4. } else { 12. })
             .child(
                 crate::ui::controls::dialog(
                     "shortcuts-dialog",
@@ -1201,7 +1291,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         .then(|| {
                             [
                                 divider(),
-                                settings(s, dialog, touch)
+                                settings(s, dialog, touch, width)
                                     .shrink()
                                     .min_h(0.0)
                                     .scroll(ScrollSpec::default()),
@@ -1220,12 +1310,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                                 col()
                                     .key(RESULTS)
                                     .w_full()
-                                    .h(results_height.clamp(72.0, max_results))
+                                    .max_h(464.)
                                     .min_h(0.0)
                                     .shrink()
                                     .scroll(ScrollSpec {
                                         stick_bottom: false,
                                     })
+                                    .scroll_edge_fade(6.)
                                     .child(contents),
                             ]
                         })

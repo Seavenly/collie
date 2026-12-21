@@ -172,6 +172,12 @@ pub(crate) fn tap_terminal_action(rt: &mut Runtime<State>, key: &str) -> Result<
     if rt.find(key).is_none() {
         tap(rt, "terminal-actions")?;
     }
+    // A long menu can lay out the requested row below its scroll viewport.
+    if visible_controls(rt, &[key]).is_err() {
+        rt.update(|_, tx| tx.scroll_into_view_in("terminal-action-strip", key));
+        step(rt);
+        visible_controls(rt, &[key])?;
+    }
     tap(rt, key)
 }
 fn tap_sidebar_option(rt: &mut Runtime<State>, key: &str) -> Result<()> {
@@ -234,6 +240,18 @@ pub(super) fn laptop_scale(rt: &mut Runtime<State>, enlarge: bool) {
         rt.key(key.clone());
         step(rt);
     }
+}
+
+fn expect_element(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(7) {
+        step(rt);
+        if rt.find(key).is_some() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    anyhow::bail!("Collie did not show {key}");
 }
 
 pub(super) fn visible_controls(rt: &Runtime<State>, keys: &[&str]) -> Result<()> {
@@ -499,7 +517,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             if std::env::var_os("COLLIE_USAGE_UI_PROOF").is_some() {
                 return prove_agent_usage(&mut rt, dir);
             }
-            return prove_folded_terminal(&mut rt, dir);
+            prove_folded_terminal(&mut rt, dir)?;
+            return prove_document_header(rt.state, dir);
         }
         if std::env::var_os("COLLIE_RESPONSIVE_PROOF").is_some() {
             return prove_responsive_layout(&mut rt, dir);
@@ -845,7 +864,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 && rt
                     .elements()
                     .iter()
-                    .any(|item| item.text.as_deref() == Some("HQ recovering")),
+                    .any(|item| item.text.as_deref() == Some("Retrying sync")),
             "Losing HQ hid destinations, changed the inspector panel, or failed to explain the partial connection"
         );
         let click_without_poll = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
@@ -1573,8 +1592,23 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
         let (bounds, _) = rt.presented(key).with_context(|| format!("Drawer row {key}"))?;
         ensure!((bounds[3] - height).abs() < 0.5, "Expected desktop density for {key}: {bounds:?}");
     }
+    ensure!(rt.find("workspace-tabs").is_none(), "Terminal-only drawer has no workspace switcher");
     capture_still(&mut rt, "sessions-drawer.png")?;
 
+    let mut previous_width = 0.;
+    for width in [195., 240., 256., 320., 390.] {
+        rt.set_viewport((width, 720.), 1.);
+        for _ in 0..18 { step(&mut rt); }
+        capture_still(&mut rt, &format!("sessions-drawer-{width}.png"))?;
+        let drawer_width = rt.presented("compact-drawer").context("Sessions")?.0[2];
+        ensure!(drawer_width >= previous_width, "Sessions shrank at {width}");
+        previous_width = drawer_width;
+        visible_controls(&rt, &["new-session", "sidebar-settings", "close-compact-drawer"])?;
+        ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some("space-name/session:demo")
+            && !el.text_cut), "Space label clipped at {width}");
+    }
+    rt.set_viewport(size, 1.);
+    for _ in 0..18 { step(&mut rt); }
     let state = rt.state.snapshot.selected.clone();
     let spaces = rt.presented("collapse-spaces").context("Spaces disclosure")?.0;
     let agents = rt.presented("collapse-agents").context("Agents disclosure")?.0;
@@ -1612,6 +1646,26 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     capture_still(&mut rt, "agent-context-menu.png")?;
     android_back(&mut rt);
     ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions) && rt.state.popup_menu.is_none());
+    tap_sidebar_option(&mut rt, "group-agents")?;
+    for i in 0..2 {
+        for _ in 0..20 { step(&mut rt); }
+        let (x, y) = rt.find("block/block:demo").context("Grouped agent")?;
+        let above = y < rt.find("block/block:review").context("Other agent")?.1;
+        let t = 1.8 + i as f64;
+        rt.touch(2, rune::TouchPhase::Started, x, y, t);
+        for _ in 0..44 { step(&mut rt); }
+        rt.touch(2, rune::TouchPhase::Ended, x, y, t + 0.75);
+        step(&mut rt);
+        if i == 0 { capture_still(&mut rt, "agent-move-menu.png")?; }
+        tap(&mut rt, if above { "context-menu-item-move-task-down" } else { "context-menu-item-move-task-up" })?;
+        for _ in 0..20 { step(&mut rt); }
+        let moved = rt.find("block/block:demo").context("Moved agent")?.1;
+        ensure!(above != (moved < rt.find("block/block:review").context("Peer")?.1)
+            && rt.state.snapshot.selected == state, "Menu move must reorder without switching agents");
+    }
+    space_order::drag_agents(&mut rt, dir)?;
+    tap_sidebar_option(&mut rt, "group-agents")?;
+    for _ in 0..20 { step(&mut rt); }
     // Capture real motion with the CPU renderer, which cannot rasterize the
     // working agent's rotating arc. Let the demo agent finish before closing.
     let sessions = rt.state.snapshot.sessions.clone();
@@ -1753,7 +1807,9 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let error = rt.presented("usage-message").context("Refresh error visible")?.0;
     ensure!(error[1] >= viewport[1] && error[1] + error[3] <= viewport[1] + viewport[3],
         "Refresh error outside visible content {error:?} in {viewport:?}");
-    ensure!(rt.accessibility_json().to_string().contains("43% used"));
+    let retained = rt.accessibility_json().to_string();
+    ensure!(retained.contains("43% used") && retained.contains("Read ") && !retained.contains("Checked now"),
+        "A failed refresh must keep the reading age and avoid implying success");
     tap(rt, "usage-refresh")?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while !rt.accessibility_json().to_string().contains("44% used") {
@@ -1806,11 +1862,96 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prove_document_header(mut state: State, dir: &Path) -> Result<()> {
+    use ui::command_header;
+    crate::servers::demo(&mut state);
+    let mut rt = Runtime::with_text(
+        state,
+        |s: &State, _| {
+            let back = ui::chrome_button("show-terminal", "", false, |_, _| {}).label("Terminal");
+            let menu = ui::controls::more_button("browser-more", false, |_, _| {}).label("Page actions");
+            let body = command_header::page(s, "Collie · Command header", "Report · Design review",
+                Some("VM"), back, Some(menu));
+            rune::col().w_full().child(command_header::frame(s, body))
+        },
+        (412., 44.), Env::new(true, 1.), TextSystem::new(&[], ("Inter", "ui-monospace")),
+    );
+    cpu_boot::attach_text(&mut rt.text.atlas);
+    rt.set_srgb_blend(true);
+    for width in [280., 320., 412., 468.] {
+        rt.set_viewport((width, 44.), 1.);
+        for _ in 0..20 { step(&mut rt); }
+        screenshot(&mut rt, &dir.join(format!("folded-document-{width}.png")))?;
+        visible_controls(&rt, &["browser-page-title", "terminal-server"])?;
+        for (key, x) in [("mobile-sessions", 4.), ("show-terminal", width-142.),
+            ("browser-more", width-95.), ("mobile-details", width-48.)] {
+            let rect = rt.presented(key).context("Missing document action")?.0;
+            ensure!((rect[0]-x).abs() < 0.6 && rect[2..] == [44.,44.], "{key} moved at {width}: {rect:?}");
+        }
+    }
+    Ok(())
+}
+
 fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, _| s.last_hq_read = Some(0));
+    let counts = rt.state.attention.today_counts.clone();
+    rt.update(|s, _| {
+        s.attention.today_counts = Some(collie::hq::TodayCounts {
+            slice: 117, brief: 99, open: 1, fyi: 0, error: None,
+        });
+    });
+    for width in [540., 639., 640., 719.] {
+        rt.set_viewport((width, 800.), 1.);
+        step(rt);
+        screenshot(rt, &dir.join(format!("command-mid-width-{width}.png")))?;
+        visible_controls(rt, &["mobile-sessions", "mobile-details", "show-finder",
+            "workspace-command", "show-today", "show-review", "show-epic", "connection-details"])?;
+        let header = rt.presented("app-header").context("Mid-width toolbar")?.0;
+        let sessions = rt.presented("mobile-sessions").context("Sessions")?.0;
+        let details = rt.presented("mobile-details").context("Details")?.0;
+        ensure!(sessions[2] >= 44. && details[2] >= 44.
+            && sessions[0] + sessions[2] <= details[0] && details[0] + details[2] <= width,
+            "Keep both panels together and fully tappable: {sessions:?} {details:?}");
+        ensure!(header[3] <= 48., "One toolbar should fit at {width}: {header:?}");
+    }
+    rt.update(|s, _| s.attention.today_counts = counts);
     rt.set_viewport((412.0, 800.0), 1.0);
     screenshot(rt, &dir.join("folded-command.png"))?;
     visible_controls(rt, &["mobile-sessions", "workspace-title", "show-finder", "terminal-actions", "mobile-details"])?;
+    for (icon, button) in [("composer-image-icon", "composer-attach-image"),
+        ("composer-keyboard-icon", "compact-terminal-keys")] {
+        let [x,y,w,h] = rt.presented(icon).context("Composer glyph")?.0;
+        let [bx,by,bw,bh] = rt.presented(button).context("Composer target")?.0;
+        ensure!([w,h,bw,bh].into_iter().zip([20.,20.,44.,44.]).all(|(v,e)| (v-e).abs()<0.1) && (x-bx-12.).abs() < 0.6 && (y-by-12.).abs() < 0.6,
+            "{icon} must be centered in its action {x} {y} {w} {h} in {bx} {by} {bw} {bh}");
+    }
+    let reports = rt.state.attention.reports.clone();
+    rt.update(|s, _| {
+        crate::servers::demo(s);
+        s.attention.reports.push(collie::hq::Report {
+            id: "1".repeat(48), modified: None, revision: None,
+            target: s.snapshot.selected.clone().unwrap(),
+        });
+    });
+    for width in [280., 320., 412., 468.] {
+        rt.set_viewport((width, 780.), 1.);
+        screenshot(rt, &dir.join(format!("folded-host-report-{width}.png")))?;
+        let keys = ["mobile-sessions", "show-finder", "open-task-report", "terminal-actions", "mobile-details"];
+        visible_controls(rt, &keys)?;
+        visible_controls(rt, &["terminal-server", "terminal-task-title"])?;
+        let mut edge = 0.;
+        for key in keys {
+            let [x, _, w, h] = rt.presented(key).context("Folded toolbar")?.0;
+            ensure!(x >= edge && w >= 44. && h >= 44., "Invalid {key} bounds at {width}: {x} {w} {h}");
+            edge = x + w;
+        }
+    }
+    rt.update(move |s, _| {
+        s.servers = Default::default();
+        s.attention.reports = reports;
+    });
+    rt.set_viewport((412., 800.), 1.);
+    step(rt);
     let selected = rt.state.snapshot.selected.clone();
     let loaded = rt.state.attention_loaded;
     rt.update(|s, _| s.attention_loaded = true);
@@ -2075,10 +2216,12 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "expand-terminal-draft")?;
     for _ in 0..18 { step(rt); }
     rt.update(|s, _| {
+        crate::servers::demo(s);
         s.notice = "Could not save the terminal selection. The connection will retry.".into();
     });
     screenshot(rt, &dir.join("folded-command-expanded-short.png"))?;
     visible_controls(rt, &["collapse-terminal-draft", "compact-terminal-send"])?;
+    visible_controls(rt, &["terminal-task-title", "terminal-server"])?;
     let notice = rt.presented("collie-notice").context("Notice during draft editing")?.0;
     let handle = rt.presented("collapse-terminal-draft").context("Expanded draft handle")?.0;
     ensure!(notice[1] + notice[3] <= handle[1] + 0.5,
@@ -2092,6 +2235,9 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(scrolled[0] < notice[0] - 12.0 && rt.find("finder-input").is_none(),
         "A long notice must scroll without opening Finder: {notice:?}, {scrolled:?}");
     rt.update(|s, _| s.notice.clear());
+    step(rt);
+    visible_controls(rt, &["terminal-server"])?;
+    rt.update(|s, _| s.servers = Default::default());
     let footer = rt.presented("compact-composer-actions").context("Draft actions")?.0;
     let set_draft = |rt: &mut Runtime<State>, last: &str| {
         let text = format!("First line\nSecond line\nThird line\nFourth line\n{last}");
@@ -2154,6 +2300,14 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     step(rt);
     tap(rt, "reorder-sheet-keys")?;
+    visible_controls(rt, &["sheet-key-hint", "sheet-key-reset", "sheet-key-done"])?;
+    screenshot(rt, &dir.join("sheet-key-hint.png"))?;
+    if rt.state.command.sheet_key_order().is_empty() {
+        tap(rt, "sheet-key-reset")?;
+        ensure!(matches!(rt.state.sheet_key_edit, crate::ui::sheet_keys::Editing::Active {
+            before_reset: None, ..
+        }), "Disabled Reset should not create an undo action");
+    }
     tap(rt, "compact-special-key/z")?;
     tap(rt, "sheet-key-first")?;
     ensure!(rt.state.command.sheet_key_order().first().map(String::as_str) == Some("z"));
@@ -2189,18 +2343,30 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Resizing while reordering should preserve draft, focus and caret");
     }
     let order = rt.state.command.sheet_key_order().to_owned();
+    let reset_bounds = rt.presented("sheet-key-reset").context("Reset")?.0;
     tap(rt, "sheet-key-reset")?;
+    let undo_bounds = rt.presented("sheet-key-reset").context("Undo")?.0;
+    ensure!(reset_bounds == undo_bounds, "Undo moved after Reset: {reset_bounds:?} -> {undo_bounds:?}");
     ensure!(rt.state.command.sheet_key_order().is_empty());
     visible_controls(rt, &["sheet-key-reset", "sheet-key-done"])?;
     ensure!(rt.elements().iter().any(|el| el.text.as_deref() == Some("Undo") && !el.exiting));
     screenshot(rt, &dir.join("folded-command-sheet-keys-undo.png"))?;
+    for _ in 0..12 {
+        ensure!(!rt.elements().iter().any(|node| node.exiting
+            && node.key.as_deref() == Some("sheet-key-first")), "Movement buttons painted over Undo hint");
+        rt.frame(1. / 60.);
+    }
+    screenshot(rt, &dir.join("sheet-key-undo-settled.png"))?;
     rt.set_viewport((1000.0, 800.0), 1.0);
     rt.set_keyboard_inset(240.0);
     step(rt);
     visible_controls(rt, &["sheet-key-reset", "sheet-key-done", "collapse-terminal-draft"])?;
     tap(rt, "sheet-key-reset")?;
     ensure!(rt.state.command.sheet_key_order() == order, "Undo lost custom terminal keys");
+    visible_controls(rt, &["sheet-key-hint", "sheet-key-reset", "sheet-key-done"])?;
+    tap(rt, "compact-special-key/z")?;
     visible_controls(rt, &["sheet-key-first", "sheet-key-reset", "sheet-key-done"])?;
+    ensure!(active_composer_text(&rt.state) == edited);
     rt.set_viewport((412.0, 800.0), 1.0);
     rt.set_keyboard_inset(440.0);
     step(rt);
@@ -2280,10 +2446,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let ([x, y, width, height], _) = rt
         .presented("take-control")
         .context("Resize terminal from Terminal actions")?;
+    capture(rt, &dir.join("terminal-actions-resize.png"))?;
     ensure!(
         x >= 0.0 && x + width <= 256.5 && y + height <= 180.5
             && width >= 44.0 && height >= 44.0,
-        "Resize terminal should fit inside the short Command pane"
+        "Resize terminal should fit inside the short Command pane: {x} {y} {width} {height}"
     );
     android_back(rt);
     ensure!(rt.find("terminal-action-strip").is_none());
@@ -2432,6 +2599,17 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "toast-dismiss/compact-alert",
         ],
     )?;
+    let preview = rt.presented("notification-toasts").context("Alert preview")?.0;
+    let composer = rt.presented("compact-composer").context("Composer under alerts")?.0;
+    ensure!(preview[1] + preview[3] <= composer[1], "Preview overlaps the composer");
+    for trigger in ["mobile-sessions", "mobile-details"] {
+        tap(rt, trigger)?;
+        for _ in 0..18 { step(rt); }
+        ensure!(rt.find("notification-toasts").is_none(), "Alert covers {trigger}");
+        tap(rt, "close-compact-drawer")?;
+        for _ in 0..18 { step(rt); }
+        visible_controls(rt, &["toast-open/compact-alert"])?;
+    }
     for key in ["hide-toasts", "toast-dismiss/compact-alert"] {
         let (bounds, _) = rt.presented(key).context("Compact alert control")?;
         ensure!(
@@ -2869,6 +3047,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "compact-terminal-keys")?;
     capture(rt, &dir.join("command-landscape-terminal-keys.png"))?;
+    visible_controls(rt, &["draft-sheet-send-icon", "compact-terminal-keys"])?;
+    for control in ["compact-terminal-send", "compact-terminal-keys"] {
+        let [_, _, w, h] = rt.presented(control).context("Landscape touch action")?.0;
+        ensure!(w == 44. && h == 44., "Unexpected landscape action size for {control}");
+    }
     visible_controls(rt, &[
         "mobile-sessions",
         "show-today",
@@ -3037,6 +3220,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(bounds[3] >= 44.0, "Git needs a full touch target in unfolded Details: {bounds:?}");
     crate::proof::android_back(rt);
     ensure!(rt.find("inspector-panel-options").is_none());
+    visible_controls(rt, &["git-reading", "git-refresh"])?;
     capture(rt, &dir.join("command-unfolded-details-touch.png"))?;
     tap(rt, "toggle-inspector")?;
     rt.set_touch_controls(true);
@@ -3050,6 +3234,25 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Keep a terminal draft".into()));
     step(rt);
+    tap(rt, "terminal-actions")?;
+    for w in [195., 256., 320., 390., 680.] {
+        rt.set_viewport((w, 360.), 1.);
+        for _ in 0..10 { step(rt); }
+        capture(rt, &dir.join(format!("terminal-actions-open-{w}.png")))?;
+        let third = if rt.find("new-terminal-from-actions").is_some() {
+            "new-terminal-from-actions"
+        } else {
+            "terminal-attach-image"
+        };
+        visible_controls(rt, &["rex-details", "terminal-attach-file", third, "terminal-actions"])?;
+        let menu = rt.presented("terminal-action-strip").context("Terminal actions")?.0;
+        let trigger = rt.presented("terminal-actions").context("Actions trigger")?.0;
+        ensure!(menu[0] >= 0. && menu[0] + menu[2] <= trigger[0]
+            && menu[1] >= 0. && menu[1] + menu[3] <= 180.5,
+            "Actions covered the trigger or keyboard at {w}: {menu:?}, {trigger:?}");
+    }
+    tap(rt, "terminal-actions")?;
+    ensure!(rt.find("terminal-action-strip").is_none());
     tap(rt, "terminal-actions")?;
     let ([x, y, width, height], _) = rt.presented("terminal-action-strip").context("Short terminal actions")?;
     ensure!(x >= 0.0 && y >= 0.0 && x + width <= 680.5 && y + height <= 180.5,
@@ -3072,6 +3275,20 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     let (bounds, _) = rt.presented("space/session:demo").context("Desktop session row")?;
     ensure!(bounds[3] < 44.0, "Mouse mode should keep the denser session list");
+    rt.set_viewport((1040., 260.), 1.);
+    step(rt);
+    tap(rt, "terminal-actions")?;
+    capture(rt, &dir.join("terminal-actions-desktop.png"))?;
+    rt.key(Key::End.into());
+    capture(rt, &dir.join("terminal-actions-desktop-end.png"))?;
+    let (menu, _) = rt.presented("terminal-action-strip").context("Desktop actions")?;
+    let (last, _) = rt.presented("close-terminal").context("Last desktop action")?;
+    ensure!(menu[1] >= 0. && menu[1] + menu[3] <= 260.5 && last[1] + last[3] <= 260.5
+        && focused(rt, "close-terminal"), "Desktop actions clipped: {menu:?}, {last:?}");
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(focused(rt, "terminal-actions"));
+    rt.set_viewport((840., 720.), 1.);
     rt.set_display_features([rune::DisplayFeature::hinge(
         [410.0, 0.0, 20.0, 720.0],
         rune::DisplayFeatureOrientation::Vertical,
@@ -3147,6 +3364,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     within_active_pane(rt, "shortcuts-dialog", 300.0)?;
     ensure!(focused(rt, "shortcut-filter"));
     capture(rt, &dir.join("shortcuts-search-touch.png"))?;
+    let ([_, top, _, height], _) = rt.presented("shortcut-results").context("Shortcut list")?;
+    ensure!((300. - top - height - 8.).abs() < 1., "Unused space below shortcuts {top} + {height}");
     tap(rt, "shortcut-settings")?;
     within_active_pane(rt, "shortcuts-dialog", 300.0)?;
     ensure!(rt.find("shortcut-filter").is_none());
@@ -3232,6 +3451,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(!rt.elements().iter().any(|node| node.text.as_deref() == Some("400.0 KB in 3m 30s")));
     tap(rt, "data-saver")?;
     ensure!(!rt.state.command.data_saver(), "Data saver did not switch off");
+    tap(rt, "saver-metered")?;
+    ensure!(rt.state.command.saver_metered_only(), "Disabled metered preference changed");
     rt.set_keyboard_inset(620.0);
     step(rt);
     within_active_pane(rt, "shortcuts-dialog", 180.0)?;
@@ -3306,7 +3527,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let (bounds, _) = rt.presented(key).context("Connection dialog control")?;
         ensure!(bounds[3] >= 44.0, "{key} needs a full touch height, got {bounds:?}");
     }
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     tap(rt, "connection-copy")?;
+    for _ in 0..5 { step(rt); }
+    ensure!(clipboard.text().is_some_and(|text| !text.is_empty()));
     let tree = rt.accessibility_json();
     let copy = accessibility_node(&tree, "connection-copy").context("Copy details control")?;
     ensure!(copy["name"] == "Connection details copied");
@@ -3331,7 +3556,12 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(620.0);
     capture(rt, &dir.join("launch-above-short-keyboard.png"))?;
     within_active_pane(rt, "launch-dialog", 180.0)?;
-    visible_controls(rt, &["launch-cancel", "launch-start", "launch-name"])?;
+    visible_controls(rt, &["launch-cancel", "launch-start", "launch-name", "launch-unavailable"])?;
+    ensure!(rt.elements().iter().any(|node| node.key.as_deref() == Some("launch-unavailable")
+        && node.text.as_deref() == Some("Needs server") && !node.text_cut));
+    rt.update(|s, tx| s.submit_launch(tx));
+    step(rt);
+    ensure!(!rt.state.launch.pending && rt.state.launch.open);
     ensure!(focused(rt, "launch-name") && rt.state.launch.title.text == "Resume rendering work",
         "The draft and field focus should survive the shorter keyboard layout");
     tap(rt, "launch-cancel")?;
@@ -3372,10 +3602,10 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_safe_area([0.0; 4]);
     rt.set_display_features([]);
     rt.set_viewport((390.0, 800.0), 1.0);
-    rt.update(|s, _| {
-        s.today.open = true;
-    });
+    rt.update(|s, tx| s.show_today(tx));
     capture(rt, &dir.join("today-phone.png"))?;
+    visible_controls(rt, &["today-brief-servers"])?;
+    ensure!(rt.find("today-triage-servers").is_none(), "Only one Servers prompt is needed");
     ensure!(rt.find("today-rail").is_some());
     rt.update(|_, tx| tx.focus("today-triage", true));
     step(rt);
@@ -3564,12 +3794,20 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     laptop_scale(rt, false);
     rt.update(|s, _| crate::command_ui::navigation::clear_size_confirmation(s));
     rt.set_viewport((390.0, 800.0), 1.0);
-    rt.update(|s, tx| s.show_review(tx));
+    rt.update(|s, tx| {
+        s.last_hq_read = Some(0);
+        s.show_review(tx);
+    });
     for _ in 0..16 {
         step(rt);
     }
     capture(rt, &dir.join("review-phone.png"))?;
-    visible_controls(rt, &["review-queue-offline"])?;
+    ensure!(rt.find("compact-review-tabs").is_none(), "Queue is the only review pane");
+    visible_controls(rt, &["review-queue-offline", "review-queue-servers"])?;
+    tap(rt, "review-queue-servers")?;
+    visible_controls(rt, &["connection-close"])?;
+    android_back(rt);
+    visible_controls(rt, &["review-queue-servers"])?;
     let tree = rt.accessibility_json();
     let refresh = accessibility_node(&tree, "review-refresh").context("Offline refresh")?;
     ensure!(
@@ -3611,6 +3849,23 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((680.0, 360.0), 1.0);
     rt.set_keyboard_inset(180.0);
     capture(rt, &dir.join("review-queue-short-keyboard.png"))?;
+    let reference = "/very-long-repository-for-mobile-review#12345";
+    rt.paste(reference); step(rt);
+    capture(rt, &dir.join("review-queue-reference.png"))?;
+    visible_controls(rt, &["review-open-reference", "review-search"])?;
+    let (open, _) = rt.presented("review-open-reference").context("Open PR link")?;
+    ensure!(open[3] >= 44., "Open PR needs a full touch target: {open:?}");
+    rt.key(Key::Enter.into());
+    step(rt);
+    capture(rt, &dir.join("review-queue-link-offline.png"))?;
+    ensure!(focused(rt, "review-search") && rt.find("review-open-reference").is_some(),
+        "Opening a PR without HQ discarded the pasted reference");
+    visible_controls(rt, &["review-queue-servers", "review-search-clear"])?;
+    tap(rt, "review-search-clear")?;
+    ensure!(rt.find("review-search-clear").is_none() && focused(rt, "review-search"));
+    ensure!(rt.find("review-open-reference").is_none());
+    rt.ime(rune::Ime::Commit("example".into()));
+    step(rt);
     visible_controls(rt, &["review-search"])?;
     let (bounds, _) = rt.presented("review-search").context("Live Review filter")?;
     ensure!(
@@ -3663,8 +3918,20 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("compact-review-tabs").is_none(),
         "The unfolded queue should keep the wide layout"
     );
+    for (id, key) in [(48, "review-queue-toggle"), (49, "review-show-queue")] {
+        let (x, y) = rt.find(key).context("Review queue control")?;
+        let bounds = rt.presented(key).context("Queue control size")?.0;
+        ensure!(bounds[2] >= 44. && bounds[3] >= 44., "Small {key}: {bounds:?}");
+        let time = id as f64 - 47.;
+        rt.touch(id, rune::TouchPhase::Started, x, y, time * 0.5);
+        rt.touch(id, rune::TouchPhase::Ended, x, y, time * 0.5 + 0.05);
+        step(rt);
+        if id == 48 {
+            capture(rt, &dir.join("review-queue-hidden-touch.png"))?;
+        }
+    }
     visible_controls(rt, &queue_actions)?;
-    for key in queue_actions {
+    for key in queue_actions.into_iter().chain(["review-queue-toggle", "review-agent-toggle"]) {
         let (bounds, _) = rt.presented(key).context("Unfolded Review queue action")?;
         ensure!(
             bounds[2] >= 44.0 && bounds[3] >= 44.0,
@@ -3704,10 +3971,15 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         step(rt);
     }
     capture(rt, &dir.join("epic-phone-index.png"))?;
-    visible_controls(rt, &["epic-index-offline"])?;
+    visible_controls(rt, &["epic-index-offline", "epic-index-servers"])?;
     tap(rt, "compact-epic-graph")?;
     capture(rt, &dir.join("epic-phone-graph.png"))?;
-    visible_controls(rt, &["epic-graph-offline"])?;
+    visible_controls(rt, &["epic-graph-offline", "epic-graph-servers"])?;
+    let (_, servers) = rt.find("epic-graph-servers").context("Servers action")?;
+    let nodes = rt.elements();
+    let prompt = nodes.iter().find(|node| node.text.as_deref() == Some("Connect to Collie Server to view the epic graph."))
+        .context("Epic connection prompt")?;
+    ensure!(prompt.rect[1] + prompt.rect[3] <= servers - 21., "Servers overlaps the Epic connection prompt");
     ensure!(rt.find("compact-epic-tabs").is_some());
     rt.key(app_chord('\\'));
     step(rt);
@@ -4742,7 +5014,7 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         let tree = rt.accessibility_json();
         let send_button = accessibility_node(&tree, "compact-terminal-send").context("Draft Send action")?;
         ensure!(
-            send_button["name"] == if rt.find("draft-sheet-dock").is_some() { "Send draft" } else { "Send" }
+            send_button["name"] == "Send draft"
                 && (action[2] - action_width).abs() <= 0.5,
             "Typing should turn Enter into Send in the same space: {send_button}"
         );
@@ -4780,6 +5052,7 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         (sending[2] - action_width).abs() <= 0.5,
         "Waiting for Rex should leave the composer width steady: {sending:?}, expected {action_width}pt"
     );
+    rt.presented("draft-sheet-send-icon").context("Shared sending icon")?;
     screenshot(rt, &dir.join("phone-composer-sending.png"))?;
     tap(rt, "compact-terminal-send")?;
     std::fs::write(root.join("composer-sent-reply-release"), b"release")?;
@@ -4793,6 +5066,7 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     ensure!(active_composer_text(&rt.state) == unconfirmed);
     ensure!(shows_retry(rt), "The phone retained the text but did not identify an unconfirmed send");
     visible_controls(rt, &["compact-send-unconfirmed"])?;
+    rt.presented("draft-sheet-send-icon").context("Shared unconfirmed icon")?;
     screenshot(rt, &dir.join("phone-composer-unconfirmed.png"))?;
     check_retry(rt, "phone-composer-unconfirmed")?;
     wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 2)
@@ -5657,7 +5931,7 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
     screenshot(rt, &dir.join("hq-after-single-miss.png"))?;
     std::fs::write(gate, "sustained")?;
     wait(rt, |s| s.hq_error.is_some())?;
-    ensure!(status(rt).starts_with("HQ recovering.") && controls(rt) == connected);
+    ensure!(status(rt).starts_with("Retrying sync.") && controls(rt) == connected);
     command(rt, "HQ_POLL_OUTAGE_INPUT")?;
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
@@ -5680,6 +5954,26 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
 
 fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     let start = Instant::now();
+    if mode == "invalid-settings" {
+        for retry in [false, true] {
+            if retry {
+                crate::servers::retry(&mut rt.state, "")?;
+            }
+            step(rt);
+            ensure!(
+                rt.state.worker.as_ref().is_none_or(|w| w.server_status("").is_none())
+                    && rt.state.hq_worker.is_none()
+                    && rt.state.bundle_tunnel.is_none(),
+                "Invalid settings opened a connection"
+            );
+            ensure!(
+                crate::servers::list(&rt.state).iter().any(|server| server.id.is_empty()
+                    && server.error.as_deref().is_some_and(|e| e.contains("reopen Collie"))),
+                "Missing connection settings error"
+            );
+        }
+        return Ok(());
+    }
     if mode == "untrusted" {
         while start.elapsed() < Duration::from_secs(9) {
             step(rt);
@@ -5689,7 +5983,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
                     "Expected an SSH host key error: {error}"
                 );
                 ensure!(
-                    rt.state.worker.is_none(),
+                    rt.state.worker.as_ref().is_none_or(|w| w.server_status("").is_none()),
                     "Collie started a Rex connection through an untrusted SSH host"
                 );
                 println!("PASS: the bundle respects SSH host key trust and surfaces the failure");
@@ -5699,13 +5993,32 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         }
         anyhow::bail!("A connection to an untrusted SSH host should have failed");
     }
-    let ready = |s: &State| {
+    let terminal_ready = |s: &State| {
         matches!(s.snapshot.connection, Connection::Online(_))
             && s.ssh_error.is_none()
             && s.snapshot
                 .frame
                 .as_ref()
                 .is_some_and(|f| f.contents().contains("BUNDLE_TERMINAL_READY"))
+    };
+    let original_epoch = if mode == "restore-token" {
+        wait(rt, terminal_ready)?;
+        ensure!(rt.state.hq_worker.is_none(), "Missing token started the feed");
+        let epoch = rt.state.snapshot.connection_epoch;
+        tap(rt, "connection-details")?;
+        tap(rt, "server-settings/")?;
+        visible_controls(rt, &["server-retry"])?;
+        std::fs::write(dir.join("terminal-ready"), "")?;
+        wait(rt, |_| dir.join("token-ready").is_file())?;
+        tap(rt, "server-retry")?;
+        tap(rt, "connection-close")?;
+        Some(epoch)
+    } else {
+        None
+    };
+    let mode = if original_epoch.is_some() { "restart" } else { mode };
+    let ready = |s: &State| {
+        terminal_ready(s)
             && if mode == "terminal-only" {
                 s.hq_worker.is_none()
             } else {
@@ -5728,6 +6041,10 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
             })
     })
     .context("Bundled SSH connection and terminal layout")?;
+    if let Some(epoch) = original_epoch {
+        ensure!(rt.state.snapshot.connection_epoch == epoch, "Token retry reconnected Rex");
+        println!("PASS restored token through Retry now without replacing the terminal");
+    }
     prove_connection_details(rt, dir, mode != "terminal-only")?;
     let primary = rt
         .state
@@ -5750,24 +6067,23 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     }
     let target = peer.as_ref().unwrap_or(&primary);
     let epoch = rt.state.snapshot.connection_epoch;
-    let socket = rt
-        .state
-        .bundle_tunnel
-        .as_ref()
-        .and_then(|tunnel| tunnel.socket())
-        .context("No SSH socket")?;
-    std::fs::write(dir.join("ssh-ready"), socket)?;
+    let embedded = rt.state.bundle.as_ref().is_some_and(|b| b.collie_ssh.is_some());
+    if embedded {
+        ensure!(rt.state.bundle_tunnel.is_none(), "Unexpected OpenSSH fallback");
+        std::fs::write(dir.join("ssh-ready"), "embedded")?;
+    } else {
+        let socket = rt.state.bundle_tunnel.as_ref().and_then(|tunnel| tunnel.socket())
+            .context("No SSH socket")?;
+        std::fs::write(dir.join("ssh-ready"), socket)?;
+    }
     if mode == "restart" {
         let deadline = Instant::now() + Duration::from_secs(14);
         loop {
             step(rt);
             if ready(&rt.state)
                 && rt.state.snapshot.connection_epoch > epoch
-                && rt
-                    .state
-                    .bundle_tunnel
-                    .as_ref()
-                    .is_some_and(|tunnel| tunnel.generation >= 2)
+                && (embedded || rt.state.bundle_tunnel.as_ref()
+                    .is_some_and(|tunnel| tunnel.generation >= 2))
                 && rt.state.snapshot.selected.as_ref() == Some(target)
             {
                 break;
@@ -5960,15 +6276,19 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
     tap(rt, "connection-copy")?;
     let copied = clipboard.text().context("No copied connection details")?;
     let expected = if hq {
-        "HQ: Connected"
+        "Collie Server: Connected"
     } else {
-        "HQ: Terminal only"
+        "Collie Server: Terminal only"
     };
     ensure!(
         copied
             .lines()
             .any(|line| line.strip_prefix("Collie: ") == Some(crate::CLIENT_VERSION))
-            && copied.contains("SSH destination: fixture")
+            && if rt.state.bundle.as_ref().is_some_and(|b| b.collie_ssh.is_some()) {
+                copied.contains("@127.0.0.1 · port ")
+            } else {
+                copied.contains("SSH destination: fixture")
+            }
             && copied.contains("Host Rex socket:")
             && copied.contains(expected)
             && copied.contains(&before.block)
@@ -5991,9 +6311,11 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(
-        rt.find("connection-dialog").is_none(),
-        "Escape left the connection details dialog open"
+        rt.find("server-diagnostics").is_some() && rt.find("connection-copy").is_none(),
+        "Escape did not return from diagnostics to the selected server"
     );
+    tap(rt, "connection-close")?;
+    ensure!(rt.find("connection-dialog").is_none(), "Server settings stayed open");
     ensure!(
         rt.state.snapshot.selected.as_ref() == Some(&before),
         "Closing connection details changed the selected Rex terminal"
@@ -6243,17 +6565,6 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         conflicted_file,
         review,
     } = serde_json::from_str(blocks).context("Worktree proof terminal IDs and paths")?;
-    fn expect_element(rt: &mut Runtime<State>, key: &str) -> Result<()> {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(7) {
-            step(rt);
-            if rt.find(key).is_some() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        anyhow::bail!("The Git inspector did not show {key}");
-    }
     if let Ok(mode) = std::env::var("COLLIE_TEST_INSPECTOR_REOPEN") {
         if mode == "terminal-only" {
             expect_element(rt, "inspector-activity-scroll")?;
@@ -6348,7 +6659,8 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         rt.find("git-change-summary").is_some() && rt.find("git-change/unstaged.txt").is_some(),
         "Git Inspector hid local changes in the active checkout"
     );
-    if std::env::var_os("COLLIE_TEST_GIT_TOUCH").is_some() {
+    {
+        // A short IME viewport must still leave room for the first full result.
         let viewport = rt.window_viewport();
         rt.set_viewport((390.0, 760.0), 1.0);
         step(rt);
@@ -6366,22 +6678,91 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         ensure!(focused(rt, field));
         rt.ime(rune::Ime::Commit("unstaged".into()));
         expect_element(rt, file)?;
-        visible_controls(rt, &[field, file, "git-file-search-close"])?;
-        for key in [field, file, "git-file-search-close"] {
+        screenshot(rt, &dir.join("git-details-touch-keyboard.png"))?;
+        let controls = [field, file, "git-file-search-close", "git-file-search-clear", "git-refresh"];
+        visible_controls(rt, &controls)?;
+        for key in controls {
             let (bounds, _) = rt.presented(key).context("Git Details search control")?;
             ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
                 "{key} needs a full touch target while searching above the keyboard: {bounds:?}");
         }
-        screenshot(rt, &dir.join("git-details-touch-keyboard.png"))?;
+        rt.set_touch_controls(true);
+        for (width, name) in [(1200., "tablet"), (390., "refolded")] {
+            rt.set_viewport((width, 760.), 1.);
+            for _ in 0..12 { step(rt); }
+            screenshot(rt, &dir.join(format!("git-files-{name}.png")))?;
+            visible_controls(rt, &controls)?;
+            ensure!(focused(rt, field), "Lost file filter on {name}");
+        }
+        tap(rt, "git-file-search-clear")?;
+        expect_element(rt, "git-change/renamed file.txt")?;
+        ensure!(focused(rt, field) && rt.find("git-file-search-clear").is_none());
         rt.set_keyboard_inset(0.0);
         step(rt);
         crate::proof::android_back(rt);
         ensure!(rt.find(field).is_none() && rt.state.compact_drawer == Some(crate::ui::Drawer::Details),
             "Back should leave Git Details open after clearing the search");
+        rt.update(|_, tx| tx.scroll_center_in_instant("inspector-git-scroll", "git-review-branch"));
+        step(rt);
+        tap(rt, "git-review-branch")?;
+        tap(rt, "git-review-native")?;
+        rt.set_keyboard_inset(410.);
+        step(rt);
+        let topic = "git-base/refs/remotes/origin/main";
+        ensure!(focused(rt, "git-base-input"));
+        rt.ime(rune::Ime::Commit("remote origin main".into()));
+        expect_element(rt, topic)?;
+        step(rt);
+        screenshot(rt, &dir.join("git-topic-keyboard.png"))?;
+        let actions = ["git-base-input", "git-review-native", "git-review-tuicr", "git-compare-close", topic];
+        visible_controls(rt, &actions)?;
+        for action in actions {
+            let (rect, _) = rt.presented(action).context("Missing branch control")?;
+            ensure!(rect[2] >= 44. && rect[3] >= 44., "{action} has a small target {rect:?}");
+        }
+        rt.set_touch_controls(true);
+        rt.set_viewport((1060., 760.), 1.);
+        for _ in 0..12 { step(rt); }
+        screenshot(rt, &dir.join("git-topic-unfolded.png"))?;
+        visible_controls(rt, &actions)?;
+        ensure!(focused(rt, "git-base-input"), "Unfolding lost branch search focus");
+        rt.set_viewport((390., 760.), 1.);
+        for _ in 0..12 { step(rt); }
+        screenshot(rt, &dir.join("git-topic-refolded.png"))?;
+        visible_controls(rt, &actions)?;
+        ensure!(focused(rt, "git-base-input"), "Refolding lost branch search focus");
+        tap(rt, topic)?;
+        let base = "git-base/refs/heads/feature/command";
+        ensure!(focused(rt, "git-base-input"));
+        rt.ime(rune::Ime::Commit("feature command".into()));
+        expect_element(rt, base)?;
+        step(rt);
+        screenshot(rt, &dir.join("git-base-keyboard.png"))?;
+        visible_controls(rt, &["git-base-input", "git-compare-close", base])?;
+        crate::proof::android_back(rt);
+        step(rt);
+        ensure!(focused(rt, "git-base-input")
+            && search_highlight(rt, "git-base-input", "git-base-options")?.as_deref() == Some(topic));
+        rt.set_keyboard_inset(0.);
+        step(rt);
+        crate::proof::android_back(rt);
+        step(rt);
+        ensure!(rt.find("git-base-input").is_none() && rt.state.compact_drawer == Some(crate::ui::Drawer::Details));
+        rt.update(|_, tx| tx.scroll_center_in_instant("inspector-git-scroll", "git-worktrees"));
+        step(rt);
+        tap(rt, "git-worktrees")?;
+        let link = format!("git-worktree/{linked_path}");
+        expect_element(rt, &link)?;
+        rt.update(|_, tx| tx.scroll_center_in_instant("inspector-git-scroll", "git-worktree-list"));
+        step(rt);
+        screenshot(rt, &dir.join("git-worktrees-phone.png"))?;
+        tap(rt, "git-worktrees")?;
         tap(rt, "close-compact-drawer")?;
+        rt.set_touch_controls(false);
         rt.set_viewport(viewport, 1.0);
         step(rt);
         ensure!(rt.state.snapshot.selected == original);
+        println!("PASS Git search and branch review keep the selected terminal and full touch targets above the keyboard");
     }
     let added = review.checkout.join("Scheduled Git refresh.txt");
     let file_key = "git-untracked/Scheduled Git refresh.txt";
@@ -6800,6 +7181,8 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     tap(rt, "git-worktrees")?;
     let link = format!("git-worktree/{linked_path}");
     expect_element(rt, &link)?;
+    ensure!(rt.elements().into_iter().find(|item| item.key.as_deref() == Some(&link))
+        .and_then(|item| item.label).is_some_and(|label| label.starts_with("Switch") && label.contains(&linked_path)));
     screenshot(rt, &dir.join("command-git-worktrees.png"))?;
     tap(rt, &link)?;
     wait(rt, |s| {
@@ -6937,6 +7320,8 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     tap(rt, "git-worktrees")?;
     let spare_key = format!("git-worktree/{spare}");
     expect_element(rt, &spare_key)?;
+    ensure!(rt.elements().into_iter().find(|item| item.key.as_deref() == Some(&spare_key))
+        .and_then(|item| item.label).is_some_and(|label| label.starts_with("Open") && label.contains(&spare)));
     let count = rt.state.snapshot.sessions.len();
     tap(rt, &spare_key)?;
     wait(rt, |s| {
@@ -6977,6 +7362,16 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     );
     tap(rt, &format!("block/{plain}"))?;
     expect_element(rt, "git-no-checkout")?;
+    let idle_terminal = rt.state.snapshot.selected.clone();
+    visible_controls(rt, &["git-no-checkout", "inspector-git-browse"])?;
+    screenshot(rt, &dir.join("git-no-checkout.png"))?;
+    tap(rt, "inspector-git-browse")?;
+    ensure!(focused(rt, "repo-picker-input"));
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(focused(rt, "inspector-git-browse") && rt.state.snapshot.selected == idle_terminal,
+        "Closing Browse repositories should return to the same Git inspector");
+    println!("PASS outside Git, Browse repositories opens the shared picker and returns in place");
     tap(rt, &format!("block/{conflict}"))?;
     let conflicted = format!("git-change/{conflicted_file}");
     expect_element(rt, &conflicted)?;
@@ -7233,6 +7628,17 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     step(rt);
     visible_controls(rt, &["git-file-search-input", &key])?;
     screenshot(rt, &dir.join("command-git-find-keyboard.png"))?;
+    rt.key(Key::PageDown.into());
+    step(rt);
+    let page = search_highlight(rt, "git-file-search-input", "git-changed-files")?
+        .context("Page Down lost the file selection")?;
+    ensure!(page.as_str() > "git-untracked/extra/draft-026.md" && highlighted(rt, &page),
+        "Page Down must advance multiple files and reveal the selection, got {page}");
+    visible_controls(rt, &["git-file-search-input", &page])?;
+    rt.key(Key::PageUp.into());
+    step(rt);
+    ensure!(highlighted(rt, &key) && focused(rt, "git-file-search-input"),
+        "Page Up should restore the selected file and keep focus in the filter");
     rt.key(Key::Enter.into());
     wait(rt, |s| s.review.open && s.review.file().is_some())?;
     let opened = rt.state.review.file().map(|file| file.path.as_str());
@@ -7586,6 +7992,14 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
             && !binding.current(&rt.state),
         "A cached report should stay readable while its live navigation is disconnected",
     );
+    let reports = std::mem::take(&mut rt.state.attention.reports);
+    let ready = std::mem::replace(&mut rt.state.attention_loaded, false);
+    ensure!(
+        binding.keeps_loaded(&rt.state, &loaded, &disconnected) && !binding.current(&rt.state),
+        "Rebuilding attention must not clear an already displayed report"
+    );
+    rt.state.attention.reports = reports;
+    rt.state.attention_loaded = ready;
     let previous = std::mem::replace(&mut rt.state.snapshot.connection, Connection::Connecting);
     let catalog = std::mem::take(&mut rt.state.snapshot.sessions);
     ensure!(
@@ -8065,6 +8479,7 @@ fn prove_branch_picker_scale(rt: &mut Runtime<State>, dir: &Path, target: &str) 
         "Branch picker with 120 matching refs: {rows} mounted, median {} us, p95 {} us",
         samples[12], samples[22]
     );
+    ensure!(rows < 40, "The six-row branch picker mounted {rows} options");
     let select_last = |rt: &mut Runtime<State>| -> Result<()> {
         for _ in 0..14 {
             rt.key(Key::PageDown.into());
@@ -8109,6 +8524,18 @@ fn prove_branch_picker_scale(rt: &mut Runtime<State>, dir: &Path, target: &str) 
     Ok(())
 }
 
+fn verify_workspace_directory(rt: &mut Runtime<State>, path: &str) -> Result<()> {
+    // A long absolute path may span terminal rows. Delimit both ends so
+    // a parent directory cannot match a child or a path in the prompt.
+    command(rt, r#"printf '<%s>\n' "$PWD""#)?;
+    let expected = format!("<{path}>");
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.contents().replace('\n', "").contains(&expected)
+        })
+    })
+}
+
 fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -8138,6 +8565,19 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
                 .is_some_and(|key| key.starts_with("repo-picker-result/"))
         })
         .count();
+    let input_rect = |rt: &Runtime<State>| rt.presented("repo-picker-input")
+        .map(|(bounds, _)| bounds).context("Repository search field");
+    let unfiltered = input_rect(rt)?;
+    rt.paste("repo 319");
+    step(rt);
+    screenshot(rt, &dir.join("repo-picker-one-match.png"))?;
+    let filtered = input_rect(rt)?;
+    ensure!(unfiltered == filtered, "Repository input moved: {unfiltered:?} to {filtered:?}");
+    tap(rt, "repo-picker-clear")?;
+    step(rt);
+    screenshot(rt, &dir.join("repo-picker-cleared.png"))?;
+    ensure!(focused(rt, "repo-picker-input") && rt.find("repo-picker-clear").is_none());
+    visible_controls(rt, &[&first])?;
     let mut times = Vec::with_capacity(24);
     for _ in 0..24 {
         let start = Instant::now();
@@ -8154,6 +8594,23 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         (1..=32).contains(&mounted) && rt.find(&last).is_none(),
         "The picker should mount only nearby repository rows"
     );
+    let highlight = |rt: &Runtime<State>| -> Result<String> {
+        let tree = rt.accessibility_json();
+        let key = accessibility_node(&tree, "repo-picker-input")
+            .and_then(|field| field["activeDescendant"].as_str())
+            .context("Missing repository selection")?;
+        ensure!(focused(rt, "repo-picker-input"));
+        ensure!(accessibility_node(&tree, key).is_some_and(|row| row["role"] == "button"));
+        Ok(key.to_owned())
+    };
+    let initial = highlight(rt)?;
+    rt.key(Key::PageDown.into());
+    step(rt);
+    let paged = highlight(rt)?;
+    ensure!(paged != initial && paged != last, "Page Down selected {paged}");
+    rt.key(Key::PageUp.into());
+    step(rt);
+    ensure!(highlight(rt)? == initial, "Expected {initial}, got {}", highlight(rt)?);
     rt.key(Key::Up.into());
     for _ in 0..12 {
         step(rt);
@@ -8190,6 +8647,7 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
     let match_key = format!("repo-picker-result/{}", fixture.first_match);
     let pin_key = format!("repo-picker-pin/{}", fixture.first_match);
     let controls = [
+        "repo-picker-clear",
         "repo-picker-input",
         "repo-picker-close",
         "repo-picker-refresh",
@@ -8215,7 +8673,11 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         "Opening the repository picker above the keyboard squeezed the terminal: {bounds:?}");
     rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
-    rt.key(Key::Command('a').into());
+    tap(rt, "repo-picker-clear")?;
+    step(rt);
+    ensure!(focused(rt, "repo-picker-input") && rt.find("repo-picker-clear").is_none());
+    visible_controls(rt, &[&first])?;
+    println!("PASS repository paging and clearing preserve focus and return to the first result");
     rt.ime(rune::Ime::Commit("repo ".into()));
     step(rt);
     laptop_scale(rt, true);
@@ -8404,15 +8866,8 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
         .selected
         .clone()
         .context("Project terminal")?;
-    rt.paste("pwd");
-    rt.key(Key::Enter.into());
-    wait(rt, |s| {
-        s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.contents().contains(path))
-    })
-    .context("Workspace shell did not start in the selected worktree")?;
+    verify_workspace_directory(rt, path)
+        .context("Workspace shell did not start in the selected worktree")?;
     tap(rt, &format!("block/{}", original.block))?;
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(&original))?;
     tap_sidebar_option(rt, "show-repos")?;
@@ -8441,6 +8896,21 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
             && matches!(rt.state.snapshot.connection, Connection::Online(_)),
         "An unavailable repo path did not leave the picker and existing terminal connection intact"
     );
+    let original_viewport = rt.window_viewport();
+    rt.set_touch_controls(true);
+    rt.set_viewport((390., 760.), 1.);
+    rt.set_keyboard_inset(550.);
+    step(rt);
+    screenshot(rt, &dir.join("repo-picker-missing-folder.png"))?;
+    visible_controls(rt, &["repo-picker-input", "repo-picker-close", "repo-picker-clear", "repo-picker-error"])?;
+    let typed = format!("repo-picker-result/{path}/absent-project-directory");
+    visible_controls(rt, &[&typed])?;
+    tap(rt, "repo-picker-clear")?;
+    ensure!(rt.find("repo-picker-error").is_none() && focused(rt, "repo-picker-input"));
+    rt.set_keyboard_inset(0.);
+    rt.set_viewport(original_viewport, 1.);
+    rt.set_touch_controls(false);
+    step(rt);
     rt.key(Key::Escape.into());
     step(rt);
     command(rt, "cd src && printf 'COLLIE_CHILD_%s\\n' READY")?;
@@ -8457,16 +8927,9 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
             .as_ref()
             .is_some_and(|frame| frame.target.session == project.session && frame.target != project)
     })?;
-    rt.paste("pwd");
-    rt.key(Key::Enter.into());
     let child = format!("{path}/src");
-    wait(rt, |s| {
-        s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.contents().lines().any(|line| line.trim() == child))
-    })
-    .context("New shell ignored the foreground process directory")?;
+    verify_workspace_directory(rt, &child)
+        .context("New shell ignored the foreground process directory")?;
     println!(
         "PASS: repo picker filters host projects, creates a shell in the exact directory, and reopens the same workspace"
     );
@@ -13842,6 +14305,15 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path, phone: bool) -> Re
             ) && found(s, Some(0), 3, "NeedleCase 371"))
                 .with_context(|| format!("Find after {case} resize"))?;
             screenshot(rt, &dir.join(format!("find-{case}.png")))?;
+            if width >= 320. {
+                visible_controls(rt, &["terminal-search-clear"])?;
+                let (clear, _) = rt.presented("terminal-search-clear").context("Clear search")?;
+                let (field, _) = rt.presented("terminal-search-input").context("Query")?;
+                ensure!(clear[2] >= 44. && clear[3] >= 44. && clear[0] - field[0] >= 94.,
+                    "{case} clear action crowds the query {field:?} {clear:?}");
+            } else {
+                ensure!(rt.find("terminal-search-clear").is_none());
+            }
             visible_controls(rt, &["terminal-search-match"])?;
             visible_controls(rt, &controls)?;
             if rt.find("compact-terminal-input").is_some() {
@@ -13873,6 +14345,12 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path, phone: bool) -> Re
         arrow(rt, "↑")?;
         expect_match(rt, Some(1), 3, "NeedleCase 190")?;
         arrow(rt, "↓")?;
+        expect_match(rt, Some(0), 3, "NeedleCase 371")?;
+        ensure!(focus(rt, "terminal-search-input"));
+        tap(rt, "terminal-search-clear")?;
+        wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| frame.search.is_none()))?;
+        ensure!(focus(rt, "terminal-search-input") && rt.find("terminal-search-clear").is_none());
+        rt.ime(rune::Ime::Commit("needlecase".into()));
         expect_match(rt, Some(0), 3, "NeedleCase 371")?;
         ensure!(focus(rt, "terminal-search-input"));
         if phone {
@@ -15159,8 +15637,22 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         let image = filename.ends_with(".png");
         ensure!(rt.state.hq_worker.is_none(), "Test the Rex-only attachment path");
         let action = if image { "terminal-attach-image" } else { "terminal-attach-file" };
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit("Explain this".into()));
+        step(rt);
         tap_terminal_action(rt, action)?;
         ensure!(rt.file_dialog().is_some(), "Attach file should open the document picker");
+        rt.resolve_file_dialog_handle(None)?;
+        step(rt);
+        ensure!(active_composer_text(&rt.state) == "Explain this", "Cancelled picker lost the draft");
+        ensure!(focused(rt, "compact-terminal-input"), "Cancelled {action} lost composer focus");
+        if image {
+            visible_controls(rt, &["composer-attach-image"])?;
+            tap(rt, "composer-attach-image")?;
+            ensure!(rt.file_dialog().is_some(), "Composer image picker");
+        } else {
+            tap_terminal_action(rt, action)?;
+        }
         rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
             filename, std::fs::read(&fixture)?,
         )))?;
@@ -15169,7 +15661,10 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
             s.snapshot.frame.as_ref().is_some_and(|frame| {
                 frame.contents().replace('\n', "").contains(suffix)
             })
-        }).context("Rex should paste the uploaded file path")?;
+        }).with_context(|| format!("Rex should paste the uploaded file path. {}", rt.state.notice))?;
+        ensure!(active_composer_text(&rt.state) == "Explain this", "Picker lost the draft");
+        ensure!(focused(rt, "compact-terminal-input"), "Picking {filename} took focus from the draft");
+        tap(rt, "terminal")?;
         ensure!(!receipt.exists(), "Attaching a file must leave Enter to the user");
         rt.key(Key::Enter.into());
         wait(rt, |_| receipt.exists())?;
@@ -15735,9 +16230,18 @@ pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) 
     );
     prompt_caret_visible(rt)?;
     rt.paste(" extra instructions".repeat(450));
+    for _ in 0..16 { step(rt); }
+    screenshot(rt, &capture.with_file_name("launch-prompt-caret-125.png"))?;
+    prompt_caret_visible(rt).context("The over-limit paste hid the caret")?;
+    visible_controls(rt, &["launch-error"])?;
+    rt.key(Key::Backspace.into());
+    step(rt);
     tap(rt, "launch-start")?;
-    let error = "The first message must be at most 8 KiB.";
-    ensure!(rt.state.launch.open && rt.state.launch.error.as_deref() == Some(error));
+    let over = rt.state.launch.prompt.text.len() - 8192;
+    let expected = format!("{over} bytes over the 8 KiB limit");
+    let error = expected.as_str();
+    ensure!(rt.find("launch-open-review-github").is_none());
+    ensure!(rt.state.launch.open && !rt.state.launch.pending && rt.state.launch.prompt_error().as_deref() == Some(error));
     screenshot(rt, &capture.with_file_name("launch-prompt-error-125.png"))?;
     ensure!(
         rt.elements().iter().any(|node| {
@@ -15745,15 +16249,12 @@ pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) 
         }),
         "The prompt validation error should be visible while the dialog is full"
     );
-    rt.update(|s, tx| {
-        s.launch.error = None;
-        tx.focus_when_shown("launch-prompt", false);
-    });
+    rt.update(|_, tx| tx.focus_when_shown("launch-prompt", false));
     step(rt);
     rt.key(Key::Command('a').into());
     rt.key(Key::Backspace.into());
     step(rt);
-    ensure!(rt.state.launch.prompt.text.is_empty());
+    ensure!(rt.state.launch.prompt.text.is_empty() && rt.find("launch-error").is_none());
     laptop_scale(rt, false);
     rt.set_viewport((390.0, 800.0), 1.0);
     rt.set_keyboard_inset(500.0);
@@ -15990,7 +16491,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
             s.launch
                 .error
                 .as_deref()
-                .is_some_and(|error| error.contains("Update HQ on the Rex host"))
+                .is_some_and(|error| error.contains("Update Collie Server on the Rex host"))
         })?;
         ensure!(
             live(&rt.state, &fixture.anchor),
@@ -17816,6 +18317,9 @@ fn prove_attention_during_archive(
         status(rt, "Archive unavailable") && !status(rt, "Loading archived conversations…"),
         "Archive failed to distinguish an unavailable first snapshot from a slow one"
     );
+    ensure!(status(rt, "Fixture HQ not reachable"), "Archive failure reason was hidden");
+    visible_controls(rt, &["archive-servers"])?;
+    screenshot(rt, &dir.join("archive-unavailable.png"))?;
     rt.update(|s, _| {
         s.hq_worker = initial_worker.take();
         s.hq_error = None;
@@ -17983,7 +18487,7 @@ fn prove_attention_during_archive(
         rt.state.pending_resume.is_none()
             && rt.state.snapshot.selected == selected
             && rt.elements().iter().any(|node| {
-                node.text.as_deref() == Some("Archive actions are available when HQ reconnects.")
+                node.text.as_deref() == Some("Archive actions are available when Collie Server reconnects.")
             }),
         "Pressing Return on cached archive results should explain how to resume"
     );
@@ -18149,6 +18653,29 @@ fn prove_visible_archive_finder(rt: &mut Runtime<State>, dir: &Path, fixture: &s
         }
     }
     screenshot(rt, &dir.join("find-from-full-archive.png"))?;
+    rt.key(Key::Command('a').into());
+    rt.paste("archive backlog");
+    step(rt);
+    wait_for_finder(rt)?;
+    for _ in 0..3 {
+        rt.key(Key::PageDown.into());
+        for _ in 0..18 { step(rt); }
+    }
+    let target = search_highlight(rt, "finder-input", "finder-results")?
+        .context("Paged archive selection")?;
+    visible_controls(rt, &[&target])?;
+    tap(rt, "finder-commands")?;
+    tap(rt, "palette-tasks")?;
+    wait_for_finder(rt)?;
+    for _ in 0..18 { step(rt); }
+    screenshot(rt, &dir.join("finder-archive-restored.png"))?;
+    visible_controls(rt, &[&target]).context("Paged archive selection after Commands")?;
+    let list = rt.presented("finder-results").context("Archive search results")?.0;
+    let selected = rt.presented(&target).context("Recovered archive row")?.0;
+    let inset = list[1] + list[3] - selected[1] - selected[3];
+    ensure!(inset >= 5., "Recovered archive selection touches the footer: {inset}");
+    ensure!(search_highlight(rt, "finder-input", "finder-results")? == Some(target));
+    ensure!(rt.state.snapshot.selected == original);
     rt.key(Key::Command('a').into());
     rt.paste(&fixture.other.title);
     rt.key(Key::Enter.into());
@@ -19567,6 +20094,15 @@ fn prove_wait_calendar(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .host_time()
         .context("Rex host calendar missing")?
         .date();
+    let yesterday = format!("wait-day/{}", today.previous_day().context("Missing previous date")?);
+    if rt.find(&yesterday).is_some() {
+        rt.update(|_, tx| tx.scroll_into_view_in("wait-fields", &yesterday));
+        step(rt);
+        visible_controls(rt, &[&yesterday])?;
+        let before = rt.state.wait_time.text().to_owned();
+        tap(rt, &yesterday)?;
+        ensure!(rt.state.wait_time.text() == before, "Disabled date changed the reminder");
+    }
     let tomorrow = today.next_day().context("Rex host calendar ended")?;
     let following = tomorrow.next_day().context("Rex host calendar ended")?;
     let day = format!("wait-day/{tomorrow}");
@@ -19606,6 +20142,21 @@ fn prove_wait_calendar(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     visible_controls(rt, &["wait-save", "wait-cancel"])?;
     screenshot(rt, &dir.join("park-task-calendar-picker.png"))?;
+    tap(rt, "wait-time")?;
+    let mut select_all = app_chord('a');
+    select_all.mods.shift = false;
+    rt.key(select_all);
+    rt.paste(&format!("{tomorrow} 23:45"));
+    step(rt);
+    wait(rt, |s| s.wait_clock.preview_time(s).is_some_and(|time| {
+        time.date() == tomorrow && time.hour() == 23 && time.minute() == 45
+    }))?;
+    tap(rt, "wait-calendar-later")?;
+    ensure!(rt.state.wait_time.text() == format!("{following} 00:00"),
+        "The next quarter hour should advance the date at midnight, got {}", rt.state.wait_time.text());
+    tap(rt, "wait-calendar-earlier")?;
+    ensure!(rt.state.wait_time.text() == format!("{tomorrow} 23:45"),
+        "The previous quarter hour should go back a day at midnight");
     println!(
         "PASS the 125% calendar reads Rex's date and previews the exact date and quarter hour picked in Collie"
     );

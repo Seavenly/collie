@@ -109,13 +109,13 @@ class Setup(unittest.TestCase):
         self.start_hq()
         self.assertTrue(self.helper.hq_ready(self.port, self.token))
         self.token.write_text("b" * 64)
-        args = SimpleNamespace(skip_hq_check=False, hq_port=self.port, hq_token_file=self.token, install_hq=True)
+        args = SimpleNamespace(skip_hq_check=False, install_server=False, hq_port=self.port, hq_token_file=self.token, install_hq=True)
         with patch.object(self.helper, "install_hq") as install, self.assertRaisesRegex(SystemExit, "occupied"):
             self.helper.ensure_hq(args)
         install.assert_not_called()
 
     def test_install_is_explicit(self):
-        args = SimpleNamespace(skip_hq_check=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN, install_hq=False)
+        args = SimpleNamespace(skip_hq_check=False, install_server=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN, install_hq=False)
         with patch.object(self.helper, "hq_ready", side_effect=[False, False, True, True]), \
              patch.object(self.helper.socket, "create_connection", side_effect=ConnectionRefusedError), \
              patch.object(sys.stdin, "isatty", return_value=False), \
@@ -127,6 +127,17 @@ class Setup(unittest.TestCase):
             self.helper.ensure_hq(args)
             self.helper.ensure_hq(args)
             install.assert_called_once()
+
+    def test_rust_install_only_for_offline_service(self):
+        args = SimpleNamespace(skip_hq_check=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN,
+                               install_hq=False, install_server=True)
+        with patch.object(self.helper, "hq_ready", side_effect=[False, True, True]), \
+             patch.object(self.helper.socket, "create_connection", side_effect=ConnectionRefusedError), \
+             patch.object(self.helper.subprocess, "run") as run:
+            self.helper.ensure_hq(args)
+            self.helper.ensure_hq(args)
+        run.assert_called_once_with([sys.executable, SCRIPT.with_name("install-server.py"), "--pair"],
+                                    check=True, stdout=sys.stderr)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux install")
     def test_linux_install(self):

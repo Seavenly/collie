@@ -7,6 +7,9 @@ use futures_util::{SinkExt, StreamExt};
 use image::{ImageFormat, ImageReader};
 use tokio_tungstenite::tungstenite::Message;
 
+mod saved;
+pub use saved::Saved;
+
 const LIMIT: u64 = 8 * 1024 * 1024;
 pub enum Content {
     Text(String),
@@ -26,9 +29,10 @@ pub struct Request {
     pub path: String,
     pub version: Option<String>,
     pub approved: Option<u64>,
+    pub saved: Option<Saved>,
 }
 
-fn decode(bytes: Vec<u8>) -> Result<Content> {
+fn decode(bytes: &[u8]) -> Result<Content> {
     if matches!(
         image::guess_format(&bytes),
         Ok(ImageFormat::Png | ImageFormat::Jpeg)
@@ -57,7 +61,7 @@ fn decode(bytes: Vec<u8>) -> Result<Content> {
             bytes.len() <= 256 * 1024,
             "Text previews are limited to 256 KiB."
         );
-        let text = String::from_utf8(bytes)
+        let text = String::from_utf8(bytes.to_vec())
             .map_err(|_| anyhow::anyhow!("Choose UTF-8 text, PNG or JPEG."))?;
         ensure!(!text.contains('\0'), "Binary files cannot be previewed.");
         Ok(Content::Text(text))
@@ -111,7 +115,15 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
     let mut backend = Backend::connect_reader(endpoint).await?;
     backend.attach(&target.session).await?;
     let mut args = json!({"path":req.path,"ref":format!("download:{}",uuid::Uuid::new_v4())});
-    if let Some(version) = &req.version {
+    let saved = req.saved.clone();
+    let path = req.path.clone();
+    let cached = if let Some(store) = saved {
+        tokio::task::spawn_blocking(move || store.lookup(&path)).await?
+    } else {
+        None
+    };
+    let validator = cached.as_ref().map(|(tag, _)| tag).or(req.version.as_ref());
+    if let Some(version) = validator {
         args["if_none_match"] = json!(version);
     }
     let answer = backend
@@ -120,7 +132,17 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
         .map_err(|_| {
             anyhow::anyhow!("Rex couldn't open this file. Check the path and server version.")
         })?;
-    if answer["not_modified"] == true && req.version.is_some() {
+    if answer["not_modified"] == true && validator.is_some() {
+        if let Some((tag, bytes)) = cached {
+            return tokio::task::spawn_blocking(move || {
+                let content = decode(&bytes)?;
+                if let Some(store) = req.saved {
+                    store.reused(&req.path, bytes.len());
+                }
+                Ok(Response::Loaded(Some(tag), content))
+            })
+            .await?;
+        }
         return Ok(Response::Unchanged);
     }
     let size = answer["size"].as_u64().context("File size unavailable.")?;
@@ -160,14 +182,18 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
             event = backend.control.service_idle() => event?,
         }
     };
-    let content = tokio::task::spawn_blocking(move || decode(bytes)).await??;
-    Ok(Response::Loaded(
-        answer["version"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        content,
-    ))
+    let version = answer["version"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let content = decode(&bytes)?;
+        if let (Some(store), Some(tag)) = (req.saved, &version) {
+            let _ = store.store(&req.path, tag, &bytes);
+        }
+        Ok(Response::Loaded(version, content))
+    })
+    .await?
 }
 
 #[cfg(test)]
@@ -176,17 +202,17 @@ mod tests {
     #[test]
     fn inert_and_bounded() {
         assert!(matches!(
-            decode(b"<script>alert(1)</script>".to_vec()),
+            decode(b"<script>alert(1)</script>"),
             Ok(Content::Text(_))
         ));
-        assert!(decode(vec![0; 30]).is_err());
-        assert!(decode(vec![b'a'; 256 * 1024 + 1]).is_err());
+        assert!(decode(&vec![0; 30]).is_err());
+        assert!(decode(&vec![b'a'; 256 * 1024 + 1]).is_err());
         let mut png = std::io::Cursor::new(vec![]);
         image::DynamicImage::new_rgb8(3, 4)
             .write_to(&mut png, ImageFormat::Png)
             .unwrap();
         assert!(matches!(
-            decode(png.into_inner()),
+            decode(&png.into_inner()),
             Ok(Content::Image {
                 width: 3,
                 height: 4,

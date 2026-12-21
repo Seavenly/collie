@@ -101,6 +101,7 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
             issues.push(format!("{route} bad dismissal {exit:?}"));
         }
     }
+    upload_progress(&mut rt, dir)?;
     phone_commands(&mut rt, dir)?;
     search_alerts(&mut rt, dir)?;
     connection(&mut rt, dir, &mut issues)?;
@@ -110,6 +111,94 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
     task_resources(&mut rt, dir)?;
     persistent_notice(&mut rt, dir)?;
     ensure!(issues.is_empty(), "{issues:#?}");
+    Ok(())
+}
+
+fn upload_progress(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use collie::worker::UploadStatus;
+
+    rt.set_viewport((320., 640.), 1.);
+    let mut sender = None;
+    rt.update(|s, _| sender = Some(crate::terminal::file_upload::fixture(s)));
+    let sender = sender.context("Upload fixture")?;
+    step(rt);
+    for (status, expected, name) in [
+        (UploadStatus::Sending { sent: 12_000_000, total: 32_000_000 }, "37% of 32.0 MB", "sending"),
+        (UploadStatus::Confirming, "confirm the file", "confirming"),
+    ] {
+        sender.send(status)?;
+        step(rt);
+        ensure!(rt.elements().iter().any(|node| node.key.as_deref() == Some("navigation-feedback")
+            && node.text.as_deref().is_some_and(|text| text.contains(expected))), "Missing {expected}");
+        capture_presented(rt, &dir.join(format!("upload-{name}.png")))?;
+        if name == "sending" {
+            for trigger in ["mobile-sessions", "mobile-details"] {
+                tap(rt, trigger)?;
+                for _ in 0..18 { step(rt); }
+                capture_presented(rt, &dir.join(format!("upload-{trigger}.png")))?;
+                ensure!(rt.find("navigation-feedback").is_none(), "Upload obscures {trigger}");
+                android_back(rt);
+                for _ in 0..18 { step(rt); }
+            }
+            visible_controls(rt, &["navigation-feedback", "upload-progress"])?;
+            rt.set_viewport((195., 640.), 1.);
+            rt.set_keyboard_inset(460.);
+            for _ in 0..12 { step(rt); }
+            let area = |rt: &Runtime<State>, key: &str| rt.presented(key)
+                .map(|(rect, _)| rect).with_context(|| key.to_owned());
+            let toolbar = area(rt, "terminal-context-toolbar")?;
+            let input = area(rt, "compact-terminal-input")?;
+            let before = area(rt, "navigation-feedback-overlay")?;
+            for sent in [320_000, 12_000_000, 32_000_000] {
+                sender.send(UploadStatus::Sending { sent, total: 32_000_000 })?;
+                step(rt);
+                let bounds = area(rt, "navigation-feedback-overlay")?;
+                capture_presented(rt, &dir.join(format!("upload-keyboard-{sent}.png")))?;
+                ensure!(before == bounds && bounds[1] >= toolbar[1] + toolbar[3]
+                    && bounds[1] + bounds[3] <= input[1],
+                    "Upload moved or obscured controls: {before:?} {bounds:?}, {toolbar:?}, {input:?}");
+            }
+            rt.set_keyboard_inset(0.);
+            rt.set_viewport((320., 640.), 1.);
+            for _ in 0..12 { step(rt); }
+        }
+    }
+    rt.update(|s, _| s.today.open = true);
+    step(rt);
+    ensure!(!rt.elements().iter().any(|node| node.key.as_deref() == Some("navigation-feedback")
+        && node.visible[2] > 0.), "Command file progress followed the user into Today");
+    rt.update(|s, _| s.today.open = false);
+    step(rt);
+    drop(sender);
+    step(rt);
+    visible_controls(rt, &["notice-dismiss"])?;
+    capture_presented(rt, &dir.join("upload-interrupted.png"))?;
+    tap(rt, "notice-dismiss")?;
+    let mut receiver = None;
+    rt.update(|s, _| receiver = Some(crate::terminal::file_upload::fixture(s)));
+    let receipt = receiver.context("Second upload")?;
+    tap(rt, "mobile-sessions")?;
+    for _ in 0..18 { step(rt); }
+    receipt.send(UploadStatus::Finished(Ok(())))?;
+    for _ in 0..12 { step(rt); }
+    capture_presented(rt, &dir.join("upload-complete-drawer.png"))?;
+    ensure!(rt.find("navigation-feedback").is_none(), "Completion obscured Sessions");
+    android_back(rt);
+    for _ in 0..18 { step(rt); }
+    capture_presented(rt, &dir.join("upload-complete.png"))?;
+    ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some("navigation-feedback")
+        && el.text.as_deref() == Some("File path pasted in Claude Code")));
+    let mut next = None;
+    rt.update(|s, _| next = Some(crate::terminal::file_upload::fixture(s)));
+    let next = next.context("Following upload")?;
+    next.send(UploadStatus::Sending { sent: 5_000_000, total: 10_000_000 })?;
+    for _ in 0..10 { step(rt); }
+    capture_presented(rt, &dir.join("upload-consecutive.png"))?;
+    visible_controls(rt, &["upload-progress"])?;
+    next.send(UploadStatus::Finished(Ok(())))?;
+    step(rt);
+    rt.update(|s, tx| { navigation::poll_feedback(s, Instant::now() + Duration::from_secs(5), tx); });
+    for _ in 0..18 { step(rt); }
     Ok(())
 }
 
@@ -182,11 +271,16 @@ fn persistent_notice(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let warning = "Could not save this setting. Collie will retry the write after the connection returns. The last change is still held in memory. The other windows have not received this update yet.";
     rt.set_system_reduced_motion(false);
     rt.set_viewport((256., 640.), 1.);
-    rt.update(|s, _| s.notice = warning.into());
+    rt.update(|s, tx| {
+        tx.focus("mobile-details", true);
+        navigation::poll_feedback(s, Instant::now() + Duration::from_secs(5), tx);
+        s.notice = warning.into();
+    });
     for _ in 0..20 {
         rt.frame(1. / 60.);
     }
     capture_presented(rt, &dir.join("notice-narrow.png"))?;
+    ensure!(focused(rt, "mobile-details"), "A new warning stole toolbar focus");
     let overlay = "collie-notice-overlay";
     let dismiss = "notice-dismiss";
     let (x, y) = rt.find("mobile-details").context("Details trigger")?;
@@ -214,8 +308,17 @@ fn persistent_notice(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .context("Notice text")
             .map(|(r, _)| r)
     };
+    let scroll = navigation::notice_scroll_key(warning);
+    let full = text(rt)?;
+    let (bounds, _) = rt.presented(&scroll).context("Full notice viewport")?;
+    ensure!(full[3] <= bounds[3] + 1., "Unnecessary scrolling: {full:?} in {bounds:?}");
+    rt.set_keyboard_inset(380.);
+    for _ in 0..20 { rt.frame(1. / 60.); }
+    capture_presented(rt, &dir.join("notice-keyboard.png"))?;
     let original = text(rt)?;
-    let (x, y) = rt.find("notice-scroll").context("Message scroller")?;
+    let (compact, _) = rt.presented(overlay).context("Compact notice")?;
+    ensure!(compact[3] <= 72. && compact[1] + compact[3] <= 260.);
+    let (x, y) = rt.find(&scroll).context("Message scroller")?;
     rt.touch(72, rune::TouchPhase::Started, x, y + 12., 13.);
     rt.touch(72, rune::TouchPhase::Moved, x, y - 100., 13.1);
     rt.touch(72, rune::TouchPhase::Ended, x, y - 100., 13.2);
@@ -223,14 +326,24 @@ fn persistent_notice(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.frame(1. / 60.);
     }
     let last = text(rt)?;
-    let (frame, _) = rt.presented("notice-scroll").context("Notice viewport")?;
+    let (frame, _) = rt.presented(&scroll).context("Notice viewport")?;
     ensure!(
         last[1] < original[1] - 6. && last[1] + last[3] <= frame[1] + frame[3] + 1.,
         "End of message unreachable: {original:?} -> {last:?} in {frame:?}"
     );
     capture_presented(rt, &dir.join("notice-scroll-end.png"))?;
+    rt.update(|s, _| s.notice = warning.into());
+    step(rt);
+    ensure!((text(rt)?[1] - last[1]).abs() <= 1., "Same warning lost its reading position");
+    rt.update(|s, _| s.notice = format!("Connection interrupted. {warning}"));
+    for _ in 0..20 { rt.frame(1. / 60.); }
+    capture_presented(rt, &dir.join("notice-replacement.png"))?;
+    let replacement = text(rt)?;
+    ensure!((replacement[1] - original[1]).abs() <= 1.,
+        "Replacement warning opened partway down: {original:?} -> {replacement:?}");
     tap(rt, dismiss)?;
     ensure!(rt.state.notice.is_empty() && rt.find(dismiss).is_none());
+    rt.set_keyboard_inset(0.);
     rt.update(|s, _| s.notice = crate::SELECTION_PENDING_STATUS.into());
     for _ in 0..12 {
         rt.frame(1. / 60.);
@@ -251,6 +364,37 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
     step(rt);
     tap(rt, "show-finder")?;
     tap(rt, "finder-commands")?;
+    for query in ["", "rename", "theme"] {
+        if !query.is_empty() {
+            rt.ime(rune::Ime::Commit(query.into()));
+        }
+        for width in [195., 256., 320., 390., 740.] {
+            rt.set_viewport((width, 780.), 1.);
+            step(rt);
+            let name = if query.is_empty() { "all" } else { query };
+            capture_presented(rt, &dir.join(format!("palette-{name}-{width}.png")))?;
+            if query == "theme" {
+                let swatch = |id| {
+                    rt.presented(&format!("palette-swatches/theme-{id}"))
+                        .map(|(bounds, _)| bounds[0])
+                        .context("Expected a theme swatch")
+                };
+                ensure!(swatch("moon")? == swatch("graphite")?, "Misaligned theme at {width}");
+            } else if query == "rename" {
+                visible_controls(rt, &["palette-title/rename"])?;
+            }
+            for node in rt.elements() {
+                if node.text_cut && node.key.as_deref().is_some_and(|key| key.starts_with("palette-title/")) {
+                    issues.push(format!("Command cut at {width}: {:?}", node.text));
+                }
+            }
+        }
+        if !query.is_empty() {
+            tap(rt, "palette-clear")?;
+        }
+    }
+    rt.set_viewport((360., 780.), 1.);
+    step(rt);
     rt.ime(rune::Ime::Commit("interface settings".into()));
     step(rt);
     tap(rt, "palette-command/interface-settings")?;
@@ -273,6 +417,15 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
         let size = rect(rt, "ui-scale-up")?;
         if size[3] < 44. {
             issues.push(format!("Touch controls {width} {size:?}"));
+        }
+        let left = rect(rt, "terminal-prefix-toggle")?;
+        let right = rect(rt, "panel-key-hints")?;
+        for (key, column) in [("data-saver", left), ("saver-metered", right)] {
+            let bounds = rect(rt, key)?;
+            ensure!(
+                bounds[0] == column[0] && bounds[2] == column[2] && bounds[3] >= 44.,
+                "{key} should align with profile controls at {width}"
+            );
         }
         let start = rect(rt, "data-saver/thumb")?;
         let refresh = rect(rt, "data-refresh")?;
@@ -303,7 +456,14 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
             ));
         }
     }
-    for width in [256., 320., 360., 540.] {
+    rt.set_viewport((195., 780.), 1.);
+    step(rt);
+    capture_presented(rt, &dir.join("settings-narrow.png"))?;
+    tap(rt, "shortcut-theme")?;
+    capture_presented(rt, &dir.join("settings-narrow-theme.png"))?;
+    rt.key(rune::Key::Escape.into());
+    step(rt);
+    for width in [195., 256., 320., 360., 540.] {
         rt.set_viewport((width, 780.), 1.);
         step(rt);
         rt.update(|_, tx| tx.scroll_to_bottom("shortcut-settings-controls"));
@@ -325,6 +485,10 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
         ensure!(tree.contains("114.3 KB per minute on average"));
         ensure!(tree.contains("Metered") && tree.contains("Unmetered") && tree.contains("50.0 KB"));
         visible_controls(rt, &["data-networks"])?;
+        let share = |title| rect(rt, &format!("traffic-share-{title}")).map(|r| r[2]);
+        ensure!((share("Rex")? - 2. * share("Collie")?).abs() < 2.);
+        ensure!((share("Unmetered")? - 4. * share("Metered")?).abs() < 3.);
+        ensure!(share("Updates")? == 0.);
         capture_presented(rt, &dir.join(format!("measure-{width}-clear.png")))?;
         let after = controls(rt)?;
         if before != after {
@@ -352,7 +516,50 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
         ensure!(revision == rt.state.terminal_interaction_revision);
     }
     println!("PASS Home and End navigate Settings without sending terminal input");
-    tap(rt, "close-shortcuts")?;
+    rt.set_viewport((360., 780.), 1.);
+    step(rt);
+    tap(rt, "shortcut-settings")?;
+    tap(rt, "shortcut-filter")?;
+    for (width, inset) in [(360., 0.), (320., 410.), (195., 590.)] {
+        rt.set_viewport((width, 780.), 1.);
+        rt.set_keyboard_inset(inset);
+        step(rt);
+        let field = rect(rt, "shortcut-filter")?;
+        for (name, text) in [("one", "terminal output"), ("none", " xyz"), ("clear", "")] {
+            if text.is_empty() {
+                tap(rt, "clear-shortcut-filter")?;
+            } else {
+                rt.ime(rune::Ime::Commit(text.into()));
+            }
+            step(rt);
+            capture_presented(rt, &dir.join(format!("shortcuts-{width}-{name}.png")))?;
+            let tree = rt.accessibility_json().to_string();
+            ensure!(tree.contains("No matching shortcuts") == (name == "none"));
+            ensure!(rt.find("clear-shortcut-filter").is_some() == !text.is_empty());
+            let after = rect(rt, "shortcut-filter")?;
+            if field != after {
+                issues.push(format!("Shortcut filter moved at {width}/{name} {field:?} -> {after:?}"));
+            }
+        }
+    }
+    rt.set_keyboard_inset(0.);
+    step(rt);
+    android_back(rt);
+    if rt.find("shortcut-settings-controls").is_none() || !focused(rt, "shortcut-settings") {
+        issues.push("Back from Shortcuts lost the parent Settings dialog".into());
+    } else {
+        return_on(rt, "shortcut-settings")?;
+        if !focused(rt, "shortcut-filter") {
+            issues.push("Keyboard navigation to Shortcuts left the search field unfocused".into());
+        }
+        rt.ime(rune::Ime::Commit("terminal output".into()));
+        step(rt);
+        ensure!(rt.find("clear-shortcut-filter").is_some());
+        rt.key(rune::Key::Escape.into());
+        step(rt);
+        ensure!(focused(rt, "shortcut-settings"));
+        tap(rt, "close-shortcuts")?;
+    }
     Ok(())
 }
 
@@ -414,6 +621,30 @@ fn connection(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> 
 
 fn phone_commands(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_system_reduced_motion(true);
+    for width in [195., 256.] {
+        rt.set_viewport((width, 760.), 1.);
+        step(rt);
+        tap(rt, "show-finder")?;
+        rt.set_keyboard_inset(460.);
+        step(rt);
+        for (query, clear, switch) in [
+            ("finder-input", "finder-clear", "finder-commands"),
+            ("palette-query", "palette-clear", "palette-tasks"),
+        ] {
+            let bounds = rt.presented(query).context("Narrow search field")?.0;
+            rt.ime(rune::Ime::Commit("rename".into()));
+            step(rt);
+            screenshot(rt, &dir.join(format!("{query}-{width}.png")))?;
+            visible_controls(rt, &[query, clear, switch])?;
+            let end = rt.presented(clear).context("Clear button")?.0[0];
+            ensure!(end - bounds[0] >= 100., "Narrow {query} edit area {}", end - bounds[0]);
+            tap(rt, clear)?;
+            tap(rt, switch)?;
+        }
+        tap(rt, "finder-close")?;
+        rt.set_keyboard_inset(0.);
+        step(rt);
+    }
     for width in [390., 280.] {
         rt.set_viewport((width, 760.), 1.);
         step(rt);
@@ -507,6 +738,90 @@ fn search_alerts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("notification-dismiss-all").is_none());
     visible_controls(rt, &["notification-filter"])?;
     screenshot(rt, &dir.join("inbox-filtered.png"))?;
+    ensure!(rt.find("notification-expand/n46").is_none());
+    let mut query_y = None;
+    for (width, height) in [(195., 303.), (195., 265.), (360., 305.), (360., 220.)] {
+        rt.set_viewport((width, 760.), 1.);
+        rt.set_keyboard_inset(760. - height);
+        for _ in 0..8 { step(rt); }
+        screenshot(rt, &dir.join(format!("inbox-{width}-{height}.png")))?;
+        visible_controls(rt, &["notification-query", "notification-row/n46", "notification-dismiss/n46"])?;
+        let y = rt.find("notification-query").unwrap().1;
+        ensure!((y - *query_y.get_or_insert(y)).abs() < 1., "Search moved on keyboard resize");
+        visible_controls(rt, &["notification-all", "notification-needs-you", "notification-filter"])?;
+        ensure!((rt.find("notification-all").unwrap().1 - rt.find("notification-filter").unwrap().1).abs() < 1.);
+    }
+    rt.set_keyboard_inset(480.);
+    step(rt);
+    rt.update(|s, _| {
+        let event = &mut s.attention.notifications[46];
+        s.attention.agents.push(serde_json::from_value(json!({
+            "id":"reviewer", "provider":"claude", "title":"Fold polish",
+            "session":"session:demo", "block":"block:demo", "starting":false
+        })).unwrap());
+        event.agent = Some("reviewer".into());
+        event.body = "Is the device layout ready for review on both the folded and unfolded screens?".into();
+        event.at = crate::ui::unix_time().saturating_sub(300);
+    });
+    rt.set_viewport((195., 760.), 1.);
+    rt.set_keyboard_inset(0.);
+    step(rt);
+    screenshot(rt, &dir.join("inbox-narrow-request.png"))?;
+    let original = rt.state.attention.notifications[46].clone();
+    rt.update(|s, _| {
+        let event = &mut s.attention.notifications[46];
+        event.title = "Review the search panel before enabling the new navigation for all agents".into();
+        event.body = "Is the device layout ready for review on both the folded and unfolded screens? See src/command_ui/worktrees/branches.rs for the last change. Can I publish this branch?".into();
+    });
+    step(rt);
+    screenshot(rt, &dir.join("inbox-request-preview.png"))?;
+    visible_controls(rt, &["notification-expand/n46"])?;
+    let detail_height = |rt: &Runtime<State>| {
+        rt.elements().iter().find(|el| el.key.as_deref() == Some("notification-body/n46")).unwrap().rect[3]
+    };
+    let preview = detail_height(rt);
+    tap(rt, "notification-expand/n46")?;
+    step(rt);
+    screenshot(rt, &dir.join("inbox-request-expanded.png"))?;
+    ensure!(detail_height(rt) > preview && rt.state.show_notifications
+        && rt.state.attention.notifications[46].dismissed.is_none()
+        && rt.state.notification_search.as_ref().unwrap().text == "REVIEW device",
+        "Expanding a notification should reveal the whole message in place");
+    for width in [740., 1160., 195.] {
+        rt.set_viewport((width, 760.), 1.);
+        for _ in 0..6 { step(rt); }
+        visible_controls(rt, &["notification-expand/n46", "notification-title/n46", "notification-body/n46"])?;
+        ensure!(rt.state.expanded_notifications.contains("n46"));
+        ensure!(rt.elements().iter().filter(|node| matches!(node.key.as_deref(),
+            Some("notification-title/n46" | "notification-body/n46"))).all(|node| !node.text_cut));
+        screenshot(rt, &dir.join(format!("inbox-expanded-{width}.png")))?;
+    }
+    rt.update(|_, tx| tx.focus("notification-expand/n46", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(rt.state.expanded_notifications.is_empty() && detail_height(rt) == preview);
+    rt.update(|s, _| s.attention.notifications[46] = original);
+    step(rt);
+    visible_controls(rt, &["notification-agent/n46", "notification-dismiss/n46"])?;
+    ensure!(!rt.accessibility_json().to_string().contains("No action"));
+    tap(rt, "notification-clear")?;
+    rt.paste("POLISH");
+    step(rt);
+    visible_controls(rt, &["notification-row/n46"])?;
+    ensure!(rt.find("notification-row/n0").is_none());
+    tap(rt, "notification-clear")?;
+    rt.paste("REVIEW device");
+    step(rt);
+    rt.update(|s, _| {
+        let event = &mut s.attention.notifications[46];
+        s.attention.agents.retain(|a| a.id != "reviewer");
+        event.agent = None;
+        event.body = "Is the device layout ready?".into();
+        event.at = 0;
+    });
+    rt.set_viewport((360., 760.), 1.);
+    step(rt);
     rt.set_keyboard_inset(580.);
     step(rt);
     visible_controls(
@@ -520,6 +835,9 @@ fn search_alerts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("inbox-filtered-short.png"))?;
     tap(rt, "notification-clear")?;
     ensure!(focused(rt, "notification-query"));
+    for _ in 0..6 { step(rt); }
+    screenshot(rt, &dir.join("inbox-many-above-keyboard.png"))?;
+    visible_controls(rt, &["notification-filter", "notification-title/n0"])?;
     rt.key(Key::Text("d".into()).into());
     step(rt);
     ensure!(
@@ -587,8 +905,10 @@ fn terminal_info(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let heading = elements.iter().find(|node| node.text.as_deref() == Some("Working directory"))
             .context("Working directory label")?.rect;
         let copy = rt.presented("copy-working-directory").context("Copy path")?.0;
-        if width == 195. {
-            ensure!(copy[1] >= heading[1] + heading[3], "Stack actions at hinge width: {heading:?} {copy:?}");
+        if width <= 256. {
+            let path = rt.presented("terminal-working-path").context("Working path")?.0;
+            ensure!(path[1] >= heading[1] + heading[3] && copy[1] >= path[1] + path[3],
+                "Keep the directory with its label: {heading:?} {path:?} {copy:?}");
         }
         for key in [
             "inspector-terminal-details",
@@ -604,7 +924,14 @@ fn terminal_info(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }
     }
     tap(rt, "copy-working-directory")?;
+    screenshot(rt, &dir.join("terminal-path-copied.png"))?;
     ensure!(clipboard.text().as_deref().map(String::as_str) == Some("~/projects/native-workspace"));
+    ensure!(rt.find("navigation-feedback").is_some(), "Copy path needs visible confirmation");
+    rt.update(|s, tx| {
+        navigation::poll_feedback(s, Instant::now() + Duration::from_secs(4), tx);
+    });
+    step(rt);
+    ensure!(rt.find("navigation-feedback").is_none());
     rt.set_viewport((412., 800.), 1.);
     step(rt);
     tap(rt, "inspector-terminal-details")?;
@@ -699,6 +1026,27 @@ fn task_resources(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         problems.is_empty(),
         "Task actions are too small: {problems:?}"
     );
+    tap(rt, "task-link-url")?;
+    rt.ime(rune::Ime::Commit("https://example.org/review".into()));
+    rt.set_keyboard_inset(380.);
+    for _ in 0..8 { step(rt); }
+    screenshot(rt, &dir.join("task-link-keyboard.png"))?;
+    visible_controls(rt, &["task-link-url", "task-link-label", "task-link-add"])?;
+    tap(rt, "task-link-label")?;
+    rt.ime(rune::Ime::Commit("Review notes".into()));
+    step(rt);
+    ensure!(focused(rt, "task-link-label"));
+    for width in [1100., 390., 256.] {
+        rt.set_viewport((width, 800.), 1.);
+        for _ in 0..8 { step(rt); }
+        screenshot(rt, &dir.join(format!("task-link-keyboard-{width}.png")))?;
+        visible_controls(rt, &["task-link-url", "task-link-label", "task-link-add"])?;
+        ensure!(focused(rt, "task-link-label"), "Lost link label focus at {width}");
+    }
+    rt.set_keyboard_inset(0.);
+    step(rt);
+    rt.update(|_, tx| tx.scroll_to_instant("inspector-activity-scroll", 0., 0.));
+    step(rt);
     rt.update(|s, _| {
         s.attention
             .task_links
@@ -726,12 +1074,58 @@ fn task_resources(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, tx| {
         navigation::poll_feedback(s, Instant::now() + Duration::from_secs(4), tx);
     });
-    android_back(rt);
+    tap(rt, "task-links")?;
+    tap(rt, "task-pages")?;
+    question_choices(rt, dir)?;
     rt.update(|s, _| {
         s.attention.agents.retain(|a| a.id != "editor");
         s.attention.task_links.clear();
         s.attention.task_pages.clear();
     });
     println!("PASS task resources expose full touch actions and copy the exact path or URL");
+    Ok(())
+}
+
+fn question_choices(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    rt.update(|s, _| {
+        s.attention.questions.push(serde_json::from_value(json!({
+            "id":"rollout", "agent":"editor", "session":"session:demo", "block":"block:demo",
+            "body":"How should we release the notification fix?",
+            "details":{
+                "context":"The staged rollout can be reverted.",
+                "groups":[{"heading":"Release strategy", "options":[
+                    {"label":"Canary rollout", "text":"Start with 5% of devices and check for errors.", "recommended":true},
+                    {"label":"Immediate release", "text":"Update all devices.", "recommended":false}
+                ]}]
+            }
+        })).unwrap());
+    });
+    step(rt);
+    open_question_card(rt, "rollout")?;
+    for width in [390., 256.] {
+        rt.set_viewport((width, 800.), 1.);
+        step(rt);
+        screenshot(rt, &dir.join(format!("question-choices-{width}.png")))?;
+        visible_controls(rt, &["question-body/rollout", "question-advice/rollout/0/0",
+            "question-reply/rollout", "question-copy/rollout", "question-resolve/rollout"])?;
+        let nodes = rt.elements();
+        let words = nodes.iter().find(|node| node.text.as_deref().is_some_and(|text| text.starts_with("Start with 5%")))
+            .context("Missing option description")?;
+        ensure!(words.rect[2] >= 100. && words.rect[0] + words.rect[2] <= width,
+            "Option description squeezed between label and recommendation: {:?}", words.rect);
+    }
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(rt, "question-copy/rollout")?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some(concat!(
+        "How should we release the notification fix?\n\nThe staged rollout can be reverted.\n\n",
+        "Release strategy\n- Canary rollout (recommended) - Start with 5% of devices and check for errors.",
+        "\n- Immediate release - Update all devices."
+    )));
+    tap(rt, "question-reply/rollout")?;
+    for _ in 0..6 { step(rt); }
+    ensure!(focused(rt, "compact-terminal-input"), "Reply should focus the current draft");
+    ensure!(rt.state.compact_drawer.is_none());
+    rt.update(|s, _| s.attention.questions.retain(|q| q.id != "rollout"));
     Ok(())
 }

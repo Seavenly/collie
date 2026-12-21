@@ -43,7 +43,13 @@ impl Worker {
                         .build()
                         .call()
                         .context("Could not read the Rex host's project directories")
-                        .and_then(|response| decode(response, 2 * 1024 * 1024));
+                        .and_then(|response| {
+                            match response.status().as_u16() {
+                                404 => anyhow::bail!("Project scan unavailable. Enter a full path."),
+                                401 | 403 => anyhow::bail!("Check Collie Server access in Servers."),
+                                _ => decode(response, 2 * 1024 * 1024),
+                            }
+                        });
                     if send
                         .send(response.map_err(|error| error.to_string()))
                         .is_err()

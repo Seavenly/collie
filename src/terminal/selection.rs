@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::time::Instant;
 
 use collie::{
@@ -65,8 +66,7 @@ pub(super) fn copy_screen(s: &mut State, screen: &RoutedTerminal, tx: &mut Tx) {
     if text.is_empty() {
         copy_problem(s, "The terminal screen is empty", tx);
     } else {
-        tx.copy(text.to_owned());
-        navigation::set_confirmation(s, "Copied", "Terminal screen copied", tx);
+        navigation::copy_with_feedback(s, text.to_owned(), "Copied", "Terminal screen copied", tx);
     }
     tx.focus_when_shown(screen.focus(), tx.by_keys());
 }
@@ -211,7 +211,7 @@ pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El
             .child(
                 ui::primary_button("terminal-touch-copy", "Copy", copy_touch)
                     .label("Copy terminal selection")
-                    .disabled(rows == 0)
+                    .disable_action_if(rows == 0)
                     .h(44.0),
             ),
     )
@@ -493,9 +493,10 @@ pub(crate) fn poll_copy(s: &mut State, tx: &mut Tx) -> bool {
     }
     match copy.reply.try_recv() {
         Ok(Ok(Some(text))) => {
-            tx.copy(text);
             if copy.touch {
-                navigation::set_confirmation(s, "Copied", "Terminal selection copied", tx);
+                navigation::copy_with_feedback(s, text, "Copied", "Terminal selection copied", tx);
+            } else {
+                navigation::copy_and_announce(tx, text, "Terminal selection copied");
             }
         }
         Ok(Ok(None)) | Err(TryRecvError::Closed) => {

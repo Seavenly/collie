@@ -119,6 +119,7 @@ else:
 """)
     socket = root / "rex.sock"
     env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", REX_SERVER=str(socket), COLLIE_SOCKET=str(socket))
+    env["ZDOTDIR"] = str(root / "login-profile")
     fixture_login.keep_path(env, root / "login-profile")
     config = root / "rex.lua"
     config.touch()
@@ -131,7 +132,9 @@ else:
         assert rex.poll() is None and time.monotonic() < deadline, "Fixture Rex did not start."
         time.sleep(.02)
     host = str(Path(__file__).with_name("hq-host.py"))
-    service = subprocess.Popen([sys.executable, host, "serve", "--port", "0"], env=env,
+    server = os.environ.get("COLLIE_TEST_SERVER")
+    startup = [server, "serve"] if server else [sys.executable, host, "serve"]
+    service = subprocess.Popen([*startup, "--port", "0"], env=env,
                                stdout=subprocess.PIPE, text=True)
     stack.callback(stop, service)
     address = service.stdout.readline().split()[-1]
@@ -155,6 +158,9 @@ else:
     patch = raw.decode()
     assert "+first change" in patch and "+second change" in patch
     assert "untouched.txt" not in patch and "edited independently" not in patch
+    from hashlib import blake2s
+    common = git(project, "merge-base", base, head)
+    assert headers[VERSION] == blake2s(f"{common}:{head}".encode(), digest_size=16).hexdigest()
     ticket = headers[TICKET]
     assert ticket and re.fullmatch(r"[0-9a-f]{32}", ticket)
     assert (project / ".git/index").read_bytes() == index, "Review wrote the index."
@@ -233,6 +239,10 @@ else:
     assert unstaged_patch.startswith(b"diff --git ") and b"\x00" not in unstaged_patch
     assert b"+exact staged baseline" in staged_patch and b"+last change in the working tree" in unstaged_patch
     assert staged_headers[VERSION] != working_headers[VERSION]
+    for header, ref in [(staged_headers, "HEAD"), (working_headers, "")]:
+        blob = git(project, "rev-parse", f"{ref}:{FILE}")
+        stamp = json.dumps([[FILE, blob]], separators=(",", ":"))
+        assert header[VERSION] == blake2s(stamp.encode(), digest_size=16).hexdigest()
     assert local_patch("unstaged")[1][VERSION] == working_headers[VERSION]
     assert (project / ".git/index").read_bytes() == index_before, "Reading context rewrote the index"
     assert (project / FILE).read_text() == "\n".join(working) + "\n", "Reading context edited the worktree"

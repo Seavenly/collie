@@ -132,9 +132,11 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setMetered(
     activity: JObject<'_>,
     value: jni::sys::jboolean,
     known: jni::sys::jboolean,
+    radio: jni::sys::jint,
 ) {
     update_current(env, activity, |_| {
         if interest().visible {
+            crate::ssh::handoff::radio(radio);
             set_metered((known != 0).then_some(value != 0));
         }
     });
@@ -149,6 +151,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_networkAvailable
 ) {
     update_current(env, activity, |_| {
         if interest().visible {
+            crate::ssh::handoff::network_changed();
             REFRESH_ON_RESUME.store(true, Ordering::Release);
             crate::worker::resume_connections();
         }

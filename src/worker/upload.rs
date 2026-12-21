@@ -1,4 +1,5 @@
 //! Rex's terminal upload protocol streams files without loading them into memory.
+use super::UploadStatus;
 use crate::{
     backend::{Backend, Target},
     protocol::{Endpoint, Socket, connect_socket},
@@ -19,12 +20,33 @@ use tokio_tungstenite::tungstenite::{Message, protocol::frame::coding::CloseCode
 const PROTOCOL: &str = "rex.data.bytes.v1";
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
+fn upload_error(message: &str) -> String {
+    if message.contains("the disk that holds uploads") && message.contains("uploads must leave") {
+        return "Rex is low on storage. Free space on the server and try again.".into();
+    }
+    message.to_owned()
+}
+
+#[test]
+fn upload_storage_warning_identifies_the_host() {
+    let message = upload_error(
+        "conflict: the disk that holds uploads has 1382072320 bytes free, and uploads must leave 2147483648",
+    );
+    assert!(message.contains("server") && !message.contains("1382072320"));
+    assert_eq!(upload_error("Another conflict"), "Another conflict");
+}
+
 pub(super) async fn to_terminal(
     endpoint: Endpoint,
     target: Target,
     file: FileHandle,
+    progress: impl Fn(UploadStatus),
 ) -> Result<()> {
     let (name, input, size) = tokio::task::spawn_blocking(move || prepare(file)).await??;
+    progress(UploadStatus::Sending {
+        sent: 0,
+        total: size,
+    });
     let mut backend = Backend::connect_endpoint(&endpoint).await?;
     backend.attach(&target.session).await?;
     let response = backend
@@ -33,7 +55,11 @@ pub(super) async fn to_terminal(
             "upload_begin",
             json!({"name": name, "size": size, "ref": format!("upload:{}", uuid::Uuid::new_v4())}),
         )
-        .await?;
+        .await
+        .map_err(|error| match crate::protocol::request_message(&error) {
+            Some(message) => anyhow::Error::msg(upload_error(message)),
+            None => error,
+        })?;
     let ticket = URL_SAFE_NO_PAD.decode(
         response["ticket"]
             .as_str()
@@ -63,7 +89,7 @@ pub(super) async fn to_terminal(
         }
     };
     tokio::select! {
-        result = transfer(wire, tokio::fs::File::from_std(input), size) => result,
+        result = transfer(wire, tokio::fs::File::from_std(input), size, progress) => result,
         result = keep_control_alive => result,
     }
 }
@@ -89,7 +115,7 @@ fn prepare(file: FileHandle) -> Result<(String, File, u64)> {
         // Stage it privately so Rex always receives the exact announced length.
         #[cfg(all(target_os = "android", feature = "android-client"))]
         let mut spool = tempfile::tempfile_in(
-            crate::android_ssh::private_directory()
+            crate::ssh::private_directory()
                 .context("Android private storage is unavailable")?,
         )?;
         #[cfg(not(all(target_os = "android", feature = "android-client")))]
@@ -110,10 +136,16 @@ fn prepare(file: FileHandle) -> Result<(String, File, u64)> {
     Ok((name, input, size))
 }
 
-async fn transfer(wire: Socket, mut input: tokio::fs::File, size: u64) -> Result<()> {
+async fn transfer(
+    wire: Socket,
+    mut input: tokio::fs::File,
+    size: u64,
+    progress: impl Fn(UploadStatus),
+) -> Result<()> {
     let (mut output, mut replies) = wire.split();
     let upload = async {
         let mut remaining = size;
+        let mut reported = std::time::Instant::now();
         let mut buffer = vec![0; 64 * 1024];
         while remaining > 0 {
             let length = remaining.min(buffer.len() as u64) as usize;
@@ -125,6 +157,14 @@ async fn transfer(wire: Socket, mut input: tokio::fs::File, size: u64) -> Result
                 .send(Message::Binary(buffer[..length].to_vec().into()))
                 .await?;
             remaining -= length as u64;
+            // Coalesce local updates. Never send progress probes over SSH.
+            if remaining > 0 && reported.elapsed() >= Duration::from_millis(250) {
+                progress(UploadStatus::Sending {
+                    sent: size - remaining,
+                    total: size,
+                });
+                reported = std::time::Instant::now();
+            }
         }
         ensure!(
             input.read(&mut buffer[..1]).await? == 0,
@@ -132,6 +172,7 @@ async fn transfer(wire: Socket, mut input: tokio::fs::File, size: u64) -> Result
         );
         // A zero-length binary frame ends this direction of a Rex byte stream.
         output.send(Message::Binary(Vec::new().into())).await?;
+        progress(UploadStatus::Confirming);
         Ok::<_, anyhow::Error>(())
     };
     let confirmation = async {
@@ -148,6 +189,7 @@ async fn transfer(wire: Socket, mut input: tokio::fs::File, size: u64) -> Result
     };
     tokio::time::timeout(Duration::from_secs(15 * 60), async {
         tokio::try_join!(upload, confirmation)?;
+        progress(UploadStatus::Confirming);
         Ok::<_, anyhow::Error>(())
     })
     .await

@@ -253,6 +253,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let question = "Why does this change need to live here?";
     rt.paste(question);
     tap(rt, "review-question-copy")?;
+    for _ in 0..4 { step(rt); }
     ensure!(
         clipboard.text().is_some_and(|text| {
             text.contains(question) && text.contains("src/a small b test.rs:")

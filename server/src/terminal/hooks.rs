@@ -1,0 +1,309 @@
+//! Offline provider tool events. Decide on compatibility before touching state.
+//! Session registration, retirement and tool writes share the immediate lock.
+mod activity;
+mod approvals;
+pub(crate) mod briefs;
+mod completion;
+mod delegation;
+mod links;
+mod questions;
+mod registration;
+mod review_prompt;
+use registration::Registration;
+pub(crate) use registration::require_idle;
+mod reply;
+pub(crate) mod stalled;
+mod titles;
+use super::pins;
+use crate::{database, host, rex};
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use uuid::Uuid;
+
+fn digest(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+struct Hook<'a> {
+    db: &'a Connection,
+    root: &'a Path,
+    provider: &'a str,
+    conversation: String,
+    turn: String,
+    child: Option<String>,
+    address: [String; 2],
+    agent: Option<String>,
+    payload: &'a Value,
+    event: &'a str,
+    tool: &'a str,
+}
+
+/// Import a conversation before starting its provider. Background viewers
+/// never deliver SessionStart, so register them under the ticket claim lock.
+pub(crate) struct Import {
+    registration: Registration,
+    payload: Value,
+}
+impl Import {
+    pub async fn prepare(cwd: &Path, title: &str, viewer: bool) -> Result<Self> {
+        let payload = serde_json::json!({"source":"resume","cwd":cwd,"session_title":title});
+        let mut registration = Registration::prepare(&payload).await?;
+        registration.viewer = viewer;
+        Ok(Self {
+            registration,
+            payload,
+        })
+    }
+    pub fn register(
+        self,
+        db: &Connection,
+        root: &Path,
+        provider: &str,
+        conversation: &str,
+        address: &[String; 2],
+    ) -> Result<String> {
+        anyhow::ensure!(
+            super::active_agent(db, &address[0], &address[1])?.is_none(),
+            "This terminal already owns another conversation."
+        );
+        let mut hook = Hook {
+            db,
+            root,
+            provider,
+            conversation: conversation.to_owned(),
+            turn: String::new(),
+            child: None,
+            address: address.clone(),
+            agent: None,
+            payload: &self.payload,
+            event: "SessionStart",
+            tool: "",
+        };
+        hook.register(&self.registration)?;
+        hook.agent
+            .ok_or_else(|| anyhow::anyhow!("Could not register the conversation."))
+    }
+}
+
+fn identity(raw: &Value) -> Option<String> {
+    Some(Uuid::parse_str(raw.as_str()?).ok()?.to_string())
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
+    let Ok(payload) = serde_json::from_slice::<Value>(raw) else {
+        return Ok(false);
+    };
+    let event = payload["hook_event_name"].as_str().unwrap_or_default();
+    let delegated = provider == "codex" && !payload["agent_id"].is_null();
+    let start = event == "SessionStart";
+    if start && payload["source"] == "compact" {
+        return Ok(true);
+    }
+    let lifecycle = start
+        || matches!(event, "UserPromptSubmit" | "Stop")
+        || (delegated && matches!(event, "SubagentStart" | "SubagentStop"))
+        || matches!(
+            (provider, event),
+            ("codex", "Interrupt") | ("claude", "SessionEnd")
+        );
+    if delegated && matches!(event, "SessionStart" | "Stop" | "Interrupt") {
+        return Ok(true);
+    }
+    if !lifecycle
+        && !matches!(
+            event,
+            "PreToolUse" | "PermissionRequest" | "PostToolUse" | "PostToolUseFailure"
+        )
+    {
+        // Providers may add events to existing hook groups. The legacy
+        // handlers also ignore events outside their supported lifecycle.
+        return Ok(true);
+    }
+    let Some(conversation) = identity(&payload["session_id"]) else {
+        return Ok(false);
+    };
+    let tool = payload["tool_name"].as_str().unwrap_or_default();
+    if !lifecycle && !payload["tool_name"].is_string() {
+        return Ok(true);
+    }
+    let mut child = None;
+    let mut turn = String::new();
+    if provider == "codex" && !start {
+        if let Some(id) = payload["turn_id"].as_str().filter(|id| !id.is_empty()) {
+            turn = digest(id);
+        } else if event != "UserPromptSubmit" || delegated {
+            return Ok(true);
+        }
+        if delegated {
+            let Some(id) = identity(&payload["agent_id"]).filter(|c| c != &conversation) else {
+                return Ok(true);
+            };
+            turn = digest(&format!("{id}:{turn}"));
+            child = Some(id);
+        }
+        if event == "PostToolUseFailure" {
+            return Ok(true);
+        }
+    }
+    let root = host::state()?;
+    let mut db = database::initialize(&root)?;
+    let address = rex::terminal().await?;
+    let mut registration = if start {
+        Some(Registration::prepare(&payload).await?)
+    } else {
+        None
+    };
+    loop {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        database::check(&tx)?;
+        let agent = super::active_agent(&tx, &address[0], &address[1])?;
+        let mut hook = Hook {
+            db: &tx,
+            root: &root,
+            provider,
+            conversation: conversation.clone(),
+            child: child.clone(),
+            turn: turn.clone(),
+            address: address.clone(),
+            agent,
+            payload: &payload,
+            event,
+            tool,
+        };
+        if start {
+            hook.register(registration.as_ref().unwrap())?;
+        } else {
+            let eligible = hook.eligible()?;
+            if provider == "codex" && !delegated && event == "UserPromptSubmit" {
+                if !eligible && (turn.is_empty() || !hook.returning_parent()?) {
+                    return Ok(true);
+                }
+                let implicit = !eligible || hook.agent.is_none();
+                if implicit && registration.is_none() {
+                    // Discovery may launch Git. Recheck ownership and replay
+                    // state under a fresh transaction when it returns.
+                    drop(tx);
+                    registration = Some(Registration::prepare(&payload).await?);
+                    continue;
+                }
+                if !turn.is_empty()
+                    && tx.execute(
+                        "INSERT INTO codex_turns VALUES(?,?,0) ON CONFLICT DO NOTHING",
+                        params![conversation, turn],
+                    )? == 0
+                {
+                    return Ok(true);
+                }
+                if implicit {
+                    hook.register(registration.as_ref().unwrap())?;
+                }
+                hook.begin()?;
+            } else if eligible {
+                hook.apply(raw)?;
+            }
+        }
+        tx.commit()?;
+        return Ok(true);
+    }
+}
+
+impl Hook<'_> {
+    fn eligible(&self) -> Result<bool> {
+        let tracked: Option<String> = self
+            .db
+            .query_row(
+                "SELECT id FROM agent_sessions WHERE provider=? AND agent_id=?",
+                params![self.provider, self.conversation],
+                |r| r.get(0),
+            )
+            .optional()?;
+        // Both absent means the hook raced SessionStart. Keep its identity
+        // private until that conversation is bound to the terminal.
+        if tracked != self.agent {
+            return Ok(false);
+        }
+        if self.provider == "codex"
+            && (matches!(
+                self.event,
+                "PreToolUse" | "PermissionRequest" | "SubagentStart"
+            ) || (self.child.is_some() && self.event == "UserPromptSubmit"))
+            && self
+                .db
+                .prepare("SELECT 1 FROM codex_turns WHERE conversation=? AND turn=? AND retired=1")?
+                .exists(params![self.conversation, self.turn])?
+        {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+    fn apply(&self, raw: &[u8]) -> Result<()> {
+        if let Some(child) = &self.child
+            && matches!(
+                self.event,
+                "SubagentStart" | "SubagentStop" | "UserPromptSubmit"
+            )
+        {
+            return self.delegation(child);
+        }
+        if self.event == "UserPromptSubmit" {
+            return self.begin();
+        }
+        if matches!(self.event, "SessionEnd" | "Interrupt" | "Stop") {
+            return self.finish();
+        }
+        if self.event == "PermissionRequest" {
+            return self.approval(raw);
+        }
+        if self.event.starts_with("PostToolUse") {
+            if let Some(agent) = self.agent.as_deref() {
+                self.links(agent)?;
+            }
+            if self.provider != "codex" || self.tool != "request_user_input" {
+                self.approval(raw)?;
+            }
+        }
+        self.question()
+    }
+    fn ask(&self, key: &str, body: &str, kind: &str, details: Option<Value>) -> Result<()> {
+        let owner = format!("{}:{}", self.provider, self.conversation);
+        pins::current(self.db, self.address.clone())?.hook(&owner, key, body, kind, details)
+    }
+}
+
+pub(crate) fn resolve_approvals(
+    db: &Connection,
+    agent: &str,
+    address: &[String; 2],
+    now: i64,
+) -> Result<()> {
+    db.execute("UPDATE questions SET resolved=? WHERE agent=? AND session=? AND block=? AND kind='approval'
+        AND resolved IS NULL",params![now,agent,address[0],address[1]])?;
+    Ok(())
+}
+
+pub(crate) fn remove_markers(root: &Path, address: &[String; 2]) -> Result<()> {
+    if address.iter().any(|id| id.contains('/')) {
+        return Ok(());
+    }
+    for directory in ["claude-permissions", "codex-permissions"] {
+        match std::fs::remove_file(root.join(directory).join(address.join("_"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn relocate(db: &Connection, agent: &str, address: &[String; 2]) -> Result<()> {
+    for table in ["questions", "waits", "reports", "task_notes"] {
+        db.execute(
+            &format!("UPDATE {table} SET session=?,block=? WHERE agent=?"),
+            params![address[0], address[1], agent],
+        )?;
+    }
+    Ok(())
+}

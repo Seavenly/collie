@@ -66,9 +66,9 @@ impl View {
 
     pub(super) fn calendar_status(&self) -> &'static str {
         if self.reader.is_none() {
-            "Calendar needs the HQ connection."
+            "Connect to Collie Server to use the calendar."
         } else if self.preview.is_some() {
-            "Calendar unavailable from this HQ connection."
+            "This version of Collie Server has no calendar."
         } else {
             "Reading the Rex host’s calendar…"
         }
@@ -133,7 +133,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     Some(Ok(preview))
                 }
-                Ok(None) => Some(Err("The HQ service does not provide wait previews.".into())),
+                Ok(None) => Some(Err("Collie Server does not provide wait previews.".into())),
                 Err(error) => Some(Err(error)),
             };
             changed = true;

@@ -159,7 +159,18 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     step(rt);
     ensure!(active_composer_text(&rt.state) == draft);
     touch(rt, "compact-terminal-keys")?;
+    let check_labels = |rt: &Runtime<State>| -> Result<()> {
+        let nodes = rt.elements();
+        let keys = nodes.iter().filter(|node| node.path.contains("compact-special-keys")
+            && node.text.is_some()).collect::<Vec<_>>();
+        ensure!(keys.len() >= 5, "Missing terminal shortcuts");
+        for key in keys {
+            ensure!(!key.text_cut, "Terminal shortcut truncated: {:?}", key.text);
+        }
+        Ok(())
+    };
     screenshot(rt, &directory.join("terminal-touch-keys-with-ime.png"))?;
+    check_labels(rt)?;
     ensure!(
         focused(rt, "compact-terminal-input"),
         "Opening special keys should keep the soft keyboard focused on the composer"
@@ -197,6 +208,13 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
     }
     screenshot(rt, &directory.join("terminal-touch-control-keys-with-ime.png"))?;
+    check_labels(rt)?;
+    for (top, bottom) in [("a", "r"), ("c", "u"), ("d", "w"), ("e", "z")] {
+        let rect = |id| rt.presented(&format!("compact-special-key/{id}")).map(|v| v.0);
+        let a = rect(top).context("Top shortcut")?;
+        let b = rect(bottom).context("Bottom shortcut")?;
+        ensure!((a[0] - b[0]).abs() <= 1. && b[1] >= a[1] + 44., "Uneven Ctrl rows: {a:?} / {b:?}");
+    }
     touch(rt, "compact-terminal-control-keys")?;
     touch(rt, "compact-terminal-navigation-keys")?;
     for (key, bytes) in [
@@ -214,6 +232,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
     }
     screenshot(rt, &directory.join("terminal-touch-navigation-keys-with-ime.png"))?;
+    check_labels(rt)?;
     rt.set_keyboard_inset(0.0);
     step(rt);
     crate::proof::android_back(rt);

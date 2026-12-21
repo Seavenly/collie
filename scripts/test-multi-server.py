@@ -43,8 +43,12 @@ def serve_hq(marker, created, token):
                 used = 17 if marker == "FIRST" else 62
                 self.respond(dict(accounts=[dict(provider="codex", label="",
                                                 windows=[dict(label="7d", used=used)])]))
+            elif self.path == "/v1/repos?refresh=1":
+                # Initial discovery returns 404. Only an explicit rescan succeeds.
+                self.respond(dict(paths=["/projects/office-repo"], scanning=False))
             elif self.path.startswith("/v1/attention"):
                 self.respond(dict(questions=[], waits=[], reports=[], agents=[agent, archived],
+                                  archived_waits={archived["id"]: dict(note="Check deployment logs", ready=False)},
                                   notifications=[brief] if dismissed.is_set() else [note, brief]))
             else:
                 self.send_error(404)

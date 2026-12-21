@@ -2,7 +2,7 @@
 
 See [the staged package migration and push setup](PUSH.md) for the new Android application ID.
 
-Android runs the same Collie views, Rex worker, and HQ workflows as desktop.
+Android runs the same Collie views, Rex worker, and Collie Server workflows as desktop.
 A compact window uses drawers and full-width workspaces. Unfolded windows
 can show multiple panes. In unfolded Command, tap **Details** at the top
 right, then **Usage** in the panel header for account limits. Tap **Details**
@@ -34,7 +34,7 @@ Drag either drawer in from its edge. Drag the drawer header back toward
 that edge, tap Close, or tap the dimmed area to dismiss it. Spaces and Agents
 can be collapsed independently.
 Hold a Space, agent task, or terminal tab for its contextual actions. Agent tasks
-offer Rename and Pin, plus wait actions when HQ is connected.
+offer Rename and Pin, plus wait actions when Collie Server is connected.
 To capture a scroll problem, open **Terminal actions > Record scroll trace**
 and reproduce it within 15 seconds. Then choose **Attach scroll trace** and
 press **Enter** after Rex pastes the path. The trace records touch timing,
@@ -93,12 +93,15 @@ In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
 In Command, open **Terminal actions** and choose **Attach file** to send a
 video, document, or other file up to 512 MiB through the Rex connection.
-Rex pastes the saved path into that terminal once the transfer finishes.
-Press **Enter** to give the path to the agent.
-For a PNG or JPEG, choose **Attach image** in Command’s **Terminal actions**
-menu or hold the terminal and choose **Attach image**. With HQ connected,
-Collie converts JPEGs to PNG. If HQ is unavailable, Command sends the original
-file through Rex. The image picker in Review requires HQ.
+The percentage shows how much Collie has sent. Wait for Rex to confirm
+the upload and paste the path into the terminal before pressing **Enter**.
+
+For a PNG or JPEG, tap the image icon next to the keyboard button in
+Command or Review’s Agent pane. Your draft stays in the composer. If the
+buttons would crowd the text, hold the terminal and choose **Attach image**.
+Command also lists it under **Terminal actions**. With Collie Server connected, Collie
+converts JPEGs to PNG. If Collie Server is unavailable, Command sends the original
+file through Rex. The image picker in Review requires Collie Server.
 
 Open **Details** and tap the server icon to see a warning on the affected
 server. Tap that server for the full message, **Retry now**, and connection
@@ -121,10 +124,11 @@ Manual setup remains available.
    generates the key inside its Android no-backup directory. Upgrades with the
    same signing key reuse it. The SSH account needs Unix-socket forwarding
    and permission to open the Rex socket.
-5. Leave automatic HQ selected. HQ uses SSH TCP forwarding to loopback port
-   8765. The initial check also needs permission to run a fixed command over
-   SSH to read the account’s HQ token. For forwarding-only SSH accounts,
-   select **Change HQ settings** and enter the credentials privately.
+5. Leave **Auto-connect Collie Server** on. Collie opens a second SSH
+   connection and forwards TCP to port 8765 on the host’s loopback interface.
+   The initial check also needs permission to run a fixed command over
+   SSH to read the account’s Collie Server token. For forwarding-only SSH accounts,
+   turn off **Auto-connect Collie Server** and enter the credentials privately.
 
 Collie saves its connection settings and last terminal in private Android
 storage. Reopening Collie also restores the last workspace for that Rex
@@ -136,7 +140,7 @@ Review drafts, viewed files, and local Git bookmarks are also scoped to the
 Rex connection. On upgrade, legacy Review data moves automatically when it
 has one known owner. Ambiguous legacy records stay in the settings file.
 If Command was showing a published task report, Collie reopens that report page
-after the same Rex terminal and Collie HQ reconnect. New input or an explicit
+after the same Rex terminal and Collie Server reconnect. New input or an explicit
 report link takes precedence during startup.
 Review restores an open report alongside its saved patch when the same
 companion agent still owns it.
@@ -147,7 +151,7 @@ restores its filters when the checkout, Git scope, and report's Rex task match.
 Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
 same public key. In **Settings** → **Servers**, choose the original server
-and tap **Edit connection**. Collie checks the new Rex and HQ
+and tap **Edit connection**. Collie checks the new Rex and Collie Server
 settings before replacing the saved connection. **Back** discards the edits.
 
 Open the left sidebar in Command and choose **Settings** → **About Collie**
@@ -221,7 +225,7 @@ The bar shows the percentage used. Its tick marks how much of
 the quota window has elapsed, so you can see how usage compares with an
 even pace. The tick appears on active windows with a known duration and reset.
 
-On the Rex host, Collie HQ reads Codex limits from the installed Codex app
+On the Rex host, Collie Server reads Codex limits from the installed Codex app
 server on demand and caches successful reads for 45 seconds. With an
 up-to-date HQ, **Refresh** bypasses that cache. Concurrent refreshes
 share the same check. Run
@@ -232,6 +236,28 @@ command and supplies the Collie recorder command for integrating it.
 
 See [Publish an Android update](#publish-an-android-update) to make a new
 build available through **Check for updates**.
+
+Open **Settings → Data usage → Offline reading and savings** for the copies
+on this phone. Choose an entry to read the saved version without contacting
+Rex or HQ. **Offline copy** is a read-only view. Only previously loaded
+pages and assets are available. Open the live report or original file link
+to check for changes. **Refresh** requests a fresh document. A remote file
+download still requires approval when it changes or you force a refresh.
+
+Android keeps up to 80 MiB of report pages and assets (512 entries, 16 MiB
+per entry) and 20 MiB of approved, versioned Rex previews (128 entries).
+Each pool evicts least recently accessed copies first. These files live in
+app-private storage excluded from backups. They survive restarts and
+disconnects. **Clear copies** removes them from this device and resets the
+savings total. Clear private copies before handing off a device. Live web
+previews, external websites and documents picked from the phone stay out
+of this cache.
+
+The savings estimate adds compressed payload bytes avoided and the previous
+transfer size for successful revision checks. It includes all networks and
+excludes headers, SSH overhead and offline opens. The Android traffic meter
+measures actual traffic separately. Update HQ on each server for conditional
+report downloads and gzip. Older servers can still send full documents.
 
 Tap a public HTTP or HTTPS link in a terminal to open Android's browser.
 Loopback links and HQ-published reports open in Collie's Browser. The
@@ -283,20 +309,23 @@ dismissal stays unavailable while the search field is open.
 
 Enable **Phone alerts** in the attention menu to receive system notifications
 for Claude and Codex completions, agent requests, and ready waits. Completions
-have their own Android notification channel and can appear while Collie is open.
+have their own Android notification channel. While Collie is open, check
+Activity for updates. Firebase and the live listener only post system
+notifications for these events when Collie is in the background.
 If Android disables a channel while Phone alerts are on, open Notifications
 or Settings and tap **Completions off** or **Activity alerts off** to review
 that channel in Android. Collie rechecks both when you return.
 
-HQ publishes completions reported through turn hooks. With the live listener,
-Collie also checks Rex’s agent status for sessions started outside HQ. Tap a completion alert to open the agent’s
-terminal. Each server keeps its own latest completion card. When you have
-multiple servers saved, Android shows the server name in the card header.
+Collie Server publishes completions reported through turn hooks. With the
+live listener, Collie also checks Rex for agents started outside Collie.
+Tap a completion alert to open the agent’s terminal. Each server keeps its
+own latest completion card. When you have multiple servers saved, Android
+shows the server name in the card header.
 The original connection uses “Home” until you name it. Updates to a visible
 completion card are quiet. Tap requests or waits to open their task in Activity.
 
 In a [push-enabled build](PUSH.md), granting notification permission lets
-Collie register with each connected HQ. Once all accept, Android receives
+Collie register with each connected Collie Server. Once all accept, Android receives
 encrypted events without an ongoing listener notification. Push delivery
 can continue after swiping Collie out of Recents. Turn off **Phone alerts**
 to stop receiving them. A force-stopped app must be reopened.
@@ -311,18 +340,85 @@ uncertain terminal input. Connection details show the last interruption
 category and a count for the lifetime of that server worker. They also
 show when the local action queue filled, separately from network drops.
 Adjacent resize and scroll events for the same terminal and visit are
-batched in both Command and Review. If Android reports a new default network while Collie is
-visible, workers waiting to retry can reconnect immediately. Live connections
-and servers you disconnected stay as they are.
+batched in both Command and Review.
 
-When the HQ SSH connection stops responding, Collie opens a replacement
+If Android reports a new default network while Collie is visible, workers
+waiting to retry can reconnect immediately. A VPN can keep the same network
+identity. Collie also checks for changes in the Wi-Fi and cellular transports
+that Android reports for that network. A VPN that hides the change can still
+delay detection. On a network
+change or return to the foreground, Collie checks each open SSH connection
+with a ping. After three seconds without a reply or any incoming data, it
+closes that connection so the affected reader can reconnect. Healthy
+connections stay open. This check never opens a connection to a server you
+disconnected.
+
+When the SSH connection to Collie Server stalls, Collie opens a replacement
 connection and retries establishing the forward before sending the request.
-Reports and alerts keep using the same local HQ address across reconnects.
-The HQ and update tunnels release their SSH connection 45 seconds after
+Reports and alerts keep the same local address across reconnects.
+The Collie Server and update tunnels release their SSH connections 45 seconds after
 the last stream closes. A download or open report stream can finish at
 its own pace. The next request opens a fresh connection if needed.
 
 Meeting recording and transcription use the optional macOS recorder.
+
+### Measure a Wi-Fi and cellular handoff
+
+In 0.2.254, open **Settings → Servers → tap the connected server name → Connection
+details → Test handoffs**. Leave Collie open. Wait for a few replies, then
+use Quick Settings to switch Wi-Fi off and on several times while mobile
+data stays enabled. Wait for replies to resume between switches. The test
+continues when you close Details. It stops after five minutes or when you
+tap **Stop test**. No shell command or manual stopwatch is needed.
+
+Return to the selected server’s terminal and scroll while testing. The
+test observes the usual SSH recovery path and uses bare TCP probes to
+measure reachability. No extra SSH login is attempted. A failed transport
+closes previews on that connection. Reopen them after recovery.
+
+**Copy timings** copies the diagnostic JSON without the rest of Connection
+details. **Save to server** sends the report over the selected Collie
+Server’s authenticated connection. It works with forwarding-only SSH keys.
+The Rust server replaces its last report at `handoff-latest.json` in its
+state directory. Only a **Saved to server** receipt confirms success.
+With Python HQ, older servers or a failed upload, use **Copy timings**.
+**Clear test** clears the phone’s in-memory result. It leaves the saved
+file in place. One recording is kept at a time.
+
+From `tools/collie` on the SSH host, run `python3 scripts/read-handoffs.py`
+to print the newest saved timeline, or append a report path. It lists gaps
+of at least 1.5 seconds alongside the signals. Multiple signals can refer
+to the same switch. A missing interactive sample can also mean the selected
+terminal was read-only or unavailable.
+
+- The report contains relative milliseconds, app version and fixed event
+  labels. It contains no server address, account, keys, tokens, commands,
+  terminal contents or service response bodies.
+- `rex_ms` records successful read-only version calls about every 500 ms
+  on a dedicated control channel sharing the live Rex SSH connection.
+  `interactive_ms` lists the subset when Collie owned terminal sizing. A
+  terminal can accept input before size ownership returns. No keystrokes are injected. `http_ms` records HTTP status
+  responses about once a second through the existing Collie Server forward
+  when configured. Even a refusal of the anonymous HEAD request proves
+  HTTP reachability. This does not measure authenticated feed freshness.
+- `events_ms` records Android network signals, reported radio types when
+  available, SSH ping outcomes and replacement SSH authentication. A VPN
+  may hide a radio change or report several signals during one switch.
+  Fresh TCP checks also start after 1.5 seconds without Rex replies. They
+  target the existing SSH peer, retry up to once a second for 20 seconds,
+  and never send credentials or terminal data.
+- `ssh_recheck` is a second ping 750 ms after the first reply. A path that
+  stops working just after the initial reply can otherwise stay silent.
+  `control_ready` marks the Rex control handshake. `size_request`, `size_owned`
+  and `size_denied` distinguish terminal ownership from frame delivery.
+  `frame_received` samples incoming Command frames at most twice per second.
+  `frame_draw` marks building the terminal view with that sampled grid.
+  An idle terminal may produce no output. Hidden or superseded frames may
+  never be drawn. Neither marker measures physical screen presentation.
+- A gap is the time between replies. It includes the sample interval and
+  scheduling delay. Compare the last and next sample with the event times.
+  A successful TCP handshake alone cannot confirm SSH authentication or
+  terminal readiness. Sampling adds traffic and can affect recovery.
 
 ## Connect another server
 
@@ -338,16 +434,23 @@ On the destination host, as the SSH account that owns the running Rex server,
 run the [setup helper](../scripts/collie-setup.py) from the Collie directory.
 
 ```sh
-python3 scripts/collie-setup.py --install-hq
+python3 scripts/collie-setup.py --install-server
 ```
 
-The helper checks the local HQ attention endpoint. A healthy installation
-stays running. If HQ is offline, `--install-hq` installs or starts the
-Linux systemd user service or runs the existing macOS launchd installer
-from this checkout. Without that flag the helper asks first in a terminal
-and exits with instructions when run unattended. An occupied port with
-failed authentication stops setup. Use a trusted checkout and run as the
+The helper checks the local attention endpoint and leaves a healthy
+installation running. On a fresh Linux systemd or macOS launchd host,
+`--install-server` builds the [Rust preview](../README.md#collie-server-preview)
+with Cargo. On an existing host it starts the selected service and preserves
+its version. To switch a Python host to Rust, follow the upgrade instructions
+in the preview guide. Use `--install-hq` for a fresh Python installation.
+Without either flag, the helper asks before installing Python in a terminal
+and exits with instructions when unattended. An occupied port with failed
+authentication stops setup. Use a trusted checkout and run as the
 Rex user, without sudo.
+
+**Using Phone alerts?** [Configure Firebase push on this host](PUSH.md#add-push-to-another-rex-server)
+as well. The setup helper checks access to Collie Server only. One server without a working
+push sender keeps the ongoing listener notification visible for all servers.
 
 Copy the single `collie-v1:` line containing the machine name, NetBird IP,
 user, SSH port (22), Ed25519 host fingerprint and local Rex socket.
@@ -355,7 +458,7 @@ It contains no token. For a different address, SSH port or label use
 `--host studio.internal --port 2222 --name Studio`. For nonstandard
 installations use `--socket` or `--host-key` with an absolute socket path or
 the server’s Ed25519 public key file. The helper needs Python 3.9+, OpenSSH
-and, for automatic discovery, NetBird and Rex on PATH. HQ needs Python 3.10+.
+and, for automatic discovery, NetBird and Rex on PATH. Legacy HQ needs Python 3.10+.
 
 For a nearby phone, add `--qr` to the command on a trusted screen. The
 optional Python package `segno` draws the code locally. With uv, run
@@ -367,34 +470,38 @@ It cannot be combined with `--include-hq`. Verify the host before connecting.
 For plain text, transfer the line over a trusted channel. Choose **Paste setup code**,
 verify the host and fingerprint against the trusted server and tap **Save**
 (**Connect** on first launch). Pasting replaces the draft, including any
-HQ token. It never saves or initiates a connection. Existing saved endpoints
+Collie Server token. It never saves or initiates a connection. Existing saved endpoints
 cannot be replaced by paste. If the other agent has an earlier checkout,
 send it this request along with the phone public key.
 
 > Add my supplied phone public key once to this SSH account’s authorized_keys.
-> Preserve existing keys and restrictions. Ensure Collie HQ is running under
+> Preserve existing keys and restrictions. Ensure Collie Server is running under
 > this account on loopback port 8765 using the repository’s install instructions.
 > Return a single line starting
 > with collie-v1: immediately followed by compact JSON with name, host
 > (NetBird IP), user, port (SSH integer), socket (absolute path from rex
 > whoami --json without unix://) and fingerprint (SHA256: value from
-> ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub). No secrets or HQ token.
+> ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub). No secrets or Collie Server token.
 
-Automatic HQ is the default for first launch and additional Android servers
-as of 0.2.242, including codes from older helpers. After checking the pinned
+**Auto-connect Collie Server** (previously **Automatic HQ**) is on by default
+for new connections, including codes from older helpers. After checking the pinned
 SSH host key and Rex socket, Collie reads `~/.local/state/collie-hq/token`
-through that authenticated connection. It checks HQ through an SSH forward
+through that authenticated connection. It checks Collie Server through an SSH forward
 before saving. Failure leaves the draft open. Saved servers keep their existing
 configuration. To upgrade an existing terminal-only server, open
-**Edit connection → Use automatic HQ → Save**.
+**Edit connection**, turn on **Auto-connect Collie Server** and choose **Save**.
 
-For a nonstandard port or token location, use **Change HQ settings** and
+For a nonstandard port or token location, turn off **Auto-connect Collie Server** and
 supply the port and token privately. To use Rex alone, run the helper with
-`--skip-hq-check` and choose **Change HQ settings** after pasting. Leave the
-HQ fields blank. For older clients only, `--include-hq` embeds a plaintext
+`--skip-hq-check` and turn off **Auto-connect Collie Server** after pasting. Leave the
+port and token fields blank. For older clients only, `--include-hq` embeds a plaintext
 token in the code. Keep that code out of chat, logs and shared clipboards.
-The additional settings are encrypted with Android Keystore. A blank token
-on an edit keeps the current token when the HQ port stays the same.
+The additional settings are encrypted with Android Keystore. When editing
+an additional server, a blank token keeps the current token if the port
+stays the same. The original profile fills in its saved token. Clearing that
+token with automatic setup off switches the original profile to Rex alone.
+Changing only Collie Server settings keeps existing Rex terminals connected
+and leaves deliberately disconnected servers offline.
 
 Tap a server to see its controls. **Edit connection** changes the original SSH
 configuration. **Connection details** shows diagnostics for that server.
@@ -430,15 +537,15 @@ Explicit actions, resume and reconnect always request fresh details.
 In compact Command, linked pull requests refresh while Sessions or the PR
 inspector is visible. Closing both drawers stops those automatic reads.
 In compact Today, switching to Terminal or Triage pauses Engineering Brief
-progress checks. Research continues on HQ. Returning to Brief catches up
+progress checks. Research continues on the server. Returning to Brief catches up
 if a check is due.
 
 With the window visible, the alert service reuses the session list that
 Collie already loads. When Android stops the Activity, Collie pauses
 automatic workspace, Review and Today refreshes. If Phone alerts are off,
-it also pauses the HQ attention feed. Explicit requests still work and
+it also pauses the attention feed. Explicit requests still work and
 the active terminal stream can still transfer output. Returning to the app
-wakes the session reader and requests a conditional HQ attention refresh.
+wakes the session reader and requests an attention refresh.
 Rex workers waiting to retry skip their remaining delay (up to 12 seconds).
 Healthy terminals keep their streams, and deliberately disconnected servers
 stay disconnected. This does not cancel an SSH handshake or replay input.
@@ -457,8 +564,16 @@ query without sending keystrokes or reclaiming terminal ownership. Closing
 the pane or selecting a different terminal cancels the old retry.
 
 When encrypted push is active, the hidden window pauses the live alert
-reader. When the live listener is active instead, a hidden window checks HQ for requests and waits every four seconds. Rex checks retain
-block metadata, titles and statuses while skipping window layouts, working
+reader. With the live listener enabled and permission granted, Collie keeps
+its attention WebSocket through SSH for questions, waits and completions.
+Hiding the app drops workspace subscriptions and pauses new archive reads.
+Showing the app restores workspace subscriptions on the same connection.
+If a working stream drops, Collie immediately checks for missed alerts over
+HTTP and tries to restore the stream once. Repeated failures keep the
+listener on HTTP for at least 15 seconds. Background HTTP checks on older
+hosts and during fallback normally run every four seconds. Data saver and
+repeated failures increase the interval. Rex checks retain block metadata,
+titles and statuses while skipping window layouts, working
 directories and process lookups. Denying permission pauses these background
 checks and keeps the saved preference. Requests already underway may finish.
 The alert service can start its own reader if the shared reader disappears
@@ -466,21 +581,25 @@ or stalls for a full session interval plus three seconds. Fresh shared data
 releases that fallback connection. The service never uses a partial list to
 change your selection or rearrange the workspace.
 
-On a matching HQ host, unchanged attention, Review, Today and Epic feeds can
+With conditional HTTP reads, unchanged attention, Review, Today and Epic feeds can
 answer with a short HTTP response. The server still checks the current
 data on each request. Changes to a question, review, brief, clock minute
 or Epic graph return the complete response. Older hosts still return the full snapshot.
 A failed read forces a fresh copy before the client reuses the result.
-If HQ misses two attention checks in a row, Collie spaces out retries up
+If two HTTP attention checks fail in a row, Collie spaces out retries up
 to eight seconds in the foreground, or twelve with Data saver. Background
 alert retries can reach thirty seconds. Successful reads restore normal
 timing. Resuming the app or changing networks can trigger an earlier check.
-Archive retries also slow down until HQ reports a newer archive or the
+While the live listener runs in the background, its Android service watches
+for a network handoff or a return after network loss. It requests fresh
+attention through the existing reader and wakes disconnected Rex workers.
+A handoff does not resend keystrokes or restart a healthy terminal.
+Archive retries also slow down until the server reports a newer archive or the
 read succeeds. Today and Review slow their periodic reads after two
 consecutive failures. They resume normal timing after a successful response.
 A manual refresh still runs immediately.
 
-With a matching HQ update, Collie can also reuse unchanged pages of the
+With a compatible server, Collie can also reuse unchanged pages of the
 task archive after edits and retry interrupted reads. Large JSON snapshots
 can use gzip. Upgrading only the app keeps compatibility with older hosts.
 The [verification notes](../VERIFICATION.md) include measured transfer
@@ -504,9 +623,9 @@ unmetered Wi-Fi. The VPN may affect how Android classifies a connection.
 When Collie is hidden or network status is unknown, this mode conserves data.
 
 While saving data, session checks run every six seconds
-instead of two. Attention checks slow from one to three seconds in the
-foreground and from four to twelve seconds in the background with alerts
-enabled. Automatic Review queue checks slow from two to six seconds.
+instead of two. HTTP attention checks slow from one to three seconds
+in the foreground and from four to twelve seconds in the background with
+alerts enabled. Live attention events still arrive as they happen. Automatic Review queue checks slow from two to six seconds.
 Checks for linked pull requests in the sidebar slow from twelve to thirty
 seconds. Today and Epic check every thirty seconds instead of fifteen.
 Command checks Epic progress once a minute while Sessions is visible and
@@ -590,7 +709,7 @@ storage, Android lifecycle and system Back, WebView, and system notifications.
 | Today and Epic | Shared desktop fixtures exercise triage, notes, day switching, linked terminals, Epic navigation, and opening the associated story and review. |
 | Review, reports, and Git | Shared unit and UI tests cover report ownership, scoped patches, saved file and hunk filters, local Git bookmarks, and selection after resizing. The Android emulator fetched the published HTML. WebView callbacks, retry, and shortcut dispatch passed adapter tests with a simulated WebView. |
 | Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. The Android emulator rendered compact and wide Command and updated its live accessibility tree. |
-| Connection and settings | The disposable SSH fixture checks the host fingerprint, Rex socket, and HQ token. The Android emulator checked Keystore-protected storage and per-connection terminal restore after force-stop. |
+| Connection and settings | The disposable SSH fixture checks the host fingerprint, Rex socket, and Collie Server token. The Android emulator checked Keystore-protected storage and per-connection terminal restore after force-stop. |
 | System alerts | The Android emulator posted a background ready-wait notification and handled its exact HQ event from a cold alert intent. |
 
 Version 0.2.89 passed 96 shared Rust unit tests and the full desktop Review
@@ -600,7 +719,7 @@ Version 0.2.90 passed 97 Rust unit tests. The reconnect test simulates an
 SSH connection that stops answering new channel requests. Two concurrent HQ
 requests both recover through one replacement connection. A disposable
 OpenSSH, Rex, and HQ fixture also passed the Settings connection checks for
-the host fingerprint, Rex socket, HQ token, and a successful connection.
+the host fingerprint, Rex socket, Collie Server token, and a successful connection.
 
 Version 0.2.91 passed 98 Rust unit tests, the desktop Review, Today, and
 Epic fixtures, and the shared responsive renderer checks. The Review
@@ -1236,6 +1355,12 @@ the cell where it started. The Rex fixture verifies that a flick still scrolls
 the transcript after the finger crosses into the terminal program's footer.
 The coast requests the next display frame for each step.
 
+Each APK build checks the signature and alignment, then compares native
+method names in the signed DEX files with the exports of the packaged
+`libcollie.so`. This catches a missing Activity or service callback before
+publication. Exercise the [live listener](PUSH.md#check-the-listener-without-firebase)
+on Android to check notification delivery and network recovery.
+
 Run all eight local Android checks before publishing. They cover release
 feed transfers, signing with temporary keys, updates, Activity lifecycle,
 WebView, push registration, push encryption and alert delivery. They use a simulated WebView
@@ -1248,7 +1373,10 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/check-android.sh
 Use Java 21, Kotlin and Rust on `PATH`, Android SDK platform 35 and build
 tools 35.0.0. Use the HQ Python environment for push encryption or set
 `COLLIE_HQ_PYTHON` to its interpreter. The Activity fixture runs Cargo
-offline using cached dependencies. Its temporary build needs space for
+offline using cached dependencies. The push registration check builds Collie
+Server and verifies removal of a legacy binding against a disposable host.
+Set `COLLIE_TEST_SERVER` to an existing native executable to test that build.
+The temporary builds need space for
 native objects. Set `TMPDIR` to a writable disk directory if the default
 temporary filesystem is constrained.
 

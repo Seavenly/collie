@@ -51,7 +51,7 @@ pub(crate) fn clipboard_text(question: &Question) -> String {
 }
 
 /// Options short enough to read on one line, as `a Push now · b Hold until later`.
-const INLINE_OPTION: usize = 28;
+const INLINE_OPTION: usize = 18;
 
 fn compact_summary(details: &QuestionDetails) -> Option<String> {
     if let Some(recommendation) = &details.recommendation {
@@ -93,62 +93,69 @@ pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
         }));
     }
     if !details.context.is_empty() {
-        content = content.child(label(&details.context).wrap());
+        content = content.child(label(&details.context).wrap_anywhere());
     }
     for (group_index, group) in details.groups.iter().enumerate() {
         if !group.heading.is_empty() {
-            content = content.child(label(&group.heading).wrap());
+            content = content.child(
+                label(&group.heading)
+                    .color(color(theme::TEXT))
+                    .wrap_anywhere(),
+            );
         }
         let inline = group.options.len() <= 4
-            && group
-                .options
-                .iter()
-                .all(|option| {
-                    let suffix = if option.recommended { " recommended" } else { "" };
-                    option.label.chars().count() + 1 + option.text.chars().count() + suffix.len()
-                        <= INLINE_OPTION
-                });
+            && group.options.iter().all(|option| {
+                !option.recommended && option.label.len() + 1 + option.text.len() <= INLINE_OPTION
+            });
         let mut options = if inline {
             row().w_full().min_w(0.0).flex_wrap().gap(10.0)
         } else {
-            col().w_full().min_w(0.0).gap(3.0)
+            col().w_full().min_w(0.0).gap(8.0).py(3.)
         };
         for (option_index, option) in group.options.iter().enumerate() {
-            let words = if option.text.is_empty() {
-                None
+            let mut accessible = format!("{} {}", option.label, option.text);
+            if option.recommended {
+                accessible.push_str(" · recommended");
+            }
+            let heading = text(&option.label)
+                .font(font(12., 600.))
+                .color(color(theme::TEXT))
+                .min_w(0.)
+                .shrink()
+                .wrap_anywhere();
+            let description = (!option.text.is_empty()).then(|| {
+                text(&option.text)
+                    .font(font(12., 450.))
+                    .color(color(theme::PROSE))
+                    .wrap_anywhere()
+            });
+            let choice = if inline {
+                row()
+                    .gap(5.)
+                    .items_start()
+                    .child(heading)
+                    .children(description)
             } else {
-                let words = text(&option.text)
-                    .font(font(12.0, 400.0))
-                    .color(color(theme::TEXT));
-                Some(if inline {
-                    words
-                } else {
-                    words.grow(1.0).min_w(0.0).wrap()
-                })
-            };
-            let accessible = if option.recommended {
-                format!("{} {} · recommended", option.label, option.text)
-            } else {
-                format!("{} {}", option.label, option.text)
+                let title = row()
+                    .w_full()
+                    .min_w(0.)
+                    .flex_wrap()
+                    .gap(5.)
+                    .items_center()
+                    .child(heading)
+                    .children(option.recommended.then(|| {
+                        text("Recommended")
+                            .key(format!("question-advice/{id}/{group_index}/{option_index}"))
+                            .font(font(11., 550.))
+                            .color(color(theme::DONE))
+                    }));
+                col().w_full().gap(2.).child(title).children(description)
             };
             options = options.child(
-                row()
+                choice
                     .key(format!("question-option/{id}/{group_index}/{option_index}"))
                     .label(accessible.trim())
-                    .min_w(0.0)
-                    .gap(5.0)
-                    .items_start()
-                    .child(
-                        text(&option.label)
-                            .font(font(11.0, 500.0).mono())
-                            .color(color(theme::MUTED)),
-                    )
-                    .children(words)
-                    .children(option.recommended.then(|| {
-                        label("recommended")
-                            .key(format!("question-advice/{id}/{group_index}/{option_index}"))
-                            .color(color(theme::PROSE))
-                    })),
+                    .min_w(0.),
             );
         }
         content = content.child(options);
@@ -156,6 +163,6 @@ pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
     content.children(details.recommendation.as_ref().map(|value| {
         label(format!("Recommended · {value}"))
             .key(format!("question-recommendation/{id}"))
-            .wrap()
+            .wrap_anywhere()
     }))
 }

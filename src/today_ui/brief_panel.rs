@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::fmt::Write;
 
 use collie::today::{Brief, Clock, EditorSource, Format, Reference, ReferenceKind, Row, Snapshot};
@@ -172,7 +173,8 @@ impl BriefAction {
             Self::Refresh => s.today.read(s.today.day.clone()),
             Self::Copy => {
                 if let Some((snapshot, brief)) = document(s) {
-                    tx.copy(brief_text(snapshot, brief));
+                    let text = brief_text(snapshot, brief);
+                    crate::command_ui::navigation::copy_with_feedback(s, text, "Copied", "Brief copied", tx);
                 }
             }
             Self::Edit => {
@@ -245,7 +247,7 @@ pub(crate) fn actions_menu(s: &State, touch: bool, content_height: f32) -> Optio
                         })
                         .h(target_size(touch, 28.0))
                         .shortcut_hint(shortcut)
-                        .disabled(!action.enabled(s))
+                        .disable_action_if(!action.enabled(s))
                     }),
             ),
     )
@@ -426,7 +428,7 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
         navigation = navigation.child(current());
     }
     navigation = navigation.child(
-        chrome_button(ACTIONS, "⋯", s.today.brief_actions_open, |s, tx| {
+        crate::ui::controls::more_button(ACTIONS, s.today.brief_actions_open, |s, tx| {
             s.today.brief_actions_open = true;
             if tx.by_keys()
                 && let Some(action) = BriefAction::ALL
@@ -466,7 +468,12 @@ pub(super) fn view(s: &State, width: f32, touch: bool, show_hints: bool) -> El {
     let displayed = displayed(&s.today);
     let mut content = col().w_full().gap(5.0).py(3.0);
     if let Some(error) = &s.today.error {
-        content = content.child(crate::ui::controls::Feedback::Error.row(error).key("today-brief-error"));
+        let feedback = if s.today.hq_unavailable() {
+            crate::connection_ui::hq_unavailable("today-brief-servers", error)
+        } else {
+            crate::ui::controls::Feedback::Error.row(error)
+        };
+        content = content.child(feedback.key("today-brief-error"));
     }
     content = content.children(s.today.standup.feedback());
     if s.today.pending && displayed.is_none() {

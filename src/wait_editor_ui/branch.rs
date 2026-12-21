@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use collie::hq::{BranchPulls, PrCondition};
 use rune::{El, Tx, col};
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -16,7 +17,7 @@ pub(crate) struct BranchLookup {
 impl BranchLookup {
     pub(crate) fn interrupted(&mut self) {
         if self.pending.take().is_some() {
-            self.result = Some(Err("HQ disconnected while reading the branch.".into()));
+            self.result = Some(Err("Collie Server disconnected while reading the branch.".into()));
         }
     }
 }
@@ -55,7 +56,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
     let result = match pending.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => return false,
-        Err(TryRecvError::Closed) => Err("HQ disconnected while reading the branch.".into()),
+        Err(TryRecvError::Closed) => Err("Collie Server disconnected while reading the branch.".into()),
     };
     s.wait_branch.pending = None;
     if owned(s) {
@@ -121,7 +122,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                     .min_w(0.0)
                     .justify_start()
                     .help(caption)
-                    .disabled(!editable),
+                    .disable_action_if(!editable),
                 );
             }
         }

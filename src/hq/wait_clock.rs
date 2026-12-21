@@ -93,7 +93,7 @@ impl Client {
                     .with_config()
                     .limit(64 * 1024)
                     .read_json()?;
-                anyhow::ensure!(value.message.is_some(), "HQ rejected the deadline");
+                anyhow::ensure!(value.message.is_some(), "Collie Server rejected the deadline");
                 Ok(Some(value))
             }
             _ => decode(response, 64 * 1024).map(Some),

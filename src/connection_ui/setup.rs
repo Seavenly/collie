@@ -70,35 +70,43 @@ pub(crate) fn parse(text: &str) -> Result<Config> {
     })
 }
 
+pub(crate) fn actions(compact: bool, paste: Option<rune::El>, copy: Option<rune::El>) -> rune::El {
+    use crate::{theme, ui::color};
+    let group = if compact { rune::col() } else { rune::row() };
+    group
+        .key("setup-actions")
+        .w_full()
+        .gap(8.)
+        .children([paste, copy].into_iter().flatten().map(|button| {
+            let button = button.h(44.).border(1., color(theme::BORDER));
+            if compact {
+                button.w_full()
+            } else {
+                button.grow(1.).min_w(0.)
+            }
+        }))
+}
+
 pub(crate) fn hq_choice(
     automatic: bool,
     toggle: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
 ) -> rune::El {
-    use crate::ui::{chrome_button, label};
+    use crate::ui::{controls::setting_switch, label};
     rune::col()
+        .key("hq-setup")
         .w_full()
-        .gap(4.)
+        .gap(2.)
         .child(
-            label(if automatic {
-                "HQ connects automatically over SSH."
-            } else {
-                "Manual HQ settings"
-            })
-            .w_full()
-            .wrap_anywhere(),
+            setting_switch("setup-hq-mode", "Auto-connect Collie Server", automatic, toggle)
+                .w_full()
+                .justify_between()
+                .px(0.)
+                .h(44.),
         )
-        .child(
-            chrome_button(
-                "setup-hq-mode",
-                if automatic {
-                    "Change HQ settings"
-                } else {
-                    "Use automatic HQ"
-                },
-                false,
-                toggle,
-            )
-            .w_full()
-            .h(44.),
-        )
+        .children(automatic.then(|| {
+            label("Use SSH to connect agent features, Today and Review.")
+                .key("setup-hq-description")
+                .w_full()
+                .wrap_anywhere()
+        }))
 }

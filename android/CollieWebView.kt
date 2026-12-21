@@ -26,9 +26,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.FilterInputStream
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
@@ -41,6 +39,7 @@ internal class CollieWebView(
     private val focusRune: () -> Unit,
     initiallyStarted: Boolean,
     private val startup: WebViewStartup,
+    private val cache: ReadingCache = ReadingCache(activity.cacheDir),
 ) {
     private var activityStarted = initiallyStarted
     private var web: WebView? = null
@@ -95,7 +94,11 @@ internal class CollieWebView(
     }
 
     private data class Scope(val origin: Uri, val report: String?) {
-        val publishedReport: Boolean get() = report?.startsWith("/reports/") == true
+        var server = ""
+        var title = ""
+        var saved: ReadingCache.Entry? = null
+        @Volatile var force = false
+        val publishedReport: Boolean get() = saved == null && report?.startsWith("/reports/") == true
 
         fun interactive(url: Uri): Boolean = publishedReport &&
             url.path?.endsWith(".interactive.html") == true
@@ -134,9 +137,14 @@ internal class CollieWebView(
             "open" -> {
                 if (command.has("source")) reportScript = command.getString("source")
                 if (command.has("draftChannel")) draftChannelScript = command.getString("draftChannel")
-                open(command.getString("url"), command.optBoolean("report"))
+                open(command.getString("url"), command.optBoolean("report"),
+                    command.optString("cacheScope"), command.optString("cacheTitle"))
             }
-            "openFile" -> openLocal(LocalDocument.Picked(Uri.parse(command.getString("url"))))
+            "openFile" -> {
+                val uri = command.getString("url")
+                if (uri.startsWith("saved:")) openSaved(uri.removePrefix("saved:"))
+                else openLocal(LocalDocument.Picked(Uri.parse(uri)))
+            }
             "openExample" -> openLocal(LocalDocument.Example(command.getString("html")))
             "show" -> { shown = true; updateVisibility() }
             "hide" -> {
@@ -163,7 +171,30 @@ internal class CollieWebView(
         }
     }
 
-    private fun open(value: String, report: Boolean) {
+    private fun openSaved(key: String) {
+        clear()
+        shown = true
+        loading()
+        val epoch = generation
+        kotlin.concurrent.thread(isDaemon = true, name = "collie-offline") {
+            val entry = cache.saved(key)
+            activity.runOnUiThread {
+                if (epoch != generation) return@runOnUiThread
+                if (entry == null) { error("missing"); return@runOnUiThread }
+                val file = entry.file.parentFile?.name == "files"
+                val url = Uri.parse("https://offline.invalid" + if (file) "/file" else entry.path)
+                val root = if (file) "/file" else REPORT_PATH.find(url.path.orEmpty())?.groupValues?.get(1)
+                if (root == null) { error("missing"); return@runOnUiThread }
+                anchor = url
+                scope = Scope(url, root).apply { saved = entry }
+                loadPage(url)
+            }
+        }
+    }
+
+    private fun open(value: String, report: Boolean) = open(value, report, "", "")
+
+    private fun open(value: String, report: Boolean, server: String, title: String) {
         val url = Uri.parse(value)
         if (url.scheme !in setOf("http", "https") || url.host.isNullOrEmpty() || url.userInfo != null) {
             error("failed")
@@ -177,7 +208,12 @@ internal class CollieWebView(
         clear()
         shown = true
         anchor = url
-        scope = Scope(url, prefix)
+        scope = Scope(url, prefix).also {
+            if (report && server.matches(Regex("[0-9a-f]{64}"))) {
+                it.server = server
+                it.title = title
+            }
+        }
         loadPage(url)
     }
 
@@ -258,7 +294,7 @@ internal class CollieWebView(
     private fun createWebView(): WebView {
         val view = object : WebView(activity) {
             override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
-                if (scope?.report?.startsWith("/reports/") != true) {
+                if (scope?.publishedReport != true) {
                     return super.startActionMode(callback, type)
                 }
                 val selection = object : ActionMode.Callback2() {
@@ -358,12 +394,12 @@ internal class CollieWebView(
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val current = scope
-                if (current?.allows(request.url) != true || request.method != "GET" ||
+                if (view !== web || current?.allows(request.url) != true || request.method != "GET" ||
                     (request.isForMainFrame && current.interactive(request.url))) {
                     return response(403, "Blocked")
                 }
-                return if (current.report?.startsWith("/reports/") == true) {
-                    fetchReport(request, current.interactive(request.url))
+                return if (current.saved != null || current.publishedReport) {
+                    fetchReport(request, current.interactive(request.url), current)
                 } else null
             }
 
@@ -453,7 +489,7 @@ internal class CollieWebView(
         val currentScope = scope ?: return null
         val currentDocument = committedDocument ?: return null
         if (view !== web || !showsDocument(currentDocument) ||
-            currentScope.report?.startsWith("/reports/") != true ||
+            !currentScope.publishedReport ||
             !currentScope.allows(Uri.parse(currentDocument)) || !currentScope.allows(url)
         ) return null
         return url.encodedFragment?.takeIf { fragment ->
@@ -462,36 +498,23 @@ internal class CollieWebView(
         }
     }
 
-    private fun fetchReport(request: WebResourceRequest, interactive: Boolean): WebResourceResponse {
+    private fun fetchReport(request: WebResourceRequest, interactive: Boolean, current: Scope): WebResourceResponse {
         val address = request.url.toString()
-        val connection = (URL(address).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection)
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 5000
-        connection.readTimeout = 15000
         try {
-            val code = connection.responseCode
-            if (code != 200) {
-                connection.disconnect()
-                val statusCode = when (code) {
-                    404, 410 -> code
-                    502, 503, 504 -> REPORT_CONNECTION_INTERRUPTED
-                    else -> 502
-                }
-                return response(statusCode, "Report unavailable")
+            val saved = current.saved
+            val body = if (saved != null) {
+                val entry = if (current.report == "/file") saved.takeIf { address.substringBefore('#') == current.origin.toString() }
+                    else cache.lookup(saved.server, URL(address).file)
+                if (entry == null) return response(404, "Missing offline copy")
+                ReadingCache.Body(entry.mime, null, entry.stream())
+            } else {
+                val force = current.force && request.isForMainFrame
+                if (force) current.force = false
+                cache.fetch(address, current.server, current.title, force, request.isForMainFrame || interactive)
             }
-            val type = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
-            if (type.isBlank() || ((request.isForMainFrame || interactive) && type != "text/html")) {
-                connection.disconnect()
-                return response(502, "Report unavailable")
-            }
-            val input = object : FilterInputStream(connection.inputStream) {
-                override fun close() {
-                    try { super.close() } finally { connection.disconnect() }
-                }
-            }
-            if (request.isForMainFrame) {
+            if (request.isForMainFrame && current === scope) {
                 val page = address.substringBefore('#')
-                val revision = connection.getHeaderField("ETag")
+                val revision = body.tag?.removePrefix("W/")
                 if (revision == null) revisions.remove(page) else revisions[page] = revision
             }
             // Apply the sandbox even when talking to a host with older report policies.
@@ -506,12 +529,17 @@ internal class CollieWebView(
                 "X-Content-Type-Options" to "nosniff",
                 "Cache-Control" to "no-store",
             )
-            return WebResourceResponse(type, "UTF-8", 200, "OK", headers, input)
+            return WebResourceResponse(body.mime, "UTF-8", 200, "OK", headers, body.stream)
+        } catch (error: ReadingCache.Status) {
+            val statusCode = when (error.code) {
+                404, 410 -> error.code
+                502, 503, 504 -> REPORT_CONNECTION_INTERRUPTED
+                else -> 502
+            }
+            return response(statusCode, "Report unavailable")
         } catch (_: IOException) {
-            connection.disconnect()
             return response(REPORT_CONNECTION_INTERRUPTED, "Report connection interrupted")
         } catch (_: Exception) {
-            connection.disconnect()
             return response(502, "Report unavailable")
         }
     }
@@ -856,6 +884,7 @@ internal class CollieWebView(
     }
 
     private fun reload() {
+        scope?.force = true
         val document = localDocument
         if (document != null) {
             openLocal(document)
@@ -927,7 +956,7 @@ internal class CollieWebView(
         val key = event.keyCode
         val ctrl = event.hasModifiers(KeyEvent.META_CTRL_ON)
         val ctrlShift = event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
-        val report = scope?.report?.startsWith("/reports/") == true
+        val report = scope?.publishedReport == true
         if (reviewPrefix && ctrl && key == KeyEvent.KEYCODE_A) {
             focusRune()
             return false
@@ -1018,6 +1047,13 @@ internal class CollieWebView(
         if (current?.publishedReport == true &&
             (status != "loading" || reportRetryPending || !matchesReportLoad(address.toString()))
         ) return
+        if (interrupted && current?.publishedReport == true &&
+            committedDocument == address.toString().substringBefore('#')) {
+            cancelLoadTimeout()
+            status = "ready"
+            eventPage(address.toString())
+            return
+        }
         if (interrupted && current?.publishedReport == true && !reportRetried) {
             reportRetryPending = true
             cancelLoadTimeout()
@@ -1103,10 +1139,11 @@ internal class CollieWebView(
         val reading = readingToRestore?.takeIf { it.address == address }?.payload()
             ?: document?.let(::readingPosition)
         event("page", JSONObject().put("status", status).put("url", address)
+            .put("committed", document != null && committedDocument == document)
             .put("title", web?.title).put("epoch", generation)
             .put("revision", document?.let(revisions::get)).put("reading", reading)
             .put("back", web?.canGoBack() == true)
-            .put("subpage", address != null && scope?.report?.startsWith("/reports/") == true &&
+            .put("subpage", address != null && scope?.publishedReport == true &&
                 Uri.parse(address).path != anchor?.path))
     }
 

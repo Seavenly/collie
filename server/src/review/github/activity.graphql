@@ -1,0 +1,27 @@
+query CollieReviewActivity($search: String!, $viewer: String!, $pageSize: Int!, $cursor: String) {
+  search(query: $search, first: $pageSize, after: $cursor, type: ISSUE) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        number title updatedAt isDraft reviewDecision mergeable
+        author { login }
+        labels(first: 20) { nodes { name color } }
+        reviews(last: 25) { nodes { author { login } submittedAt } }
+        viewerReview: reviews(last: 1, author: $viewer,
+                              states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+          nodes { author { login } submittedAt }
+        }
+        latestOpinionatedReviews(last: 20) {
+          pageInfo { hasPreviousPage }
+          nodes { author { login __typename } state }
+        }
+        head: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        comments(last: 25) { nodes { author { login } createdAt } }
+        commits(last: 10) { nodes { commit { committedDate author { user { login } } } } }
+        reviewThreads(last: 15) {
+          nodes { comments(last: 5) { nodes { author { login } createdAt } } }
+        }
+      }
+    }
+  }
+}

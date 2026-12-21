@@ -45,19 +45,110 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     desktop(&mut rt, dir)?;
+    rt.update(|s, _| s.ssh_error = Some("Collie Server unavailable. Check the server connection.".into()));
+    step(&mut rt);
+    screenshot(&mut rt, &dir.join("server-warning-desktop.png"))?;
+    let warning_shown = |rt: &Runtime<State>| rt.elements().iter().any(|node| {
+        node.key.as_deref() == Some("connection-details")
+            && node.help.as_deref().is_some_and(|help| help.contains("Warning on VM"))
+    });
+    ensure!(warning_shown(&rt));
+    rt.update(|s, _| s.ssh_error = None);
+    step(&mut rt);
+    ensure!(!warning_shown(&rt) && rt.elements().iter().any(|node|
+        node.key.as_deref() == Some("connection-status-text")
+            && node.text.as_deref() == Some("2 online") && !node.text_cut));
+    rt.update(|s, _| s.ssh_error = Some("Collie Server unavailable. Check the server connection.".into()));
     rt.set_viewport((390., 780.), 1.);
-    rt.update(|s, _| s.ssh_error = Some("HQ unavailable. Check the server connection.".into()));
     step(&mut rt);
     tap(&mut rt, "mobile-details")?;
+    screenshot(&mut rt, &dir.join("server-warning-phone.png"))?;
+    ensure!(warning_shown(&rt));
     tap(&mut rt, "connection-details")?;
     screenshot(&mut rt, &dir.join("server-warning.png"))?;
     visible_controls(&rt, &["server-warning/"])?;
     ensure!(
         super::fields(&rt.state, "")
             .iter()
-            .any(|(_, value)| value.contains("HQ unavailable"))
+            .any(|(_, value)| value.contains("Collie Server unavailable"))
     );
     ensure!(rt.find("server-warning/mac").is_none());
+    let home = servers::config(&rt.state, "")?;
+    let mac = servers::config(&rt.state, "mac")?;
+    let names = ["Engineering workspace north", "Engineering workspace south"];
+    for ((id, config), name) in [("", &home), ("mac", &mac)].into_iter().zip(names) {
+        servers::save(&mut rt.state, Some(id), servers::Config {
+            name: name.into(), ..config.clone()
+        })?;
+    }
+    rt.set_viewport((195., 780.), 1.);
+    step(&mut rt);
+    screenshot(&mut rt, &dir.join("server-identities.png"))?;
+    tap(&mut rt, "server-settings/")?;
+    screenshot(&mut rt, &dir.join("server-identity-actions.png"))?;
+    ensure!(rt.elements().iter().any(|node| node.text.as_deref() == Some(names[0]) && !node.text_cut),
+        "Server controls must show which host they affect");
+    tap(&mut rt, "server-back")?;
+    for name in names {
+        ensure!(rt.elements().iter().any(|node| node.text.as_deref() == Some(name) && !node.text_cut),
+            "Server list must distinguish {name}");
+    }
+    tap(&mut rt, "connection-close")?;
+    crate::proof::laptop_scale(&mut rt, true);
+    ensure!((rt.zoom() - 1.25).abs() < 0.01, "Expected enlarged interface, got {}", rt.zoom());
+    rt.update(super::open);
+    rt.set_viewport((195., 780.), 1.);
+    step(&mut rt);
+    screenshot(&mut rt, &dir.join("server-identities-zoom.png"))?;
+    tap(&mut rt, "server-settings/")?;
+    screenshot(&mut rt, &dir.join("server-identity-actions-zoom.png"))?;
+    visible_controls(&rt, &["server-full-name", "server-back", "connection-close", "server-retry"])?;
+    let check_heading = |rt: &Runtime<State>| -> Result<()> {
+        ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some("server-heading") && !el.text_cut),
+            "Heading clipped at 125%");
+        Ok(())
+    };
+    check_heading(&rt)?;
+    tap(&mut rt, "server-diagnostics")?;
+    screenshot(&mut rt, &dir.join("server-identity-details-zoom.png"))?;
+    check_heading(&rt)?;
+    visible_controls(&rt, &["connection-copy", "connection-reconnect"])?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    clipboard.set_text("Previous text");
+    clipboard.fail_writes(Some("Unavailable"));
+    tap(&mut rt, "connection-copy")?;
+    for _ in 0..5 { step(&mut rt); }
+    screenshot(&mut rt, &dir.join("server-copy-rejected.png"))?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some("Previous text"));
+    ensure!(!rt.accessibility_json().to_string().contains("Connection details copied"),
+        "Rejected writes must not report that connection details were copied");
+    clipboard.fail_writes(None);
+    tap(&mut rt, "connection-copy")?;
+    for _ in 0..5 { step(&mut rt); }
+    screenshot(&mut rt, &dir.join("server-copy-success.png"))?;
+    ensure!(clipboard.text().is_some_and(|text| text.contains(names[0])));
+    ensure!(rt.accessibility_json().to_string().contains("Connection details copied"));
+    visible_controls(&rt, &["connection-copy", "connection-reconnect"])?;
+    rt.update(|s, tx| {
+        super::copy(s, tx);
+        super::manager::details(s, "mac", tx);
+    });
+    for _ in 0..5 { step(&mut rt); }
+    ensure!(!rt.state.connection_details.copy.copied(), "Copy was acknowledged on a different server");
+    rt.update(|s, tx| super::manager::details(s, "", tx));
+    step(&mut rt);
+    tap(&mut rt, "server-back")?;
+    tap(&mut rt, "server-back")?;
+    tap(&mut rt, "connection-close")?;
+    crate::proof::laptop_scale(&mut rt, false);
+    crate::command_ui::navigation::clear_size_confirmation(&mut rt.state);
+    ensure!((rt.zoom() - 1.).abs() < 0.01);
+    rt.update(super::open);
+    servers::save(&mut rt.state, Some(""), home)?;
+    servers::save(&mut rt.state, Some("mac"), mac)?;
+    rt.set_viewport((390., 780.), 1.);
+    step(&mut rt);
     tap(&mut rt, "server-settings/")?;
     visible_controls(&rt, &["server-retry"])?;
     tap(&mut rt, "connection-close")?;
@@ -82,10 +173,14 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.ime(rune::Ime::Commit("mac".into()));
     step(rt);
     screenshot(rt, &dir.join("servers-finder.png"))?;
-    visible_controls(rt, &[&format!("finder-result/{id}")])?;
-    ensure!(rt.elements().iter().any(|el| el.key.as_deref()
-        == Some(&format!("finder-context/{id}"))
-        && el.text.as_deref().is_some_and(|t| t.starts_with("Mac · "))));
+    let host = format!("finder-server/{id}");
+    let context = format!("finder-context/{id}");
+    visible_controls(rt, &[&format!("finder-result/{id}"), &host, &context])?;
+    let results = rt.elements();
+    ensure!(results.iter().any(|el| el.key.as_deref() == Some(&host)
+        && el.text.as_deref() == Some("Mac") && !el.text_cut));
+    ensure!(results.iter().any(|el| el.key.as_deref() == Some(&context)
+        && el.text.as_deref().is_some_and(|t| t.starts_with("Terminal · "))));
     tap(rt, "finder-close")?;
     let before = rt.state.snapshot.sessions.clone();
     let mut sessions = before.to_vec();
@@ -151,10 +246,17 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     rt.ime(rune::Ime::Commit("Book".into()));
     step(rt);
+    tap(rt, "server-style-Server")?;
+    tap(rt, "server-style-Mint")?;
     tap(rt, "server-save")?;
+    ensure!(servers::style(&rt.state, Some("mac")) == servers::Style { tint: 2, icon: 2 });
     ensure!(servers::name(&rt.state, "mac") == Some("MacBook"));
     tap(rt, "server-back")?;
     tap(rt, "server-add")?;
+    visible_controls(rt, &["server-embedded", "server-system", "server-paste", "server-key"])?;
+    screenshot(rt, &dir.join("servers-embedded.png"))?;
+    tap(rt, "server-system")?;
+    ensure!(rt.find("server-paste").is_none());
     screenshot(rt, &dir.join("servers-add.png"))?;
     tap(rt, "server-name")?;
     rt.ime(rune::Ime::Commit("Studio".into()));
@@ -265,6 +367,26 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .to_string()
             .contains("Server settings, MacBook")
     );
+    rt.set_viewport((195., 460.), 1.);
+    rt.update(|_, tx| tx.focus("usage-server/mac", true));
+    step(rt);
+    rt.key(rune::Key::Left.into());
+    step(rt);
+    screenshot(rt, &dir.join("servers-usage-keyboard.png"))?;
+    ensure!(crate::proof::focused(rt, "usage-server/"),
+        "Left should move focus to the previous server");
+    ensure!(rt.accessibility_json().to_string().contains("Usage on MacBook, selected"),
+        "Browsing servers must not fetch another account before activation");
+    rt.key(rune::Key::Enter.into());
+    step(rt);
+    ensure!(rt.accessibility_json().to_string().contains("Usage on VM, selected"));
+    rt.key(rune::Key::End.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "usage-server/mac"));
+    rt.key(rune::Key::Enter.into());
+    step(rt);
+    rt.set_viewport((390., 840.), 1.);
+    step(rt);
     tap(rt, "usage-connection")?;
     visible_controls(rt, &["server-toggle", "server-diagnostics"])?;
     ensure!(
@@ -303,6 +425,14 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     screenshot(rt, &dir.join("servers-previews.png"))?;
     visible_controls(rt, &["preview-open-41000", "preview-stop-41001", "preview-stop-all"])?;
+    for width in [195., 256., 720.] {
+        rt.set_viewport((width, 840.), 1.);
+        step(rt);
+        rt.update(|_, tx| tx.scroll_to_instant("server-directory-scroll", 0., 9999.));
+        step(rt);
+        screenshot(rt, &dir.join(format!("servers-previews-{width}.png")))?;
+        visible_controls(rt, &["preview-open-41000", "preview-stop-41001", "preview-stop-all"])?;
+    }
     tap(rt, "preview-stop-all")?;
     ensure!(stops.iter_mut().all(|rx| matches!(rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed))));
     for width in [390., 256., 195.] {
@@ -362,7 +492,19 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(config.hq_port == "8765" && config.hq_token.is_empty());
     ensure!(rt.find("server-token").is_none());
     screenshot(rt, &dir.join("server-filled.png"))?;
+    for width in [195., 256., 390.] {
+        rt.set_viewport((width, 840.), 1.);
+        step(rt);
+        rt.update(|_, tx| tx.scroll_to_instant("server-form-scroll", 0., 9999.));
+        step(rt);
+        visible_controls(rt, &["server-fingerprint", "setup-hq-mode", "server-save"])?;
+        let fingerprint = rt.elements().into_iter().find(|el| el.key.as_deref() == Some("server-fingerprint")).unwrap();
+        ensure!(fingerprint.rect[3] > 44., "the full fingerprint must wrap");
+        screenshot(rt, &dir.join(format!("server-confirm-{width}.png")))?;
+    }
     tap(rt, "setup-hq-mode")?;
+    ensure!(rt.find("server-token").is_some());
+    screenshot(rt, &dir.join("server-manual-hq.png"))?;
     ensure!(
         rt.state
             .connection_details
@@ -435,7 +577,11 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     for (width, inset) in [(390., 0.), (256., 592.), (195., 650.)] {
         rt.set_viewport((width, 840.), 1.);
+        if inset > 0. {
+            rt.update(|_, tx| tx.focus("server-name", false));
+        }
         rt.set_keyboard_inset(inset);
+        step(rt);
         step(rt);
         screenshot(rt, &dir.join(format!("servers-add-{width}.png")))?;
         visible_controls(rt, &["server-cancel", "server-save", "server-name"])?;
@@ -496,6 +642,33 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "server-settings/")?;
     visible_controls(rt, &["connection-edit-server", "server-back"])?;
     tap(rt, "server-diagnostics")?;
+    rt.update(|s, _| servers::demo_handoff(s));
+    step(rt);
+    screenshot(rt, &dir.join("handoff-start.png"))?;
+    tap(rt, "test-handoff")?;
+    ensure!(rt.accessibility_json().to_string().contains("Recording"));
+    screenshot(rt, &dir.join("handoff-waiting.png"))?;
+    tap(rt, "test-handoff")?;
+    visible_controls(rt, &["copy-handoff", "save-handoff"])?;
+    screenshot(rt, &dir.join("handoff-stopped.png"))?;
+    // No service is installed in the demo. A failed upload must leave a
+    // visible retry and a working copy action on a narrow screen.
+    ensure!(rt.state.hq_worker.is_none());
+    tap(rt, "save-handoff")?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !rt.accessibility_json().to_string().contains("Retry save") {
+        ensure!(std::time::Instant::now() < until, "No visible save failure");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        step(rt);
+    }
+    visible_controls(rt, &["copy-handoff", "save-handoff", "handoff-save-help"])?;
+    screenshot(rt, &dir.join("handoff-save-failed.png"))?;
+    tap(rt, "copy-handoff")?;
+    for _ in 0..5 { step(rt); }
+    let summary = clipboard.text().unwrap_or_default();
+    ensure!(summary.contains("collie.handoffs.v1") && !summary.contains("demo"));
+    tap(rt, "test-handoff")?;
+    ensure!(rt.find("save-handoff").is_none());
     android_back(rt);
     visible_controls(rt, &["connection-edit-server"])?;
     android_back(rt);

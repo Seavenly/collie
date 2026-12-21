@@ -230,10 +230,19 @@ def event(db, now, title, body, *, target=None, level="info", day=None, publicat
     """)
 
 
+def dismiss_progress(db, identifier, now):
+    db.execute("""
+        UPDATE brief_events SET dismissed = ? WHERE dismissed IS NULL AND publication = 'today'
+            AND title = 'Morning brief is being written' AND (session, block, at) =
+            (SELECT session, block, started FROM brief_runs WHERE id = ?)
+    """, (now, identifier))
+
+
 def mark_ready(db, identifier, day, now):
     updated = db.execute("UPDATE brief_runs SET ready = ?, error = NULL WHERE id = ? AND ready IS NULL",
                          (now, identifier))
     if updated.rowcount:
+        dismiss_progress(db, identifier, now)
         event(db, now, "Morning brief ready", "Open Today to read it.", level="success", day=day)
 
 
@@ -384,7 +393,10 @@ class Service:
             failure = self.terminal_failure(target)
         if failure:
             with self.open_db() as db:
-                db.execute("UPDATE brief_runs SET error = ? WHERE id = ? AND ready IS NULL", (failure, entry["id"]))
+                updated = db.execute("UPDATE brief_runs SET error = ? WHERE id = ? AND ready IS NULL",
+                                     (failure, entry["id"]))
+                if updated.rowcount:
+                    dismiss_progress(db, entry["id"], now)
 
     def terminal_failure(self, target):
         session, block = target["session"], target["block"]

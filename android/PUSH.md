@@ -1,5 +1,7 @@
 # Android package migration and encrypted push
 
+See the [personal relay plan](../docs/personal-push-relay.md) for the proposed shared sender.
+
 This is a staged rollout. Keep the current install until migration, an actual
 completion and the new update feed have all been checked on the phone.
 
@@ -61,18 +63,17 @@ Keep using the Firebase project `seavenly-collie`. Only the Android client
 configuration belongs in the build. Never use the HQ sender key here.
 The bridge is a one-time upgrade. Future releases go to the app feed only.
 
-## HQ setup
+## Collie Server and legacy HQ setup
 
-Use a dedicated service account authorized to send FCM messages in the
-same project. Restrict access to its JSON file to the service user. Install
-`google-auth[requests]` and `cryptography` in the HQ interpreter environment.
-Deploy `scripts/hq_push.py` and `scripts/hq_activity.py` alongside the updated HQ host and set
-`COLLIE_FCM_CREDENTIALS` to the absolute service account file path in that
-service only. Restart the service during an agreed maintenance window.
-Repeat on each participating HQ server. Without the variable HQ does not
-start a push worker.
+Follow [Add push to another Rex server](#add-push-to-another-rex-server)
+for the first host and each additional host. Set `COLLIE_FCM_CREDENTIALS`
+to the service account file in the host service environment. Collie Server
+also recognizes `RUNE_REX_FCM_CREDENTIALS` for older installations. With
+neither setting, the server leaves push disabled. The Rust service reuses
+the HQ device registry and runs the sender itself. Keep the Python packages
+below for standalone HQ and rollback.
 
-Registration travels over the existing authenticated HQ connection. The
+Registration travels over the existing authenticated server connection. The
 sender requests FCM validation before accepting a registration. A server
 without support or a failed registration keeps the phone on live alerts.
 The server stores token and key material in a private push.sqlite3 file.
@@ -94,21 +95,168 @@ matching agent in Collie for review. Only the user can send it from the
 composer. An existing draft or active handoff blocks insertion. No server
 login or SSH key goes to Firebase.
 
+## Add push to another Rex server
+
+Run this checklist on **each host** that supplies phone alerts. The sender
+runs in Collie HQ. The SSH pairing code and `collie-setup.py --install-hq`
+check access to HQ, but neither provisions Firebase nor tests push. A healthy
+HQ can still lack a sender. One such host keeps the phone on the shared
+foreground listener even when another host sends successfully.
+
+1. Use the **existing Android app's Firebase project**. Confirm the Firebase
+   Cloud Messaging API is enabled. Give this host a dedicated service account
+   with [FCM send permission](https://docs.cloud.google.com/iam/docs/roles-permissions/firebasecloudmessaging)
+   (`cloudmessaging.messages.create`). HQ compares the account's project ID
+   with the phone's project ID. No new Android app, APK, inbound port or
+   Firebase CLI login on this host is required.
+2. The current sender reads a service account JSON key. Provision it through
+   an approved secret channel under the Rex user's account, for example at
+   `~/.config/collie/firebase/sender.json` with directory mode 700 and file
+   mode 600. Keep it out of the repository, setup codes, reports and chat.
+   The Android build's `google-services.json` cannot authorize a sender.
+   Follow [Google's key handling guidance](https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
+3. Check that the installed HQ and its sibling `hq_*.py` modules support
+   `/v1/push/register`. Upgrade them together using the
+   [host instructions](../README.md#agent-questions-waits-and-reports) if
+   needed. Allow outbound HTTPS to Google's OAuth and FCM endpoints.
+4. Configure **the HQ service** using the instructions below. Restart only HQ
+   when a brief interruption is acceptable. Leave Rex and its sessions running.
+
+### Linux with the repository systemd user unit
+
+Run as the Rex user. Check `systemctl --user cat collie-hq.service` locally
+for an existing interpreter or overrides. Preserve local customizations.
+For the stock unit using `/usr/bin/python3`, install dependencies in a
+private directory using a matching Python with pip available.
+
+```sh
+deps="$HOME/.local/share/collie/hq-push/deps"
+/usr/bin/python3 -m pip install --target "$deps" 'google-auth[requests]' cryptography
+PYTHONPATH="$deps" /usr/bin/python3 -c 'from google.auth.transport.requests import AuthorizedSession; from cryptography.hazmat.primitives.ciphers.aead import AESGCM'
+systemctl --user edit collie-hq.service
+```
+
+Add the following to the service override. If the service already uses a
+virtual environment, install the dependencies there and omit `PYTHONPATH`.
+
+```ini
+[Service]
+Environment=COLLIE_FCM_CREDENTIALS=%h/.config/collie/firebase/sender.json
+Environment=PYTHONPATH=%h/.local/share/collie/hq-push/deps
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user restart collie-hq.service
+systemctl --user is-active collie-hq.service
+journalctl --user -u collie-hq --since '10 minutes ago' | grep -E 'Push unavailable|FCM'
+```
+
+### macOS with the repository LaunchAgent
+
+Install `google-auth[requests]` and `cryptography` in the interpreter from
+`ProgramArguments[0]` in `~/Library/LaunchAgents/local.collie.hq.plist`.
+For a dedicated virtual environment, set `COLLIE_HQ_PYTHON` to its absolute
+Python path when running `scripts/install-hq-mac.sh`. The installer rewrites
+the plist, so **reapply this service setting after reinstalling**.
+
+```sh
+agent="$HOME/Library/LaunchAgents/local.collie.hq.plist"
+plutil -replace EnvironmentVariables.COLLIE_FCM_CREDENTIALS -string "$HOME/.config/collie/firebase/sender.json" "$agent" &&
+  plutil -lint "$agent" &&
+  launchctl bootout "gui/$(id -u)/local.collie.hq" &&
+  launchctl bootstrap "gui/$(id -u)" "$agent"
+grep -E 'Push unavailable|FCM' "$HOME/Library/Logs/collie-hq.log" | tail
+```
+
+### Verify the new server
+
+- HQ can stay online even if its log says `Push unavailable`. Check the
+  service's Python imports, key permissions and project. A quiet log before
+  the first event is inconclusive.
+- With Phone alerts enabled, disconnect and reconnect the newly configured
+  server in Collie to refresh registration. On clients that offer **Retry
+  push**, use that after correcting a registration failure.
+- On that server, check the default HQ database without displaying secrets.
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+import sqlite3
+path = Path.home() / ".local/state/collie-hq/push.sqlite3"
+with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+    print("Active registrations:", db.execute(
+        "SELECT count(*) FROM devices WHERE expires > strftime('%s','now')"
+    ).fetchone()[0])
+PY
+```
+
+- With **Push alerts active** and Collie open, run
+  `collie-hq ask --notify "Foreground push check?"` in a disposable Rex
+  terminal. Verify the request appears in Activity without an Android banner.
+  Answer it, background Collie, and send a second question. Check for one
+  banner and tap it to open the original task. Finish an agent turn with
+  Collie open on a different task. Verify the completion appears in Activity
+  without an Android notification. Repeat in the background and check that
+  tapping the completion notification opens the correct terminal.
+- A registration can belong to another device or be stale. With **all**
+  servers connected, background Collie and complete a task on the new host.
+  Check for `FCM accepted completion` there, confirm the phone receives the
+  alert and opens the correct task, and verify the listener notification
+  clears. Repeat for the other hosts if the listener remains.
+
+## Why the live listener appears
+
+With Phone alerts enabled, open **Settings → Notifications** to see the
+delivery mode. Push registration must succeed for every active alert feed.
+While registration is pending, or if one server lacks Collie Server or rejects
+registration, Collie uses a shared foreground listener. Android shows the
+ongoing listener notification until push takes over or alerts are disabled.
+
+If the status names a server, check its Collie Server connection in **Servers**.
+**Retry push** retries a failed registration without disconnecting the
+terminal. A missing connection must be configured first. A successful
+registration on one host cannot confirm readiness on the other hosts.
+
+### Check the listener without Firebase
+
+Use a disposable Rex terminal on a host running Collie Server. Install a
+development build without Firebase, connect to that host, and enable
+**Phone alerts**. Grant notification permission. Check for the ongoing
+listener notification before starting.
+
+1. With Collie open, run `collie-hq ask --notify "Foreground check?"`
+   inside the Rex terminal. The question should appear in Activity without
+   an Android question notification. Run `collie-hq answer last` and wait
+   for the question to clear.
+2. Press Home and leave Collie in Recents. From another Rex client attached
+   to that terminal, run `collie-hq ask --notify "Background check?"`.
+   Expect one new Android notification. Run `collie-hq answer last` while
+   Collie is still hidden. The question notification should disappear and
+   the ongoing listener should stay.
+3. Repeat after a network handoff. Tap the question notification and check
+   that Collie opens the right task. Answer the question, then background
+   and reopen the app. Check for duplicate notifications and verify the
+   original terminal still accepts input.
+
+These checks cover the live SSH listener. Repeat the encrypted push checks
+above on a phone with Google Play services before rolling out push.
+
 ## Limits and verification
 
-- Delivery covers HQ agent completions, questions and targeted waits.
-  Unmanaged Rex-only completions on a push-enabled HQ require a separate
+- Delivery covers agent completions reported to the server, questions and targeted waits.
+  Unmanaged Rex-only completions on a push-enabled host require a separate
   event source. Test this case before rollout.
-- HQ observes local changes once per second. No idle network polling is
+- Collie Server observes local changes once per second. No idle network polling is
   required by the sender. New events expire after ten minutes. Events during
-  an HQ outage and pending retries across a restart can be missed.
+  a server outage and pending retries across a restart can be missed.
 - Registrations expire after 30 days. Resume renews after a day and picks up
   token changes. Reopen the app after a token reset. Disconnected profiles
   are ignored locally and inaccessible remote registrations age out.
 - If a terminal works but Phone alerts are missing, open **Servers** and
-  check the affected server's **Connection details** for HQ status.
+  check the affected server's **Connection details** for Collie Server status.
   Android attaches Rex once and subscribes to that same catalog for alerts.
-  An HQ retry must reuse the catalog. Exercise both paths with
+  A Collie Server retry must reuse the catalog. Exercise both paths with
   `cargo test --lib --features android-client ssh_alerts_reuse_attached_rex`.
 - On the host, check `journalctl --user -u collie-hq --since "15 minutes ago"`.
   An “FCM accepted completion” entry confirms handoff to Firebase. Delivery
@@ -117,7 +265,10 @@ login or SSH key goes to Firebase.
 - Run `python3 scripts/test-hq-push.py`, `scripts/test-android-push.sh`,
   `python3 scripts/test-android-feed.py`, `scripts/test-android-update.sh`
   and `scripts/test-android-alert-delivery.sh`. Use the push Python environment
-  and the build JDK and Kotlin compiler. If your build shell uses a different
+  and the build JDK, Kotlin compiler and Rust toolchain. Set
+  `COLLIE_TEST_SERVER` to the path of the built `collie-server` binary for
+  `test-hq-push.py` to exercise upgrading a disposable legacy registry.
+  If your build shell uses a different
   Python, set `COLLIE_HQ_PYTHON` to the interpreter with `cryptography`
   for `scripts/test-android-push.sh`. Offline tests cannot prove background
   delivery by Google Play services or migration on a real Android device.

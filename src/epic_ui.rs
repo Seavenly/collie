@@ -4,6 +4,7 @@ mod index;
 pub(crate) mod proof;
 mod story;
 
+use crate::ui::ActionAvailability;
 use std::{
     collections::{HashMap, VecDeque},
     rc::Rc,
@@ -344,15 +345,18 @@ impl State {
         if expired {
             self.epic.feedback = None;
         }
-        let Some(worker) = &self.epic.worker else {
+        let cadence = self.epic_feed_interval();
+        let Some(worker) = &mut self.epic.worker else {
             return expired;
         };
         let updates: Vec<_> = worker.updates().collect();
         let mut changed = expired || !updates.is_empty();
-        let cadence = self.epic_feed_interval();
+        let event = worker.watch(self.epic.open && cadence.is_some(), self.epic.pending);
         if let Some(cadence) = cadence
-            && self.epic.next_refresh.is_none_or(|next| next <= tx.clock())
+            && (event || self.epic.next_refresh.is_none_or(|next| next <= tx.clock()))
         {
+            let healthy = self.epic.index_error.is_none() && self.epic.detail_error.is_none();
+            let cadence = if self.epic.pending { cadence } else { worker.delay(cadence, healthy) };
             if let Err(error) = worker.list() {
                 let error = error.to_string();
                 changed |= self.epic.index_error.as_ref() != Some(&error);
@@ -383,7 +387,11 @@ impl State {
                     match result {
                         Ok(model) => {
                             if model.sources_pending && self.epic.open {
-                                self.epic.schedule_refresh(Duration::from_secs(1), tx);
+                                let fallback = Duration::from_secs(1);
+                                let delay = self.epic.worker.as_ref().map_or(fallback, |reader| {
+                                    reader.delay(fallback, true).min(Duration::from_secs(6))
+                                });
+                                self.epic.schedule_refresh(delay, tx);
                             }
                             self.epic.record(key, model);
                             self.epic.detail_error = None;
@@ -858,7 +866,7 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                         if s.review.worker.is_some() {
                             s.open_epic_local_review(slug, range, tx);
                         } else {
-                            s.epic.flash("HQ is reconnecting", tx);
+                            s.epic.flash("Collie Server is reconnecting", tx);
                         }
                     } else {
                         let message = if story.review.is_some() {
@@ -1213,7 +1221,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
                 .h(size)
                 .w(if icon_only { size } else { 66.0 })
                 .px(4.0)
-                .disabled(!connected)
+                .disable_action_if(!connected)
                 .shortcut_hint("G in graph")
                 .label(if reading {
                     "Refreshing epic evidence"
@@ -1223,7 +1231,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
                 .help(if connected {
                     "Refresh epic evidence (G)"
                 } else {
-                    "Connect to Collie HQ to refresh"
+                    "Connect to Collie Server to refresh"
                 }),
         )
 }
@@ -1371,8 +1379,7 @@ fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El 
         } else if s.epic.index.is_some() && s.epic.entries().is_empty() {
             Feedback::Empty.row("Epic looks for recent epic-flow runs on the Rex host.")
         } else if s.epic.worker.is_none() {
-            Feedback::Empty
-                .row("Connect to Collie HQ to view the epic graph.")
+            crate::connection_ui::hq_unavailable("epic-graph-servers", "Connect to Collie Server to view the epic graph.")
                 .key("epic-graph-offline")
         } else {
             Feedback::Loading.row("Reading epic evidence…")
@@ -1472,44 +1479,57 @@ pub(super) fn mobile_sidebar(s: &State, width: f32, tight: bool) -> El {
     )
 }
 
+fn active_pane(s: &State) -> CompactPane {
+    if s.compact_epic_pane == CompactPane::Story && selected_story(s).is_none() {
+        CompactPane::Graph
+    } else {
+        s.compact_epic_pane
+    }
+}
+
+fn inline_tabs(width: f32) -> bool {
+    width >= 300.
+}
+
+pub(super) fn mobile_tabs(s: &State, width: f32) -> Option<El> {
+    inline_tabs(width).then(|| pane_tabs(s, true, false).w(106.).px(0.))
+}
+
+fn pane_tabs(s: &State, mobile_navigation: bool, short_landscape: bool) -> El {
+    let active = active_pane(s);
+    let has_story = selected_story(s).is_some();
+    let tab = |id: &'static str, title, pane| {
+        pane_tab(id, title, active == pane, move |s, _| {
+            s.compact_epic_pane = pane
+        })
+    };
+    let mut keys = if mobile_navigation {
+        vec![GRAPH_TAB]
+    } else {
+        vec![INDEX_TAB, GRAPH_TAB]
+    };
+    keys.extend(has_story.then_some(STORY_TAB));
+    crate::ui::compact_pane_tabs("compact-epic-tabs", "Epic panes", keys, short_landscape)
+        .children((!mobile_navigation).then(|| tab(INDEX_TAB, "Epics", CompactPane::Index)))
+        .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
+        .children(has_story.then(|| tab(STORY_TAB, "Story", CompactPane::Story)))
+}
+
 pub(super) fn view(
     s: &State,
     compact: bool,
     touch_layout: bool,
     touch_controls: bool,
     layout: GraphLayout,
-    mobile_navigation: bool,
+    mobile_width: Option<f32>,
 ) -> El {
+    let mobile_navigation = mobile_width.is_some();
     let short_landscape = layout != GraphLayout::Full;
     let detail = s.epic.model().zip(selected_story(s));
     let story_width = if compact { 224 } else { 320 };
     let badges = Rc::new(Catalog::new(s).agent_badges(s));
     if touch_layout {
-        let active = if s.compact_epic_pane == CompactPane::Story && detail.is_none() {
-            CompactPane::Graph
-        } else {
-            s.compact_epic_pane
-        };
-        let tab = |id: &'static str, title, pane| {
-            pane_tab(id, title, active == pane, move |s, _| {
-                s.compact_epic_pane = pane
-            })
-        };
-        let mut keys = if mobile_navigation {
-            vec![GRAPH_TAB]
-        } else {
-            vec![INDEX_TAB, GRAPH_TAB]
-        };
-        keys.extend(detail.is_some().then_some(STORY_TAB));
-        let control =
-            crate::ui::compact_pane_tabs("compact-epic-tabs", "Epic panes", keys, short_landscape)
-                .children((!mobile_navigation).then(|| tab(INDEX_TAB, "Epics", CompactPane::Index)))
-                .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
-                .children(
-                    detail
-                        .is_some()
-                        .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
-                );
+        let active = active_pane(s);
         let content = match (active, detail) {
             (CompactPane::Index, _)
                 if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) =>
@@ -1530,13 +1550,14 @@ pub(super) fn view(
             }
             _ => graph_pane(s, true, touch_controls, layout),
         };
-        return crate::ui::compact_pane_layout(
-            control,
-            crate::ui::workspace_pane(content.min_h(0.0).grow(1.0)),
-            short_landscape,
-        )
-        .key("epic-workspace")
-        .grow(1.0);
+        let pane = crate::ui::workspace_pane(content.min_h(0.0).grow(1.0));
+        let workspace = if mobile_width.is_some_and(inline_tabs) {
+            col().w_full().min_h(0.).child(pane)
+        } else {
+            let tabs = pane_tabs(s, mobile_navigation, short_landscape);
+            crate::ui::compact_pane_layout(tabs, pane, short_landscape)
+        };
+        return workspace.key("epic-workspace").grow(1.0);
     }
     let detail = detail.filter(|_| !s.command.epic_hide_story());
     let limits = index::limits(compact, if detail.is_some() { story_width + 5 } else { 0 });

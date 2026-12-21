@@ -1,12 +1,12 @@
 use super::*;
-use crate::hq::attention_tests::{receive, respond, server};
+use crate::hq::attention_tests::{receive, request_with_body, respond, server};
 
 fn endpoint(port: u16) -> (Worker, mpsc::Receiver<(String, Action)>) {
     let (commands, rx) = mpsc::sync_channel(4);
     let client = Client::with_token(&format!("http://127.0.0.1:{port}"), &"f".repeat(64)).unwrap();
     let member = Member {
         retry_archive: Default::default(),
-        refresh: mpsc::sync_channel(1).0,
+        refresh: tokio::sync::mpsc::channel(1).0,
         client,
         commands,
         update: Arc::default(),
@@ -226,8 +226,13 @@ fn resume_sends_native_id_and_returns_scoped_terminal() {
     let thread = std::thread::spawn(move || {
         client.apply(action, &owner).unwrap();
     });
+    let (stream, body) = request_with_body(&listener, &format!("POST /v1/agents/{id}/resume"), None);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"archived_at": 7})
+    );
     respond(
-        receive(&listener, &format!("POST /v1/agents/{id}/resume"), None),
+        stream,
         "200 OK",
         None,
         r#"{"session":"s","block":"b"}"#,

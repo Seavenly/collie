@@ -126,32 +126,28 @@ fn item(s: &State, agent: &Agent, now: u64, layout: Layout, touch: bool) -> El {
     };
     let available = agent.archive_ready() && s.hq_worker.is_some();
     if touch || !layout.show_folder {
-        let details = [
-            server,
-            Some(agent.provider_name()),
-            note,
-            touch.then_some(age.as_deref()).flatten(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
         let metadata = row()
             .w_full()
             .items_center()
             .gap(4.)
-            .child(
-                text(&details)
-                    .font(font(pt(10.5), 400.0))
-                    .color(color(theme::MUTED))
-                    .min_w(0.)
-                    .grow(1.)
-                    .truncate(),
-            )
-            .children(age.filter(|_| !touch).map(|age| {
+            .children(server.map(|name| crate::command_ui::task_row::server_badge(s, name, false)
+                .font(font(pt(10.5), 400.)).max_w(120.).shrink()))
+            .children(server.map(|_| text("·").color(color(theme::MUTED)).a11y_hidden()))
+            .child(text(agent.provider_name())
+                .key(format!("sidebar-archive-provider/{}", agent.id))
+                .font(font(pt(10.5), 400.))
+                .color(color(theme::MUTED))
+                .shrink_by(0.))
+            .children(note.map(|note| text(format!("· {note}"))
+                .font(font(pt(10.5), 400.))
+                .color(color(theme::MUTED))
+                .min_w(0.).truncate().help_when_truncated(note)))
+            .child(el().grow(1.))
+            .children(age.map(|age| {
                 text(age)
                     .font(font(pt(10.), 450.).mono())
                     .color(color(theme::MUTED))
+                    .shrink_by(0.)
             }));
         let content = col()
             .min_w(0.0)

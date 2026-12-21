@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use super::{
     DIFF_ROWS, Detail, LINE_HEIGHT, ReviewState, Selection, chip, context_gaps, drafts, empty,
     local_comments, patch_stream,
@@ -294,7 +295,7 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                         clipboard::copy_report_href(s, tx, link);
                     }
                 }
-                Some("copy-selection" | "copy-line") => tx.copy(copied),
+                Some("copy-selection" | "copy-line") => crate::command_ui::navigation::copy_and_announce(tx, copied, "Patch text copied"),
                 Some("collapse-context") if s.review.patch_revision == revision => {
                     if let Some((file, gap)) = gap {
                         context_gaps::collapse(s, file, gap, tx);
@@ -671,7 +672,7 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
         .h(line_height(r) - 2.0)
         .label(help)
         .help(help)
-        .disabled(!ready)
+        .disable_action_if(!ready)
     };
     let title = if loading {
         "Loading context…".to_owned()
@@ -1101,7 +1102,7 @@ fn file_progress(s: &State, diff: &Diff, touch: bool) -> Option<El> {
         .press_on_return()
         .label("Next unviewed file")
         .help("Next unviewed file (U)")
-        .disabled(viewed == count || s.review.pending)
+        .disable_action_if(viewed == count || s.review.pending)
     };
     if touch && count > 1 {
         return Some(
@@ -1301,7 +1302,6 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff, touch: boo
         .center()
         .radius(4.0)
         .hover(color(theme::SELECTED))
-        .disabled(s.review.pending)
         .shortcut_hint("v")
         .help(if viewed {
             "Mark this file unviewed (V)"
@@ -1312,6 +1312,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff, touch: boo
             crate::journal::pressed(s, &control, tx);
             progress::toggle(s, index);
         })
+        .disable_action_if(s.review.pending)
         .child(
             row()
                 .size(box_size, box_size)
@@ -1364,6 +1365,10 @@ pub(super) fn line_counts(file: &FileDiff) -> Option<El> {
     Some(label(counts).color(color(theme::PROSE)))
 }
 
+pub(super) fn file_header_height(r: &ReviewState, touch: bool) -> f32 {
+    crate::ui::controls::target_size(touch && r.selection_key().is_some(), line_height(r) + 7.)
+}
+
 fn file_header(s: &State, index: usize, touch: bool) -> El {
     let r = &s.review;
     let file = r.patch_file(index).expect("stream header has a diff");
@@ -1382,7 +1387,7 @@ fn file_header(s: &State, index: usize, touch: bool) -> El {
     row()
         .role("heading")
         .label(escaped_path(&file.path).as_ref())
-        .min_h(line_height(r) + 7.0)
+        .min_h(file_header_height(r, touch))
         .w_full()
         .px(10.0)
         .gap(8.0)
@@ -1460,7 +1465,8 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>, touch: bool) -
                 s.review.keep_patch_position(s.review.top_patch_line(), tx);
                 tx.live_only();
             })
-            .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+            .on_layout_tx(move |s: &mut State, [_, _, _, height], tx| {
+                s.review.patch_touch_controls = touch;
                 let previous = s.review.patch_scroll_height;
                 if height <= 0.0 || (previous - height).abs() < 1.0 {
                     tx.live_only();
@@ -1806,8 +1812,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 if let Some(cursor) = s.review.context_cursor()
                     && let Some(file) = s.review.file()
                 {
-                    tx.copy(format!("{}:{}", file.path, cursor.number));
-                    tx.announce("Copied line location", rune::LiveRegion::Polite);
+                    crate::command_ui::navigation::copy_and_announce(tx, format!("{}:{}", file.path, cursor.number), "Copied line location");
                 } else {
                     clipboard::copy_highlight(s, tx);
                 }
@@ -2125,6 +2130,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, header: Header)
             let rail_before = s.review.show_file_rail();
             let split_before = s.review.split();
             let compact_before = s.review.patch_width() < COMPACT_SUMMARY_WIDTH;
+            let stacked_before = find::stacked(&s.review);
             let actions_before = super::patch_toolbar::reading_actions(s, touch_controls);
             let top = s.review.top_patch_line();
             let files_before = sizing::file_rail_width(&s.review);
@@ -2158,6 +2164,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, header: Header)
                 }
             } else if actions_before == super::patch_toolbar::reading_actions(s, touch_controls)
                 && (!touch_controls || compact_before == (s.review.patch_width() < COMPACT_SUMMARY_WIDTH))
+                && (!touch_controls || !s.review.finder.open || stacked_before == find::stacked(&s.review))
             {
                 tx.live_only();
             }

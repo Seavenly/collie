@@ -1,5 +1,6 @@
 //! The shared workspace's browser and task report surface.
 
+use crate::ui::ActionAvailability;
 use collie::{
     backend::Target,
     report_link::ReportLink,
@@ -131,9 +132,19 @@ struct Report {
     source: Source,
 }
 
-fn load(source: &Source) {
+fn load(s: &State, binding: &Binding, title: &str, source: &Source) {
     if let Source::Published { url, .. } = source {
-        native::open_report(url);
+        #[cfg(target_os = "android")]
+        {
+            let server = server_of(&binding.id);
+            let name = crate::servers::name(s, server).unwrap_or("Rex");
+            native::open_report(url, crate::servers::reading_scope(s, server), &format!("{name} · {title}"));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (s, binding, title);
+            native::open_report(url);
+        }
     } else {
         native::clear();
     }
@@ -772,11 +783,13 @@ pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
                     .and_then(|_| bookmarked_section(current_page.as_deref()))
                     .and_then(|section| link.with_section(section))
                     .unwrap_or(link);
-                tx.copy(link.address());
+                crate::command_ui::navigation::copy_and_announce(tx, link.address(), "Report link copied");
             }
         }
         Mode::Web(link) => {
-            tx.copy(native::page_url().unwrap_or_else(|| link.url.clone()));
+            crate::command_ui::navigation::copy_and_announce(
+                tx, native::page_url().unwrap_or_else(|| link.url.clone()), "Page address copied",
+            );
         }
         _ => {}
     }
@@ -1026,7 +1039,7 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         let message = if s.hq_expected() {
             "This report is unavailable in the current connection."
         } else {
-            "Connect Collie HQ to open report links."
+            "Connect Collie Server to open report links."
         };
         crate::command_ui::navigation::set_feedback(s, message.into(), tx);
         return true;
@@ -1103,7 +1116,7 @@ pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
             if !binding.current(s) && !parked_matches(s, &binding, &source, Placement::Command) {
                 crate::command_ui::navigation::set_feedback(
                     s,
-                    "Reconnect HQ to return to this report.".into(),
+                    "Reconnect Collie Server to return to this report.".into(),
                     tx,
                 );
                 return true;
@@ -1346,7 +1359,7 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
     } else {
         s.html.page_caption = None;
         s.html.caption_epoch = None;
-        load(&source);
+        load(s, &binding, &title, &source);
         source
     };
     find::close(s);
@@ -1433,14 +1446,18 @@ fn refresh_task(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     let source = Source::current(s, &current.binding.target, &current.binding.id);
+    // Android can commit a readable page before its subresources finish.
+    let mut readable = native::status() == Status::Ready;
+    #[cfg(target_os = "android")]
+    { readable |= native::committed(); }
     if source == current.source
-        || (native::status() == Status::Ready
+        || (readable
             && current.binding.keeps_loaded(s, &current.source, &source))
     {
         return false;
     }
+    load(s, &current.binding, &current.title, &source);
     if let Mode::Task(current) = &mut s.html.mode {
-        load(&source);
         current.source = source;
     }
     s.html.selection_request = None;
@@ -1876,6 +1893,8 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
             },
             |title| (title, Some(link.authority.clone())),
         ),
+        Mode::Local if native::page_url().is_some_and(|url| url.starts_with("https://offline.invalid/")) =>
+            ("Offline copy".into(), None),
         _ => ("Local HTML preview".into(), None),
     };
     let issue = match &view.mode {
@@ -1898,24 +1917,16 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         },
     };
     let loading = issue.is_none() && matches!(view.status, Status::Loading | Status::Empty);
-    let page_heading = if folded && loading { "Loading page…" } else { &heading };
-    let title = col()
+    let title = || col()
         .min_w(if compact { 0.0 } else { 108.0 })
-        .grow(1.0)
-        .gap(if folded { 0.0 } else { 2.0 })
-        .children(folded.then(|| crate::ui::workspace_title("Command")))
-        .child(
-            text(page_heading)
-                .key("browser-page-title")
-                .font(font(14.0, 650.0))
-                .color(color(theme::TEXT))
-                .truncate()
-                .help_when_truncated(&heading),
-        )
-        .children(if loading && !folded {
+        .grow(1.0).gap(2.)
+        .child(text(&heading).key("browser-page-title")
+            .font(crate::ui::type_scale::title()).color(color(theme::TEXT))
+            .truncate().help_when_truncated(&heading))
+        .children(if loading {
             Some(label("Loading page…").key("browser-loading").role("status"))
         } else {
-            updated.filter(|_| !folded).map(label)
+            updated.map(label)
         });
     let mut controls = Vec::new();
     if matches!(view.mode, Mode::Local) {
@@ -2018,7 +2029,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
             secondary("report-comment", "Comment", comment_selection)
                 .shortcut_hint(browser_chord("Shift-M"))
                 .help("Comment on selected report text")
-                .disabled(!page_ready(s)),
+                .disable_action_if(!page_ready(s)),
         );
     }
     if view.task_binding().is_some_and(|binding| {
@@ -2050,7 +2061,9 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
     if let Some(label) = copy.filter(|_| showing_tools) {
         controls.push(secondary("browser-copy-link", label, copy_link));
     }
-    let return_button = action("show-terminal", close_report_label(s), return_to_terminal)
+    let destination = close_report_label(s);
+    let return_button = action("show-terminal", if folded { "" } else { destination }, return_to_terminal)
+        .label(destination).help(format!("Return to {destination}"))
         .shortcut_hint(if view.in_review() {
             browser_chord(if cfg!(target_os = "android") {
                 "["
@@ -2064,7 +2077,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         });
     let more = || {
         (!controls.is_empty() || copy.is_some()).then(|| {
-            action("browser-more", "⋯", |s, tx| {
+            crate::ui::controls::more_button("browser-more", false, |s, tx| {
                 keep_report_in_view(s);
                 s.html.tools_open = true;
                 tx.focus_when_shown("browser-close-more", tx.by_keys());
@@ -2100,16 +2113,19 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
             ),
         )
     } else if folded {
-        (
-            row().h(44.0).gap(3.0).items_center()
-                .child(title)
-                .children(more())
-                .child(return_button),
-            None,
-        )
+        let (context, host) = match &view.mode {
+            Mode::Task(report) => (
+                if report.title == heading { "Report".to_owned() } else { format!("Report · {}", report.title) },
+                crate::servers::label(s, &report.binding.target),
+            ),
+            Mode::Web(link) => (if link.is_file() { "File".into() } else { link.authority.clone() }, None),
+            _ => ("Preview".into(), None),
+        };
+        let context = if loading { "Loading page…" } else { &context };
+        (crate::ui::command_header::page(s, &heading, context, host, return_button, more()), None)
     } else if compact {
         (
-            col().child(title).child(
+            col().child(title()).child(
                 row()
                     .h(44.0)
                     .w_full()
@@ -2128,7 +2144,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
                 .gap(7.0)
                 .items_center()
                 .flex_wrap()
-                .child(title)
+                .child(title())
                 .child(
                     row()
                         .min_w(0.0)
@@ -2143,12 +2159,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         )
     };
     let toolbar = if folded {
-        use crate::ui::{Drawer, compact_drawer_button};
-        row().key("app-header").w_full().h(44.0).min_w(0.0)
-            .px(4.0).gap(3.0).items_center().fill(color(theme::CHROME))
-            .child(compact_drawer_button(s, Drawer::Sessions, "mobile-sessions", "Sessions", true))
-            .child(toolbar.key("browser-toolbar").grow(1.0).min_w(0.0))
-            .child(compact_drawer_button(s, Drawer::Details, "mobile-details", "Details", true))
+        crate::ui::command_header::frame(s, toolbar.key("browser-toolbar"))
     } else {
         toolbar.key("browser-toolbar").w_full().min_w(0.0).min_h(44.0)
             .px(if compact { 5.0 } else { 10.0 })

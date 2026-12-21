@@ -3,14 +3,10 @@ package dev.collie.prototype
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Rect
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BadParcelableException
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.Parcelable
 import android.view.KeyEvent
 import android.window.OnBackInvokedCallback
@@ -22,6 +18,7 @@ import kotlin.math.roundToInt
 
 class CollieActivity : RuneActivity() {
     private var web: CollieWebView? = null
+    private val reading by lazy { ReadingCache(java.io.File(collieDirectory(this), "reading-v1")) }
     private var activityStarted = false
     private lateinit var alerts: CollieAlerts
     private val updates by lazy { CollieUpdates(this) }
@@ -103,55 +100,15 @@ class CollieActivity : RuneActivity() {
         return true
     }
 
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private external fun networkAvailable()
-    private external fun setMetered(metered: Boolean, known: Boolean)
-
-    private fun watchNetwork() {
-        if (networkCallback != null) return
-        val manager = getSystemService(ConnectivityManager::class.java) ?: return
-        try {
-            // onStart already wakes offline workers. Ignore the initial report
-            // of that same network, but accept a handoff or a return after loss.
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                private var current = manager.activeNetwork
-
-                override fun onAvailable(network: Network) {
-                    if (networkCallback !== this || current == network) return
-                    current = network
-                    setMetered(true, false)
-                    networkAvailable()
-                }
-
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    if (networkCallback !== this || current != network) return
-                    setMetered(!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED), true)
-                }
-
-                override fun onLost(network: Network) {
-                    if (networkCallback !== this || current != network) return
-                    current = null
-                    setMetered(true, false)
-                }
-            }
-            manager.registerDefaultNetworkCallback(callback, Handler(mainLooper))
-            networkCallback = callback
-        } catch (_: RuntimeException) {
-            // Android can deny callback registration. Timed retries still run.
-        }
-    }
-
-    private fun stopWatchingNetwork() {
-        val callback = networkCallback ?: return
-        networkCallback = null
-        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
-    }
+    private external fun setMetered(metered: Boolean, known: Boolean, radio: Int)
+    private val network = CollieNetworkMonitor(this, ::networkAvailable, ::setMetered)
 
     override fun onStart() {
         super.onStart()
         activityStarted = true
         setActivityVisible(true)
-        watchNetwork()
+        network.start()
         web?.setActivityStarted(true)
     }
 
@@ -191,7 +148,7 @@ class CollieActivity : RuneActivity() {
 
     override fun onStop() {
         activityStarted = false
-        stopWatchingNetwork()
+        network.stop()
         setActivityVisible(false)
         web?.setActivityStarted(false)
         super.onStop()
@@ -202,11 +159,53 @@ class CollieActivity : RuneActivity() {
         if (requestCode == CollieAlerts.PERMISSION_REQUEST) alerts.status()
     }
 
+    private fun savedReading() {
+        kotlin.concurrent.thread(isDaemon = true, name = "collie-reading-list") {
+            val all = reading.library()
+            val pages = all.filter { it.file.parentFile?.name == "files" ||
+                (it.mime == "text/html" && !it.path.substringBefore('?').endsWith(".interactive.html")) }
+            val formatter = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+            val rows = pages.map {
+                val file = it.file.parentFile?.name == "files"
+                val name = if (file) it.path.substringAfterLast('/') else Uri.decode(it.path.substringAfterLast('/'))
+                val title = if (!file && name == "index.html") it.title else "$name · ${it.title}"
+                "$title\n${formatter.format(java.util.Date(it.date))}"
+            }.toTypedArray()
+            val used = android.text.format.Formatter.formatFileSize(this, all.sumOf { it.file.length() })
+            val savings = android.text.format.Formatter.formatFileSize(this, reading.savedBytes())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val builder = android.app.AlertDialog.Builder(this)
+                    .setTitle("Offline reading\n$used stored · $savings saved")
+                    .setNegativeButton("Close", null)
+                if (rows.isEmpty()) {
+                    builder.setMessage("Open a report or preview a file to keep a copy here.")
+                } else {
+                    builder.setItems(rows) { _, index ->
+                        onCollieWebEvent(JSONObject().put("event", "picked")
+                            .put("data", "saved:" + pages[index].file.name).toString())
+                    }
+                }
+                if (all.isNotEmpty()) builder.setNeutralButton("Clear copies") { _, _ ->
+                    android.app.AlertDialog.Builder(this)
+                        .setMessage("Remove offline copies and reset savings on this device? Server files will stay intact.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Clear") { _, _ ->
+                            kotlin.concurrent.thread(name = "collie-clear-reading") { reading.clear() }
+                        }.show()
+                }
+                builder.show()
+            }
+        }
+    }
+
     fun dispatchCollieWebCommand(raw: String) {
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
             val operation = JSONObject(raw).optString("op")
-            if (operation == "chooseFile") {
+            if (operation == "savedReading") {
+                savedReading()
+            } else if (operation == "chooseFile") {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     type = "text/html"
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -214,7 +213,7 @@ class CollieActivity : RuneActivity() {
             } else {
                 val surface = web ?: CollieWebView(
                     this, ::onCollieWebEvent, ::onCollieWebCover, { runeView.requestFocus() },
-                    activityStarted, androidWebViewStartup(this),
+                    activityStarted, androidWebViewStartup(this), reading,
                 )
                     .also { web = it }
                 surface.dispatch(raw)
@@ -258,7 +257,7 @@ class CollieActivity : RuneActivity() {
         }
         systemBackCallback = null
         alerts.close()
-        stopWatchingNetwork()
+        network.stop()
         updates.destroy()
         detachCollieHost()
         web?.clear()

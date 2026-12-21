@@ -898,6 +898,7 @@ async fn rex_details_and_conditional_preview() -> Result<()> {
     ensure!(info.recovery == inspect::Recovery::Empty, "{info:?}");
     let request = |approved, version| Request {
         path: file.display().to_string(),
+        saved: None,
         approved,
         version,
     };
@@ -916,6 +917,20 @@ async fn rex_details_and_conditional_preview() -> Result<()> {
         read(&endpoint, &target, request(None, Some(version.clone()))).await?,
         Response::Unchanged
     ));
+    let saved = crate::worker::download::Saved {
+        root: fixture._dir.path().join("reading"),
+        server: "test".to_owned(),
+        label: "Local".to_owned(),
+        force: false,
+    };
+    let disk = |approved| Request { saved: Some(saved.clone()), ..request(approved, None) };
+    read(&endpoint, &target, disk(Some(6))).await?;
+    ensure!(matches!(read(&endpoint, &target, disk(None)).await?,
+        Response::Loaded(_, Content::Text(ref data)) if data == "sample"));
+    ensure!(fs::read_to_string(saved.root.join("file-savings"))? == "6");
+    let mut other = disk(None);
+    other.saved.as_mut().unwrap().server = "other".to_owned();
+    ensure!(matches!(read(&endpoint, &target, other).await?, Response::Confirm(6)));
     fs::write(&file, "replaced")?;
     ensure!(matches!(
         read(&endpoint, &target, request(Some(6), Some(version))).await?,
@@ -926,7 +941,7 @@ async fn rex_details_and_conditional_preview() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(feature = "android-client", not(target_os = "android")))]
+#[cfg(all(feature = "embedded-ssh", not(target_os = "android")))]
 #[tokio::test]
 #[ignore = "run scripts/test-rex-preview.py"]
 async fn isolated_ssh_web_preview() -> Result<()> {
@@ -935,43 +950,79 @@ async fn isolated_ssh_web_preview() -> Result<()> {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
     };
-    let local = tokio::task::LocalSet::new();
-    local.run_until(async {
-        let (fixture,mut backend,_)=Fixture::start("preview").await?;
-        fs::write(fixture._dir.path().join("example.txt"),"live server")?;
-        let session=backend.control.call("session.create",json!({"initial_windows":[{"layout":{"block":{
+    async fn begin(port: u16) -> Result<TcpStream> {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+        stream
+            .write_all(b"GET /example.txt?x=1 HTTP/1.0\r\nHost: localhost\r\n")
+            .await?;
+        Ok(stream)
+    }
+    async fn finish(mut stream: TcpStream) -> Result<()> {
+        stream.write_all(b"\r\n").await?;
+        let mut body = String::new();
+        timeout(Duration::from_secs(6), stream.read_to_string(&mut body)).await??;
+        ensure!(body.ends_with("live server"), "Preview failed");
+        Ok(())
+    }
+    timeout(Duration::from_secs(30), async {
+        let (mut fixture, mut backend, _) = Fixture::start("preview").await?;
+        let (other, _other_backend, other_target) = Fixture::start("SECONDARY").await?;
+        fs::write(fixture._dir.path().join("example.txt"), "live server")?;
+        let session = backend.control.call("session.create", json!({"initial_windows":[{"layout":{"block":{
             "flavor":"com.superlogical.terminal.shell","options":{"shell":"none","command":["/usr/bin/python3","-m","http.server","0","--bind","127.0.0.1"],"cwd":fixture._dir.path()}
         }}}]})).await?;
-        let target=Target{session:session["session_id"].as_str().unwrap().into(),block:session["initial_windows"][0]["block_ids"][0].as_str().unwrap().into()};
-        let unix=Endpoint::Unix(fixture.socket.clone());
-        let ssh=crate::android_ssh::preview_fixture(&fixture.socket).await?;
-        let port=timeout(Duration::from_secs(10),async{
-            loop {
-                if let Some(port)=inspect::read(&unix,&target).await?.ports.unwrap_or_default().first(){
-                    break Ok::<_,anyhow::Error>(port.port)
-                }
-                sleep(Duration::from_millis(150)).await;
+        let target = Target {
+            session: session["session_id"].as_str().context("session ID")?.into(),
+            block: session["initial_windows"][0]["block_ids"][0].as_str().context("block ID")?.into(),
+        };
+        let unix = Endpoint::Unix(fixture.socket.clone());
+        let port = loop {
+            if let Some(port) = inspect::read(&unix, &target).await?.ports.unwrap_or_default().first() {
+                break port.port;
             }
-        }).await??;
-        let mut leases=Vec::new();
-        for endpoint in [unix,ssh] {
-            let (reply,result)=oneshot::channel();
-            let request=forward::Request{port,ssh:Some(("fixture".into(),Some(std::env::var("COLLIE_PREVIEW_CONFIG")?.into())))};
-            tokio::task::spawn_local(forward::run(endpoint,target.clone(),request,reply,Arc::new(||{})));
-            leases.push(result.await?.map_err(anyhow::Error::msg)?);
+            sleep(Duration::from_millis(150)).await;
+        };
+        let (profile, identity) = crate::ssh::preview_fixture(&fixture.socket)?;
+        let mut previews = Vec::new();
+        for source in [Source::Unix(fixture.socket.clone()), Source::Ssh(profile, identity)] {
+            let worker = Worker::empty(|| {}, Some(target.clone()));
+            worker.add(source, "", None)?;
+            worker.add_unix("other", other.socket.clone(), Some(routing::qualify_target("other", other_target.clone())))?;
+            wait(&worker, |s| s.catalog_loaded && matches!(s.connection, Connection::Online(_))).await?;
+            let (reply, result) = oneshot::channel();
+            let request = forward::Request {
+                port,
+                ssh: Some(("fixture".into(), Some(std::env::var("COLLIE_PREVIEW_CONFIG")?.into()))),
+            };
+            worker.send(Command::Forward { target: target.clone(), request, reply })?;
+            let lease = result.await?.map_err(anyhow::Error::msg)?;
+            finish(begin(lease.port).await?).await?;
+            previews.push((worker, lease));
         }
-        ensure!(leases[0].port!=leases[1].port);
-        while let Some(lease)=leases.pop(){
-            let addr=("127.0.0.1",lease.port);
-            let mut stream=TcpStream::connect(addr).await?;
-            stream.write_all(b"GET /example.txt?x=1 HTTP/1.0\r\nHost: localhost\r\n\r\n").await?;
-            let mut body=String::new();
-            timeout(Duration::from_secs(6),stream.read_to_string(&mut body)).await??;
-            ensure!(body.ends_with("live server"),"Preview failed");
-            drop(lease);
-            sleep(Duration::from_millis(100)).await;
-            ensure!(TcpStream::connect(addr).await.is_err());
+        ensure!(previews[0].1.port != previews[1].1.port);
+        for (worker, lease) in &previews {
+            let pending = begin(lease.port).await?;
+            worker.focus_server("other")?;
+            wait(worker, |s| shows(s, "SECONDARY")).await?;
+            ensure!(lease.active(), "Switching servers closed a kept web preview");
+            finish(pending).await?;
+            finish(begin(lease.port).await?).await?;
         }
+        // Stopping the OpenSSH listener leaves the embedded preview intact.
+        let (_worker, stopped) = previews.remove(0);
+        let stopped_port = stopped.port;
+        drop(stopped);
+        while TcpStream::connect(("127.0.0.1", stopped_port)).await.is_ok() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let (worker, lease) = previews.pop().unwrap();
+        finish(begin(lease.port).await?).await?;
+        fixture.process.kill()?;
+        while lease.active() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        ensure!(TcpStream::connect(("127.0.0.1", lease.port)).await.is_err());
+        ensure!(worker.active_server() == "other");
         Ok(())
-    }).await
+    }).await?
 }

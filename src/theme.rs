@@ -171,6 +171,10 @@ palette! {
     PANE_FOCUS: PaneFocus = ["#8776b5", "#6f9e96", "#967865", "#796888", "#788dbf", "#6ca478", "#7e9cd8", "#4facd4", "#d47e74", "#31739b"];
     INFO: Info = ["#b7c9f4", "#b4d4ed", "#b6c9e8", "#435a83", "#b9c6ea", "#a5c8ed", "#aec5eb", "#95cfff", "#bdcafb", "#23558c"];
     PINE: Pine = ["#3e8fb0", "#66a8ab", "#75a99d", "#246374", "#82adba", "#70b7a0", "#7fb4ca", "#65c8dc", "#81cbbe", "#086576"];
+    HOST_BLUE: HostBlue = ["#9dceff", "#9ecef8", "#9ccbf5", "#224c79", "#a4caff", "#91c7ff", "#9ecafa", "#95cfff", "#accfff", "#214d80"];
+    HOST_VIOLET: HostViolet = ["#d7b8ff", "#d1b9ff", "#dbbafc", "#69408c", "#cdbbff", "#dbbaff", "#d0bcff", "#cbb6ff", "#dcbcff", "#693d91"];
+    HOST_MINT: HostMint = ["#95dfcf", "#98e0c5", "#9adaca", "#145e53", "#95dbc6", "#86e5be", "#93dfc4", "#89e1d0", "#96dbca", "#006357"];
+    HOST_PEACH: HostPeach = ["#ffc3a7", "#fac2a8", "#ffc4a3", "#843e21", "#f5bba1", "#ffc5ac", "#f4bf9f", "#ffc8aa", "#ffbe9b", "#833f27"];
     IRIS: Iris = ["#c4a7e7", "#c0bbed", "#d1b4d7", "#714c86", "#c9b7e9", "#c8b7e1", "#c0afd9", "#cab5ff", "#e7aeec", "#6c4096"];
     HIGHLIGHT_HIGH: HighlightHigh = ["#56526e", "#516362", "#63534b", "#a69aae", "#56565e", "#4e6450", "#54546d", "#496187", "#714956", "#8faabd"];
     SUBTLE: Subtle = ["#908caa", "#829894", "#a18d82", "#64596b", "#9b9ca5", "#92a18f", "#9a96a6", "#8ba3c5", "#b7989c", "#536982"];
@@ -264,6 +268,15 @@ mod tests {
         check(TEXT, TERMINAL_SELECTION, 4.5);
         check(TERMINAL_CURSOR, PANEL, 4.5);
         check(WORKING, PANEL, 4.5);
+    }
+
+    #[test]
+    fn server_names_stay_legible_across_themes() {
+        for ink in [HOST_BLUE, HOST_VIOLET, HOST_MINT, HOST_PEACH] {
+            for surface in [PANEL, CHROME, OPTION_HOVER, SELECTED] {
+                check(ink, surface, 4.5);
+            }
+        }
     }
 
     #[test]

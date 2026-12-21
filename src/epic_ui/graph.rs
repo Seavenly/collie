@@ -16,7 +16,8 @@ const MAX_GAP: f32 = 80.0;
 const V_GAP: f32 = 10.0;
 const PADDING: f32 = 16.0;
 const TITLES: f32 = 28.0;
-const SCROLL_TILE: f32 = 256.0;
+// Preload one card and a margin. Recenter only after a card's worth of travel.
+const OVERSCAN: f32 = MIN_WIDTH + 96.0;
 
 pub(super) const VIRTUALIZE_ABOVE: usize = 64;
 
@@ -51,18 +52,19 @@ impl Viewport {
         let [x, y, width, height] = self.rect;
         let left = (x - self.canvas[0]).max(0.0);
         let top = (y - self.canvas[1]).max(0.0);
-        // Keep a tile beyond each visible edge so scrolling within a tile needs no commit.
-        let start = |point: f32| ((point / SCROLL_TILE).floor() - 1.0) * SCROLL_TILE;
-        let end = |point: f32| ((point / SCROLL_TILE).ceil() + 1.0) * SCROLL_TILE;
-        let region = [
-            start(left),
-            start(top),
-            end(left + width),
-            end(top + height),
+        let next = [
+            left - OVERSCAN,
+            top - OVERSCAN,
+            left + width + OVERSCAN,
+            top + height + OVERSCAN,
         ];
-        let changed = region != self.region;
-        self.region = region;
-        changed
+        // Compare to the last mounted edges, not the previous input event.
+        // Small scrolls accumulate, and a resize can move just the far edges.
+        if next.iter().zip(self.region).all(|(new, old)| (new - old).abs() < MIN_WIDTH) {
+            return false;
+        }
+        self.region = next;
+        true
     }
 
     fn intersects(&self, a: [f32; 2], b: [f32; 2]) -> bool {
@@ -475,4 +477,21 @@ fn dashed(mut shape: Shape, a: [f32; 2], b: [f32; 2], middle: f32, ink: Color) -
         shape = shape.line(point(i), point(i + 1), 1.1, LineCap::Round, ink);
     }
     shape
+}
+
+#[test]
+fn small_pan_reversals_keep_the_visible_graph_mounted() {
+    let mut viewport = Viewport::default();
+    viewport.place([0., 0., 390., 640.]);
+    viewport.scroll([-256., -256.]);
+    let mut rebuilds = 0;
+    for delta in [-1., 1.].into_iter().cycle().take(16) {
+        rebuilds += usize::from(viewport.scroll([-256. + delta, -256. - delta]));
+    }
+    assert_eq!(rebuilds, 0, "A slight reversal should stay inside the preloaded area");
+    assert!(viewport.scroll([-1160., -820.]));
+    assert!(viewport.intersects([1160., 820.], [1160., 820.]));
+    assert!(!viewport.intersects([0., 0.], [192., 75.]));
+    viewport.place([0., 0., 900., 750.]);
+    assert!(viewport.intersects([2060., 1570.], [2060., 1570.]));
 }

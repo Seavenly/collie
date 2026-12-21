@@ -54,6 +54,7 @@ pub(crate) struct CommandView {
     rename: Option<rename::Editor>,
     tab_move: Option<tabs::PendingMove>,
     tab_drag: Option<tabs::DraggingTab>,
+    agent_drag: Option<order::AgentDrag>,
     space_move: Option<sidebar::PendingMove>,
     tab_wheel: tabs::WheelSwitch,
     tab_viewport_width: u16,
@@ -67,7 +68,7 @@ pub(crate) struct CommandView {
     shortcut_origin: Option<(String, bool)>,
     prefix: Option<leader::Prefix>,
     prefix_repeat: Option<leader::RepeatKey>,
-    terminal_tools: Option<Target>,
+    terminal_tools: Option<terminal_tools::Menu>,
     sidebar_menu: Option<sidebar::Menu>,
     companion: companion::Companion,
     #[cfg(target_os = "macos")]
@@ -1635,10 +1636,14 @@ pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane, caption: bool) -> 
     .label(&label)
     .help(label)
     .expanded(shown);
+    panel_control(button, pane == Pane::Sidebar, shown, caption)
+}
+
+pub(crate) fn panel_control(button: El, left: bool, shown: bool, caption: bool) -> El {
     if caption {
-        button.gap(6.0).px(7.0).child(panel_glyph(pane == Pane::Sidebar, shown))
+        button.gap(6.0).px(7.0).child(panel_glyph(left, shown))
     } else {
-        panel_icon(button, pane == Pane::Sidebar, shown)
+        panel_icon(button, left, shown)
     }
 }
 
@@ -1704,6 +1709,7 @@ pub(crate) fn sidebar(
     if let Some(rail) = sidebar::compact(s, catalog, width, touch) {
         return rail;
     }
+    let layout = task_row::Layout { width, touch };
     let header_height = sidebar::touch_target(touch, sidebar::HEADER);
     let space_height = sidebar::touch_target(touch, sidebar::SPACE_ROW);
     let fold_width = sidebar::touch_target(touch, 22.0);
@@ -1755,14 +1761,17 @@ pub(crate) fn sidebar(
                     )),
             );
         } else {
-            heading = heading.child(el().w(22.0));
+            heading = heading.child(el().w(fold_width));
         }
+        // On narrow sidebars, spend the avatar column on the actual name.
+        // Keep disclosure gutters aligned across spaces with and without tabs.
+        let show_avatar = width >= 240.;
         let mut space_row = row()
             .h_full()
             .px(6.0)
             .grow(1.0)
             .min_w(0.0)
-            .gap(9.0)
+            .gap(if show_avatar { 9. } else { 4. })
             .radius(5.0)
             .items_center()
             .fill(color(if current {
@@ -1770,9 +1779,11 @@ pub(crate) fn sidebar(
             } else {
                 crate::theme::PANEL
             }))
-            .child(sidebar::space_avatar(&space.label))
+            .children(show_avatar.then(|| sidebar::space_avatar(&space.label)))
             .child(
                 text(&space.label)
+                    .key(format!("space-name/{}", space.session_id))
+                    .min_w(0.)
                     .color(color(if current { theme::TEXT } else { theme::PROSE }))
                     .font(font(pt(12.0), if current { 500.0 } else { 400.0 }))
                     .truncate()
@@ -1788,7 +1799,7 @@ pub(crate) fn sidebar(
         }
         if let Some(target) = catalog.space_target(s, space, tabs) {
             let server = crate::servers::label(s, &target);
-            space_row = space_row.children(server.map(|name| task_row::server_badge(name, false)));
+            space_row = space_row.children(server.map(|name| layout.host(s, name)));
             heading = heading
                 .role("button")
                 .label(task_row::with_server(&space.label, server))
@@ -1803,14 +1814,14 @@ pub(crate) fn sidebar(
         if !folded {
             for tab in plain {
                 shell_rows += 1;
-                let element = task_row::view(s, tab.target, None, None, tab.title, false, touch)
+                let element = task_row::view(s, tab.target, None, None, tab.title, false, layout)
                     .key(format!("block/{}", tab.anchor));
                 spaces = spaces.child(tab.sidebar_actions(element, s, space));
             }
         }
     }
 
-    let mut agents = col().w_full().gap(order::ROW_GAP);
+    let mut agents = col().w_full().gap(order::ROW_GAP).animated_changes().growth(rune::GrowthSpec::default());
     let agents_collapsed = s.command.preferences.agents_collapsed;
     let mut ordinal = 0;
     let sections = catalog.agent_sections(s);
@@ -1863,7 +1874,7 @@ pub(crate) fn sidebar(
         }
         agents = agents.child(heading);
         if !section.folded {
-            agents = task_rows(s, agents, section.tabs, &mut ordinal, touch);
+            agents = task_rows(s, agents, section.tabs, &mut ordinal, layout);
         }
     }
 
@@ -2014,7 +2025,7 @@ fn task_rows(
     mut section: El,
     tabs: Vec<&Tab<'_>>,
     ordinal: &mut usize,
-    touch: bool,
+    layout: task_row::Layout,
 ) -> El {
     // The status view keeps timed waits in deadline order after manually ordered holds.
     let peers = order::Peers::new(s, &tabs);
@@ -2022,7 +2033,7 @@ fn task_rows(
         *ordinal += 1;
         let shortcut = (*ordinal <= 9).then_some(*ordinal);
         let inline_pulls = if tab.is_current(s) {
-            pulls::sidebar_rows(s, &tab.id())
+            pulls::sidebar_rows(s, &tab.id(), layout)
         } else {
             None
         };
@@ -2033,7 +2044,7 @@ fn task_rows(
             shortcut,
             tab.title(),
             inline_pulls.is_some(),
-            touch,
+            layout,
         );
         // The selected agent and the pull requests listed under it are one highlighted
         // block, so moving into one of its pull requests stays inside the task.
@@ -2083,9 +2094,26 @@ fn terminal_server(s: &State) -> Option<&str> {
     crate::servers::name(s, &crate::servers::active(s))
 }
 
+pub(crate) fn host_identity(s: &State, name: &str, compact: bool) -> El {
+    let style = crate::servers::named_style(s, name);
+    row().items_center().gap(4.).min_w(0.).shrink_by(0.)
+        .child(crate::connection_ui::device_icon(style))
+        .child(task_row::server_text(name, compact, style)
+            .max_w(if compact { 54. } else { 112. }).key("terminal-server"))
+}
+
 pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
-    let server = terminal_server(s).map(|name| task_row::server_badge(name, false).key("terminal-server"));
+    let stacked = s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 360.;
+    let server = terminal_server(s).map(|name| {
+        if terminal_tools::compact_identity(s) && rune::text::advance(name, font(10., 550.)) > 90. {
+            // Keep the full destination when the icon would force an ellipsis.
+            task_row::server_badge(s, name, false).font(font(9.5, 500.))
+                .max_w(112.).key("terminal-server")
+        } else {
+            host_identity(s, name, false)
+        }
+    });
     let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
         return details.child(label("Terminal").key("terminal-task-title")).children(server);
     };
@@ -2095,15 +2123,33 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
         .and_then(|name| name.to_str())
         .unwrap_or(directory);
     let title = terminal_identity(Some(tab));
-    details = details.children(terminal_status_mark(tab)).child(
-        text(title)
-            .key("terminal-task-title")
-            .shrink()
-            .font(font(12.0, 620.0))
-            .color(color(theme::TEXT))
-            .truncate()
-            .help_when_truncated(title),
-    ).children(server);
+    let heading = text(title)
+        .key("terminal-task-title")
+        .shrink()
+        .min_w(0.)
+        .font(font(12.0, 620.0))
+        .color(color(theme::TEXT))
+        .truncate()
+        .help_when_truncated(title);
+    details = details.children(terminal_status_mark(tab));
+    if stacked && let Some(host) = server {
+        // Keep both identifiers readable inside the existing toolbar height.
+        return details.child(
+            col().grow(1.).min_w(0.)
+                .child(heading)
+                .child(host),
+        );
+    }
+    let has_server = server.is_some();
+    let finish = |details: El| {
+        if let Some(host) = server {
+            details.child(el().grow(1.)).child(host)
+        } else { details }
+    };
+    details = details.child(heading);
+    if has_server && terminal_tools::compact_identity(s) {
+        return finish(details);
+    }
     if let Some(provider) = tab.provider {
         if !crate::ui::title_names_provider(title, provider.name()) {
             details = details.child(
@@ -2113,7 +2159,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
             );
         }
         if terminal_tools::compact_identity(s) {
-            return details;
+            return finish(details);
         }
     }
     let (location, full) = if directory.is_empty() {
@@ -2121,7 +2167,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     } else {
         (folder, directory)
     };
-    details.child(
+    finish(details.child(
         text(location)
             .key("terminal-location")
             .max_w(124.0)
@@ -2130,7 +2176,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
             .color(color(theme::MUTED))
             .truncate_head()
             .help(full),
-    )
+    ))
 }
 
 pub(crate) fn finder_button() -> El {
@@ -2146,7 +2192,7 @@ pub(crate) fn finder_button() -> El {
 
 /// The folded title carries the destination even when a retry or shared-size
 /// warning takes over the quieter second line.
-pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool) -> El {
+pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, has_switch: bool) -> El {
     let tab = catalog.all().find(|tab| tab.is_current(s));
     let title = terminal_identity(tab);
     let server = terminal_server(s);
@@ -2155,6 +2201,7 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool) -
     let state = group.map_or("", Group::name);
     let shared = terminal_tools::shared_size(s);
     let notice = crate::ui::sheet_notice(s);
+    let header_host = server.filter(|_| notice.is_some() || retry || shared.is_some());
     let subtitle = match (notice, retry, shared.as_deref()) {
         (Some(message), _, _) => row().w_full().items_center()
             .scroll_x().scroll_edge_fade(10.0)
@@ -2165,13 +2212,28 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool) -
                 .help(message)),
         (_, true, _) => crate::ui::terminal_retry_status(true),
         (_, _, Some(size)) => label(format!("Shared {size}")).truncate(),
-        _ if tab.is_none() && server.is_some() => label(server.unwrap_or_default())
-            .key("terminal-server").truncate().min_w(0.),
-        _ => row().w_full().gap(5.0).items_center()
-            .children(tab.and_then(terminal_status_mark))
-            .child(text(if group.is_some() { format!("{state} · {space}") } else { space.to_owned() })
-                .font(crate::ui::type_scale::metadata()).color(color(theme::MUTED)).truncate().min_w(0.0).grow(1.0))
-            .children(server.map(|name| task_row::server_badge(name, true).key("terminal-server"))),
+        _ if tab.is_none() && server.is_some() => host_identity(s, server.unwrap_or_default(), true),
+        _ => {
+            let metadata = crate::ui::type_scale::metadata();
+            let mut detail = if group.is_some() { format!("{state} · {space}") } else { space.to_owned() };
+            if let Some(name) = server {
+                // Reserve the fixed panel and action targets before fitting optional context.
+                let actions = if has_switch { 4. } else { 3. };
+                let host = rune::text::advance(name, font(9.5, 550.)).min(54.);
+                let available = pane_sizes::terminal_toolbar_width(s) - actions * 47. - 56. - host;
+                if rune::text::advance(&detail, metadata) > available && group.is_some() {
+                    detail = state.to_owned();
+                }
+                if available < 32. || (group.is_some() && rune::text::advance(&detail, metadata) > available) {
+                    detail.clear();
+                }
+            }
+            row().w_full().gap(5.0).items_center()
+                .children(tab.and_then(terminal_status_mark))
+                .children((!detail.is_empty()).then(|| text(detail)
+                    .font(metadata).color(color(theme::MUTED)).truncate().min_w(0.0).shrink()))
+                .children(server.map(|name| host_identity(s, name, true).ml(3.)))
+        }
     };
     let shared = shared.map(|size| format!("Shared terminal size {size}"));
     let retry = retry.then_some(crate::terminal::composer::RETRY_HELP);
@@ -2189,12 +2251,13 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool) -
         .px(2.0)
         .justify_start()
         .clip_rounded(0.0)
-        .child(col().grow(1.0).min_w(0.0)
-            .child(row().key("workspace-title").w_full().h(18.0).items_center().gap(4.0)
+        .child(crate::ui::command_header::identity(
+            row().key("workspace-title").w_full().h(18.0).items_center().gap(4.0)
                 .child(text(title).key("terminal-task-title").font(crate::ui::type_scale::title())
                     .color(color(theme::TEXT)).shrink().min_w(0.0).truncate().help_when_truncated(title))
-                .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden()))
-            .child(subtitle.h(15.0)))
+                .children(header_host.map(|name| host_identity(s, name, true)))
+                .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden()),
+            subtitle))
 }
 
 pub(crate) fn finder_view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
@@ -2210,6 +2273,16 @@ pub(crate) fn workspace_overlay_open(s: &State) -> bool {
 }
 
 pub(crate) fn workspace_dialog_open(s: &State) -> bool {
+    workspace_modal_open(s) || pulls::link_editor::editing(s) || inspector::links::editing(s)
+}
+
+// Inline editors own typing shortcuts but still allow navigation inside Details.
+pub(crate) fn inspector_available(s: &State) -> bool {
+    !s.today.open && !s.epic.open && !s.review.open && !s.show_notifications
+        && !workspace_modal_open(s)
+}
+
+fn workspace_modal_open(s: &State) -> bool {
     s.connection_details.open
         || s.launch.open
         || s.command.palette.is_some()
@@ -2224,8 +2297,6 @@ pub(crate) fn workspace_dialog_open(s: &State) -> bool {
         || s.rex_details.is_some()
         || s.archive_retention.is_some()
         || s.usage.is_some()
-        || pulls::link_editor::editing(s)
-        || inspector::links::editing(s)
         || crate::review_ui::drafts::library_open(s)
         || crate::review_ui::drafts::commenting_over_report(s)
 }

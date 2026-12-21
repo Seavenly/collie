@@ -16,9 +16,8 @@ extern crate self as collie;
 mod android_credentials;
 #[cfg(all(target_os = "android", collie_webview))]
 mod android_host;
-#[cfg(feature = "android-client")]
-#[allow(unsafe_code)]
-mod android_ssh;
+#[cfg(feature = "embedded-ssh")]
+mod ssh;
 
 #[cfg(all(feature = "android-client", target_os = "android"))]
 #[allow(unsafe_code)]

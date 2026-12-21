@@ -9,15 +9,16 @@ const LINE_HEIGHT: f32 = 21.0;
 const ACTION_HEIGHT: f32 = 44.0;
 pub(super) const COMPACT_HEIGHT: f32 = 74.0;
 const HANDLE_HEIGHT: f32 = 22.0;
-const ACTION_WIDTH: f32 = 2.0 * ACTION_HEIGHT + 2.0;
+pub(super) const KEYS_GAP: f32 = 6.0;
+const ACTION_GAP: f32 = 2.0;
 
 pub(super) fn draft_font() -> TextStyle {
     font(15.0, 450.0).lh(LINE_HEIGHT)
 }
 
-fn footer_clearance(draft: &TextEdit, width: f32) -> f32 {
+fn footer_clearance(draft: &TextEdit, width: f32, actions_width: f32) -> f32 {
     let available = width - 20.0;
-    let beside_actions = available - ACTION_WIDTH - 4.0;
+    let beside_actions = available - actions_width - 4.0;
     if beside_actions <= 0.0 {
         return ACTION_HEIGHT;
     }
@@ -66,6 +67,14 @@ fn caret_glyph(draft: &TextEdit) -> Option<std::ops::Range<usize>> {
     Some(at..at + glyph.len_utf8())
 }
 
+pub(super) fn measure_width(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut rune::Tx) {
+    if (s.draft_sheet_width - width).abs() < 0.25 {
+        tx.live_only();
+    } else {
+        s.draft_sheet_width = width;
+    }
+}
+
 pub(super) fn view(
     s: &State,
     draft: &TextEdit,
@@ -73,7 +82,7 @@ pub(super) fn view(
     expanded: bool,
     field: El,
     handle: El,
-    actions: El,
+    (actions, actions_width): (El, f32),
     render_keys: impl FnOnce(f32) -> Option<(El, f32)>,
 ) -> El {
     let terminal_height = (available_height - 47.0).max(COMPACT_HEIGHT);
@@ -81,20 +90,21 @@ pub(super) fn view(
     // jumping a text row when the moving keyboard crosses 460 points.
     let roomy = ((available_height - 360.0) / 200.0).clamp(0.0, 1.0);
     let fraction = 0.93 - 0.08 * roomy;
-    let key_bar = render_keys(terminal_height - ACTION_HEIGHT);
+    let key_bar = render_keys(terminal_height - ACTION_HEIGHT - KEYS_GAP);
     let bar_height = key_bar.as_ref().map_or(0.0, |(_, height)| *height);
-    let closed = (COMPACT_HEIGHT + bar_height).min(terminal_height);
+    let keys_height = bar_height + if key_bar.is_some() { KEYS_GAP } else { 0.0 };
+    let closed = (COMPACT_HEIGHT + keys_height).min(terminal_height);
     let open = (terminal_height * fraction).max(240.0).min(terminal_height).max(closed);
     let rest = if expanded { open } else { closed };
     let height = (rest - s.draft_drag).clamp(closed, open);
     // A tall IME can leave just enough room for the two key-order rows
     // and one editor row. Keep Done and Send reachable. The handle
     // returns when editing finishes or the keyboard retracts.
-    let show_handle = height - bar_height >= HANDLE_HEIGHT + ACTION_HEIGHT;
+    let show_handle = height - keys_height >= HANDLE_HEIGHT + ACTION_HEIGHT;
     let handle_height = if show_handle { HANDLE_HEIGHT } else { 0.0 };
-    let body_height = (height - handle_height - bar_height - 6.0).max(ACTION_HEIGHT);
+    let body_height = (height - handle_height - keys_height - 6.0).max(ACTION_HEIGHT);
     let stacked = expanded && body_height >= 2.0 * ACTION_HEIGHT;
-    let clearance = if stacked { footer_clearance(draft, s.draft_sheet_width) } else { 0.0 };
+    let clearance = if stacked { footer_clearance(draft, s.draft_sheet_width, actions_width) } else { 0.0 };
     // Reveal full rows as the handle moves. The scroll viewport keeps the
     // caret in view, while the sheet itself can follow the finger continuously.
     let available = (body_height - clearance).max(1.0);
@@ -139,23 +149,16 @@ pub(super) fn view(
     } else { viewport };
     let body = if stacked {
         col().w_full()
-            .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
-                if (s.draft_sheet_width - width).abs() < 0.25 {
-                    tx.live_only();
-                } else {
-                    s.draft_sheet_width = width;
-                }
-            })
             .child(viewport.w_full())
     } else {
-        row().w_full().items_center().pr(ACTION_WIDTH)
+        row().w_full().items_center().pr(actions_width)
             .child(viewport.w(0.0).grow(1.0))
     };
 
     // The dock stays fixed. Give the editor and its actions the same curve
     // as the sheet so their bottom pins stay put throughout the reveal,
     // rather than applying the new Keys height before the sheet has moved.
-    let editor_height = height - handle_height - bar_height;
+    let editor_height = height - handle_height - keys_height;
     let editor = col().key("draft-sheet-editor")
         .pin(Some(6.0), None, Some(6.0), Some(0.0))
         .h(editor_height)
@@ -163,6 +166,7 @@ pub(super) fn view(
         .fill(color(theme::CHROME))
         .clip_rounded(0.0)
         .child(body.key("draft-sheet-body").h(body_height)
+            .on_layout_tx(measure_width)
             .frame_motion(motion).radius(11.0).fill(color(theme::FIELD)));
     let actions = actions
         .pin(None, None, Some(if stacked { 8.0 } else { 6.0 }),
@@ -194,26 +198,68 @@ pub(super) fn view(
     el().key("draft-sheet-dock").w_full().h(COMPACT_HEIGHT).child(sheet)
 }
 
-pub(super) fn actions(keys: El, send: El) -> El {
-    row().key("compact-composer-actions").h(ACTION_HEIGHT).gap(2.0)
-        .child(keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
-        .child(send.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
+pub(super) fn action_width(count: u8) -> f32 {
+    f32::from(count) * (ACTION_HEIGHT + ACTION_GAP) - ACTION_GAP
 }
 
-pub(super) fn send_icon(return_key: bool) -> El {
+pub(super) fn actions(image: Option<El>, keys: El, send: El) -> (El, f32) {
+    let width = action_width(if image.is_some() { 3 } else { 2 });
+    let actions = row().key("compact-composer-actions").h(ACTION_HEIGHT).gap(ACTION_GAP)
+        .children(image)
+        .child(keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
+        .child(send.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0));
+    (actions, width)
+}
+
+pub(super) enum ComposerIcon {
+    Image,
+    Keyboard,
+}
+
+pub(super) fn composer_icon(icon: ComposerIcon) -> El {
+    let ink = color(theme::LINK);
+    let frame = "M4 2H16Q18 2 18 4V16Q18 18 16 18H4Q2 18 2 16V4Q2 2 4 2Z";
+    let shape = rune::Shape::new().stroke_svg(frame, 1.5, rune::LineCap::Round, ink);
+    let (key, shape) = match icon {
+        ComposerIcon::Image => ("composer-image-icon", shape
+            .stroke_svg("M2 15L7 10L10 13L14 9L18 13", 1.5, rune::LineCap::Round, ink)
+            .rounded_rect([5., 5., 3., 3.], 1.5, ink)),
+        ComposerIcon::Keyboard => {
+            let keys = [6., 10.].into_iter().fold(shape, |shape, y| {
+                [4.75, 8.25, 11.75, 15.25].into_iter().fold(shape, |shape, x| {
+                    shape.rounded_rect([x - 0.85, y - 0.85, 1.7, 1.7], 0.4, ink)
+                })
+            });
+            ("composer-keyboard-icon", keys.stroke_svg("M7 14H13", 1.5, rune::LineCap::Round, ink))
+        }
+    };
+    let inset = (ACTION_HEIGHT - 20.) / 2.;
+    rune::canvas(shape).key(key).pin(Some(inset), Some(inset), None, None)
+        .size(20., 20.).a11y_hidden()
+}
+
+pub(super) enum SendIcon {
+    Enter,
+    Send,
+    Pending,
+    Retry,
+}
+
+// Keep a single canvas alive so the outgoing arrow never fades over its replacement.
+pub(super) fn send_icon(icon: SendIcon) -> El {
     let ink = color(theme::CANVAS);
+    let shape = rune::Shape::new();
     let stroke = rune::LineCap::Round;
-    let shape = if return_key {
-        rune::Shape::new()
-            .line([14.0, 4.0], [14.0, 10.0], 1.8, stroke, ink)
-            .line([14.0, 10.0], [4.0, 10.0], 1.8, stroke, ink)
-            .line([4.0, 10.0], [8.0, 6.0], 1.8, stroke, ink)
-            .line([4.0, 10.0], [8.0, 14.0], 1.8, stroke, ink)
-    } else {
-        rune::Shape::new()
-            .line([9.0, 3.5], [9.0, 14.5], 1.8, stroke, ink)
-            .line([4.5, 8.0], [9.0, 3.5], 1.8, stroke, ink)
-            .line([9.0, 3.5], [13.5, 8.0], 1.8, stroke, ink)
+    let shape = match icon {
+        SendIcon::Enter => shape.stroke_svg("M14 4V10H4 M8 6L4 10L8 14", 1.8, stroke, ink),
+        SendIcon::Send => shape.stroke_svg("M9 14.5V3.5 M4.5 8L9 3.5L13.5 8", 1.8, stroke, ink),
+        SendIcon::Pending => [2., 7.5, 13.].into_iter().fold(shape, |dots, x| {
+            dots.rounded_rect([x, 7.5, 3., 3.], 1.5, ink)
+        }),
+        SendIcon::Retry => shape.stroke_svg(
+            "M15 7C14 4 12 3 9 3C1 3 1 15 9 15C12 15 14 13.5 15 11 M15 3V7H11",
+            1.8, stroke, ink,
+        ),
     };
     let size = 18.0;
     let inset = (ACTION_HEIGHT - size) / 2.0;

@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use rune::{
@@ -305,8 +306,7 @@ fn connected(s: &State, note: &Note) -> bool {
 }
 
 fn copy(tx: &mut Tx, text: &str) {
-    tx.copy(text);
-    tx.announce("Copied review draft", rune::LiveRegion::Polite);
+    crate::command_ui::navigation::copy_and_announce(tx, text, "Copied review draft");
 }
 
 fn listing(s: &State) -> bool {
@@ -596,7 +596,7 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel, touch: 
                         }
                     },
                 )
-                .disabled(s.review.pending),
+                .disable_action_if(s.review.pending),
             ));
         }
     }
@@ -621,7 +621,7 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel, touch: 
                 move |s, tx| resume_conversation(s, &anchor, archived_at, tx),
             )
             .shortcut_hint("r")
-            .disabled(s.hq_worker.is_none()),
+            .disable_action_if(s.hq_worker.is_none()),
         ));
     }
     controls

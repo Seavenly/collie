@@ -298,6 +298,7 @@ pub struct Story {
 pub type EngineeringResult = std::result::Result<EngineeringPage, String>;
 
 enum Action {
+    Revalidate,
     Engineering(
         serde_json::Value,
         tokio::sync::oneshot::Sender<EngineeringResult>,
@@ -336,8 +337,23 @@ pub struct EditorUpdate {
     pub result: std::result::Result<Target, String>,
 }
 
+/// Owned by the open reader. Dropping it stops server notifications.
+pub struct EngineeringWatch(crate::hq::workspaces::Subscription);
+
+impl EngineeringWatch {
+    pub fn changed(&self) -> bool {
+        self.0.take_change()
+    }
+
+    pub fn progress_interval(&self) -> Duration {
+        self.0.delay(Duration::from_secs(12), true)
+    }
+}
+
 pub struct Worker {
-    sender: mpsc::SyncSender<Action>,
+    client: Client,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    sender: Arc<mpsc::SyncSender<Action>>,
     visit: Arc<AtomicUsize>,
     updates: mpsc::Receiver<Update>,
     sources: mpsc::Receiver<SourceUpdate>,
@@ -352,6 +368,8 @@ impl Worker {
         interval: Duration,
     ) -> Result<Self> {
         let (sender, actions) = mpsc::sync_channel(8);
+        let sender = Arc::new(sender);
+        let signal = Arc::downgrade(&sender);
         let visit = Arc::new(AtomicUsize::new(0));
         let current_visit = visit.clone();
         let (deliver, updates) = mpsc::channel();
@@ -359,9 +377,11 @@ impl Worker {
         let (deliver_editor, editors) = mpsc::channel();
         let (deliver_run, runs) = mpsc::channel();
         let (queue_editor, editor_actions) = mpsc::sync_channel(1);
+        let watch_client = client.clone();
         let editor_client = client.clone();
         let editor_failure = deliver_editor.clone();
         let wake = Arc::new(wake);
+        let watch_wake = wake.clone();
         let editor_wake = wake.clone();
         std::thread::Builder::new()
             .name("today-notes-editor".into())
@@ -385,14 +405,25 @@ impl Worker {
                 let mut validator = crate::hq::SnapshotValidator::default();
                 let mut retry = crate::polling::WorkspaceRetry::default();
                 let mut watching = None;
+                let mut subscription = None;
                 let mut day = None;
                 let mut request = 0;
-                let mut previous = None;
+                let mut previous: Option<(u64, Result<Snapshot, String>)> = None;
                 loop {
                     let action = if watching == Some(current_visit.load(Ordering::Relaxed)) {
                         let delay = retry.delay(crate::polling::current().workspace(interval));
+                        let delay = if day.is_none() {
+                            let watch = subscription.get_or_insert_with(|| {
+                                client.watch(collie_protocol::Workspace::Today, signal.clone(), || Action::Revalidate)
+                            });
+                            watch.delay(delay, retry.healthy())
+                        } else {
+                            subscription = None;
+                            delay
+                        };
                         crate::hq::passive_read(&actions, delay, None)
                     } else {
+                        subscription = None;
                         actions
                             .recv()
                             .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
@@ -484,7 +515,18 @@ impl Worker {
                             continue;
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Ok(Action::Revalidate) => {
+                            if watching != Some(current_visit.load(Ordering::Relaxed))
+                                || !subscription.as_ref().is_some_and(|s| s.take_change())
+                            {
+                                continue;
+                            }
+                            client.today(day.as_deref(), None, &mut validator)
+                        }
                         Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Some(watch) = &subscription {
+                                watch.take_change();
+                            }
                             if watching != Some(current_visit.load(Ordering::Relaxed)) {
                                 continue;
                             }
@@ -495,7 +537,21 @@ impl Worker {
                     let Some(result) = result.transpose() else {
                         continue;
                     };
-                    let result = result.map_err(|error| error.to_string());
+                    let mut result = result.map_err(|error| error.to_string());
+                    // A save wakes the subscription immediately. Its GET has no
+                    // receipt, even if the user hasn't seen the POST result yet.
+                    if let (Some((id, Ok(before))), Ok(after)) = (&previous, &mut result)
+                        && *id == request
+                        && after.inbox_receipt.is_none()
+                        && before.inbox_receipt.is_some()
+                        && before.inbox_revision.is_some()
+                        && before.inbox_revision == after.inbox_revision
+                        && before.scope == after.scope
+                        && before.day == after.day
+                        && before.today == after.today
+                    {
+                        after.inbox_receipt = before.inbox_receipt.clone();
+                    }
                     if previous
                         .as_ref()
                         .is_none_or(|(id, value)| *id != request || *value != result)
@@ -516,6 +572,8 @@ impl Worker {
                 }
             })?;
         Ok(Self {
+            client: watch_client,
+            wake: watch_wake,
             sender,
             visit,
             updates,
@@ -539,6 +597,14 @@ impl Worker {
         self.sender
             .try_send(Action::Change(request, choice))
             .context("Today is busy. Try again shortly.")
+    }
+
+    pub fn watch_engineering(&self) -> EngineeringWatch {
+        let wake = self.wake.clone();
+        EngineeringWatch(self.client.watch_callback(
+            collie_protocol::Workspace::Engineering,
+            move || wake(),
+        ))
     }
 
     pub fn engineering(
@@ -655,7 +721,7 @@ impl Client {
                 .build()
                 .header("Authorization", &self.authorization)
                 .send_json(change)
-                .context("Could not reach the HQ service")?;
+                .context("Could not reach Collie Server")?;
             return decode_snapshot(response).map(Some);
         }
         let path = day.map_or_else(
@@ -679,7 +745,7 @@ impl Client {
             .build()
             .header("Authorization", &self.authorization)
             .send_json(serde_json::json!({ "scope": scope }))
-            .context("Could not reach the HQ brief producer")?;
+            .context("Could not reach the brief producer on Collie Server")?;
         Ok(decode::<Launched>(response, 64 * 1024)?
             .target
             .map(|target| self.qualify_target(target)))
@@ -695,10 +761,10 @@ impl Client {
             .build()
             .header("Authorization", &self.authorization)
             .send_json(data)
-            .context("Could not reach HQ for Engineering Brief")?;
+            .context("Could not reach Collie Server for Engineering Brief")?;
         ensure!(
             response.status().as_u16() != 404,
-            "Update Collie HQ to enable Engineering Brief."
+            "Update Collie Server to enable Engineering Brief."
         );
         decode(response, 128 * 1024)
     }
@@ -731,11 +797,11 @@ impl Client {
             .build()
             .header("Authorization", &self.authorization)
             .call()
-            .context("Could not reach the HQ service")?;
+            .context("Could not reach Collie Server")?;
         let note: SourceNote = decode(response, 4 * 1024 * 1024)?;
         ensure!(
             kind != SourceKind::InboxLine || note.inbox.is_some(),
-            "HQ did not return the selected inbox line."
+            "Collie Server did not return the selected inbox line."
         );
         Ok(note)
     }

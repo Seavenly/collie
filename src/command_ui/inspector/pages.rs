@@ -102,8 +102,8 @@ fn entry(page: &TaskPage, index: usize, now: u64, touch: bool) -> El {
         if touch { "Copy path" } else { "Copy" },
         false,
         move |s, tx| {
-            tx.copy(copied.clone());
-            crate::command_ui::navigation::set_confirmation(s, "Copied", "Page path copied", tx);
+            let value = copied.clone();
+            crate::command_ui::navigation::copy_with_feedback(s, value, "Copied", "Page path copied", tx);
         },
     )
     .label("Copy the page's path");

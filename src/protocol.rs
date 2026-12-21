@@ -12,18 +12,18 @@ use tokio_tungstenite::{
 
 pub(crate) const API_REVISION: u64 = 24;
 
-#[cfg(feature = "android-client")]
-use crate::android_ssh::SshConnection;
+#[cfg(feature = "embedded-ssh")]
+use crate::ssh::SshConnection;
 
-#[cfg(feature = "android-client")]
+#[cfg(feature = "embedded-ssh")]
 pub(crate) trait RexIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 
-#[cfg(feature = "android-client")]
+#[cfg(feature = "embedded-ssh")]
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> RexIo for T {}
 
-#[cfg(feature = "android-client")]
+#[cfg(feature = "embedded-ssh")]
 type Transport = Box<dyn RexIo>;
-#[cfg(not(feature = "android-client"))]
+#[cfg(not(feature = "embedded-ssh"))]
 type Transport = UnixStream;
 
 pub(crate) type Socket = WebSocketStream<Transport>;
@@ -31,7 +31,7 @@ pub(crate) type Socket = WebSocketStream<Transport>;
 #[derive(Clone)]
 pub(crate) enum Endpoint {
     Unix(String),
-    #[cfg(feature = "android-client")]
+    #[cfg(feature = "embedded-ssh")]
     Ssh(SshConnection),
 }
 
@@ -55,6 +55,11 @@ pub(crate) fn target_missing(error: &anyhow::Error) -> bool {
         .is_some_and(|error| error.detail["code"] == "not_found" || error.detail["status"] == 404)
 }
 
+#[cfg(feature = "client")]
+pub(crate) fn request_message(error: &anyhow::Error) -> Option<&str> {
+    error.downcast_ref::<Rejected>()?.detail["message"].as_str()
+}
+
 pub(crate) fn request_status(error: &anyhow::Error, status: u64) -> bool {
     error
         .downcast_ref::<Rejected>()
@@ -71,11 +76,11 @@ pub(crate) async fn connect_socket(
             let stream = UnixStream::connect(path)
                 .await
                 .with_context(|| format!("Connect to {path}"))?;
-            #[cfg(feature = "android-client")]
+            #[cfg(feature = "embedded-ssh")]
             let stream = Box::new(stream);
             stream
         }
-        #[cfg(feature = "android-client")]
+        #[cfg(feature = "embedded-ssh")]
         Endpoint::Ssh(ssh) => Box::new(ssh.open().await?),
     };
     let mut request = format!("ws://localhost{route}").into_client_request()?;

@@ -1,0 +1,262 @@
+//! Short-lived clipboard PNGs for live Rex panes. Hold the directory descriptor
+//! across accounting, pruning and creation. Ignore unrelated and linked files.
+use crate::{Service, commands, rex, snapshot};
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json,
+    body::to_bytes,
+    extract::Request,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use rustix::{
+    fs::{self, AtFlags, Mode, OFlags},
+    io::Errno,
+    process::getuid,
+};
+use serde_json::json;
+use std::{
+    fs::File,
+    io::Write,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::Semaphore;
+
+const MIB: u64 = 1024 * 1024;
+const INVALID: &str = "Expected a PNG clipboard image under 16 MiB.";
+const PRIVATE: &str = "The Rex clipboard image folder must be private.";
+static UPLOADS: Semaphore = Semaphore::const_new(3);
+static STORAGE: Mutex<()> = Mutex::new(());
+
+fn validate(data: &[u8]) -> Result<()> {
+    ensure!(
+        (33..=16 * MIB as usize).contains(&data.len())
+            && data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"),
+        INVALID
+    );
+    let width = u32::from_be_bytes(data[16..20].try_into()?);
+    let height = u32::from_be_bytes(data[20..24].try_into()?);
+    ensure!(
+        (1..=64 * MIB).contains(&(u64::from(width) * u64::from(height))),
+        "The clipboard image dimensions are out of range."
+    );
+    Ok(())
+}
+
+fn managed(name: &str) -> bool {
+    name.strip_prefix("collie-image-")
+        .or_else(|| name.strip_prefix("rune-image-"))
+        .and_then(|s| s.strip_suffix(".png"))
+        .is_some_and(commands::valid)
+}
+
+fn prune(dir: &File) -> Result<(usize, u64)> {
+    let meta = dir.metadata()?;
+    ensure!(
+        meta.uid() == getuid().as_raw() && meta.mode() & 0o077 == 0,
+        PRIVATE
+    );
+    let cutoff = jiff::Timestamp::now().as_second() - 86400;
+    let (mut count, mut size) = (0, 0u64);
+    for entry in fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.to_str().is_ok_and(managed) {
+            continue;
+        }
+        let stat = match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => continue,
+            other => other?,
+        };
+        if stat.st_uid != getuid().as_raw()
+            || fs::FileType::from_raw_mode(stat.st_mode) != fs::FileType::RegularFile
+        {
+            continue;
+        }
+        if stat.st_mtime <= cutoff {
+            match fs::unlinkat(dir, name, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => (),
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            count += 1;
+            size = size.saturating_add(stat.st_size as u64);
+        }
+    }
+    Ok((count, size))
+}
+
+fn folder(path: &Path) -> rustix::io::Result<File> {
+    fs::open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map(File::from)
+}
+
+fn save(root: &Path, data: &[u8]) -> Result<PathBuf> {
+    validate(data)?;
+    let _guard = STORAGE.lock().unwrap();
+    let path = std::path::absolute(root)?.join("clipboard-images");
+    match fs::mkdir(&path, Mode::RWXU) {
+        Ok(()) | Err(Errno::EXIST) => (),
+        Err(e) => return Err(e.into()),
+    }
+    let dir = folder(&path).context(PRIVATE)?;
+    let (count, size) = prune(&dir)?;
+    let space = fs::fstatvfs(&dir)?;
+    let free = space.f_bavail.saturating_mul(space.f_frsize);
+    let length = data.len() as u64;
+    ensure!(
+        count < 128 && size <= 64 * MIB - length && free >= 64 * MIB + length,
+        "The Rex clipboard image folder is out of space."
+    );
+    let name = format!("collie-image-{}.png", uuid::Uuid::new_v4().simple());
+    let mut file = File::from(fs::openat(
+        &dir,
+        name.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    if let Err(error) = file.write_all(data) {
+        let _ = fs::unlinkat(&dir, name.as_str(), AtFlags::empty());
+        return Err(error.into());
+    }
+    Ok(path.join(name))
+}
+
+pub(super) fn start(root: Arc<PathBuf>) {
+    let root = Arc::downgrade(&root);
+    tokio::spawn(async move {
+        while let Some(state) = root.upgrade() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let Ok(_guard) = STORAGE.lock() else {
+                    return;
+                };
+                if let Ok(dir) = folder(&state.join("clipboard-images"))
+                    && let Err(err) = prune(&dir)
+                {
+                    eprintln!("Clipboard expiry failed: {err}");
+                }
+            })
+            .await;
+            tokio::time::sleep(Duration::from_secs(300)).await;
+        }
+    });
+}
+
+async fn upload(root: Arc<PathBuf>, request: Request) -> Result<PathBuf> {
+    let mut target = json!({});
+    let query = request.uri().query().unwrap_or_default();
+    ensure!(
+        query.split('&').count() == 2,
+        "A Rex session and block are required."
+    );
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        target[key.as_ref()] = json!(value);
+    }
+    let session = rex::target("session", target["session"].as_str())?;
+    let block = rex::target("block", target["block"].as_str())?;
+    let headers = request.headers();
+    let length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| (1..=16 * MIB as usize).contains(n))
+        .context(INVALID)?;
+    ensure!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("image/png")),
+        INVALID
+    );
+    let _permit = UPLOADS
+        .try_acquire()
+        .context("Clipboard uploads are busy. Try again shortly.")?;
+    let process = rex::call(
+        "com.superlogical.terminal.process",
+        json!({"session_id":session,"block_id":block,"args":{}}),
+    )
+    .await?;
+    ensure!(
+        process.is_object() && process["last_exit"].is_null(),
+        "The Rex terminal has exited."
+    );
+    let incomplete = "The clipboard image transfer was incomplete.";
+    let data = tokio::time::timeout(
+        Duration::from_secs(5),
+        to_bytes(request.into_body(), length),
+    )
+    .await
+    .context(incomplete)?
+    .context(incomplete)?;
+    ensure!(data.len() == length, incomplete);
+    tokio::task::spawn_blocking(move || save(&root, &data)).await?
+}
+
+pub(super) async fn handle(service: &Service, request: Request) -> Result<Response, StatusCode> {
+    if !snapshot::authorized(request.headers(), &service.authorization) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(match upload(service.root.clone(), request).await {
+        Ok(path) => (
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({"path":path})),
+        )
+            .into_response(),
+        Err(e) => snapshot::error(StatusCode::CONFLICT, &e.to_string()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs as disk,
+        os::unix::fs::{PermissionsExt, symlink},
+        time::SystemTime,
+    };
+
+    #[tokio::test]
+    async fn startup_expires_only_owned_images_without_an_upload() {
+        let home = tempfile::tempdir().unwrap();
+        let root = Arc::new(home.path().to_owned());
+        let dir = root.join("clipboard-images");
+        disk::create_dir(&dir).unwrap();
+        disk::set_permissions(&dir, disk::Permissions::from_mode(0o700)).unwrap();
+        let image = |prefix: &str| {
+            dir.join(format!(
+                "{prefix}-image-{}.png",
+                uuid::Uuid::new_v4().simple()
+            ))
+        };
+        let expired = image("collie");
+        let legacy = image("rune");
+        let unrelated = image("other");
+        let link = image("collie");
+        symlink(&unrelated, &link).unwrap();
+        for path in [&expired, &legacy, &unrelated] {
+            File::create(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(10))
+                .unwrap();
+        }
+        let recent = image("collie");
+        File::create(&recent).unwrap();
+        start(root.clone());
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while expired.exists() || legacy.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(unrelated.exists() && recent.exists() && link.is_symlink());
+    }
+}

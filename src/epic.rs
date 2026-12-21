@@ -208,6 +208,9 @@ pub enum Update {
 }
 
 pub struct Worker {
+    client: Client,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    watch: Option<crate::hq::workspaces::Subscription>,
     list: mpsc::SyncSender<()>,
     detail: mpsc::Sender<Read>,
     updates: mpsc::Receiver<Update>,
@@ -233,6 +236,8 @@ impl Worker {
         let index_send = send.clone();
         let wake = Arc::new(wake);
         let index_wake = wake.clone();
+        let event_wake = wake.clone();
+        let event_client = client.clone();
         std::thread::Builder::new()
             .name("epic-index-client".into())
             .spawn(move || {
@@ -288,10 +293,31 @@ impl Worker {
                 }
             })?;
         Ok(Self {
+            client: event_client,
+            wake: event_wake,
+            watch: None,
             list,
             detail,
             updates,
         })
+    }
+
+    // Scope subscriptions to the visible graph. Preserve a notification
+    // during an in-flight read so the next index refresh also fetches detail.
+    pub fn watch(&mut self, active: bool, pending: bool) -> bool {
+        if !active {
+            self.watch = None;
+            return false;
+        }
+        let watch = self.watch.get_or_insert_with(|| {
+            let wake = self.wake.clone();
+            self.client.watch_callback(collie_protocol::Workspace::Epic, move || wake())
+        });
+        !pending && watch.take_change()
+    }
+
+    pub fn delay(&self, cadence: std::time::Duration, healthy: bool) -> std::time::Duration {
+        self.watch.as_ref().map_or(cadence, |watch| watch.delay(cadence, healthy))
     }
 
     pub fn list(&self) -> Result<()> {
@@ -356,7 +382,7 @@ impl<T: DeserializeOwned> SnapshotCache<T> {
         }
         let result = self.validator.read(request, |response| {
             if response.status() == ureq::http::StatusCode::NOT_FOUND {
-                anyhow::bail!("Epic view requires the updated HQ service on the Rex host.");
+                anyhow::bail!("Epic view requires an updated Collie Server on the Rex host.");
             }
             decode(response, 8 * 1024 * 1024)
         })?;

@@ -76,7 +76,14 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(focused(rt, "epic-graph"));
-    rt.set_viewport((390.0, 800.0), 1.0);
+    for width in [300., 390.] {
+        rt.set_viewport((width, 800.), 1.);
+        step(rt);
+        targets(rt, &["mobile-sessions", "mobile-details", "show-finder", crate::epic_ui::GRAPH_TAB, crate::epic_ui::STORY_TAB])?;
+        let graph = rt.presented("epic-graph-pane").context("Mobile graph")?.0;
+        ensure!(graph[1] < 60., "Graph and Story should share the header at {width}: {graph:?}");
+        screenshot(rt, &dir.join(format!("epic-inline-{width}.png")))?;
+    }
     screenshot(rt, &dir.join("epic-phone.png"))?;
     targets(
         rt,

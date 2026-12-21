@@ -274,12 +274,12 @@ impl Worker {
         self.add(Source::Unix(socket), id, selected)
     }
 
-    #[cfg(feature = "android-client")]
+    #[cfg(feature = "embedded-ssh")]
     pub(crate) fn attach_ssh(
         &self,
         id: &str,
-        profile: crate::android_ssh::SshProfile,
-        identity: crate::android_ssh::Identity,
+        profile: crate::ssh::SshProfile,
+        identity: crate::ssh::Identity,
     ) -> Result<watch::Receiver<Arc<[Session]>>> {
         self.add(Source::Ssh(profile, identity), id, None)?;
         self.alert_catalog_for(id).context("Rex server was disconnected")
@@ -385,6 +385,10 @@ impl Worker {
         Some((at.elapsed(), count))
     }
 
+    pub fn has_servers(&self) -> bool {
+        !self.servers.lock().unwrap().entries.is_empty()
+    }
+
     pub fn server_statuses(&self) -> Vec<ServerStatus> {
         self.servers
             .lock()
@@ -396,7 +400,7 @@ impl Worker {
     }
 
     // The Android service consumes raw IDs with a separate server identity.
-    #[cfg(feature = "android-client")]
+    #[cfg(feature = "embedded-ssh")]
     pub(crate) fn alert_catalog_for(&self, id: &str) -> Option<watch::Receiver<Arc<[Session]>>> {
         let pool = self.servers.lock().unwrap();
         Some(
@@ -506,10 +510,10 @@ impl Worker {
 #[cfg(all(test, feature = "client"))]
 mod live;
 
-#[cfg(all(test, feature = "android-client", not(target_os = "android")))]
+#[cfg(all(test, feature = "embedded-ssh", not(target_os = "android")))]
 #[test]
 fn ssh_alerts_reuse_attached_rex() -> Result<()> {
-    use crate::android_ssh::{Identity, SshProfile};
+    use crate::ssh::{Identity, SshProfile};
     let worker = Worker::empty(|| {}, None);
     let identity = Identity::generate()?;
     let profile = SshProfile {

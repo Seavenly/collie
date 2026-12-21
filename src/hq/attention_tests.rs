@@ -1,6 +1,6 @@
 use super::Client;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     time::{Duration, Instant},
 };
@@ -17,10 +17,17 @@ pub(super) fn server() -> (Client, TcpListener) {
     )
 }
 
+struct Request {
+    stream: TcpStream,
+    first: String,
+    headers: Vec<String>,
+    body: Vec<u8>,
+}
+
 fn next_request(
     listener: &TcpListener,
     timeout: Duration,
-) -> Option<(TcpStream, String, Vec<String>)> {
+) -> Option<Request> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let stream = match listener.accept() {
@@ -33,7 +40,8 @@ fn next_request(
         };
         stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(TIMEOUT)).unwrap();
-        let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+        let mut reader = BufReader::new(&stream);
+        let mut lines = (&mut reader).lines().map(Result::unwrap);
         let first = lines.next().unwrap();
         let headers: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
         // Some development hosts probe every new listener. Ignore only an
@@ -47,7 +55,17 @@ fn next_request(
             respond(stream, "404 Not Found", None, "");
             continue;
         }
-        return Some((stream, first, headers));
+        // JSON headers and body can arrive in separate writes. Closing a
+        // socket with unread bytes can reset the response on the client.
+        let length = headers.iter().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case("Content-Length")
+                .then(|| value.trim().parse::<u64>().unwrap())
+        }).unwrap_or(0);
+        let mut body = Vec::new();
+        reader.take(length).read_to_end(&mut body).unwrap();
+        assert_eq!(body.len() as u64, length);
+        return Some(Request { stream, first, headers, body });
     }
     None
 }
@@ -63,12 +81,40 @@ fn anonymous_root_probe_does_not_count_as_an_hq_poll() {
     client
         .write_all(b"GET / HTTP/1.1\r\nAuthorization: Bearer fixture\r\n\r\n")
         .unwrap();
-    let (stream, _, _) = next_request(&listener, TIMEOUT).unwrap();
+    let Request { stream, .. } = next_request(&listener, TIMEOUT).unwrap();
     assert_eq!(stream.peer_addr().unwrap(), client.local_addr().unwrap());
 }
 
+#[test]
+fn fixture_waits_for_the_rest_of_a_split_post() {
+    let (_, listener) = server();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    client.write_all(b"POST /fixture HTTP/1.1\r\nContent-Length: 5\r\n\r\nhel").unwrap();
+    let sender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        client.write_all(b"lo").unwrap();
+    });
+    let (_, body) = request_with_body(&listener, "POST /fixture", None);
+    sender.join().unwrap();
+    assert_eq!(body, b"hello");
+}
+
 pub(super) fn receive(listener: &TcpListener, request: &str, expected: Option<&str>) -> TcpStream {
-    let (stream, first, headers) =
+    request_with_body(listener, request, expected).0
+}
+
+pub(super) fn assert_idle(listener: &TcpListener) {
+    if let Some(request) = next_request(listener, Duration::from_millis(10)) {
+        panic!("Unexpected request: {}", request.first);
+    }
+}
+
+pub(super) fn request_with_body(
+    listener: &TcpListener,
+    request: &str,
+    expected: Option<&str>,
+) -> (TcpStream, Vec<u8>) {
+    let Request { stream, first, headers, body } =
         next_request(listener, TIMEOUT).unwrap_or_else(|| panic!("Expected {request}"));
     assert_eq!(first, format!("{request} HTTP/1.1"));
     let condition = headers.iter().find_map(|line| {
@@ -77,7 +123,7 @@ pub(super) fn receive(listener: &TcpListener, request: &str, expected: Option<&s
             .then(|| value.trim())
     });
     assert_eq!(condition, expected, "{request}");
-    stream
+    (stream, body)
 }
 
 pub(super) fn respond(mut stream: TcpStream, status: &str, tag: Option<&str>, body: &str) {

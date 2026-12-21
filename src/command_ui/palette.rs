@@ -38,7 +38,7 @@ const CHORD: Chord = Chord::new(ChordKey::Char(if cfg!(target_os = "macos") {
 pub(super) struct Palette {
     viewport: crate::ui::controls::ListViewport,
     query: TextEdit,
-    pub(super) task_query: TextEdit,
+    pub(super) tasks: Option<finder::SavedSearch>,
     active: Option<&'static str>,
     origin: SearchOrigin,
     visit: Visit,
@@ -984,8 +984,10 @@ impl Palette {
     }
 
     pub(super) fn search_task_query(&mut self) {
-        self.query = TextEdit::new(&self.task_query.text);
-        self.active = None;
+        if let Some(tasks) = &self.tasks {
+            self.query = TextEdit::new(&tasks.query.text);
+            self.active = None;
+        }
     }
 
     fn index(&self, options: &[Command]) -> Option<usize> {
@@ -1006,12 +1008,11 @@ fn tasks(s: &mut State, tx: &mut Tx) {
         return;
     };
     let origin = palette.origin.clone();
-    let query = std::mem::replace(&mut palette.task_query, TextEdit::new(""));
-    finder::from_commands(s, tx, palette, origin, query);
+    let saved = palette.tasks.take();
+    finder::from_commands(s, tx, palette, origin, saved);
 }
 
-pub(super) fn resume(s: &mut State, tx: &mut Tx, mut palette: Palette, query: TextEdit) {
-    palette.task_query = query;
+pub(super) fn resume(s: &mut State, tx: &mut Tx, palette: Palette) {
     s.command.palette = Some(palette);
     tx.focus(INPUT, false);
     tx.instant();
@@ -1077,7 +1078,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, origin: SearchOrigin) -> bool {
     s.command.palette = Some(Palette {
         viewport: Default::default(),
         query: TextEdit::new(""),
-        task_query: TextEdit::new(""),
+        tasks: None,
         active: None,
         origin,
         visit,
@@ -1153,9 +1154,8 @@ fn result_key(id: &str) -> String {
 
 fn query_changed(s: &mut State, tx: &mut Tx) {
     if let Some(palette) = &mut s.command.palette {
-        palette.active = None;
+        palette.viewport.reset_search(&mut palette.active, RESULTS, tx);
     }
-    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
 }
 
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1274,6 +1274,32 @@ fn result(
     height: f32,
     compact: bool,
 ) -> El {
+    let title = text(command.title)
+        .key(format!("palette-title/{}", command.id))
+        .font(crate::ui::type_scale::result_title())
+        .color(color(theme::TEXT))
+        .help_when_truncated(command.title);
+    let detail = destination
+        .or(current_appearance.then_some(("Current", 290.)))
+        .map(|(address, max_width)| {
+            let label = text(address)
+                .font(crate::ui::type_scale::metadata().mono())
+                .color(color(theme::secondary_text(selected)))
+                .min_w(0.)
+                .truncate()
+                .help_when_truncated(address);
+            if compact { label.w_full() } else { label.max_w(max_width) }
+        });
+    let (title, trailing) = if compact {
+        let title = if detail.is_some() {
+            title.truncate()
+        } else {
+            title.wrap().max_lines(2)
+        };
+        (col().w_full().gap(2.).child(title).children(detail), None)
+    } else {
+        (title.truncate(), detail)
+    };
     let row = crate::ui::controls::search_result(selected, height)
         .key(result_key(command.id))
         .label(if current_appearance {
@@ -1282,32 +1308,11 @@ fn result(
             command.title.to_owned()
         })
         .on_press_tx(move |s, tx| choose(s, command.id, tx))
-        .child(
-            text(command.title)
-                .key(format!("palette-title/{}", command.id))
-                .font(crate::ui::type_scale::result_title())
-                .color(color(theme::TEXT))
-                .grow(1.0)
-                .min_w(0.0)
-                .help_when_truncated(command.title)
-                .truncate(),
-        )
+        .child(title.grow(1.).min_w(0.))
+        .children(trailing)
         .children(command.appearance().map(|appearance| {
             theme_swatches(appearance).key(format!("palette-swatches/{}", command.id))
-        }))
-        .children(
-            destination
-                .or(current_appearance.then_some(("Current", 290.0)))
-                .map(|(address, max_width)| {
-                    text(address)
-                        .font(crate::ui::type_scale::metadata().mono())
-                        .color(color(theme::secondary_text(selected)))
-                        .min_w(0.0)
-                        .max_w(max_width)
-                        .truncate()
-                        .help_when_truncated(address)
-                }),
-        );
+        }));
     if let Some(binding) = binding {
         let row = row.shortcut_hint(&binding);
         if compact {
@@ -1327,7 +1332,8 @@ fn result(
 
 pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
-    let dialog_width = (width - 24.0).clamp(0.0, 610.0);
+    let dialog_width = crate::ui::controls::search_width(width);
+    let bar_height = crate::ui::controls::search_bar_height(touch, dialog_width, bounds[3]);
     // A long link can give up space to the action that opens or copies it.
     let destination_width = (dialog_width - 210.0).clamp(0.0, 290.0);
     let options = matches(s, palette);
@@ -1362,12 +1368,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         chrome_button("palette-close", "Close", false, close),
         touch,
         dialog_width,
+        bar_height,
     );
     let origin_changed = !palette.visit.matches_view(s);
     let rows = if touch && !origin_changed {
         // Leave room for the search bar, divider and list padding. Avoid a
         // sliver of a third row when the keyboard leaves room for two.
-        ((crate::ui::search_height(height) - 50.0 - 1.0 - 12.0) / row_height)
+        ((crate::ui::search_height(height) - bar_height - 1.0 - 12.0) / row_height)
             .clamp(1.0, 8.0) as usize
     } else {
         ((height - if origin_changed { 224.0 } else { 188.0 }) / row_height)
@@ -1380,7 +1387,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 .h(36.0)
                 .px(9.0)
                 .items_center()
-                .child(label("No matching commands")),
+                .child(label("No matching commands").min_w(0.).grow(1.).wrap()),
         );
     } else {
         let current_theme = Some(s.command.interface_theme());
@@ -1424,9 +1431,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                                 .wrap())
                     }))
                     .children((!origin_changed || !options.is_empty()).then(|| {
-                        col()
-                            .key(RESULTS)
-                            .on_scroll_offset(palette.viewport.observe())
+                        palette.viewport.search_results(RESULTS)
                             .role("listbox")
                             .label("Available commands")
                             .focus_group()
@@ -1437,6 +1442,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                             .scroll(ScrollSpec {
                                 stick_bottom: false,
                             })
+                            .scroll_edge_fade(6.)
                             .child(results)
                     }))
                     .children(

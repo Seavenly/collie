@@ -44,6 +44,7 @@ pub(super) struct WorktreeView {
     checkout_root: Option<String>,
     show_lines: bool,
     files: files::Search,
+    pub(super) viewport: crate::ui::controls::ListViewport,
     assess_close: bool,
     assessed: bool,
 }
@@ -99,7 +100,7 @@ impl WorktreeView {
                     checkouts
                         .options
                         .iter()
-                        .any(|checkout| checkout.path == path && checkout.available)
+                        .any(|checkout| checkout.path == path && checkout.available && !checkout.bare)
                 })
     }
 }
@@ -107,7 +108,7 @@ impl WorktreeView {
 pub(super) fn review_branch(s: &mut State, tx: &mut Tx) {
     let view = &s.command.worktree;
     if view.worker.is_none() {
-        navigation::set_feedback(s, "Local branch review requires HQ".into(), tx);
+        navigation::set_feedback(s, "Local branch review requires Collie Server".into(), tx);
     } else if view.branch_launch.is_some() {
         navigation::set_feedback(s, "A branch review is opening".into(), tx);
     } else if let Some(target) = s.snapshot.selected.clone() {
@@ -128,7 +129,7 @@ pub(super) fn open_lazygit(s: &mut State, tx: &mut Tx) {
         return;
     }
     let Some(worker) = s.hq_worker.as_ref() else {
-        navigation::set_terminal_feedback(s, "Opening lazygit requires HQ", tx);
+        navigation::set_terminal_feedback(s, "Opening lazygit requires Collie Server", tx);
         return;
     };
     let Some(anchor) = s.snapshot.selected.clone() else {
@@ -155,7 +156,7 @@ fn poll_lazygit(s: &mut State, tx: &mut Tx) -> bool {
     let result = match pending.reply.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => return false,
-        Err(TryRecvError::Closed) => Err("Lost the HQ reply. Check the split for lazygit.".into()),
+        Err(TryRecvError::Closed) => Err("Lost the Collie Server reply. Check the split for lazygit.".into()),
     };
     let pending = s
         .command
@@ -361,7 +362,7 @@ pub(crate) fn close_checkout(s: &State, target: &Target) -> Option<El> {
     let view = &s.command.worktree;
     let summary = |text: &str| label(text).key("close-checkout-status").wrap();
     if view.worker.is_none() || !matches!(s.snapshot.connection, Connection::Online(_)) {
-        return Some(summary("Checkout inspection needs the HQ connection."));
+        return Some(summary("Checkout inspection needs the Collie Server connection."));
     }
     if !view.assessed
         || !view
@@ -528,7 +529,7 @@ fn file_row(
     let displayed = escaped_path(&file.path);
     let mut path = col().grow(1.0).min_w(0.0).gap(2.0).child(
         text(displayed.as_ref())
-            .font(font(11.0, 550.0).mono())
+            .font(font(if touch { 13. } else { 11. }, 550.).mono())
             .color(color(theme::TEXT))
             .truncate_head()
             .help_when_truncated(displayed.as_ref()),
@@ -570,7 +571,7 @@ fn file_row(
         .label(format!("{displayed} · {activity}"))
         .children(highlighted.then(crate::ui::selection_edge))
         .child(path)
-        .child(text(activity).font(font(10.0, 550.0)).color(color(tone)));
+        .child(text(activity).font(font(if touch { 11.5 } else { 10. }, 550.)).color(color(tone)));
     if let Some((target, root)) = open {
         let target = target.clone();
         let root = root.to_owned();
@@ -613,7 +614,7 @@ fn file_diff(file: &Change) -> DiffScope {
     }
 }
 
-fn repository(repo: &Repository, s: &State, touch: bool) -> El {
+fn repository(repo: &Repository, s: &State, catalog: &super::Catalog<'_>, touch: bool) -> El {
     let git = &s.command.worktree;
     let selected = s.snapshot.selected.as_ref();
     let target = selected.filter(|_| s.review.worker.is_some());
@@ -624,7 +625,7 @@ fn repository(repo: &Repository, s: &State, touch: bool) -> El {
         "Branch unavailable"
     });
     let search = files::search_field(git, repo, touch);
-    if super::pane_sizes::compact_tools(s)
+    if (touch || super::pane_sizes::compact_tools(s))
         && let Some(search) = search
     {
         return col()
@@ -719,7 +720,7 @@ fn repository(repo: &Repository, s: &State, touch: bool) -> El {
         details = details.child(label(error).key("git-review-branch-error").wrap());
     }
     if let Some(target) = selected {
-        details = details.child(checkouts::view(s, target, repo, touch).key("git-worktree-controls"));
+        details = details.child(checkouts::view(s, catalog, target, repo, touch).key("git-worktree-controls"));
     }
     details = details.child(divider().key("git-local-changes-divider"));
     if repo.total == 0 {
@@ -859,29 +860,55 @@ fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>,
     files
 }
 
-pub(super) fn view(s: &State, touch: bool) -> El {
+/// Capture the active editor before the old drawer or dock is unmounted.
+pub(crate) fn focused_search(s: &State) -> Option<&'static str> {
     let git = &s.command.worktree;
-    let mut panel = col().w_full().padding(12.0).gap(10.0).child(
-        row()
-            .w_full()
-            .items_center()
-            .gap(6.0)
-            .child(title("WORKING TREE"))
-            .child(el().grow(1.0))
-            .child(
-                chrome_button(
-                    "git-refresh",
-                    if git.pending { "Reading…" } else { "Refresh" },
-                    false,
-                    |s, _| {
-                        s.command.worktree.next = None;
-                    },
-                )
-                .press_on_return()
-                .h(control_size(touch, 25.0))
-                .px(8.0),
-            ),
-    );
+    if !inspector::showing_git(s) || !git.is_current(s) {
+        return None;
+    }
+    if let Some(picker) = &git.compare {
+        return picker.query.focused.then_some(branches::INPUT);
+    }
+    let repo = git.value.as_ref()?.repository.as_ref()?;
+    (git.files.input.focused && git.files.open_in(repo)).then_some(files::INPUT)
+}
+
+/// Keep the active branch picker above the IME. Use the same controls and
+/// selection as desktop, with a single scroll viewport for the results.
+pub(super) fn touch_picker(s: &State) -> Option<El> {
+    let git = &s.command.worktree;
+    let target = s.snapshot.selected.as_ref()?;
+    let repo = git.value.as_ref()?.repository.as_ref()?;
+    if !git.is_current(s) || git.compare.as_ref()?.root != repo.root {
+        return None;
+    }
+    Some(
+        branches::view(git, target, repo, true)
+            .key("git-branch-controls")
+            .grow(1.)
+            .min_h(0.)
+            .px(10.)
+            .py(6.)
+            .children(git.error.as_ref().map(|error| label(error).wrap())),
+    )
+}
+
+pub(super) fn refresh(s: &State, touch: bool) -> El {
+    chrome_button(
+        "git-refresh",
+        if s.command.worktree.pending { "Reading…" } else { "Refresh" },
+        false,
+        |s, _| s.command.worktree.next = None,
+    )
+    .label("Refresh working tree")
+    .help("Refresh working tree")
+    .h(control_size(touch, 25.))
+    .px(6.)
+}
+
+pub(super) fn view(s: &State, catalog: &super::Catalog<'_>, touch: bool) -> El {
+    let git = &s.command.worktree;
+    let mut panel = col().w_full().padding(12.0).gap(10.0);
     let current = git.is_current(s);
     if current && let Some(error) = &git.error {
         panel = panel.child(
@@ -894,19 +921,36 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     match (current, &git.value) {
         (true, Some(value)) => {
             if let Some(repo) = &value.repository {
-                panel.child(repository(repo, s, touch))
+                panel.child(repository(repo, s, catalog, touch))
             } else if let Some(directory) = &value.directory {
-                panel
-                    .child(label(directory).wrap())
-                    .child(label("No Git checkout in this directory").key("git-no-checkout"))
+                let panel = panel
+                    .child(inspector::status("This folder isn’t a Git checkout.").key("git-no-checkout"))
+                    .child(
+                        text(escaped_path(directory).as_ref())
+                            .font(font(11., 450.).mono())
+                            .color(color(theme::MUTED))
+                            .wrap_anywhere(),
+                    );
+                if !matches!(s.snapshot.connection, Connection::Online(_)) {
+                    return panel;
+                }
+                const BROWSE: &str = "inspector-git-browse";
+                panel.child(
+                    chrome_button(BROWSE, "Browse repositories", false, |s, tx| {
+                        super::repositories::from_control(s, tx, BROWSE);
+                    })
+                    .h(control_size(touch, 28.))
+                    .w_full()
+                    .border(1., color(theme::BORDER)),
+                )
             } else {
-                panel.child(label("The terminal has no reported working directory"))
+                panel.child(inspector::status("Waiting for the terminal’s folder…"))
             }
         }
         _ if s.snapshot.selected.is_none() => {
-            panel.child(label("Select a terminal to inspect its checkout"))
+            panel.child(inspector::status("Select a terminal to see its checkout."))
         }
-        _ if git.error.is_none() => panel.child(label("Reading the terminal’s checkout…")),
+        _ if !current || git.error.is_none() => panel.child(inspector::status("Reading checkout…").key("git-reading")),
         _ => panel,
     }
 }

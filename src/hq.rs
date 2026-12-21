@@ -1,5 +1,7 @@
 pub mod archive;
 mod servers;
+mod events;
+pub(crate) mod workspaces;
 use crate::server_id::{local, server_of};
 #[cfg(test)]
 mod attention_tests;
@@ -645,7 +647,7 @@ pub struct Worker {
 #[derive(Clone)]
 struct Member {
     retry_archive: Arc<AtomicBool>,
-    refresh: mpsc::SyncSender<()>,
+    refresh: tokio::sync::mpsc::Sender<()>,
     commands: mpsc::SyncSender<(String, Action)>,
     update: Arc<Mutex<servers::Latest>>,
     archive: Arc<Mutex<Option<archive::Update>>>,
@@ -658,6 +660,16 @@ struct Member {
 }
 
 impl Worker {
+    #[cfg(feature = "embedded-ssh")]
+    pub(crate) fn save_handoff(&self, server: &str, report: &str) -> Result<()> {
+        let reply: serde_json::Value = self.client_for(server)?.post_json(
+            "/v1/diagnostics/handoffs",
+            Some(serde_json::from_str(report)?),
+        )?;
+        ensure!(reply["saved"] == true, "No handoff receipt");
+        Ok(())
+    }
+
     #[cfg(all(target_os = "android", collie_webview))]
     pub(crate) fn register_push(&self, registration: serde_json::Value) -> Result<bool> {
         let response: serde_json::Value = self
@@ -670,9 +682,9 @@ impl Worker {
         let Some(origin) = crate::legacy::var_os("COLLIE_HQ_URL") else {
             return Ok(None);
         };
-        let origin = origin.to_str().context("Invalid HQ URL")?;
+        let origin = origin.to_str().context("Invalid Collie Server URL")?;
         let token =
-            crate::legacy::var_os("COLLIE_HQ_TOKEN_FILE").context("HQ token file is missing")?;
+            crate::legacy::var_os("COLLIE_HQ_TOKEN_FILE").context("Collie Server token file is missing")?;
         Self::start(origin, token.as_ref(), wake).map(Some)
     }
 
@@ -736,7 +748,8 @@ impl Worker {
         let retry_archive = Arc::new(AtomicBool::new(false));
         let (refresh_archive, archive) =
             archive::start(client.clone(), retry_archive.clone(), move || archive_wake())?;
-        let (refresh_attention, attention_requests) = mpsc::sync_channel(1);
+        let (refresh_attention, attention_requests) = tokio::sync::mpsc::channel(1);
+        let attention_runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let refresh = refresh_attention.clone();
         let branch_wake = wake.clone();
         let branch_client = client.clone();
@@ -783,12 +796,8 @@ impl Worker {
             .name("hq-attention".into())
             .spawn(move || {
                 let mut previous = None;
-                let mut validator = SnapshotValidator::default();
                 let mut misses = 0u8;
-                loop {
-                    let result = attention_client
-                        .poll_attention(Duration::from_secs(3), &mut validator)
-                        .map_err(|error| error.to_string());
+                attention_runtime.block_on(events::run(attention_client, attention_requests, |result| {
                     let healthy = result.is_ok();
                     if healthy {
                         let now = SystemTime::now()
@@ -813,20 +822,14 @@ impl Worker {
                     }
                     // A 304 is a successful heartbeat. Retry an unfinished archive
                     // even when no UI update or alert observation is needed.
-                    if healthy
+                    if healthy && events::visible()
                         && let Some(Ok(attention)) = &previous
                         && let Some(version) = &attention.archive_version
                     {
                         let _ = refresh_archive.try_send(version.clone());
                     }
-                    let (active, background) = crate::polling::current().attention_retry(misses);
-                    if matches!(
-                        passive_read(&attention_requests, active, Some(background)),
-                        Err(mpsc::RecvTimeoutError::Disconnected)
-                    ) {
-                        break;
-                    }
-                }
+                    misses
+                }));
             })?;
         let action_client = client.clone();
         std::thread::Builder::new()
@@ -853,7 +856,7 @@ impl Worker {
                     let result = action_client.apply(action, &server);
                     if launched {
                         let result = result
-                            .and_then(|target| target.context("HQ omitted the terminal"))
+                            .and_then(|target| target.context("Collie Server omitted the terminal"))
                             .map_err(|error| error.to_string());
                         opened_target.lock().expect("HQ open lock").push(result);
                         wake();
@@ -891,7 +894,7 @@ impl Worker {
 
     // Reuse the bounded action refresh queue and the reader's HTTP validator.
     // Activity transitions must never queue multiple reads behind a slow one.
-    #[cfg(any(all(target_os = "android", collie_webview), test))]
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn resume_attention(&self) {
         for member in self.members.iter() {
             let _ = member.refresh.try_send(());
@@ -1083,7 +1086,7 @@ impl Worker {
     }
 
     pub fn resolve(&self, id: &str) -> Result<()> {
-        ensure!(token_valid(local(id), 32), "Invalid HQ question ID");
+        ensure!(token_valid(local(id), 32), "Invalid Collie Server question ID");
         self.submit(Action::Resolve(id.into()))
             .context("Could not send question resolution")
     }
@@ -1263,6 +1266,7 @@ impl Worker {
 
 #[derive(Clone)]
 pub(crate) struct Client {
+    topics: Arc<workspaces::Topics>,
     pub(crate) server: String,
     pub(crate) origin: String,
     pub(crate) authorization: String,
@@ -1275,6 +1279,7 @@ pub(crate) struct Client {
 /// Reset on an explicit action so a previous GET cannot mask its outcome.
 #[derive(Default)]
 pub(crate) struct SnapshotValidator {
+    events: bool,
     last: Option<(Uri, ureq::http::HeaderValue)>,
 }
 
@@ -1290,18 +1295,20 @@ impl SnapshotValidator {
     ) -> Result<Option<T>> {
         // Consume before the request so a failure forces a full retry.
         let last = self.last.take();
-        let url = request.uri_ref().context("Invalid HQ request")?.clone();
+        let url = request.uri_ref().context("Invalid Collie Server request")?.clone();
         let sent = last.filter(|(previous, _)| *previous == url);
         if let Some((_, tag)) = &sent {
             request = request.header("If-None-Match", tag);
         }
-        let response = request.call().context("Could not reach the HQ service")?;
+        let response = request.call().context("Could not reach Collie Server")?;
+        self.events = response.headers().get("collie-events")
+            .is_some_and(|v| v == collie_protocol::SUBPROTOCOL);
         let tag = response.headers().get("ETag").cloned();
         if response.status() == 304 {
             ensure!(
                 sent.as_ref()
                     .is_some_and(|(_, value)| Some(value) == tag.as_ref()),
-                "HQ returned an unmatched snapshot validator"
+                "Collie Server returned an unmatched snapshot validator"
             );
             self.last = sent;
             return Ok(None);
@@ -1334,7 +1341,7 @@ impl ImageDestination {
             .0
             .iter()
             .find(|c| c.server == server_of(&target.session))
-            .context("This server has no connected HQ service")?;
+            .context("Collie Server is disconnected on this host")?;
         let target = client.local_target(target)?;
         let response = client
             .agent
@@ -1367,7 +1374,7 @@ impl ImageDestination {
                     .is_some_and(
                         |id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
                     ),
-            "HQ returned an invalid clipboard image path."
+            "Collie Server returned an invalid clipboard image path."
         );
         Ok(path)
     }
@@ -1385,7 +1392,7 @@ impl FolderCheck {
     pub(crate) async fn verify(self, cwd: String) -> Result<()> {
         tokio::task::spawn_blocking(move || {
             self.0
-                .context("This server has no connected HQ service")?
+                .context("Collie Server is disconnected on this host")?
                 .post_json_with_timeout::<serde_json::Value>(
                     "/v1/repos/verify-folder",
                     Some(serde_json::json!({ "cwd": cwd })),
@@ -1419,7 +1426,7 @@ fn check_status(response: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
             .limit(64 * 1024)
             .read_json::<Failure>()
             .map_or_else(
-                |_| format!("HQ returned {status}"),
+                |_| format!("Collie Server returned {status}"),
                 |failure| failure.message,
             );
         anyhow::bail!("{message}");
@@ -1431,7 +1438,7 @@ pub fn check_attention(origin: &str, token_file: &std::path::Path) -> Result<Att
     Client::new(origin, token_file)?.attention()
 }
 
-#[cfg(all(feature = "android-client", any(target_os = "android", test)))]
+#[cfg(feature = "embedded-ssh")]
 pub(crate) fn check_forwarded_attention(origin: &str, token: &str) -> Result<()> {
     Client::with_token(origin, token)?.read_attention(Duration::from_secs(15))?;
     Ok(())
@@ -1439,14 +1446,14 @@ pub(crate) fn check_forwarded_attention(origin: &str, token: &str) -> Result<()>
 
 impl Client {
     fn new(origin: &str, token_file: &std::path::Path) -> Result<Self> {
-        let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
+        let token = std::fs::read_to_string(token_file).context("Cannot read Collie Server token file")?;
         let mut client = Self::with_token(origin, token.trim())?;
         client.token_file = Some(token_file.to_owned());
         Ok(client)
     }
 
     fn with_token(origin: &str, token: &str) -> Result<Self> {
-        let uri: Uri = origin.parse().context("Invalid HQ URL")?;
+        let uri: Uri = origin.parse().context("Invalid Collie Server URL")?;
         ensure!(
             uri.scheme_str() == Some("http")
                 && uri.host() == Some("127.0.0.1")
@@ -1454,11 +1461,12 @@ impl Client {
                 && uri.path() == "/"
                 && uri.query().is_none()
                 && !origin.contains('@'),
-            "HQ URL must point to a forwarded port on 127.0.0.1"
+            "Collie Server URL must point to a forwarded port on 127.0.0.1"
         );
-        ensure!(token_valid(token, 64), "Invalid HQ token");
+        ensure!(token_valid(token, 64), "Invalid Collie Server token");
         Ok(Self {
             server: String::new(),
+            topics: Default::default(),
             origin: origin.trim_end_matches('/').to_owned(),
             authorization: format!("Bearer {token}"),
             token_file: None,
@@ -1506,7 +1514,7 @@ impl Client {
 
     fn read_attention(&self, timeout: Duration) -> Result<Attention> {
         self.poll_attention(timeout, &mut SnapshotValidator::default())?
-            .context("HQ omitted the requested snapshot")
+            .context("Collie Server omitted the requested snapshot")
     }
 
     // Workspace endpoints return actionable JSON details for failed requests.
@@ -1538,7 +1546,7 @@ impl Client {
         validator.read(request, |mut response| {
             ensure!(
                 response.status() == 200,
-                "Unexpected HQ attention status {}",
+                "Unexpected Collie Server attention status {}",
                 response.status()
             );
             Ok(response.body_mut().read_json()?)
@@ -1549,7 +1557,7 @@ impl Client {
         let (path, error) = match action {
             Action::Resolve(id) => (
                 format!("/v1/questions/{id}/resolve"),
-                "Could not resolve the HQ question",
+                "Could not resolve the Collie Server question",
             ),
             Action::ClearWait { id, .. } => {
                 (format!("/v1/waits/{id}/clear"), "Could not clear the wait")
@@ -1694,7 +1702,7 @@ impl Client {
                 let response = self.post(path, Some(body), timeout)?;
                 if split && response.status().as_u16() == 404 {
                     anyhow::bail!(
-                        "This HQ service does not support split launches. Update HQ on the Rex host."
+                        "Update Collie Server on the Rex host to open a split."
                     );
                 }
                 let mut opened: OpenedTarget = decode(response, 64 * 1024)?;
@@ -1718,7 +1726,7 @@ impl Client {
                     )?;
                     ensure!(
                         response.status().as_u16() != 404,
-                        "Update HQ on the Rex host to open lazygit from Collie."
+                        "Update Collie Server on the Rex host to open lazygit from Collie."
                     );
                     decode(response, 64 * 1024)
                 })()
@@ -1799,6 +1807,6 @@ impl Client {
             Some(body) => request.send_json(body),
             None => request.send_empty(),
         }
-        .context("Could not reach the HQ service")
+        .context("Could not reach Collie Server")
     }
 }

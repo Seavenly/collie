@@ -176,28 +176,23 @@ impl PullStatus {
         }
     }
 
-    /// The state in words, Herdr's way: each part in its own colour with a dot between
-    /// ("2 new comments · approved"), or "in review" when there's nothing to say.
+    /// Keep each signal legible when a narrow sidebar needs a second line.
     pub(crate) fn words(&self, size: f32) -> El {
-        let parts: Vec<Part> = self.parts().into_iter().flatten().collect();
-        let word = |value: &str, tone: theme::Role| {
-            let mut letters = value.chars();
-            let lower = letters.next().map_or_else(String::new, |first| {
-                first.to_lowercase().chain(letters).collect()
-            });
-            text(lower).font(font(size, 400.0)).color(color(tone))
-        };
-        if parts.is_empty() {
-            return row().child(word("In review", theme::MUTED));
+        let mut parts = self.parts().into_iter().flatten().peekable();
+        if parts.peek().is_none() {
+            return text("In review")
+                .font(font(size, 400.))
+                .color(color(theme::MUTED));
         }
         row()
-            .gap(4.0)
-            .items_center()
-            .children(parts.iter().enumerate().flat_map(|(index, part)| {
-                (index > 0)
-                    .then(|| text("·").font(font(size, 400.0)).color(color(theme::QUIET)))
-                    .into_iter()
-                    .chain([word(&part.text, part.tone)])
+            .w_full()
+            .flex_wrap()
+            .gap(5.)
+            .children(parts.map(|part| {
+                text(part.text.into_owned())
+                    .font(font(size, 400.))
+                    .color(color(part.tone))
+                    .wrap()
             }))
     }
 

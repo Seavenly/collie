@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::{borrow::Cow, collections::BTreeMap};
 
 use collie::{
@@ -311,6 +312,7 @@ struct Relocation {
 }
 
 struct Editor {
+    copy_request: Option<std::sync::Arc<()>>,
     anchor: Anchor,
     value: TextEdit,
     kind: Kind,
@@ -1037,6 +1039,7 @@ fn open_editor(
     };
     crate::command_ui::navigation::clear_review_editor_feedback(s);
     let page = Page::Editor(Box::new(Editor {
+        copy_request: None,
         anchor,
         value,
         kind,
@@ -1180,6 +1183,7 @@ fn manage_capacity(s: &mut State, tx: &mut Tx) {
 enum Save {
     Draft,
     CopyQuestion,
+    CopiedQuestion,
     PrepareQuestion,
 }
 
@@ -1255,6 +1259,35 @@ fn remember_editor_buffer(s: &mut State) -> bool {
     true
 }
 
+// Preserve the editor on rejection. A late result must never save or close
+// a replacement editor, or a question edited after the user pressed Copy.
+fn copy_question(s: &mut State, prompt: String, tx: &mut Tx) {
+    let Some(Panel { page: Page::Editor(editor), .. }) = &mut s.review.draft_panel else {
+        return;
+    };
+    let ticket = std::sync::Arc::new(());
+    editor.copy_request = Some(ticket.clone());
+    editor.error = None;
+    tx.copy_then(prompt, move |s: &mut State, result, tx| {
+        let Some(Panel { page: Page::Editor(editor), preparing: None, .. }) = &mut s.review.draft_panel else {
+            return;
+        };
+        if !editor.copy_request.as_ref().is_some_and(|id| std::sync::Arc::ptr_eq(id, &ticket)) {
+            return;
+        }
+        editor.copy_request = None;
+        match result {
+            Ok(()) => save_with(s, tx, Save::CopiedQuestion),
+            Err(rune::CopyError::Superseded) => (),
+            Err(_) => {
+                let message = "Copy failed. Your question is still here.";
+                set_editor_error(s, message);
+                tx.announce(message, rune::LiveRegion::Polite);
+            }
+        }
+    });
+}
+
 fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     let Some(Panel {
         page: Page::Editor(editor),
@@ -1265,7 +1298,7 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     else {
         return;
     };
-    let copying = matches!(action, Save::CopyQuestion);
+    let copying = matches!(action, Save::CopyQuestion | Save::CopiedQuestion);
     let can_save = s.command.can_write_review_drafts();
     if !copying && !can_save {
         set_editor_error(s, SAVE_UNAVAILABLE);
@@ -1361,8 +1394,10 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
                 }
                 None => Some("Select an agent before preparing a question."),
             }
+        } else if matches!(action, Save::CopyQuestion) {
+            copy_question(s, prompt, tx);
+            return;
         } else {
-            tx.copy(prompt);
             if full || !can_save {
                 let notice = if full {
                     COPIED_DRAFTS_FULL
@@ -2126,8 +2161,7 @@ fn copy_review_notes(s: &mut State, tx: &mut Tx) {
         };
         markdown.push_str(&format!("\n\n## {heading}\n\n{}", note.body_with_source()));
     }
-    tx.copy(markdown);
-    tx.announce("Copied review drafts", rune::LiveRegion::Polite);
+    crate::command_ui::navigation::copy_and_announce(tx, markdown, "Copied review drafts");
 }
 
 fn earlier_source(anchor: &Anchor) -> &'static str {
@@ -2177,6 +2211,7 @@ fn kind_picker(current: Kind, touch: bool) -> El {
                         ..
                     }) = &mut s.review.draft_panel
                     {
+                        editor.copy_request = None;
                         editor.kind = kind;
                     }
                     remember_editor_buffer(s);
@@ -2365,6 +2400,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                     ..
                 }) = &mut s.review.draft_panel
                 {
+                    editor.copy_request = None;
                     editor.error = None;
                 }
                 remember_editor_buffer(s);
@@ -2377,6 +2413,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                 }) = &mut s.review.draft_panel
                 {
                     editor.value.insert("\n");
+                    editor.copy_request = None;
                     editor.error = None;
                 }
                 remember_editor_buffer(s);
@@ -2486,7 +2523,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     .child(draft_action("review-draft-move-cancel", "Cancel", close))
                     .child(
                         primary_button("review-draft-move-confirm", "Move draft", confirm_move)
-                            .disabled(!available),
+                            .disable_action_if(!available),
                     ),
             )
         }

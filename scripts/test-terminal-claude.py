@@ -47,7 +47,8 @@ def main():
         for place in (shims, bin_dir, standalone):
             (place / "claude").write_text(FAKE_CLAUDE)
             (place / "claude").chmod(0o755)
-        (bin_dir / "collie-hq").symlink_to(SCRIPTS / "hq-host.py")
+        native = os.environ.get("COLLIE_TEST_SERVER")
+        (bin_dir / "collie-hq").symlink_to(Path(native).resolve() if native else SCRIPTS / "hq-host.py")
         log = root / "claude.log"
         conversation = str(uuid4())
         # This may itself run in an HQ terminal, whose variables a pass-through would keep.
@@ -68,6 +69,8 @@ def main():
                            cwd=work, check=True, timeout=30)
             return json.loads(log.read_text().splitlines()[-1])
 
+        if native:
+            os.environ["COLLIE_PRIVATE_NATIVE_EXE"] = str(Path(native).resolve())
         host = runpy.run_path(str(SCRIPTS / "hq-host.py"), run_name="hq_host")
         os.environ["COLLIE_HQ_STATE"] = str(state)
         stamp = host["launch_stamp"]("claude")
@@ -86,7 +89,7 @@ def main():
         print("PASS claude typed in a Rex terminal starts with HQ's hooks and stamp, so Collie tracks it")
 
         for arguments in (["mcp", "list"], ["-p", "hello"], ["--print=json"], ["--version"],
-                          ["--bg"], ["--settings", "{}"]):
+                          ["--bg"], ["--help"], ["--", "--version"], ["--settings", "{}"]):
             ran = typed(*arguments)
             assert ran["args"] == arguments and ran["launch"] is None, (arguments, ran)
         assert typed("hello", REX_BLOCK=None)["args"] == ["hello"]

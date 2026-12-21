@@ -21,7 +21,8 @@ pub(super) const OPTIONS: &str = "diff-options";
 
 pub(super) struct Filter {
     query: TextEdit,
-    selected: usize,
+    // None follows the first match until the user moves the selection.
+    selected: Option<&'static str>,
     origin: String,
 }
 
@@ -655,6 +656,7 @@ fn copy(s: &State) -> Option<Section> {
         controls.push(option(
             item("diff-copy-agent-context", "Copy line", false, |s, tx| {
                 s.review.patch_options_open = false;
+                tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
                 diff::copy_highlight_context(s, tx);
             })
             .help("Copy the selected line with its patch context")
@@ -666,6 +668,7 @@ fn copy(s: &State) -> Option<Section> {
         controls.push(option(
             item("diff-copy-hunk-context", "Copy hunk", false, |s, tx| {
                 s.review.patch_options_open = false;
+                tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
                 diff::copy_highlight_hunk(s, tx);
             })
             .help("Copy the selected hunk for an agent")

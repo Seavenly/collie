@@ -91,6 +91,9 @@ pub enum WheelBehavior {
     Arrows { application_cursor: bool },
 }
 
+// Bound the work per pointer move, even on screens full of underlined output.
+const REPORT_ROWS: usize = 6;
+
 impl TerminalFrame {
     pub fn live_for(&self, target: &Target) -> bool {
         !self.paused && &self.target == target
@@ -98,6 +101,48 @@ impl TerminalFrame {
 
     pub fn height(&self) -> u16 {
         self.rows.len() as u16
+    }
+
+    // Codex prints custom schemes as (underlined URL), inserting hard breaks
+    // and indentation at phone widths. Only join a complete, delimited report
+    // address. Ordinary hard breaks and explicit terminal links stay intact.
+    fn split_report(&self, first: usize) -> Option<(WebLink, Vec<Range<usize>>)> {
+        let cells = &self.rows.get(first)?.cells;
+        let start = cells.windows(2).rposition(|pair| {
+            pair[0].text == "(" && pair[1].underline && pair[1].text == "c"
+        })? + 1;
+        let mut url = String::new();
+        let mut spans = Vec::new();
+        for (index, row) in self.rows[first..].iter().take(REPORT_ROWS).enumerate() {
+            let cells = &row.cells;
+            let from = if index == 0 {
+                start
+            } else {
+                cells.iter().position(|cell| !cell.text.trim().is_empty())?
+            };
+            let mut end = from;
+            while let Some(cell) = cells.get(end).filter(|cell| cell.underline) {
+                if cell.text.len() != 1 || !cell.text.as_bytes()[0].is_ascii_graphic()
+                    || row.link_span_at(end as u16).is_some()
+                {
+                    return None;
+                }
+                url.push_str(&cell.text);
+                end += 1;
+            }
+            if end == from {
+                return None;
+            }
+            spans.push(from..end);
+            if index > 0 && cells.get(end).is_some_and(|cell| cell.text == ")") {
+                ReportLink::parse(&url)?;
+                return Some((WebLink::parse(&url)?, spans));
+            }
+            if row.wraps || cells[end..].iter().any(|cell| !cell.text.trim().is_empty()) {
+                return None;
+            }
+        }
+        None
     }
 
     pub fn last_screen_link(&self) -> Option<Cow<'_, WebLink>> {
@@ -128,6 +173,10 @@ impl TerminalFrame {
             {
                 return Some(Cow::Owned(link));
             }
+            if let Some((link, _)) = self.split_report(end - 1) {
+                // The report continues past every other link on its first row.
+                return Some(Cow::Owned(link));
+            }
             if let Some((_, link)) = known {
                 return Some(Cow::Borrowed(link));
             }
@@ -150,6 +199,15 @@ impl TerminalFrame {
         let width = usize::from(self.columns);
         if usize::from(column) >= width {
             return None;
+        }
+        if local.is_none() && line.cells.get(usize::from(column))?.underline {
+            for first in (row.saturating_sub(REPORT_ROWS - 1)..=row).rev() {
+                if let Some((link, spans)) = self.split_report(first)
+                    && spans.get(row - first).is_some_and(|span| span.contains(&usize::from(column)))
+                {
+                    return Some(Cow::Owned(link));
+                }
+            }
         }
         // Reassemble soft-wrapped output during hit testing so the render path
         // can cache each physical row independently.
@@ -1280,6 +1338,49 @@ mod tests {
             assert!(WebLink::parse(&format!("{path}/extra")).is_none());
         }
         assert!(WebLink::parse("collie://session/../bad").is_none());
+    }
+
+    #[test]
+    fn codex_report_link_across_indented_rows() -> Result<()> {
+        let target = Target {
+            session: "session:test".into(),
+            block: "block:test".into(),
+        };
+        // Rex capture of Codex output at 59 columns, with a fixture report ID.
+        let url = format!("collie://report/{}", "b".repeat(48));
+        let output = format!(
+            " \x1b[1C(\x1b[0m\x1b[4m\x1b[38;2;137;180;250m{}\x1b[0m\r\n  \x1b[0m\x1b[4m\x1b[38;2;137;180;250m{}\x1b[0m) from a fresh terminal capture.",
+            &url[..56], &url[56..]
+        );
+        let frame = TerminalScreen::from_vt(&target, 59, 3, output.as_bytes())?;
+        for (column, row) in [(3, 0), (58, 0), (2, 1), (9, 1)] {
+            let link = frame.web_link_at(column, row).expect("split report");
+            assert_eq!(link.url, url);
+            assert!(link.opens_on_click() && !link.opens_outside());
+        }
+        for (column, row) in [(2, 0), (1, 1), (10, 1), (13, 1)] {
+            assert!(frame.web_link_at(column, row).is_none());
+        }
+        assert_eq!(frame.last_screen_link().unwrap().url, url);
+
+        let narrow = format!(
+            "  (\x1b[4m{}\x1b[0m\r\n  \x1b[4m{}\x1b[0m\r\n  \x1b[4m{}\x1b[0m)",
+            &url[..21], &url[21..43], &url[43..]
+        );
+        let frame = TerminalScreen::from_vt(&target, 24, 4, narrow.as_bytes())?;
+        for row in 0..3 {
+            assert_eq!(frame.web_link_at(5, row).unwrap().url, url);
+        }
+        for broken in [
+            narrow.replace("\x1b[4m", ""),
+            narrow.replace("bbbb\x1b[0m)", "bbbz\x1b[0m)"),
+            narrow.replace("\r\n", "\r\n\r\n"),
+        ] {
+            let frame = TerminalScreen::from_vt(&target, 24, 6, broken.as_bytes())?;
+            assert!(frame.web_link_at(5, 0).is_none());
+            assert!(frame.last_screen_link().is_none());
+        }
+        Ok(())
     }
 
     #[test]

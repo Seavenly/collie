@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::time::Instant;
 
 use collie::{
@@ -331,7 +332,7 @@ fn touch_composer(s: &State, target: &Target, visit: terminal::ReviewVisit) -> E
             button("review-tuicr-paste", "Paste", paste)
                 .press_on_return()
                 .preserve_focus_on_press(!draft.is_composing())
-                .disabled(draft.text.is_empty() && !draft.is_composing())
+                .disable_action_if(draft.text.is_empty() && !draft.is_composing())
                 .h(44.0),
         )
 }

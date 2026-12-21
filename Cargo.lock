@@ -726,6 +726,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "blake3",
+ "collie-protocol",
  "futures-util",
  "ghostty-vt",
  "ghostty-vt-sys",
@@ -748,6 +749,13 @@ dependencies = [
  "ureq",
  "uuid",
  "vt100",
+]
+
+[[package]]
+name = "collie-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

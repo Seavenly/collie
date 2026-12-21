@@ -8,6 +8,11 @@ import json
 import os
 from pathlib import Path
 import runpy
+import select
+import shlex
+import socket as net
+import socketserver
+import threading
 import shutil
 import sqlite3
 import subprocess
@@ -124,6 +129,78 @@ def snapshot_fixture(notes, day, ids):
     return inbox, str(yday), str(before)
 
 
+def delayed_brief_origin(stack, origin, marker):
+    """Delay one historical GET without blocking the event stream or Rex."""
+    class Relay(socketserver.BaseRequestHandler):
+        def handle(self):
+            with net.create_connection(("127.0.0.1", int(origin.rsplit(":", 1)[1]))) as host:
+                peers = {self.request: host, host: self.request}
+                prefix = b""
+                while True:
+                    ready, _, _ = select.select(list(peers), [], [], 60)
+                    if not ready:
+                        return
+                    for source in ready:
+                        try:
+                            data = source.recv(65536)
+                            if not data:
+                                return
+                            if source is self.request:
+                                combined = prefix + data
+                                if b"GET /v1/today?date=" in combined and marker.is_file():
+                                    marker.unlink()
+                                    time.sleep(2.25)
+                                prefix = combined[-18:]
+                            peers[source].sendall(data)
+                        except ConnectionError:
+                            return
+
+    relay = stack.enter_context(socketserver.ThreadingTCPServer(("127.0.0.1", 0), Relay))
+    relay.daemon_threads = True
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    stack.callback(relay.shutdown)
+    return f"http://127.0.0.1:{relay.server_address[1]}"
+
+
+def native_git_fixture(fake_bin):
+    # Hold the proposed edit or abort the actual reference transaction after
+    # Git has locked HEAD and the server has applied the index merge.
+    wrapper = fake_bin / "git"
+    helper = fake_bin / "git-intercept"
+    wrapper.write_text(f"""#!/bin/sh
+if test -f "$TODAY_INBOX_WRITE_GATE" || test -f "$TODAY_INBOX_FAILURE"; then
+    exec {shlex.quote(str(helper))} "$@"
+fi
+exec {shlex.quote(shutil.which("git"))} "$@"
+""")
+    helper.write_text(f"#!{sys.executable}\nreal = {shutil.which('git')!r}\n" + r'''
+import os, subprocess, sys, time
+from pathlib import Path
+if "hash-object" in sys.argv:
+    gate = Path(os.environ["TODAY_INBOX_WRITE_GATE"])
+    deadline = time.monotonic() + 3
+    while gate.is_file() and time.monotonic() < deadline:
+        time.sleep(.01)
+failure = Path(os.environ["TODAY_INBOX_FAILURE"])
+if "update-ref" not in sys.argv or not failure.is_file():
+    os.execv(real, [real, *sys.argv[1:]])
+with subprocess.Popen([real, *sys.argv[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as ref:
+    for line in sys.stdin.buffer:
+        if line == b"commit\n":
+            failure.unlink()
+            ref.stdin.close()
+            ref.wait()
+            raise SystemExit(1)
+        ref.stdin.write(line)
+        ref.stdin.flush()
+        if line in (b"start\n", b"prepare\n"):
+            sys.stdout.buffer.write(ref.stdout.readline())
+            sys.stdout.buffer.flush()
+''')
+    helper.chmod(0o700)
+    wrapper.chmod(0o700)
+
+
 def verify_inbox_commits(root, notes, inbox, settings, first, http, restart):
     original = inbox.read_bytes()
 
@@ -166,6 +243,8 @@ def verify_inbox_commits(root, notes, inbox, settings, first, http, restart):
     expect(body(first, "done_git", due), "disabled")
     settings.write_text(json.dumps({"notes_root": str(notes), "inbox_git": True}))
     first = http()
+    branch = hq_today.notes_branch(notes, first["scope"])
+    assert hq_today.inbox_revision(original.decode(), first["brief"]["items"], branch) == first["inbox_revision"]
     bad = dict(body(first, "done_git", due), inbox_revision="0" * 64)
     expect(bad, "changed")
     admin = notes / ".git"
@@ -259,7 +338,9 @@ git diff --quiet -- wiki/inbox.md || {
     assert worktree_paths() == worktree_list
     print("PASS rejecting Git hooks leave the inbox, index and triage intact, and successful hooks validate only the candidate")
     (root / "fail-inbox-reference-commit").touch()
-    expect(body(first, "done_git", due), "Injected reference commit failure")
+    expect(body(first, "done_git", due), "could not be locked" if os.environ.get("COLLIE_TEST_SERVER")
+           else "Injected reference commit failure")
+    assert not (root / "fail-inbox-reference-commit").exists()
     assert git("rev-parse", "HEAD") == base and not http()["triage"]["handled"]
     assert inbox.read_bytes() == original
     assert git("status", "--porcelain") == other_status
@@ -274,18 +355,21 @@ git diff --quiet -- wiki/inbox.md || {
     expect(body(http(), "done_git", due), "uncommitted")
     assert inbox.read_bytes() == b"\n" + original and git("rev-parse", "HEAD") == base
     inbox.write_bytes(original)
+    os.utime(inbox, (time.time() - 10,) * 2)
     print("PASS inbox commits require a clean inbox and preserve unrelated staged and unstaged work on success and failure")
 
+    conflicts = []
     def concurrent_done(_):
         try:
             return send(first, "done_git", due)
         except HTTPError as error:
             assert error.code == 409
+            conflicts.append(json.load(error)["message"])
             return None
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = [result for result in pool.map(concurrent_done, range(2)) if result is not None]
-    assert len(results) == 1
+    assert len(results) == 1, conflicts
     done = receipt(results[0], "done_git")
     assert git("rev-parse", "HEAD^") == base and git("log", "-1", "--format=%s").startswith("inbox: done ")
     assert due not in hq_today.read_inbox(notes)
@@ -389,6 +473,52 @@ git diff --quiet -- wiki/inbox.md || {
     print("PASS HQ restart reconciles untouched, staged, and landed inbox writes without overwriting a hand edit")
 
 
+def verify_native_sources(notes, inbox, scope, http, reject):
+    # Use the legacy parser as the oracle for pre-upgrade identifiers.
+    original = inbox.read_bytes()
+    folder = notes / "wiki" / "test sources"
+    folder.mkdir()
+    linked = folder / "Read me.md"
+    linked.write_text("First\r\nSecond\tline\x00!\n" + "X" * 100100)
+    alias = notes / "wiki" / "test alias"
+    alias.symlink_to(folder, target_is_directory=True)
+    sample = "\r\n".join([
+        "## Open",
+        "- [ ] 2026-11 #Mine **Straße** and [[a|alias]] - [[test sources/Read me#sec|article]]",
+        "- [ ] 2026-11-18 #waiting Check the status **Update 2026-11-23:** Later",
+        "- [ ] #FYI " + "word " * 1000,
+        "- [ ] Inline #mine title" + chr(0x200b) + " with tab\tand space",
+        "- [ ] Escape - [[../outside]]",
+        "- [ ] Directory symlink - [[test alias/Read me]]",
+        "- [ ] 2026-11 #mine STRASSE and alias",
+        "- [x] Already done",
+        "## Done",
+        "- [ ] Outside Open",
+    ])
+    try:
+        inbox.write_bytes(sample.encode())
+        items = hq_today.read_inbox(notes)
+        assert len(items) == 6, items.keys()
+        for item in items.values():
+            query = f"/source?item={item.id}&scope={scope}"
+            view = http(query + "&view=inbox")["inbox"]
+            assert view["focus"] == item.line
+            start = max(item.line - 5, 0)
+            assert view["lines"] == [hq_today.line_text_raw(line)
+                                     for line in sample.splitlines()[start:item.line + 4]]
+            if item.source.startswith("test sources/"):
+                assert http(query) == {"title": item.source,
+                                       "markdown": hq_today.markdown_text(linked.read_bytes().decode())}
+            else:
+                reject(409, query)
+    finally:
+        inbox.write_bytes(original)
+        alias.unlink()
+        linked.unlink()
+        folder.rmdir()
+    print("PASS Rust resolves legacy inbox IDs, bounds previews and rejects escapes and symlinked folders")
+
+
 def verify_notes_editor(root, notes, inbox, first, targets, day, yday, http, reject, rpc):
     route = "/v1/today/editor"
     due = first["triage"]["items"][0]["id"]
@@ -406,6 +536,21 @@ def verify_notes_editor(root, notes, inbox, first, targets, day, yday, http, rej
     outside_target = {"session": outside["session_id"], "block": outside["initial_windows"][0]["block_ids"][0]}
     reject(409, payload=dict(candidate, anchor=outside_target), route=route)
 
+    if os.environ.get("COLLIE_TEST_SERVER"):
+        database = root / "hq/attention.sqlite3"
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE today_counts SET scope='previous-root', opened=999")
+        try:
+            counts = http(route="/v1/attention")["today_counts"]
+            assert counts is None or counts["open"] == 11, counts
+            assert http()["triage"] == first["triage"]
+            refreshed = http(route="/v1/attention")["today_counts"]
+            assert refreshed["open"] == 11 and "scope" not in refreshed, refreshed
+        finally:
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE today_counts SET scope=?, opened=11 WHERE scope='previous-root'", (scope,))
+        print("PASS attention suppresses stale counts from the previous notes directory")
+        verify_native_sources(notes, inbox, scope, http, reject)
     original = inbox.read_bytes()
     try:
         inbox.write_bytes(b"\n" + original)
@@ -496,7 +641,8 @@ else:
 receipt = Path(os.environ["TODAY_CONVERSATION_OBSERVED"]) / str(os.getpid())
 pending = receipt.parent.parent / f"conversation-receipt-{os.getpid()}"
 pending.write_text(json.dumps({"provider": provider, "action": action, "key": key,
-                               "cwd": os.getcwd(), "config": os.environ[config_key]}))
+                               "cwd": os.getcwd(), "config": os.environ[config_key],
+                               "parent": os.readlink(f"/proc/{os.getppid()}/exe")}))
 pending.replace(receipt)
 time.sleep(120)
 '''
@@ -596,6 +742,39 @@ def verify_background_observation(http, root, env, targets):
     print("PASS HQ follows a tracked Claude terminal's exact background job without changing its identity")
 
 
+def gate_today_launches(root, rex):
+    # Hold selected test launches at the Rex boundary. This exercises
+    # native routing without adding a delay switch to the server.
+    shim = root / "bin/rex"
+    shim.write_text(f"#!{sys.executable}\nreal = {str(rex)!r}\n" + r'''
+import json, os, subprocess, sys, time
+from pathlib import Path
+if not any(name in sys.argv for name in ("session.create", "session.new_window", "session.new_split")):
+    os.execv(real, [real, *sys.argv[1:]])
+body = sys.stdin.buffer.read()
+request = json.loads(body)
+title = request.get("initial_windows", [request])[0].get("window_label")
+if "TODAY_EDITOR_GATE" in os.environ:
+    gate = Path(os.environ["TODAY_EDITOR_GATE"])
+    armed = gate / "armed"
+    if armed.is_file():
+        armed.unlink()
+        (gate / "started").touch()
+        deadline = time.monotonic() + 4
+        while not (gate / "released").is_file() and time.monotonic() < deadline:
+            time.sleep(.02)
+elif title in ("First pending", "Delayed reference fixture"):
+    gate = Path(os.environ["TODAY_CONVERSATION_GATE"])
+    prefix = "rapid-" if title == "First pending" else ""
+    gate.joinpath(prefix + "started").touch()
+    deadline = time.monotonic() + 4
+    while not gate.joinpath(prefix + "released").is_file() and time.monotonic() < deadline:
+        time.sleep(.02)
+raise SystemExit(subprocess.run([real, *sys.argv[1:]], input=body).returncode)
+''')
+    shim.chmod(0o700)
+
+
 def verify_conversations(http, reject, rex, socket, env, root, fixture, targets, binary, artifacts, origin, stack):
     make_transcript, checkout, refs, observed = fixture
     route = "/v1/today/conversation"
@@ -647,10 +826,11 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
         with sqlite3.connect(root / "hq/attention.sqlite3") as db:
             db.execute("UPDATE agent_sessions SET resume_ticket = ?, ticket_at = unixepoch() WHERE id = ?",
                        (ticket, entry))
+        native = os.environ.get("COLLIE_TEST_SERVER")
+        program = [native] if native else [sys.executable, str(Path(__file__).with_name("hq-host.py").resolve())]
         layout = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
             "shell": "none", "cwd": str(checkout), "command": [
-                sys.executable, str(Path(__file__).with_name("hq-host.py").resolve()),
-                "resume-ticket", ticket, "--state", str(root / "hq"),
+                *program, "resume-ticket", ticket, "--state", str(root / "hq"),
             ],
         }}}
         claimed = rpc("session.create", {"label": "Resume race", "initial_windows": [{"layout": layout}]})
@@ -681,6 +861,33 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
     for identifier in (ambiguous, mismatched, missing, str(uuid4())):
         reject(409, payload={"conversation": identifier}, route=route)
     assert {space["session_id"] for space in rpc("session.list", {})["sessions"]} == sessions
+
+    if native := os.environ.get("COLLIE_TEST_SERVER"):
+        # Simulate a previously issued ticket arriving in a terminal that
+        # already has an owner. No failed claim may disturb that owner.
+        address = targets["codex"]
+        session, block = address["session"], address["block"]
+        claim_env = dict(env, REX_SESSION=session, REX_BLOCK=block)
+        database = root / "hq/attention.sqlite3"
+        with sqlite3.connect(database) as db:
+            owner = db.execute("SELECT agent_id FROM agent_sessions WHERE session=? AND block=?",
+                               (session, block)).fetchone()[0]
+        thread = str(uuid4())
+        make_transcript("codex", thread, checkout)
+        for reason, age, folder in (("expired", 30, checkout), ("source transcript changed", 0, root),
+                                    ("already owns", 0, checkout)):
+            ticket = uuid4().hex
+            with sqlite3.connect(database) as db:
+                db.execute("""INSERT INTO conversation_opens
+                              (conversation,ticket,provider,config,cwd,title,opened)
+                              VALUES (?,?,'codex',?,?,'Claim test',unixepoch()-?)""",
+                           (thread, ticket, env["CODEX_HOME"], str(folder), age))
+            for expected in (reason, "expired"):
+                result = subprocess.run([native, "conversation-ticket", ticket, "--state", str(root / "hq")],
+                                        cwd=folder, env=claim_env, capture_output=True, text=True, timeout=8)
+                assert result.returncode and expected in result.stderr.lower(), result.stderr
+            assert registry(thread) is None and registry(owner)[1:3] == (session, block)
+        print("PASS stale, changed, occupied and replayed conversation tickets leave the terminal owner intact")
 
     verify_background_observation(http, root, env, targets)
 
@@ -776,6 +983,8 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
     assert eventually(lambda: registry(background)) == (
         "claude", attached["session"], attached["block"], str(checkout))
     assert open_ref(background) == attached and unknown_claude.poll() is None
+    eventually(lambda: any(json.loads(path.read_text())["key"] == background_job["id"]
+                           for path in observed.iterdir()))
     launches = [json.loads(file.read_text()) for file in observed.iterdir()]
     assert sum(item["action"] == "attach" and item["key"] == background_job["id"] for item in launches) == 1
     assert not any(item["key"] == background for item in launches)
@@ -919,6 +1128,8 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
     assert open_ref(parallel) == opened[0]
     eventually(lambda: any(json.loads(file.read_text())["key"] == parallel for file in observed.iterdir()))
     if binary:
+        if os.environ.get("COLLIE_TEST_SERVER"):
+            gate_today_launches(root, rex)
         typing = targets["codex"]
         if os.environ.get("COLLIE_TEST_TODAY_CONVERSATIONS") == "typing":
             shell = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
@@ -955,11 +1166,17 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
         launch = eventually(lambda: next((json.loads(file.read_text()) for file in observed.iterdir()
                                           if identifier in file.read_text()), None))
         assert launch["provider"] == provider and launch["cwd"] == expected
+        if native := os.environ.get("COLLIE_TEST_SERVER"):
+            assert Path(launch["parent"]).resolve() == Path(native).resolve(), launch
         assert launch["config"] == env["CODEX_HOME" if provider == "codex" else "CLAUDE_CONFIG_DIR"]
     launches = [json.loads(file.read_text()) for file in observed.iterdir()]
     if binary:
         for key in ("TODAY_CONVERSATION_RAPID_FIRST", "TODAY_CONVERSATION_RAPID_SECOND"):
             assert sum(item["key"] == env[key] for item in launches) == 1, key
+    if native := os.environ.get("COLLIE_TEST_SERVER"):
+        for launch in launches:
+            if launch["action"] == "attach" or launch["key"] == parallel:
+                assert Path(launch["parent"]).resolve() == Path(native).resolve(), launch
     assert sum(item["key"] == parallel for item in launches) == 1
     assert sum(item["action"] == "attach" and item["key"] == background_ui["id"] for item in launches) == 1
     print("PASS Today reuses the exact live Rex process, refuses an outside duplicate, and resumes both local providers once")
@@ -1068,6 +1285,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         env["TODAY_SLOW_FIXTURE"] = str(root / "slow-brief")
         env["TODAY_INBOX_WRITE_GATE"] = str(root / "hold-inbox-write")
         env["TODAY_INBOX_FAILURE"] = str(root / "fail-inbox-reference-commit")
+        if os.environ.get("COLLIE_TEST_SERVER") and os.environ.get("COLLIE_TEST_INBOX_COMMITS"):
+            native_git_fixture(fake_bin)
         serve_command = [sys.executable, "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -1175,11 +1394,14 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         if service:
             stop(service)
         port = origin.rsplit(":", 1)[1] if origin else "0"
-        service = subprocess.Popen(serve_command + ["serve", "--port", port], env=env, text=True,
+        command = serve_command + ["serve", "--port", port]
+        if native := os.environ.get("COLLIE_TEST_SERVER"):
+            command = [native, "serve", "--port", port]
+        service = subprocess.Popen(command, env=env, text=True,
                                    stdout=subprocess.PIPE, start_new_session=True)
         stack.callback(stop, service)
         ready = service.stdout.readline()
-        assert ready.startswith("HQ listening"), ready
+        assert ready.startswith("Collie Server listening" if native else "HQ listening"), ready
         origin = "http://" + ready.split()[-1]
         token = (root / "hq/token").read_text().strip()
 
@@ -1244,7 +1466,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert counts == {
         "updated_at": counts["updated_at"], "slice": len(triage["items"]) + len(triage["brief"]),
         "brief": len(triage["brief"]), "open": 11, "fyi": 12, "error": None,
-    }
+    }, counts
     assert http(route="/v1/attention")["today_counts"] == counts
     assert [item["title"] for item in triage["items"][-2:]] == ["Nudge fixture", "Stale fixture"]
     assert triage["items"][0]["updates"][0]["text"] == "First update"
@@ -1279,6 +1501,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         settings.write_text(json.dumps({"notes_root": str(notes),
                                         "notes_editor": ["nvim", "+{line}", "--", "{file}"]}))
         if binary:
+            if os.environ.get("COLLIE_TEST_SERVER"):
+                gate_today_launches(root, rex)
             editor_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
                               COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
             subprocess.run([str(binary), "--profile", "today-editor-focus", "--proof", str(artifacts)],
@@ -1321,6 +1545,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                          COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / "app-home")
+        if os.environ.get("COLLIE_TEST_SERVER") and os.environ.get("COLLIE_TEST_SLOW_TODAY"):
+            proof_env["COLLIE_HQ_URL"] = delayed_brief_origin(stack, origin, Path(env["TODAY_SLOW_FIXTURE"]))
         seconds = int(env.get("COLLIE_TODAY_SOAK_SECONDS", "0"))
         app = [str(binary), "--profile", "fixture-today", "--proof", str(artifacts)]
         subprocess.run(app, env=dict(proof_env, COLLIE_TODAY_PROOF="phone"), check=True, timeout=30)

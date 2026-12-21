@@ -369,11 +369,10 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         ensure!(rt.find("cleanup-confirm").is_none(), "The final action must wait for a decision");
         ensure!(steps[3] >= 44.0, "Worktree cannot be reviewed at {width}: {steps:?}");
     }
-    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-decision-scroll", "cleanup-decision-warning"));
+    rt.key(Key::End.into());
     step(rt);
     visible_controls(rt, &["cleanup-decision-warning"])?;
-    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-decision-scroll", "cleanup-decision-detail"));
-    step(rt);
+    visible_controls(rt, &decisions)?;
     visible_controls(rt, &["cleanup-decision-detail"])?;
     screenshot(rt, &dir.join("cleanup-confirm-warning.png"))?;
     fold_in_landscape(rt);
@@ -395,6 +394,12 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     rt.set_display_features([]);
     rt.set_viewport(full, 1.0);
     step(rt);
+    tap(rt, &row)?;
+    visible_controls(rt, &decisions)?;
+    ensure!(rt.find("cleanup-confirm").is_none() && focused(rt, "cleanup-step-keep"));
+    screenshot(rt, &dir.join("cleanup-confirm-desktop.png"))?;
+    tap(rt, "cleanup-step-keep")?;
+    ensure!(focused(rt, &row) && !has_label(rt, "Confirmed"));
     for index in confirmations {
         let row = format!("cleanup-step/{index}");
         rt.update(|_, tx| tx.scroll_into_view_in("cleanup-steps", &row));

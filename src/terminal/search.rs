@@ -3,7 +3,7 @@ use collie::{
     terminal_screen::{SearchUpdate, ViewportMatch},
     worker::{Connection, SearchAction, Snapshot},
 };
-use rune::{El, Key, KeyEvent, TextEdit, Tx, el, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, el, text};
 use std::collections::VecDeque;
 
 use super::{
@@ -12,11 +12,12 @@ use super::{
 };
 
 use crate::{
-    State, theme,
-    ui::{chrome_button, color, font},
+    State,
+    ui::{chrome_button, controls},
 };
 
 const INPUT: &str = "terminal-search-input";
+const CLEAR: &str = "terminal-search-clear";
 const NEWER: &str = "terminal-search-newer";
 const OLDER: &str = "terminal-search-older";
 const DONE: &str = "terminal-search-close";
@@ -29,6 +30,7 @@ const MATCH_ANCHOR: &str = "terminal-search-match";
 pub(crate) struct Bar {
     edit: Option<Editor>,
     revision: u64,
+    clear_fits: bool,
     recent: VecDeque<(Target, String)>,
 }
 
@@ -70,7 +72,9 @@ fn focused_target<'a>(s: &'a State, key: &str) -> Option<&'a RoutedTerminal> {
     s.terminal_search
         .edit
         .as_ref()
-        .filter(|edit| matches!(key, INPUT | NEWER | OLDER | DONE) && edit.target.current(s))
+        .filter(|edit| {
+            matches!(key, INPUT | CLEAR | NEWER | OLDER | DONE) && edit.target.current(s)
+        })
         .map(|edit| &edit.target)
 }
 
@@ -318,7 +322,7 @@ pub(crate) fn bar(
         _ => ("Searching…".into(), "…".into()),
     };
     let caption = if touch { counter } else { status.clone() };
-    let search = crate::ui::controls::search_input(
+    let search = controls::search_input(
         &edit.query,
         INPUT,
         "Find in terminal output",
@@ -329,9 +333,6 @@ pub(crate) fn bar(
             "Find in terminal output…"
         },
     )
-    .align_y(rune::Align::Center)
-    .px(7.0)
-    .h(crate::ui::controls::target_size(touch, 26.0))
     .on_edit(|s: &mut State| {
         &mut s
             .terminal_search
@@ -341,50 +342,62 @@ pub(crate) fn bar(
             .query
     })
     .on_input_key(input_key);
-    let search = if touch {
-        search
-            .font(crate::ui::type_scale::body())
-            .min_w(44.0)
-            .radius(5.0)
-            .fill(color(theme::FIELD))
-            .border(1.0, color(theme::BORDER))
-            .focus_ring(1.0, -1.0, color(theme::LINK))
-    } else {
-        search.font(font(12.0, 500.0))
-    };
-    let action = |button: El| {
-        if touch {
-            button
-                .size(44.0, 44.0)
-                .px(2.0)
-                .preserve_focus_on_press(true)
-        } else {
-            button.h(25.0).px(8.0)
-        }
-    };
+    let clear = (s.terminal_search.clear_fits && !edit.query.text.is_empty()).then(|| {
+        controls::clear_search(CLEAR, INPUT, touch, |s, _| {
+            if let Some(edit) = &mut s.terminal_search.edit {
+                edit.query.clear();
+                poll(s);
+            }
+        })
+        // Tab from the input goes straight to Older match.
+        .tab_index(-1)
+    });
+    let search = controls::find_field(search, clear, touch);
     let arrow = |key, title, name, direction| {
-        action(
-            chrome_button(key, title, false, move |s, tx| {
-                navigate(s, direction, tx);
-                tx.focus(INPUT, false);
-            })
-            .press_on_return()
-            .label(name),
-        )
+        chrome_button(key, title, false, move |s, tx| {
+            navigate(s, direction, tx);
+            tx.focus(INPUT, false);
+        })
+        .label(name)
+        .help(name)
+        .shortcut_hint(if direction > 0 {
+            "Enter"
+        } else {
+            "Shift-Enter"
+        })
     };
+    let counter = text(caption)
+        .key("terminal-search-status")
+        .label(&status)
+        .help_when_truncated(&status);
+    let actions = [
+        arrow(OLDER, "↑", "Older match", 1),
+        arrow(NEWER, "↓", "Newer match", -1),
+        chrome_button(DONE, "Done", false, close).shortcut_hint("Escape"),
+    ];
+    let height = touch_height.unwrap_or(if preview.is_some() {
+        33.
+    } else {
+        COMMAND_BAR_HEIGHT
+    });
     Some(
-        row()
+        controls::find_row(search, counter, actions, height, touch)
             .key("terminal-search")
-            .w_full()
-            .h(touch_height.unwrap_or(if preview.is_some() {
-                33.0
-            } else {
-                COMMAND_BAR_HEIGHT
-            }))
-            .items_center()
-            .gap(if touch { 3.0 } else { 6.0 })
-            .px(if touch { 5.0 } else { 8.0 })
-            .fill(color(theme::PANEL))
+            // Measure the whole bar so the result count and clear action
+            // never feed back into the width decision in narrow Review panes.
+            .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+                let fits = width
+                    >= if touch {
+                        controls::TOUCH_FIND_CLEAR_WIDTH
+                    } else {
+                        360.
+                    };
+                if fits == s.terminal_search.clear_fits {
+                    tx.live_only();
+                } else {
+                    s.terminal_search.clear_fits = fits;
+                }
+            })
             .on_key(|s, event, tx| {
                 if event.key == Key::Escape && event.mods == Default::default() {
                     close(s, tx);
@@ -392,27 +405,6 @@ pub(crate) fn bar(
                 } else {
                     false
                 }
-            })
-            .child(search)
-            .child(
-                text(caption)
-                    .key("terminal-search-status")
-                    .pl(if touch { 3.0 } else { 0.0 })
-                    .role("status")
-                    .label(&status)
-                    .help_when_truncated(&status)
-                    .shrink()
-                    .min_w(0.0)
-                    .font(font(11.0, 500.0))
-                    .color(color(theme::MUTED))
-                    .truncate(),
-            )
-            .child(arrow(OLDER, "↑", "Older match", 1))
-            .child(arrow(NEWER, "↓", "Newer match", -1))
-            .child(action(
-                chrome_button(DONE, "Done", false, close)
-                    .press_on_return()
-                    .shortcut_hint("Escape"),
-            )),
+            }),
     )
 }

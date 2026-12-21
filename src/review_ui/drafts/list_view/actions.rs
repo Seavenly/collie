@@ -1,4 +1,5 @@
 //! Secondary draft actions and a confirmation tied to the exact filtered list.
+use crate::ui::ActionAvailability;
 use rune::{El, Tx, col, row};
 
 use super::super::{
@@ -252,7 +253,7 @@ pub(in crate::review_ui::drafts) fn actions_page(
                 ))
                 .child(touch_action(
                     danger_button("review-draft-delete-all-confirm", &confirm, delete_all)
-                        .disabled(!available),
+                        .disable_action_if(!available),
                     touch,
                 )),
         );

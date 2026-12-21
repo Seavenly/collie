@@ -332,8 +332,8 @@ fn check_short_keys(rt: &mut Runtime<State>, dir: &Path, time: &mut f64) -> Resu
         let send = rect(rt, "compact-terminal-send")?;
         let edit = rect(rt, EDIT)?;
         ensure!(
-            keys[1] + keys[3] <= send[1].min(edit[1]) + 0.5,
-            "Reordering overlapped draft or Send at {height} points"
+            keys[1] + keys[3] + 6.0 <= send[1].min(edit[1]) + 0.5,
+            "Reordering lost the gap above draft or Send at {height} points"
         );
         check_caret(rt, "short reorder")?;
     }

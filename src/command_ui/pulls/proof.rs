@@ -244,6 +244,18 @@ fn prove_branch_link(rt: &mut Runtime<State>, dir: &Path, codex: &Target) -> Res
         typed(&rt.state) && rt.find("terminal-pr-url").is_some(),
         "Hiding the inspector should preserve the exact PR draft"
     );
+    crate::proof::select_inspector_panel(rt, "inspector-activity")?;
+    ensure!(rt.find("terminal-pr-url").is_none());
+    rt.key(crate::proof::app_chord('f'));
+    step(rt);
+    ensure!(
+        rt.find("terminal-search-input").is_some(),
+        "The hidden PR draft captured Find in Activity"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::proof::select_inspector_panel(rt, "inspector-pulls")?;
+    ensure!(typed(&rt.state) && rt.find("terminal-pr-url").is_some());
     tap(rt, "terminal-pr-branch")?;
     let candidate = "terminal-pr-candidate/sample/alpha#7";
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
@@ -301,6 +313,69 @@ fn prove_branch_link(rt: &mut Runtime<State>, dir: &Path, codex: &Target) -> Res
     );
     println!(
         "PASS Command can find open PRs by the exact agent branch and link a suggestion explicitly"
+    );
+    Ok(())
+}
+
+fn long_reference(dir: &Path) -> Result<()> {
+    const LONG: &str = "platform-tools/mobile-notification-delivery-service#10982";
+    let mut panel = Runtime::new(
+        crate::init(),
+        |_, _| {
+            let pull = serde_json::from_value(serde_json::json!({
+                "key": LONG, "repository": "platform-tools/mobile-notification-delivery-service",
+                "number": 10982, "title": "Update NotificationPermissionControllerIntegrationTests",
+                "author": "test", "draft": false, "decision": "", "updated": "", "lane": "team"
+            }))
+            .unwrap();
+            rune::col()
+                .w_full()
+                .padding(10.)
+                .gap(8.)
+                .child(super::row_view(LONG, Some(&pull), None, true, &[], true))
+                .child(super::row_view(
+                    "platform-tools/notification-service#18",
+                    None,
+                    None,
+                    false,
+                    &[],
+                    true,
+                ))
+        },
+        (204., 360.),
+        rune::Env::new(true, 1.),
+    );
+    rune::render::cpu_boot::attach_text(&mut panel.text.atlas);
+    screenshot(&mut panel, &dir.join("prs-narrow-reference.png"))?;
+    let nodes = panel.elements();
+    let title = nodes
+        .iter()
+        .find(|item| {
+            item.text
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Update Notification"))
+        })
+        .context("The selected PR lost its full title")?;
+    ensure!(
+        title.rect[3] > 40. && title.rect[0] + title.rect[2] <= 194.,
+        "A long identifier must wrap inside the card: {:?}",
+        title.rect
+    );
+    let coordinate = nodes
+        .iter()
+        .find(|item| item.text.as_deref() == Some(LONG))
+        .context("The selected PR lost its full coordinate")?;
+    ensure!(
+        coordinate.rect[3] > 20. && coordinate.rect[0] + coordinate.rect[2] <= 194.,
+        "A long repository name must wrap inside the card: {:?}",
+        coordinate.rect
+    );
+    let (rect, _) = panel
+        .presented("inspector-pr/platform-tools/notification-service#18")
+        .context("Missing unloaded PR")?;
+    ensure!(
+        rect[3] >= 44.,
+        "Unloaded pull request needs a full target: {rect:?}"
     );
     Ok(())
 }
@@ -364,7 +439,13 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
                     && node.visible[2] > 0.0),
             "The idle task's visible PR row should describe its merge conflict at {width}px",
         );
-        visible_controls(rt, &[&format!("sidebar-pr-mark/{CLAUDE}/news")])?;
+        visible_controls(
+            rt,
+            &[
+                &format!("sidebar-pr-mark/{CLAUDE}/news"),
+                &format!("sidebar-pr-title/{CLAUDE}"),
+            ],
+        )?;
     }
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
@@ -609,42 +690,139 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
     details(rt, CLAUDE)?;
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
-    ensure!(rt.state.review_feed_interval().is_none(), "Hidden phone drawers still watch PRs");
-    ensure!(rt.state.epic_feed_interval().is_none(), "Hidden phone drawers still query Epic");
+    ensure!(
+        rt.state.review_feed_interval().is_none(),
+        "Hidden phone drawers still watch PRs"
+    );
+    ensure!(
+        rt.state.epic_feed_interval().is_none(),
+        "Hidden phone drawers still query Epic"
+    );
+    rt.set_touch_controls(true);
+    step(rt);
     tap(rt, "mobile-sessions")?;
-    ensure!(rt.state.epic_feed_interval() == Some(std::time::Duration::from_secs(60)),
-        "Visible Sessions must refresh Epic badges");
-    ensure!(rt.state.review_feed_interval() == Some(std::time::Duration::from_secs(12)),
-        "Visible Sessions must refresh linked PR badges");
+    for width in [390., 195.] {
+        rt.set_viewport((width, 800.), 1.);
+        for _ in 0..20 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join(format!("command-prs-sessions-{width}.png")))?;
+        visible_controls(
+            rt,
+            &[&inline, &shared, &format!("sidebar-pr-title/{CLAUDE}")],
+        )?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.key.as_deref() == Some(inline.as_str()) && node.rect[3] >= 44.),
+            "PR row needs a full touch target"
+        );
+    }
+    rt.set_viewport((390., 800.), 1.);
+    rt.set_touch_controls(false);
+    step(rt);
+    ensure!(
+        rt.state.epic_feed_interval() == Some(std::time::Duration::from_secs(60)),
+        "Visible Sessions must refresh Epic badges"
+    );
+    ensure!(
+        rt.state.review_feed_interval() == Some(std::time::Duration::from_secs(12)),
+        "Visible Sessions must refresh linked PR badges"
+    );
     tap(rt, "close-compact-drawer")?;
     tap(rt, "mobile-details")?;
-    ensure!(rt.state.review_feed_interval() == Some(std::time::Duration::from_secs(2)),
-        "Visible phone PR inspector must watch the active feed");
+    ensure!(
+        rt.state.review_feed_interval() == Some(std::time::Duration::from_secs(2)),
+        "Visible phone PR inspector must watch the active feed"
+    );
     ensure!(rt.find(&row(CLAUDE)).is_some());
     screenshot(rt, &dir.join("command-prs-phone.png"))?;
+    long_reference(dir)?;
     let touch_targets = |rt: &Runtime<State>, keys: &[&str]| -> Result<()> {
         for key in keys {
             let ([_, _, width, height], _) = rt.presented(key).with_context(|| key.to_string())?;
-            ensure!(width >= 43.5 && height >= 43.5, "{key} touch target is {width} × {height}");
+            ensure!(
+                width >= 43.5 && height >= 43.5,
+                "{key} touch target is {width} × {height}"
+            );
         }
         Ok(())
     };
-    touch_targets(rt, &[
-        "inspector-pr-scope-task", "inspector-pr-scope-space", "terminal-link-pr",
-        "inspector-pr-open", "inspector-pr-github", &format!("inspector-pr-unlink/{CLAUDE}"),
-        "inspector-pr-thread-toggle/new-thread",
-    ])?;
+    touch_targets(
+        rt,
+        &[
+            "inspector-pr-scope-task",
+            "inspector-pr-scope-space",
+            "terminal-link-pr",
+            "inspector-pr-open",
+            "inspector-pr-github",
+            &format!("inspector-pr-unlink/{CLAUDE}"),
+            "inspector-pr-thread-toggle/new-thread",
+        ],
+    )?;
     tap(rt, "inspector-pr-thread-toggle/new-thread")?;
-    touch_targets(rt, &[
-        "inspector-pr-thread-toggle/new-thread", "inspector-pr-thread/new-thread",
-        "review-thread-browser/new-thread",
-    ])?;
+    touch_targets(
+        rt,
+        &[
+            "inspector-pr-thread-toggle/new-thread",
+            "inspector-pr-thread/new-thread",
+            "review-thread-browser/new-thread",
+        ],
+    )?;
     screenshot(rt, &dir.join("command-prs-phone-thread.png"))?;
     tap(rt, "inspector-pr-thread-toggle/new-thread")?;
     tap(rt, "terminal-link-pr")?;
-    touch_targets(rt, &["terminal-pr-url", "terminal-pr-save", "terminal-pr-branch"])?;
+    touch_targets(
+        rt,
+        &["terminal-pr-url", "terminal-pr-save", "terminal-pr-branch"],
+    )?;
     rt.set_viewport((280.0, 730.0), 1.0);
     screenshot(rt, &dir.join("command-prs-phone-link.png"))?;
+    rt.set_touch_controls(true);
+    rt.set_keyboard_inset(408.);
+    rt.ime(rune::Ime::Commit("invalid".into()));
+    rt.key(Key::Enter.into());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while rt.find("terminal-pr-error").is_none() && std::time::Instant::now() < deadline {
+        step(rt);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    screenshot(rt, &dir.join("command-prs-link-rejected.png"))?;
+    visible_controls(
+        rt,
+        &["terminal-pr-url", "terminal-pr-save", "terminal-pr-error"],
+    )?;
+    rt.key(Key::Command('a').into());
+    rt.ime(rune::Ime::Commit("sample/alpha#16".into()));
+    step(rt);
+    ensure!(
+        rt.find("terminal-pr-error").is_none(),
+        "Correcting a PR left the rejection visible"
+    );
+    for width in [1100., 390.] {
+        rt.set_viewport((width, 800.), 1.);
+        for _ in 0..8 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join(format!("command-prs-link-{width}.png")))?;
+        visible_controls(
+            rt,
+            &["terminal-pr-url", "terminal-pr-save", "terminal-pr-branch"],
+        )?;
+        ensure!(
+            focused(rt, "terminal-pr-url")
+                && rt
+                    .state
+                    .link_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.value.text == "sample/alpha#16"),
+            "Lost PR draft or focus at {width}"
+        );
+    }
+    rt.set_keyboard_inset(0.);
+    rt.set_touch_controls(false);
+    step(rt);
+    println!("PASS the focused PR editor keeps corrections across fold changes");
     tap(rt, "terminal-link-pr")?;
     tap(rt, "close-compact-drawer")?;
     ensure!(rt.state.review_feed_interval().is_none());

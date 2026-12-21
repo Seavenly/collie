@@ -87,9 +87,7 @@ fn items(
     if s.compact_layout || cfg!(target_os = "android") {
         menu = menu.item(PopupItem::new("select-text", "Select text"));
     }
-    if (!s.review.open || super::clipboard_image::hq_available(s, target))
-        && (s.compact_layout || cfg!(target_os = "android"))
-    {
+    if !s.review.open || super::clipboard_image::hq_available(s, target) {
         menu = menu.item(PopupItem::new("attach-image", "Attach image…"));
     }
     menu = menu.item(PopupItem::new("find", "Find output"));
@@ -190,7 +188,7 @@ fn link_action(
             }
         }
         (Some("copy-link"), Some(link)) => {
-            tx.copy(link.url);
+            crate::command_ui::navigation::copy_with_feedback(s, link.url, "Copied", "Terminal link copied", tx);
             Ok(())
         }
         _ => Ok(()),

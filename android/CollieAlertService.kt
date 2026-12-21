@@ -10,6 +10,8 @@ import android.os.IBinder
 
 /** Retains the shared Collie alert connection while Android keeps the task in Recents. */
 class CollieAlertService : Service() {
+    private val network = CollieNetworkMonitor(this, ::networkAvailable)
+
     override fun onCreate() {
         super.onCreate()
         System.loadLibrary("collie")
@@ -35,7 +37,7 @@ class CollieAlertService : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(CollieNotificationDelivery.smallIcon(this))
             .setContentTitle("Listening for agent completions")
-            .setContentText("Open Collie to manage Phone alerts.")
+            .setContentText("See Settings → Notifications for push status.")
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
@@ -50,6 +52,7 @@ class CollieAlertService : Service() {
         }
         if (attached) {
             current = this
+            network.start()
         } else {
             stopSelf(startId)
         }
@@ -61,11 +64,13 @@ class CollieAlertService : Service() {
     }
 
     override fun onDestroy() {
+        network.stop()
         if (current === this) current = null
         detachCollieAlertService()
         super.onDestroy()
     }
 
+    private external fun networkAvailable()
     private external fun attachCollieAlertService(): Boolean
     private external fun detachCollieAlertService()
 

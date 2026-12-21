@@ -31,8 +31,8 @@ impl Lease {
 }
 
 enum Destination {
-    #[cfg(feature = "android-client")]
-    Android(crate::android_ssh::SshConnection, u16),
+    #[cfg(feature = "embedded-ssh")]
+    Embedded(crate::ssh::SshConnection, u16),
     #[cfg(not(target_os = "android"))]
     Desktop(Desktop),
 }
@@ -112,8 +112,8 @@ impl Desktop {
 impl Destination {
     async fn relay(&self, mut local: TcpStream) -> Result<()> {
         match self {
-            #[cfg(feature = "android-client")]
-            Self::Android(ssh, port) => {
+            #[cfg(feature = "embedded-ssh")]
+            Self::Embedded(ssh, port) => {
                 let mut remote = ssh.preview(*port, local.peer_addr()?).await?;
                 tokio::io::copy_bidirectional(&mut local, &mut remote).await?;
             }
@@ -141,8 +141,8 @@ async fn prepare(
         "Server is no longer listening in this terminal."
     );
     let dest = match endpoint {
-        #[cfg(feature = "android-client")]
-        Endpoint::Ssh(ssh) => Destination::Android(ssh.clone(), req.port),
+        #[cfg(feature = "embedded-ssh")]
+        Endpoint::Ssh(ssh) => Destination::Embedded(ssh.clone(), req.port),
         #[cfg(not(target_os = "android"))]
         Endpoint::Unix(_) => {
             let (host, config) = req.ssh.context("Missing SSH host.")?;

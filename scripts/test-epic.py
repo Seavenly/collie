@@ -298,6 +298,34 @@ def stop(process):
     process.wait(timeout=10)
 
 
+def transport_fixture(origin, root, stack):
+    """Fault only the selected GET. Keep upgrades and other reads independent."""
+    from fixture_http import relay
+
+    def before_get(request):
+        route = {"/v1/epics": "index", "/v1/epics/detail": "detail"}.get(urlsplit(request.path).path)
+        if route:
+            gate = root / f"epic-{route}-response"
+
+            def setting():
+                try:
+                    return gate.read_text().strip()
+                except FileNotFoundError:
+                    return ""
+
+            if setting() == "hold":
+                (root / f"epic-{route}-held").touch()
+                deadline = time.monotonic() + 6
+                while setting() == "hold" and time.monotonic() < deadline:
+                    time.sleep(.02)
+            if setting() == "fail":
+                request.send_error(503, f"Fixture {route} unavailable")
+                return True
+        return False
+
+    return relay(origin, stack, before_get)
+
+
 def run(binary, artifacts, root, stack):
     home = root / "home"
     home.mkdir()
@@ -447,40 +475,9 @@ else:
                     "--branch", "fixture-review", "--summary", "Epic local review fixture"],
                    env=env, check=True, stdout=subprocess.DEVNULL)
     host_script = Path(__file__).with_name("hq-host.py").resolve()
-    serve = [sys.executable, str(host_script)]
+    native = os.environ.get("COLLIE_TEST_SERVER")
+    serve = [native] if native else [sys.executable, str(host_script)]
     transport_test = binary and os.environ.get("COLLIE_TEST_EPIC_TRANSPORT")
-    if transport_test:
-        env["PYTHONPATH"] = str(host_script.parent)
-        env["EPIC_TRANSPORT_FIXTURE"] = str(root)
-        serve = [sys.executable, "-c", """
-import os, runpy, sys, time
-from pathlib import Path
-from urllib.parse import urlsplit
-
-root = Path(os.environ["EPIC_TRANSPORT_FIXTURE"])
-host = runpy.run_path(sys.argv.pop(1), run_name="epic_fixture")
-get = host["Handler"].do_GET
-def setting(path):
-    try:
-        return path.read_text().strip()
-    except FileNotFoundError:
-        return ""
-def controlled_get(self):
-    route = {"/v1/epics": "index", "/v1/epics/detail": "detail"}.get(urlsplit(self.path).path)
-    if route:
-        gate = root / f"epic-{route}-response"
-        if setting(gate) == "hold":
-            (root / f"epic-{route}-held").touch()
-            deadline = time.monotonic() + 6
-            while setting(gate) == "hold" and time.monotonic() < deadline:
-                time.sleep(.02)
-        if setting(gate) == "fail":
-            self.send_json({"message": f"Fixture {route} unavailable"}, status=503)
-            return
-    get(self)
-host["Handler"].do_GET = controlled_get
-host["main"]()
-""", str(host_script)]
     host = subprocess.Popen([*serve, "serve", "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
     stack.callback(stop, host)
@@ -516,6 +513,8 @@ host["main"]()
             return json.load(response)
 
     if transport_test:
+        env["EPIC_TRANSPORT_FIXTURE"] = str(root)
+        origin = transport_fixture(origin, root, stack)
         subprocess.run([str(binary), "--profile", "epic-transport", "--proof", str(artifacts)],
                        env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
                                 COLLIE_EPIC_PROOF="transport"),

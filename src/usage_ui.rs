@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::{
     sync::mpsc::{Receiver, TryRecvError},
     time::Duration,
@@ -8,7 +9,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, servers, theme,
-    ui::{chrome_button, color, divider, font, form_overlay, label, relative_age, unix_time},
+    ui::{chrome_button, color, controls::Feedback, divider, font, form_overlay, label, relative_age, unix_time},
 };
 
 const POLL: Duration = Duration::from_millis(150);
@@ -127,7 +128,7 @@ fn load_usage(s: &mut State, tx: &mut Tx, refresh: bool) {
         }
         None => {
             dialog.snapshot.message =
-                Some("Usage requires a connection to Collie HQ on this server.".into())
+                Some("Connect to Collie Server to check usage.".into())
         }
     }
 }
@@ -369,9 +370,9 @@ fn account(account: &Account, show_label: bool, now: u64) -> El {
                         .and_then(|at| relative_age(at, now))
                         .map(|age| {
                             label(if age == "now" {
-                                "Checked now".into()
+                                "Read <1m ago".into()
                             } else {
-                                format!("Checked {age} ago")
+                                format!("Read {age} ago")
                             })
                         }),
                 ),
@@ -387,24 +388,29 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let now = unix_time();
     let action_height = if touch { 44.0 } else { 28.0 };
     let tabs = if servers::multiple(s) {
-        let mut hosts = servers::list(s)
-            .into_iter()
-            .filter(|server| server.hq)
-            .peekable();
+        let mut hosts = servers::list(s).into_iter().filter(|server| server.hq).peekable();
         hosts.peek().is_some().then(|| {
+            let tabs: Vec<_> = hosts.map(|server| (format!("usage-server/{}", server.id), server)).collect();
+            let keys: Vec<_> = tabs.iter().map(|(key, _)| key.clone()).collect();
             row()
                 .key("usage-servers")
+                .role("tablist")
+                .label("Usage by server")
+                .focus_group()
+                .on_key(move |_: &mut State, event, tx| {
+                    crate::ui::browse_tabs(&keys, event, tx, Some("usage-servers"))
+                })
                 .w_full()
                 .h(action_height)
                 .gap(4.)
                 .px(6.)
                 .scroll_x()
                 .scroll_edge_fade(6.)
-                .children(hosts.map(|server| {
+                .children(tabs.into_iter().map(|(key, server)| {
                     let id = server.id;
                     let active = id == dialog.server;
-                    chrome_button(
-                        &format!("usage-server/{id}"),
+                    crate::ui::controls::pane_tab(
+                        &key,
                         &server.name,
                         active,
                         move |s, tx| select_server(s, &id, tx),
@@ -415,9 +421,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         if active { ", selected" } else { "" }
                     ))
                     .help(&server.name)
-                    .border(1., color(if active { theme::LINK } else { theme::CHROME }))
                     .h(action_height)
-                    .min_w(44.)
                     .max_w((width - 55.).clamp(60., 152.))
                 }))
         })
@@ -435,7 +439,12 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             stick_bottom: false,
         });
     if let Some(message) = &dialog.snapshot.message {
-        content = content.child(label(message).key("usage-message").role("status").wrap().padding(6.0));
+        let feedback = if dialog.snapshot.accounts.is_empty() {
+            Feedback::Empty
+        } else {
+            Feedback::Warning
+        };
+        content = content.child(feedback.row(message).key("usage-message").padding(4.));
     }
     if dialog
         .snapshot
@@ -445,19 +454,18 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .any(|window| pace(window, now).is_some())
     {
         content = content.child(
-            label("The tick shows how much time has elapsed.").key("usage-pace")
-                .wrap()
-                .px(4.0),
+            row().key("usage-pace").w_full().items_center().gap(6.).px(4.)
+                .child(
+                    row().size(20., 5.).radius(2.5).fill(color(theme::BORDER))
+                        .center().a11y_hidden()
+                        .child(el().size(2., 11.).radius(1.).fill(color(theme::TEXT))),
+                )
+                .child(label("Time elapsed in each window").min_w(0.).grow(1.).wrap()),
         );
     }
     if loading {
         content = content.grow(1.).center().child(
-            row()
-                .items_center()
-                .gap(8.)
-                .role("status")
-                .child(crate::ui::dot("working"))
-                .child(label("Checking account limits…").wrap()),
+            Feedback::Loading.row("Checking account limits…").max_w(196.),
         );
     } else if (s.hq_worker.is_some() && dialog.snapshot.message.is_none())
         || !dialog.snapshot.accounts.is_empty()
@@ -490,11 +498,12 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .as_ref()
             .is_some_and(|worker| worker.has_server(&dialog.server));
     if !can_refresh {
+        let name = servers::name(s, &dialog.server).unwrap_or_default();
         content = content.child(
             crate::ui::controls::settings_link(
                 "usage-connection",
-                "Server settings",
-                servers::name(s, &dialog.server).unwrap_or_default(),
+                if narrow { "Settings" } else { "Server settings" },
+                name,
                 action_height,
                 |s, tx| {
                     if let Some(dialog) = s.usage.take() {
@@ -502,6 +511,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     }
                 },
             )
+            .label(format!("Server settings, {name}"))
+            .help(name)
             .press_on_return(),
         );
     }
@@ -554,7 +565,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                             )
                             .h(action_height)
                             .min_w(80.)
-                            .disabled(pending)
+                            .disable_action_if(pending)
                         }))
                         .child(
                             chrome_button(CLOSE, if narrow { "×" } else { "Close" }, false, close)

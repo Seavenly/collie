@@ -33,6 +33,30 @@ internal class ColliePush(
     var ready = false
         private set
 
+    private var failure = ""
+    private var failedServer: String? = null
+
+    // Keep diagnostics local. Never include tokens, endpoints or registration payloads.
+    fun delivery(feeds: JSONObject): String {
+        if (ready) return "Push alerts active"
+        fun name(id: String) = feeds.optJSONObject(id)?.optString("label")?.takeIf { it.isNotBlank() }
+            ?: "This server"
+        val missing = feeds.keys().asSequence().firstOrNull { !feeds.getJSONObject(it).optBoolean("hq") }
+        val reason = when {
+            missing != null -> "${name(missing)} needs Collie Server for push."
+            request.isNotEmpty() -> "Setting up push…"
+            failedServer != null -> "${name(checkNotNull(failedServer))} could not register for push."
+            else -> failure.ifEmpty { "Push is unavailable." }
+        }
+        return "Live listener · $reason"
+    }
+
+    val canRetry: Boolean get() = !ready && request.isEmpty() && current != "-" && failure.isNotEmpty()
+
+    fun retry() {
+        if (canRetry) current = ""
+    }
+
     fun close() {
         request = ""
         pending = null
@@ -59,6 +83,8 @@ internal class ColliePush(
             return
         }
         close()
+        failure = ""
+        failedServer = null
         current = key
         val stored = runCatching { app.devices() }.getOrDefault(JSONObject())
         val same = eligible && stored.length() == servers.size && servers.all {
@@ -88,14 +114,14 @@ internal class ColliePush(
         val id = UUID.randomUUID().toString()
         request = id
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (request == id) finish(false)
+            if (request == id) finish(false, "Push registration timed out.")
         }, 30000L + 12000L * servers.size)
         runCatching {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 if (request != id) return@addOnCompleteListener
                 val project = FirebaseApp.getInstance().options.projectId
                 if (!task.isSuccessful || project.isNullOrBlank()) {
-                    finish(false)
+                    finish(false, "Could not get a Firebase token.")
                     return@addOnCompleteListener
                 }
                 val devices = JSONObject()
@@ -115,11 +141,13 @@ internal class ColliePush(
                 pending = devices
                 emit(JSONObject().put("request", id).put("register", registrations).toString())
             }
-        }.onFailure { finish(false) }
+        }.onFailure { finish(false, "Firebase is unavailable.") }
     }
 
     fun result(command: JSONObject) {
-        if (request.isNotEmpty() && command.optString("request") == request) finish(command.optBoolean("ok"))
+        if (request.isEmpty() || command.optString("request") != request) return
+        failedServer = if (command.isNull("failedServer")) null else command.getString("failedServer")
+        finish(command.optBoolean("ok"), "Push registration failed.")
     }
 
     private fun updateLabels(devices: JSONObject) {
@@ -132,7 +160,8 @@ internal class ColliePush(
         return CollieCredentialCrypto.crypt("push", true, devices.toString().toByteArray()).encode()
     }
 
-    private fun finish(success: Boolean) {
+    private fun finish(success: Boolean, reason: String) {
+        failure = if (success) "Could not save push registration." else reason
         ready = success && runCatching {
             app.store().edit().putString("devices", encryptedDevices(checkNotNull(pending)))
                 .putLong("renewed", System.currentTimeMillis()).remove("refresh").commit()

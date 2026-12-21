@@ -16,6 +16,29 @@ Use 4–6 logical points between adjacent controls, 8–12 for panel insets and 
 
 A Rune proof at `9d893ab` compared Inter and Geist with the same sizes, weights, palette, and monospace slot. The Finder prompt occupied less width in Geist at 125% scale. The long Today title wrapped on the same word, and both typefaces fit the report-linked Review header. Keep Inter for the live interface while evaluating the specimens.
 
+## Command headers and action icons
+
+Use `ui::command_header` for folded terminal, report, file and web views.
+Keep Sessions and Details at the edges of one 44-point row. The identity
+uses an 18-point title line and a 15-point metadata line. Keep the server
+beside the metadata. Reserve the same positions for the document/terminal
+switch and the actions menu across a transition. Keep the request count
+attached to Details. A panel switch should never move the opposite edge.
+
+Use `ui::controls::more_button` for overflow menus. Keep the accessible
+name specific to the menu. Use vector shapes for icons so font fallback
+cannot change their size or baseline. Center a 16-point canvas in each
+44-point header target. The composer’s image and keyboard share a 20-point
+canvas, the same 16-by-16-point rounded outline and a 1.5-point stroke.
+Keep 6 points between a stacked terminal key strip and the text field.
+Reserve this space when choosing the key layout so Send remains reachable. Compare the ink side by side, including at 125%
+scale. A matching touch target alone does not ensure matching visual weight.
+
+Run the folded terminal proof with and without a report, a short and a long
+title, a server name, and pending requests. Compare action positions across
+the two destinations. Check that both composer icons remain centered as
+the keyboard opens, the sheet expands and the device unfolds.
+
 ## Interaction and motion
 
 Use `ui::controls` for pane tabs, search controls, list selection, dialog surfaces, switches and status messages. The caller owns the destination, action, key and focus policy. Use `ui::type_scale` for shared labels, section headings, reading text and metadata. Keep specialized terminal, code and document scales independent.
@@ -163,6 +186,12 @@ section remembers its expanded or collapsed state independently.
 Long-press on touch and right-click with a pointer open the same contextual
 actions on a Space, agent task, or terminal tab. Keep actions scoped to the
 row that launched the menu, even if another terminal is selected.
+
+For agent reordering, lift the title above the pointer and show a thin insertion
+line at the destination. Keep ordinary swipes available for scrolling and open
+the menu on a stationary hold and release. Drag, keyboard and menu moves share
+the same group boundaries and row animation. Preserve the active terminal and
+respect reduced motion.
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 

@@ -99,7 +99,7 @@ pub(super) fn new_control(s: &State, touch: bool) -> El {
 
 pub(super) fn options_button(s: &State, touch: bool) -> El {
     let open = s.command.sidebar_menu == Some(Menu::Options);
-    chrome_button(OPTIONS, "⋯", open, |s, tx| {
+    crate::ui::controls::more_button(OPTIONS, open, |s, tx| {
         s.command.sidebar_menu = Some(Menu::Options);
         if tx.by_keys() {
             let first = if matches!(s.snapshot.connection, Connection::Online(_)) {
@@ -171,7 +171,7 @@ fn creation_menu(s: &State, touch: bool) -> El {
             .help(if s.hq_worker.is_some() {
                 "Start Claude or Codex"
             } else {
-                "Agent launches need the HQ connection"
+                "Connect to Collie Server to launch agents"
             }),
             s.hq_worker.is_some(),
         ))
@@ -210,7 +210,7 @@ fn options_menu(s: &State, online: bool, touch: bool) -> El {
         .child(with_availability(
             menu_item("show-repos", "Browse repositories", false, |s, tx| {
                 reset_menu(s);
-                repositories::from_sidebar(s, tx, OPTIONS);
+                repositories::from_control(s, tx, OPTIONS);
             })
             .press_on_return()
             .min_h(touch_target(touch, 0.0)),
@@ -425,7 +425,7 @@ pub(super) fn compact(
             let server = crate::servers::label(s, &target);
             let title = task_row::with_server(&space.label, server);
             card = card
-                .children(server.map(|name| task_row::server_badge(name, true)))
+                .children(server.map(|name| task_row::server_badge(s, name, true)))
                 .role("button")
                 .label(&title)
                 .help(title)
@@ -444,7 +444,7 @@ pub(super) fn compact(
     let show_agents = show_agents(s, groups);
     let agents_collapsed = s.command.preferences.agents_collapsed;
     let mut count = 0;
-    let mut agents = col().w_full().gap(2.0);
+    let mut agents = col().w_full().gap(2.0).animated_changes().growth(GrowthSpec::default());
     for (index, section) in sections.into_iter().filter(|_| !agents_collapsed).enumerate() {
         if index > 0 {
             agents = agents.child(divider().key(format!("agent-group-gap/{}", section.id)));
@@ -740,7 +740,7 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
         if s.hq_worker.is_some() {
             s.begin_launch_from(target.as_ref(), tx);
         } else {
-            navigation::set_feedback(s, "Agent launches need the HQ connection".into(), tx);
+            navigation::set_feedback(s, "Connect to Collie Server to launch agents".into(), tx);
         }
         return true;
     }

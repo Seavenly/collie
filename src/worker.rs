@@ -40,16 +40,16 @@ const COMMAND_CAPACITY: usize = 64;
 
 enum Source {
     Unix(String),
-    #[cfg(feature = "android-client")]
-    Ssh(crate::android_ssh::SshProfile, crate::android_ssh::Identity),
+    #[cfg(feature = "embedded-ssh")]
+    Ssh(crate::ssh::SshProfile, crate::ssh::Identity),
 }
 
 impl Source {
     async fn connect(&self) -> Result<Endpoint> {
         match self {
             Self::Unix(path) => Ok(Endpoint::Unix(path.clone())),
-            #[cfg(feature = "android-client")]
-            Self::Ssh(profile, identity) => crate::android_ssh::connect(profile, identity).await,
+            #[cfg(feature = "embedded-ssh")]
+            Self::Ssh(profile, identity) => crate::ssh::connect(profile, identity).await,
         }
     }
 }
@@ -182,6 +182,15 @@ pub enum ShellDirectory {
     },
 }
 
+#[cfg(feature = "client")]
+#[derive(Clone, Debug)]
+pub enum UploadStatus {
+    Preparing,
+    Sending { sent: u64, total: u64 },
+    Confirming,
+    Finished(Result<(), String>),
+}
+
 #[derive(Debug)]
 pub enum Command {
     Reconnect,
@@ -207,7 +216,7 @@ pub enum Command {
         target: Target,
         selection: u64,
         file: rune::FileHandle,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: tokio::sync::watch::Sender<UploadStatus>,
     },
     TakeTerminalSize {
         target: Target,
@@ -357,7 +366,7 @@ struct Published {
     // Keep a bounded diagnosis across retries without persisting any RPC
     // payloads, hostnames or terminal output.
     last_drop: Option<(std::time::Instant, &'static str, u32)>,
-    #[cfg(feature = "android-client")]
+    #[cfg(feature = "embedded-ssh")]
     alert_catalog: tokio::sync::watch::Sender<Arc<[Session]>>,
     revision: u64,
     last_full_revision: u64,
@@ -456,6 +465,17 @@ async fn run(
         let started = tokio::time::Instant::now();
         let result = async {
             let endpoint = source.connect().await?;
+            let diagnostic = async {
+                #[cfg(feature = "embedded-ssh")]
+                if let Source::Ssh(profile, _) = &source {
+                    let epoch = shared.lock().unwrap().snapshot.connection_epoch;
+                    crate::ssh::handoff::observe_rex(profile, &endpoint, epoch, || {
+                        shared.lock().unwrap().snapshot.interactive
+                    }).await;
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::pin!(diagnostic);
             let mut readers = Readers::start(&endpoint,wake.clone(),manual_retry.clone());
             loop {
                 let (mut state,active) = {
@@ -471,6 +491,7 @@ async fn run(
                         if changed.is_err() {return Ok(false);}
                         readers.preview.select(None);
                     }
+                    _ = &mut diagnostic => unreachable!(),
                     result = connected(&endpoint,&mut rx,&mut state,&shared,&wake,&mut readers,server,active) => return result,
                 }
             }
@@ -562,8 +583,10 @@ async fn run(
 
 static RESUMED: Notify = Notify::const_new();
 
-#[cfg(any(all(target_os = "android", collie_webview), test))]
+#[cfg(any(feature = "client", test))]
 pub(crate) fn resume_connections() {
+    #[cfg(feature = "embedded-ssh")]
+    crate::ssh::resume_transports();
     RESUMED.notify_waiters();
 }
 
@@ -612,6 +635,8 @@ async fn connected(
         readers.preview.select(state.selected.clone());
     }
     let mut backend = Backend::connect_endpoint(endpoint).await?;
+    #[cfg(feature = "embedded-ssh")]
+    crate::ssh::handoff::stage(state.connection_epoch, "control_ready");
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
     publish(shared, state, wake, Change::Full);
@@ -645,6 +670,7 @@ async fn connected(
                 }
             }
             _ = uploads.join_next(), if !uploads.is_empty() => {}
+            _ = readers.forwards.join_next(), if !readers.forwards.is_empty() => {}
             command = rx.recv() => {
                 let Some(Envelope { epoch, command }) = command else { return Ok(false) };
                 let command = match command {
@@ -680,7 +706,7 @@ async fn connected(
                     }
                     #[cfg(feature = "client")]
                     Command::Forward { target, request, reply } => {
-                        uploads.spawn_local(forward::run(endpoint.clone(),target,request,reply,wake.clone()));
+                        readers.forwards.spawn_local(forward::run(endpoint.clone(),target,request,reply,wake.clone()));
                     }
                     #[cfg(feature = "client")]
                     Command::Download { target, request, mut reply } => {
@@ -703,15 +729,18 @@ async fn connected(
                         let endpoint = endpoint.clone();
                         let wake = wake.clone();
                         uploads.spawn_local(async move {
-                            let result = upload::to_terminal(endpoint, target, file)
-                                .await.map_err(|error| format!("{error:#}"));
-                            let _ = reply.send(result);
+                            let result = upload::to_terminal(endpoint, target, file, |status| {
+                                if reply.send(status).is_ok() {
+                                    wake();
+                                }
+                            }).await.map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(UploadStatus::Finished(result));
                             wake();
                         });
                     }
                     #[cfg(feature = "client")]
                     Command::UploadFile { reply, .. } => {
-                        let _ = reply.send(Err("The destination terminal changed before upload started.".into()));
+                        let _ = reply.send(UploadStatus::Finished(Err("The destination terminal changed before upload started.".into())));
                         wake();
                     }
                     Command::Select(target, selection_ack) => {
@@ -728,8 +757,12 @@ async fn connected(
                     },
                     Command::TakeTerminalSize { target, cols, rows, selection }
                         if state.selected.as_ref() == Some(&target) && selection == state.selection_ack => {
+                        #[cfg(feature = "embedded-ssh")]
+                        crate::ssh::handoff::stage(state.connection_epoch, "size_request");
                         match backend.take_size(&target, cols, rows).await {
                             Ok(()) => {
+                                #[cfg(feature = "embedded-ssh")]
+                                crate::ssh::handoff::stage(state.connection_epoch, "size_owned");
                                 state.interactive = true;
                                 state.terminal_owned_elsewhere = false;
                                 readers.refresh_catalog();
@@ -742,8 +775,12 @@ async fn connected(
                     },
                     Command::RequestTerminalSize(target, cols, rows, epoch)
                         if state.connection_epoch == epoch && state.selected.as_ref() == Some(&target) => {
+                        #[cfg(feature = "embedded-ssh")]
+                        crate::ssh::handoff::stage(state.connection_epoch, "size_request");
                         match backend.request_size(&target, cols, rows).await {
                             Ok(owned) => {
+                                #[cfg(feature = "embedded-ssh")]
+                                crate::ssh::handoff::stage(state.connection_epoch, if owned { "size_owned" } else { "size_denied" });
                                 state.interactive = owned;
                                 state.terminal_owned_elsewhere = !owned;
                                 readers.refresh_catalog();
@@ -1167,6 +1204,8 @@ async fn connected(
 }
 
 fn set_command_frame(state: &mut Snapshot, frame: TerminalFrame) -> Change {
+    #[cfg(feature = "embedded-ssh")]
+    crate::ssh::handoff::frame(state.connection_epoch, &frame, false);
     let same_grid = state.frame.as_ref().is_some_and(|old| {
         old.target == frame.target && old.columns == frame.columns
             && old.height() == frame.height() && old.paused == frame.paused
@@ -1209,7 +1248,7 @@ async fn open_shell(
                 && let Some(path) = &cwd
             {
                 check
-                    .context("Connect to HQ or open a home shell to verify a folder first.")?
+                    .context("Connect to Collie Server or open a home shell to verify a folder first.")?
                     .verify(path.clone())
                     .await?;
             }

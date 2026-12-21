@@ -1,9 +1,9 @@
 package dev.collie.prototype
 
-/** All calls happen on the main thread, including eligibility checks for queued alerts. */
+/** Only allowsBanner can also run on the Firebase delivery thread. */
 internal class CollieAlertDeliveryState {
     private var activity: Any? = null
-    private var foreground: Any? = null
+    @Volatile private var foreground: Any? = null
     private var generation = 0L
     data class Feed(val generation: Long, val scope: String, val label: String = "")
     private var feeds: Map<String, Feed> = emptyMap()
@@ -94,7 +94,11 @@ internal class CollieAlertDeliveryState {
 
     fun isCurrent(atGeneration: Long, id: String): Boolean = feeds[server(id)]?.generation == atGeneration
 
-    fun canPost(serviceRunning: Boolean, completion: Boolean = false): Boolean = enabled &&
-        (completion || foreground == null) &&
+    // Firebase can wake a process with no Activity and no live listener.
+    // Keep this decision independent of the live feed registration.
+    fun allowsBanner(): Boolean = foreground == null
+
+    fun canPost(serviceRunning: Boolean): Boolean = enabled &&
+        allowsBanner() &&
         (activity != null || serviceRunning)
 }

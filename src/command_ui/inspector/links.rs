@@ -19,6 +19,7 @@ use crate::{
 
 pub(super) const LINK: &str = "task-links";
 const LIST: &str = "task-link-list";
+const FORM: &str = "task-link-form";
 const URL_FIELD: &str = "task-link-url";
 const LABEL_FIELD: &str = "task-link-label";
 
@@ -27,8 +28,6 @@ pub(crate) struct Links {
     /// The conversation whose list is open.
     open: Option<String>,
     draft: Option<Draft>,
-    /// Which of its fields has the keyboard, if one does.
-    typing: Option<&'static str>,
 }
 
 struct Draft {
@@ -96,28 +95,39 @@ fn open(s: &State, agent: &Agent) -> bool {
 
 /// Whether the add field has the keyboard, so app shortcuts leave its typing alone.
 pub(crate) fn editing(s: &State) -> bool {
-    let links = &s.command.inspector.links;
-    links.typing.is_some()
-        && links.draft.as_ref().is_some_and(|draft| {
-            links.open.as_deref() == Some(draft.agent.as_str())
-                && super::Pane::Inspector.visible(s)
-                && s.attention.agents.iter().any(|agent| {
-                    agent.id == draft.agent && Some(&agent.target) == s.snapshot.selected.as_ref()
-                })
-        })
+    super::Pane::Inspector.visible(s) && focused_field(s).is_some()
 }
 
-fn typing(key: &'static str) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
-    move |s: &mut State, focused, _| {
-        let links = &mut s.command.inspector.links;
-        if focused {
-            if let Some(draft) = &mut links.draft {
-                draft.confirming = None;
-            }
-            links.typing = Some(key);
-        } else if links.typing == Some(key) {
-            links.typing = None;
+pub(super) fn focused_field(s: &State) -> Option<&'static str> {
+    let links = &s.command.inspector.links;
+    let draft = links.draft.as_ref()?;
+    let field = if draft.url.focused {
+        URL_FIELD
+    } else if draft.label.focused {
+        LABEL_FIELD
+    } else {
+        return None;
+    };
+    (links.open.as_deref() == Some(draft.agent.as_str())
+        && s.attention.agents.iter().any(|agent| {
+            agent.id == draft.agent && Some(&agent.target) == s.snapshot.selected.as_ref()
+        }))
+        .then_some(field)
+}
+
+pub(super) fn reveal_form(_: &mut State, [_, _, _, height]: [f32; 4], tx: &mut Tx) {
+    if let Some(key @ (URL_FIELD | LABEL_FIELD)) = tx.focused() {
+        let target = if height >= 144. { FORM } else { key };
+        tx.scroll_center_unless_visible_in_instant(OUTER_SCROLL, target.to_owned());
+    }
+}
+
+fn typing(s: &mut State, focused: bool, tx: &mut Tx) {
+    if focused {
+        if let Some(draft) = &mut s.command.inspector.links.draft {
+            draft.confirming = None;
         }
+        tx.scroll_into_view_in(OUTER_SCROLL, FORM);
     }
 }
 
@@ -147,6 +157,12 @@ pub(super) fn footer_link(s: &State, agent: &Agent) -> El {
     })
     .label(format!("Links kept with this task, {count}"))
     .help("Slack threads and other links this task refers to")
+}
+
+fn changed(s: &mut State, _: &mut Tx) {
+    if let Some(draft) = &mut s.command.inspector.links.draft {
+        draft.error = None;
+    }
 }
 
 fn save(s: &mut State) {
@@ -209,20 +225,24 @@ pub(crate) fn poll(s: &mut State) -> bool {
     let result = match pending.reply.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => return false,
-        Err(TryRecvError::Closed) => Err("The connection closed before HQ could answer.".into()),
+        Err(TryRecvError::Closed) => Err("The connection closed before Collie Server could answer.".into()),
     };
-    let clear = pending
+    let adding = pending.submitted.is_some();
+    let same_draft = pending
         .submitted
         .as_ref()
         .is_some_and(|(url, label)| *url == draft.url.text && *label == draft.label.text);
     draft.pending = None;
     match result {
         Ok(()) => {
-            if clear {
-                draft.url = TextEdit::new("");
-                draft.label = TextEdit::new("");
+            if same_draft {
+                draft.url.clear();
+                draft.label.clear();
             }
             draft.error = None;
+        }
+        Err(error) if adding && !same_draft => {
+            s.notice = format!("The previous link wasn’t saved. {error}");
         }
         Err(error) => draft.error = Some(error),
     }
@@ -317,8 +337,8 @@ fn entry(link: &TaskLink, draft: Option<&Draft>, online: bool, touch: bool) -> E
         if touch { "Copy link" } else { "Copy" },
         false,
         move |s, tx| {
-            tx.copy(copied.clone());
-            crate::command_ui::navigation::set_confirmation(s, "Copied", "Link copied", tx);
+            let value = copied.clone();
+            crate::command_ui::navigation::copy_with_feedback(s, value, "Copied", "Link copied", tx);
         },
     )
     .label("Copy link address");
@@ -436,6 +456,7 @@ pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
         };
         list = list.child(
             col()
+                .key(FORM)
                 .w_full()
                 .min_w(0.0)
                 .gap(6.0)
@@ -463,8 +484,9 @@ pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
                                 .expect("Link draft is open")
                                 .url
                         })
+                        .on_input_change(changed)
                         .on_input_key(keys)
-                        .on_focus_change(typing(URL_FIELD)),
+                        .on_focus_change(typing),
                 )
                 .child(
                     line.w_full()
@@ -487,8 +509,9 @@ pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
                                         .expect("Link draft is open")
                                         .label
                                 })
+                                .on_input_change(changed)
                                 .on_input_key(keys)
-                                .on_focus_change(typing(LABEL_FIELD)),
+                                .on_focus_change(typing),
                         )
                         .child(with_availability(
                             add,
@@ -500,6 +523,8 @@ pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
                 .children(draft.error.as_ref().map(|error| {
                     text(error)
                         .key("task-link-error")
+                        .role("status")
+                        .on_mount(|_: &mut State, tx| tx.scroll_into_view_in(OUTER_SCROLL, FORM))
                         .font(font(12.0, 450.0))
                         .color(color(theme::WORKING))
                         .wrap()
@@ -544,6 +569,25 @@ mod tests {
             assert_eq!(draft.url.text.is_empty(), clear);
             assert_eq!(draft.label.text.is_empty(), clear);
         }
+    }
+
+    #[test]
+    fn a_late_rejection_does_not_mark_a_new_link_invalid() {
+        let mut s = crate::init();
+        let mut draft = Draft::new("task");
+        draft.url = TextEdit::new("https://example.org");
+        let (reply, response) = oneshot::channel();
+        draft.pending = Some(Pending {
+            reply: response,
+            submitted: Some(("old".into(), String::new())),
+        });
+        s.command.inspector.links.draft = Some(draft);
+        reply.send(Err("Missing scheme".into())).unwrap();
+        assert!(poll(&mut s));
+        let draft = s.command.inspector.links.draft.as_ref().unwrap();
+        assert!(draft.error.is_none() && draft.pending.is_none());
+        assert_eq!(draft.url.text, "https://example.org");
+        assert!(s.notice.contains("previous link"));
     }
 
     #[cfg(feature = "desktop")]

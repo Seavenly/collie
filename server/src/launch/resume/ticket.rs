@@ -1,0 +1,200 @@
+use super::{Agent, Evidence, config, config_key, location, now, reclaim, release, wait};
+use crate::{commands, database, git::Checkout, host, launch::settings, rex, terminal::hooks};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::{
+    os::unix::process::ExitStatusExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(clap::Args)]
+pub(crate) struct Ticket {
+    ticket: String,
+    #[arg(long)]
+    state: PathBuf,
+    #[arg(long)]
+    background_job: Option<String>,
+    #[arg(long, alias = "background-config")]
+    provider_config: Option<PathBuf>,
+}
+
+const EXPIRED: &str = "This resume request has already been used or expired.";
+
+impl Ticket {
+    fn pending(&self, db: &Connection) -> Result<Agent> {
+        let id: String = db.query_row(
+            "SELECT id FROM agent_sessions WHERE resume_ticket=? AND ticket_at>? AND archived_at IS NOT NULL",
+            params![self.ticket, now()-30],
+            |r| r.get(0),
+        ).optional()?.context(EXPIRED)?;
+        hooks::require_idle(db, &id)?;
+        Agent::get(db, &id)
+    }
+
+    fn claim(&self, db: &mut Connection, address: &[String; 2]) -> Result<(String, Command)> {
+        let pending = self.pending(db)?;
+        let provider = &pending.provider;
+        let config = self.provider_config.clone().unwrap_or(config(provider)?);
+        ensure!(
+            config.is_absolute(),
+            "Invalid provider configuration folder."
+        );
+        let evidence = pending.inspect(db, &config, Some(self.background_job.as_deref()))?;
+        let cwd = std::env::current_dir()?;
+        let (mut command, stamp) =
+            program(&self.state, provider, &pending.thread, &config, evidence)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = self.pending(&tx)?;
+        ensure!(
+            current.id == pending.id
+                && current.thread == pending.thread
+                && current.provider == *provider
+                && current.archived == pending.archived,
+            EXPIRED
+        );
+        if stamp.is_some() {
+            ensure!(
+                location::select(&tx, &current)?.0.canonicalize()? == cwd,
+                "The conversation folder changed before resume. Open it again from Archive."
+            );
+        }
+        let checkout = wait(Checkout::inspect(&cwd));
+        reclaim(
+            &tx,
+            &current.id,
+            address,
+            Some((&cwd, &checkout)),
+            stamp.is_none(),
+        )?;
+        if let Some(stamp) = stamp {
+            tx.execute(
+                "UPDATE agent_sessions SET launch_stamp=? WHERE id=?",
+                [&stamp, &current.id],
+            )?;
+        }
+        tx.commit()?;
+        command.env("COLLIE_HQ_TITLE", &current.title);
+        Ok((current.id, command))
+    }
+
+    pub(crate) async fn run(self) -> Result<bool> {
+        ensure!(commands::valid(&self.ticket), EXPIRED);
+        let address = rex::terminal().await?;
+        tokio::task::spawn_blocking(move || {
+            let mut db = database::initialize(&self.state)?;
+            let (id, command) = match self.claim(&mut db, &address) {
+                Ok(launch) => launch,
+                Err(error) => {
+                    release(&db, &self.ticket)?;
+                    return Err(error);
+                }
+            };
+            drop(db);
+            run_provider(&self.state, &address, &id, command)
+        })
+        .await?
+    }
+}
+
+pub(super) fn program(
+    root: &Path,
+    provider: &str,
+    thread: &str,
+    config: &Path,
+    evidence: Evidence,
+) -> Result<(Command, Option<String>)> {
+    let cwd = std::env::current_dir()?;
+    let mut command = Command::new(
+        host::executable(provider).context("Provider is unavailable on the Rex host.")?,
+    );
+    command
+        .env(config_key(provider), config)
+        .env("COLLIE_HQ_STATE", root)
+        .env_remove("COLLIE_PRIVATE_COMMAND_PID")
+        .env_remove("COLLIE_HQ_LAUNCH");
+    let stamp = match evidence {
+        Evidence::Live(_) => {
+            anyhow::bail!("This conversation is already running in another Rex terminal.")
+        }
+        Evidence::Viewer(job) => {
+            ensure!(
+                job.cwd.canonicalize()? == cwd,
+                "Claude's background job changed folders before the viewer opened."
+            );
+            command.args(["attach", &job.id]);
+            None
+        }
+        Evidence::Resume => {
+            let (flags, stamp) = settings::arguments(provider, root)?;
+            command
+                .arg(if provider == "claude" {
+                    "--resume"
+                } else {
+                    "resume"
+                })
+                .arg(thread)
+                .args(flags)
+                .env("COLLIE_HQ_LAUNCH", &stamp);
+            Some(stamp)
+        }
+    };
+    Ok((command, stamp))
+}
+
+pub(super) fn run_provider(
+    root: &Path,
+    address: &[String; 2],
+    id: &str,
+    mut command: Command,
+) -> Result<bool> {
+    let result = command.status();
+    let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    database::check(&tx)?;
+    if commands::close::archive(&tx, id, address, None)? {
+        hooks::remove_markers(root, address)?;
+    }
+    tx.commit()?;
+    let status = result?;
+    std::process::exit(
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_claim_cannot_consume_or_clear_a_replacement_ticket() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../../schema.sql"))?;
+        db.execute(
+            "INSERT INTO agent_sessions (id,provider,agent_id,session,block,cwd,title,archived_at)
+            VALUES ('a','claude','t','s','b','/','title',1)",
+            [],
+        )?;
+        let reserve = || {
+            Ok::<_, anyhow::Error>(Ticket {
+                ticket: super::super::reserve(&db, "a")?,
+                state: PathBuf::new(),
+                provider_config: None,
+                background_job: None,
+            })
+        };
+        let old = reserve()?;
+        assert_eq!(old.pending(&db)?.id, "a");
+        db.execute("UPDATE agent_sessions SET ticket_at=?", [now() - 30])?;
+        assert!(old.pending(&db).is_err());
+        let current = reserve()?;
+        assert!(old.pending(&db).is_err());
+        release(&db, &old.ticket)?;
+        assert_eq!(current.pending(&db)?.id, "a");
+        db.execute("UPDATE agent_sessions SET archived_at=NULL", [])?;
+        assert!(current.pending(&db).is_err());
+        Ok(())
+    }
+}

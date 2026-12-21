@@ -1,20 +1,30 @@
-//! SSH transport for Collie on Android. NetBird supplies network routing.
+//! Embedded SSH channels shared by desktop and mobile.
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
+mod android;
+#[cfg(target_os = "android")]
+pub(crate) use android::private_directory;
 pub(crate) mod traffic;
+pub(crate) mod handoff;
+#[cfg(all(feature = "client", not(target_os = "android")))]
+mod desktop;
+#[cfg(all(test, not(target_os = "android")))]
+mod benchmark;
+#[cfg(all(test, feature = "client", not(target_os = "android")))]
+mod recovery;
 use crate::protocol::Endpoint;
 use anyhow::{Context, Result, bail, ensure};
 use russh::{
     Preferred, client,
     keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate},
 };
+use std::sync::LazyLock;
+use tokio::sync::watch;
 use std::{borrow::Cow, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use traffic::Counter;
 
-#[derive(Clone, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "android-client",
-    derive(serde::Deserialize, serde::Serialize)
-)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 pub(crate) struct SshProfile {
     pub host: String,
     pub port: u16,
@@ -27,9 +37,10 @@ pub(crate) struct SshProfile {
 pub(crate) struct Identity(Arc<PrivateKey>);
 
 impl Identity {
+    #[cfg(any(test, target_os = "android"))]
     pub fn generate() -> Result<Self> {
         #[cfg(target_os = "android")]
-        let key = load_android_key()?;
+        let key = android::load_android_key()?;
         #[cfg(not(target_os = "android"))]
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         Ok(Self(Arc::new(key)))
@@ -37,57 +48,9 @@ impl Identity {
 
     pub fn public_key(&self) -> Result<String> {
         Ok(format!(
-            "{} collie-android",
-            self.0.public_key().to_openssh()?
+            "{} collie-{}",
+            self.0.public_key().to_openssh()?, std::env::consts::OS
         ))
-    }
-}
-
-#[cfg(target_os = "android")]
-static PRIVATE_DIRECTORY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
-#[cfg(target_os = "android")]
-pub(crate) fn private_directory() -> Option<&'static std::path::Path> {
-    PRIVATE_DIRECTORY.get().map(std::path::PathBuf::as_path)
-}
-
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setPrivateDirectory(
-    mut env: jni::JNIEnv<'_>,
-    activity: jni::objects::JObject<'_>,
-    path: jni::objects::JString<'_>,
-) {
-    if let Ok(path) = env.get_string(&path) {
-        let directory: String = path.into();
-        let _ = PRIVATE_DIRECTORY.set(directory.into());
-    }
-    #[cfg(collie_webview)]
-    let _ = crate::android_host::install(&mut env, &activity);
-    #[cfg(not(collie_webview))]
-    let _ = activity;
-}
-
-#[cfg(target_os = "android")]
-fn load_android_key() -> Result<PrivateKey> {
-    let directory = private_directory().context("Missing Android private storage")?;
-    let file = crate::android_credentials::Credential::new(directory, "rex-ssh-key");
-    let decode = |bytes: &[u8]| {
-        Ok(russh::keys::decode_secret_key(
-            std::str::from_utf8(bytes)?,
-            None,
-        )?)
-    };
-    if let Some(key) = file.load(decode)? {
-        return Ok(key);
-    }
-    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
-    let encoded = key.to_openssh(russh::keys::ssh_key::LineEnding::LF)?;
-    if file.create(encoded.as_bytes())? {
-        Ok(key)
-    } else {
-        file.load(decode)?
-            .context("The phone's SSH key disappeared")
     }
 }
 
@@ -109,6 +72,7 @@ impl client::Handler for HostKey {
 #[derive(Clone)]
 pub(crate) struct SshConnection {
     handle: Arc<client::Handle<HostKey>>,
+    peer: Option<std::net::SocketAddr>,
     socket: String,
 }
 
@@ -195,9 +159,11 @@ async fn authenticated(
             .context("Connect to the SSH server over NetBird")?;
         // Match russh's TCP setup before handing it the measured stream.
         let _ = socket_stream.set_nodelay(config.nodelay);
+        let peer = socket_stream.peer_addr().ok().filter(|_| std::ptr::eq(bytes, &traffic::REX));
+        let (stream, probe) = traffic::Measured::new(socket_stream, bytes);
         let mut handle = client::connect_stream(
             config,
-            traffic::Measured(socket_stream, bytes),
+            stream,
             HostKey(sha256.to_string()),
         )
         .await
@@ -209,8 +175,15 @@ async fn authenticated(
         if !reply.success() {
             bail!("SSH rejected the Collie key. Add the public key shown in Collie to this SSH account.");
         }
+        let handle = Arc::new(handle);
+        probe.monitor(
+            Arc::downgrade(&handle),
+            RESUME_GENERATION.subscribe(),
+            peer.map(|addr| handoff::Target::connected(profile, addr)),
+        );
         Ok(SshConnection {
-            handle: Arc::new(handle),
+            handle,
+            peer,
             socket: socket.to_owned(),
         })
     })
@@ -220,7 +193,6 @@ async fn authenticated(
 
 // Only an explicit connection check may request the current SSH user's HQ token.
 // Neither the command nor its path can be supplied by a setup code.
-#[cfg(any(target_os = "android", test))]
 async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
     use russh::ChannelMsg;
     let mut channel = ssh.handle.channel_open_session().await?;
@@ -235,13 +207,13 @@ async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
             ChannelMsg::Data { data } => {
                 ensure!(
                     output.len() + data.len() <= 66,
-                    "Unexpected HQ credential response"
+                    "Unexpected Collie Server credential response"
                 );
                 output.extend_from_slice(&data);
             }
             ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
             ChannelMsg::Failure | ChannelMsg::ExitSignal { .. } => {
-                bail!("SSH refused the HQ credential check")
+                bail!("SSH refused the Collie Server credential check")
             }
             ChannelMsg::Close => break,
             _ => {}
@@ -250,12 +222,32 @@ async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
     let token = std::str::from_utf8(&output).unwrap_or("").trim_end();
     ensure!(
         success && token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit()),
-        "Missing or invalid HQ credential"
+        "Missing or invalid Collie Server credential"
     );
     Ok(token.to_owned())
 }
 
-#[cfg(any(target_os = "android", test))]
+pub(crate) type CheckReply = std::sync::mpsc::Receiver<Result<Option<(HqForward, String)>>>;
+
+pub(crate) fn check_async(
+    profile: SshProfile,
+    identity: Identity,
+    hq: Option<(u16, String)>,
+    wake: impl FnOnce() + Send + 'static,
+) -> Result<CheckReply> {
+    let (send, reply) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("collie-connection-check".into())
+        .spawn(move || {
+            let hq = hq.as_ref().map(|(port, token)| (*port, token.as_str()));
+            let result = verify_connection(&profile, &identity, hq);
+            if send.send(result).is_ok() {
+                wake();
+            }
+        })?;
+    Ok(reply)
+}
+
 pub(crate) fn verify_connection(
     profile: &SshProfile,
     identity: &Identity,
@@ -277,8 +269,8 @@ pub(crate) fn verify_connection(
             let token = if token.is_empty() {
                 tokio::time::timeout(Duration::from_secs(6), read_hq_token(&ssh))
                     .await
-                    .context("HQ credential check timed out")?
-                    .context("Couldn’t read HQ over SSH. Run collie-setup.py on the server or enter the HQ token manually.")?
+                    .context("Collie Server credential check timed out")?
+                    .context("Couldn’t read the Collie Server token over SSH. Run collie-setup.py on the host or enter the token manually.")?
             } else {
                 token.to_owned()
             };
@@ -288,20 +280,18 @@ pub(crate) fn verify_connection(
         return Ok(None);
     };
     let forward = HqForward::start(profile.clone(), identity.clone(), port)
-        .context("Open the Collie HQ forward")?;
+        .context("Open the Collie Server forward")?;
     crate::hq::check_forwarded_attention(&forward.origin, &token).context(
-        "HQ did not respond with valid credentials. Check the service and port on this server.",
+        "Collie Server did not respond with valid credentials. Check the service and port on this server.",
     )?;
     Ok(Some((forward, token)))
 }
 
-#[cfg(any(target_os = "android", test))]
 pub(crate) struct HqForward {
     pub origin: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
-#[cfg(any(target_os = "android", test))]
 impl HqForward {
     pub fn start(profile: SshProfile, identity: Identity, port: u16) -> Result<Self> {
         Self::start_with_idle(
@@ -358,7 +348,6 @@ impl HqForward {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
 impl Drop for HqForward {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
@@ -367,7 +356,6 @@ impl Drop for HqForward {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
 async fn forward_hq(
     listener: tokio::net::TcpListener,
     profile: SshProfile,
@@ -388,8 +376,16 @@ async fn forward_hq(
     // the SSH transport once all forwarding tasks (including downloads)
     // have finished. A completely unused listener has no periodic timer.
     let mut armed = false;
+    let diagnostic = async {
+        if std::ptr::eq(bytes, &traffic::HQ) && let Ok(local) = listener.local_addr() {
+            handoff::observe_server(&tunnel.profile, local).await;
+        }
+        std::future::pending::<()>().await;
+    };
+    tokio::pin!(diagnostic);
     loop {
         tokio::select! {
+            _ = &mut diagnostic => unreachable!(),
             _ = channels.join_next(), if !channels.is_empty() => {
                 armed = channels.is_empty();
             }
@@ -412,7 +408,6 @@ async fn forward_hq(
     }
 }
 
-#[cfg(any(target_os = "android", test))]
 struct HqTunnel {
     profile: SshProfile,
     identity: Identity,
@@ -421,14 +416,22 @@ struct HqTunnel {
     connection: tokio::sync::Mutex<HqConnection>,
 }
 
-#[cfg(any(target_os = "android", test))]
+// Probe authenticated transports on resume and invalidate failed
+// handshakes. An idle listener never opens an SSH connection for a probe.
+static RESUME_GENERATION: LazyLock<watch::Sender<u64>> =
+    LazyLock::new(|| watch::Sender::new(0));
+
+#[cfg(any(feature = "client", test))]
+pub(crate) fn resume_transports() {
+    RESUME_GENERATION.send_modify(|generation| *generation = generation.wrapping_add(1));
+}
+
 #[derive(Default)]
 struct HqConnection {
     ssh: Option<SshConnection>,
-    retry_after: Option<tokio::time::Instant>,
+    retry_after: Option<(u64, tokio::time::Instant)>,
 }
 
-#[cfg(any(target_os = "android", test))]
 impl HqTunnel {
     async fn connection(&self) -> Option<SshConnection> {
         let mut connection = self.connection.lock().await;
@@ -437,19 +440,22 @@ impl HqTunnel {
         {
             return Some(ssh.clone());
         }
-        if connection
-            .retry_after
-            .is_some_and(|deadline| tokio::time::Instant::now() < deadline)
+        // Snapshot before connecting so a failure from the previous network
+        // cannot suppress a queued request from the new one.
+        let generation = *RESUME_GENERATION.borrow();
+        if let Some((failed, deadline)) = connection.retry_after
+            && failed == generation
+            && tokio::time::Instant::now() < deadline
         {
             return None;
         }
         connection.ssh = authenticated(&self.profile, &self.identity, self.bytes)
             .await
             .ok();
-        connection.retry_after = connection
-            .ssh
-            .is_none()
-            .then(|| tokio::time::Instant::now() + Duration::from_secs(1));
+        connection.retry_after = connection.ssh.is_none().then(|| {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+            (generation, deadline)
+        });
         connection.ssh.clone()
     }
 
@@ -887,10 +893,10 @@ mod tests {
 }
 
 #[cfg(all(test, not(target_os = "android")))]
-pub(crate) async fn preview_fixture(socket: &str) -> Result<Endpoint> {
+pub(crate) fn preview_fixture(socket: &str) -> Result<(SshProfile, Identity)> {
     let mut profile: SshProfile = serde_json::from_str(&std::env::var("COLLIE_PREVIEW_PROFILE")?)?;
     profile.socket = socket.to_owned();
     let encoded = std::fs::read_to_string(std::env::var("COLLIE_PREVIEW_KEY")?)?;
     let identity = Identity(Arc::new(russh::keys::decode_secret_key(&encoded, None)?));
-    connect(&profile, &identity).await
+    Ok((profile, identity))
 }

@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 use time::{Date, Duration, Month, PrimitiveDateTime, Time};
 
@@ -121,7 +122,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date, touch: boo
         .h(if touch { 44.0 } else { 28.0 })
         .px(4.0)
         .label(title)
-        .disabled(date.is_none() || s.wait_pending.is_some())
+        .disable_action_if(date.is_none() || s.wait_pending.is_some())
     };
     let month_header = row()
         .w_full()
@@ -191,7 +192,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date, touch: boo
                 .px(2.0)
                 .label(title)
                 .checked(current)
-                .disabled(date < today || s.wait_pending.is_some())
+                .disable_action_if(date < today || s.wait_pending.is_some())
                 .on_key(move |s, event, tx| move_day(s, date, today, focused_time, event, tx));
             if date == today {
                 day = day.border(1.0, color(theme::ACCENT));
@@ -207,7 +208,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date, touch: boo
     grid
 }
 
-fn quarter(value: PrimitiveDateTime, next: bool) -> PrimitiveDateTime {
+fn quarter(value: PrimitiveDateTime, next: bool) -> Option<PrimitiveDateTime> {
     let offset = i64::from(value.minute() % 15);
     let delta = if next {
         15 - offset
@@ -216,43 +217,45 @@ fn quarter(value: PrimitiveDateTime, next: bool) -> PrimitiveDateTime {
     } else {
         -offset
     };
-    value.replace_time(value.time() + Duration::minutes(delta))
+    value.checked_add(Duration::minutes(delta))
 }
 
-fn time_choice(s: &State, value: PrimitiveDateTime, touch: bool) -> El {
-    let formatted = format!(
-        "{}:{:02} {}",
-        (value.hour() + 11) % 12 + 1,
-        value.minute(),
-        if value.hour() < 12 { "AM" } else { "PM" },
-    );
-    let time_button = |key, glyph, title, next| {
+fn time_choice(s: &State, today: Date, value: PrimitiveDateTime, touch: bool) -> El {
+    let formatted = format!("{:02}:{:02}", value.hour(), value.minute());
+    let earlier = quarter(value, false).filter(|at| at.date() >= today);
+    let later = quarter(value, true);
+    let time_button = |key, glyph, title, target: Option<PrimitiveDateTime>| {
         chrome_button(key, glyph, false, move |s, _| {
-            choose(s, quarter(value, next))
+            if let Some(at) = target {
+                choose(s, at);
+            }
         })
         .press_on_return()
         .min_w(if touch { 44.0 } else { 0.0 })
         .h(if touch { 44.0 } else { 28.0 })
         .label(title)
-        .disabled(s.wait_pending.is_some())
+        .disable_action_if(target.is_none() || s.wait_pending.is_some())
     };
     let time_label = text(formatted)
         .key("wait-calendar-time")
         .font(font(17.0, 600.0))
         .color(color(theme::TEXT))
         .focusable(true)
-        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .focus_ring(1.0, 2.0, color(theme::LINK))
         .on_key(move |s: &mut State, event, _| {
-            match event.key {
-                Key::Up if event.mods == Default::default() => choose(s, quarter(value, true)),
-                Key::Down if event.mods == Default::default() => choose(s, quarter(value, false)),
+            let target = match event.key {
+                Key::Up if event.mods == Default::default() => later,
+                Key::Down if event.mods == Default::default() => earlier,
                 _ => return false,
+            };
+            if let Some(at) = target {
+                choose(s, at);
             }
             true
         });
     let mut presets = row().gap(4.0).flex_wrap();
     for (key, caption, hour) in [
-        ("wait-calendar-09", "9:00", 9),
+        ("wait-calendar-09", "09:00", 9),
         ("wait-calendar-12", "12:00", 12),
         ("wait-calendar-15", "15:00", 15),
         ("wait-calendar-17", "17:00", 17),
@@ -264,7 +267,7 @@ fn time_choice(s: &State, value: PrimitiveDateTime, touch: bool) -> El {
             })
             .press_on_return()
             .h(if touch { 44.0 } else { 28.0 })
-            .disabled(s.wait_pending.is_some()),
+            .disable_action_if(s.wait_pending.is_some()),
         );
     }
     col()
@@ -279,14 +282,14 @@ fn time_choice(s: &State, value: PrimitiveDateTime, touch: bool) -> El {
                     "wait-calendar-earlier",
                     "−",
                     "Earlier quarter hour",
-                    false,
+                    earlier,
                 ))
                 .child(time_label)
                 .child(time_button(
                     "wait-calendar-later",
                     "+",
                     "Later quarter hour",
-                    true,
+                    later,
                 )),
         )
         .child(presets)
@@ -332,6 +335,6 @@ pub(super) fn view(s: &State, touch: bool) -> Option<El> {
             .gap(15.0)
             .flex_wrap()
             .child(date_grid(s, now.date(), at.time(), month, touch))
-            .child(time_choice(s, at, touch)),
+            .child(time_choice(s, now.date(), at, touch)),
     )
 }

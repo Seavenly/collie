@@ -1368,7 +1368,9 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
     );
     screenshot(rt, &dir.join("today-inbox-saving.png"))?;
     std::fs::remove_file(gate)?;
-    wait(rt, |s| wrote(s, "done_git")).context("Committed Done action")?;
+    wait(rt, |s| wrote(s, "done_git")).with_context(|| {
+        format!("Committed Done action, error {:?}", rt.state.today.decision_error)
+    })?;
     ensure!(rt.find("today-inbox-commit").is_some());
     ensure!(
         rt.find("today-triage-error").is_none(),
@@ -1388,9 +1390,26 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
         rt.find("today-toast-undo").is_some(),
         "Losing HQ removed the inbox Undo offer before its deadline",
     );
+    // Check submission and the actual offer across the offline tap.
+    let request = rt.state.today.request;
+    let token = rt
+        .state
+        .today
+        .undo_offer
+        .as_ref()
+        .context("Undo offer")?
+        .token
+        .clone();
     tap(rt, "today-toast-undo")?;
     ensure!(
-        wrote(&rt.state, "done_git"),
+        rt.state.today.request == request
+            && rt.state.today.pending_decision.is_none()
+            && rt
+                .state
+                .today
+                .undo_offer
+                .as_ref()
+                .is_some_and(|offer| offer.token == token),
         "Undo ran while the Today connection was unavailable"
     );
     rt.update(move |s, _| s.today.replace_worker(Some(reader)));
@@ -3729,7 +3748,7 @@ fn prove_phone(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         triage.brief.last().context("Last triage item")?.id
     );
     let title = format!("{key}/title");
-    for width in [412, 320, 280, 360, 390] {
+    for width in [412, 320, 280, 359, 360, 390] {
         rt.set_viewport((width as f32, 800.), 1.);
         screenshot(rt, &dir.join(format!("today-cover-brief-{width}.png")))?;
         visible_controls(
@@ -3787,9 +3806,30 @@ fn prove_phone(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 &format!("{key}/week"),
             ],
         )?;
+        let preview = format!("{key}/update-preview");
+        let toggle = format!("{key}/update-history");
+        visible_controls(rt, &[&preview, &toggle])?;
+        let bounds = rt.presented(&preview).context("Latest update")?.0;
+        ensure!(bounds[2] >= row[2] - 18., "Phone update preview narrowed to {bounds:?}");
+        press(rt, &preview)?;
+        let history = format!("{key}/updates");
+        visible_controls(rt, &[&history, &toggle])?;
+        screenshot(rt, &dir.join(format!("today-cover-history-{width}.png")))?;
+        visible_controls(rt, &[&format!("{history}/8")])?;
+        let ([x, y, w, h], _) = rt.presented(&history).context("Update list")?;
+        rt.wheel(x + w / 2., y + h / 2., 600.);
+        step(rt);
+        visible_controls(rt, &[&format!("{history}/0")])?;
+        press(rt, &toggle)?;
+        ensure!(rt.find(&history).is_none());
         press(rt, &key)?;
-        if width >= 360 {
+        if width >= 320 {
             visible_controls(rt, &["today-cover-terminal"])?;
+            let terminal = crate::proof::accessibility_node(&tree, "today-cover-terminal")
+                .context("Terminal tab")?;
+            ensure!(terminal["role"] == "tab" && terminal["name"] == "Terminal");
+            let (bounds, _) = rt.presented("today-cover-terminal").context("Terminal")?;
+            ensure!(bounds[2] >= 44. && bounds[3] >= 44., "Terminal touch target: {bounds:?}");
             ensure!(
                 rt.elements()
                     .iter()
@@ -3989,6 +4029,8 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     crate::proof::visible_controls(rt, &["engineering/1/pick", "engineering/recommendations"])?;
     tap(rt, "engineering/recommendations")?;
     screenshot(rt, &dir.join("engineering-actions.png"))?;
+    ensure!(rt.elements().iter().filter(|node| node.text.as_deref() == Some("example.org")
+        && node.visible[2] > 0.).count() == 2, "Both source domains should be visible");
     crate::proof::visible_controls(rt, &["engineering/1/evidence-0", "engineering/1/evidence-1", "engineering/1/prepare"])?;
     ensure!(rt.find("engineering/2/recommendation").is_none());
     tap(rt, "engineering/1/prepare")?;
@@ -4021,6 +4063,14 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| s.today.engineering.pending.is_none())?;
     screenshot(rt, &dir.join("engineering-save-error.png"))?;
     crate::proof::visible_controls(rt, &["engineering/error", "engineering/reload"])?;
+    rt.update(|_, tx| tx.scroll_to("engineering/scroll", 0., 0.));
+    step(rt);
+    crate::proof::visible_controls(rt, &["engineering/generate"])?;
+    tap(rt, "engineering/generate")?;
+    ensure!(rt.find("engineering/error").is_some() && rt.state.today.engineering.pending.is_none(),
+        "Disabled Generate should leave recovery in place without starting research");
+    rt.update(|_, tx| tx.scroll_to_bottom("engineering/scroll"));
+    step(rt);
     tap(rt, "engineering/reload")?;
     wait(rt, |s| s.today.engineering.pending.is_none())?;
     ensure!(rt.find("engineering/reload").is_none());
@@ -4038,7 +4088,16 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     crate::proof::visible_controls(rt, &["engineering/1/copy-link"])?;
     ensure!(rt.elements().iter().any(|e| e.text.as_deref() == Some("example.org")));
     screenshot(rt, &dir.join("engineering-expanded.png"))?;
+    clipboard.fail_writes(Some("Unavailable"));
     tap(rt, "engineering/1/copy-link")?;
+    for _ in 0..5 { step(rt); }
+    screenshot(rt, &dir.join("engineering-copy-failed.png"))?;
+    crate::proof::visible_controls(rt, &["engineering/1/source-address"])?;
+    ensure!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Copied")));
+    clipboard.fail_writes(None);
+    tap(rt, "engineering/1/copy-link")?;
+    for _ in 0..5 { step(rt); }
+    ensure!(rt.find("engineering/1/source-address").is_none());
     ensure!(clipboard.text().as_deref().map(String::as_str) == Some("https://example.org/releases/1"));
     ensure!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Copied")));
     tap(rt, "engineering/1/Save idea")?;
@@ -4054,6 +4113,21 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_touch_controls(false);
     step(rt);
     screenshot(rt, &dir.join("engineering-saved-desktop.png"))?;
+    crate::proof::visible_controls(rt, &["today-triage-unavailable"])?;
+    ensure!(rt.accessibility_json().to_string().contains("notes_root"));
+    rt.update(|_, tx| tx.focus("engineering/saved", true));
+    step(rt);
+    for (key, target) in [
+        (Key::Right, "engineering/ideas"),
+        (Key::Right, "engineering/edition"),
+        (Key::End, "engineering/ideas"),
+        (Key::Left, "engineering/saved"),
+    ] {
+        rt.key(key.into());
+        step(rt);
+        ensure!(crate::proof::focused(rt, target), "Expected focus on {target}");
+        ensure!(rt.find("engineering/1/Saved").is_some(), "Focus alone switched sections");
+    }
     tap(rt, "engineering/1/Saved")?;
     wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories.is_empty()))?;
     ensure!(rt.find("engineering/1/card").is_none(), "Removed story remained on the saved page");

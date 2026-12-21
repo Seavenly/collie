@@ -7,10 +7,12 @@ default-run = "collie"
 [features]
 default = ["desktop"]
 desktop = ["client", "rune/accessibility"]
-client = ["dep:image", "dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time", "dep:uuid"]
-android-client = ["client", "dep:jni", "dep:rand", "dep:russh", "rune/accessibility"]
+client = ["embedded-ssh", "dep:image", "dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time", "dep:uuid"]
+embedded-ssh = ["dep:rand", "dep:russh"]
+android-client = ["client", "dep:jni", "rune/accessibility"]
 
 [dependencies]
+collie-protocol = { path = "server/protocol" }
 anyhow = "1"
 blake3 = "1.8.7"
 base64 = "0.22"

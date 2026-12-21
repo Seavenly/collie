@@ -1,0 +1,241 @@
+//! Collie Server and the authenticated workspace event stream.
+mod attention;
+mod brief;
+mod cleanup;
+mod clipboard;
+mod commands;
+mod database;
+mod diff;
+mod engineering;
+mod epics;
+mod git;
+mod handoffs;
+mod host;
+mod launch;
+mod notes;
+mod projection;
+mod projects;
+mod provider;
+mod publish;
+mod push;
+mod rex;
+pub use host::prepare;
+mod reports;
+mod review;
+mod runtime;
+mod snapshot;
+pub mod terminal;
+mod today;
+mod transcript;
+pub mod usage;
+mod waits;
+mod workspace;
+
+use anyhow::{Result, ensure};
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{HeaderValue, Method, StatusCode},
+    response::Response,
+    routing::get,
+};
+use std::{path::PathBuf, sync::Arc};
+
+#[derive(Clone)]
+struct Service {
+    root: Arc<PathBuf>,
+    github: Arc<review::feed::Poller>,
+    authorization: HeaderValue,
+    attention: Arc<database::Reader>,
+    archive: Arc<database::Reader>,
+    usage: Arc<usage::Reader>,
+    push: Option<Arc<push::Push>>,
+    projects: Arc<projects::Index>,
+    contexts: Arc<diff::Contexts>,
+    runtime: Arc<runtime::Runtime>,
+    cleanups: Arc<cleanup::Runs>,
+    overviews: Arc<review::overview::Cache>,
+    epics: Arc<tokio::sync::OnceCell<epics::Workspace>>,
+    registry: Arc<review::inventory::Inventory>,
+    review_terminals: Arc<tokio::sync::Mutex<()>>,
+    waits: Arc<tokio::sync::Notify>,
+    today: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub fn router(root: PathBuf) -> Result<Router> {
+    let token = std::fs::read_to_string(root.join("token"))?;
+    let token = token.trim();
+    ensure!(
+        token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit()),
+        "Invalid server token"
+    );
+    let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))?;
+    authorization.set_sensitive(true);
+    let service = Service {
+        github: Arc::new(review::feed::Poller::restore(&root)),
+        root: Arc::new(root.clone()),
+        authorization,
+        attention: Default::default(),
+        archive: Default::default(),
+        usage: Default::default(),
+        push: push::start(&root),
+        projects: Default::default(),
+        contexts: Default::default(),
+        runtime: Arc::new(runtime::Runtime::new(&root)?),
+        epics: Default::default(),
+        overviews: Default::default(),
+        cleanups: std::sync::Arc::new(crate::cleanup::Runs::new()?),
+        registry: Default::default(),
+        review_terminals: Default::default(),
+        waits: Default::default(),
+        today: Default::default(),
+    };
+    let feed = attention::Feed::start(service.clone(), root.join("attention.sqlite3"));
+    brief::start(service.root.clone());
+    terminal::hooks::briefs::start(service.root.clone(), feed.clone());
+    today::start(service.clone());
+    clipboard::start(service.root.clone());
+    waits::start(service.root.clone(), feed.clone(), service.waits.clone());
+    Ok(Router::new()
+        .route(
+            collie_protocol::PATH,
+            get(attention::upgrade).with_state(feed.clone()),
+        )
+        .fallback(dispatch)
+        .with_state((service, feed)))
+}
+
+async fn dispatch(
+    State((service, feed)): State<(Service, attention::Feed)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    if (request.method() == Method::GET && request.uri().path() == "/v1/repos")
+        || (request.method() == Method::POST && request.uri().path() == "/v1/repos/verify-folder")
+    {
+        return projects::handle(&service, request).await;
+    }
+    if request.method() == Method::POST
+        && (launch::resume::route(request.uri().path()).is_some()
+            || matches!(
+                request.uri().path(),
+                "/v1/today/conversation"
+                    | "/v1/today/editor"
+                    | "/v1/review/tuicr"
+                    | "/v1/review/tuicr-restore"
+                    | "/v1/review/tuicr-pinned"
+                    | "/v1/worktree/tuicr"
+                    | "/v1/agents"
+                    | "/v1/agents/split"
+                    | "/v1/worktree/editor"
+                    | "/v1/worktree/lazygit"
+            ))
+    {
+        return launch::handle(&service, feed, request).await;
+    }
+    if matches!(*request.method(), Method::GET | Method::POST)
+        && request.uri().path() == "/v1/today"
+    {
+        return today::handle(&service, feed, request).await;
+    }
+    if request.method() == Method::POST && request.uri().path() == "/v1/today/engineering" {
+        return engineering::handle(&service, feed, request).await;
+    }
+    if request.method() == Method::POST && request.uri().path() == "/v1/today/brief" {
+        return brief::handle(&service, feed, request).await;
+    }
+    if request.method() == Method::POST && request.uri().path() == "/v1/terminals/clipboard-image" {
+        return clipboard::handle(&service, request).await;
+    }
+    if request.method() == Method::POST && request.uri().path() == "/v1/diagnostics/handoffs" {
+        return handoffs::handle(&service, request).await;
+    }
+    if request.method() == Method::POST && request.uri().path() == "/v1/push/register" {
+        return push::handle(&service, request).await;
+    }
+    if request.method() == Method::POST
+        && matches!(
+            request.uri().path(),
+            "/v1/task-cleanup/preview" | "/v1/task-cleanup/start"
+        )
+    {
+        return cleanup::post(service, feed, request).await;
+    }
+    if let Some(action) = review::Action::route(request.method(), request.uri().path()) {
+        return review::handle(&service, feed, action, request).await;
+    }
+    if request.method() == Method::GET {
+        if matches!(
+            request.uri().path(),
+            "/v1/review/pull" | "/v1/review/pull/refresh"
+        ) {
+            return review::overview::get(&service, request).await;
+        }
+        if let Some(route) = review::branches::Route::parse(request.uri().path()) {
+            return route
+                .get(
+                    &service,
+                    request.headers(),
+                    request.uri().query().unwrap_or_default(),
+                )
+                .await;
+        }
+        if matches!(request.uri().path(), "/v1/epics" | "/v1/epics/detail") {
+            return epics::get(&service, request).await;
+        }
+        if let Some(route) = cleanup::Route::parse(request.uri().path()) {
+            return cleanup::get(&service, request, route).await;
+        }
+        if let Some(agent) = request
+            .uri()
+            .path()
+            .strip_prefix("/v1/agents/")
+            .and_then(|s| s.strip_suffix("/recovery"))
+            .filter(|id| commands::valid(id))
+        {
+            return transcript::recovery::get(&service, request.headers(), agent).await;
+        }
+        let query = request.uri().query().unwrap_or_default();
+        match request.uri().path() {
+            path if path.starts_with("/reports/") => {
+                return reports::get(service, path, request.headers()).await;
+            }
+            "/v1/today/source" => {
+                return notes::inbox::get(&service, request.headers(), query).await;
+            }
+            "/v1/review/agent-comments" => {
+                return review::comments::get(&service, request.headers(), query).await;
+            }
+            path @ ("/v1/review/agent-patch"
+            | "/v1/review/diff"
+            | "/v1/review/diff-context"
+            | "/v1/worktree"
+            | "/v1/worktree/diff") => {
+                return diff::get(&service, path, query, request.headers()).await;
+            }
+            "/v1/usage" => return usage::get(&service, request.headers()).await,
+            "/v1/attention" => {
+                let live = url::form_urlencoded::parse(query.as_bytes())
+                    .filter(|(k, v)| k == "scope" && !v.is_empty())
+                    .map(|(_, v)| v)
+                    .eq(["live"]);
+                return crate::snapshot::http(&service, request.headers(), live).await;
+            }
+            "/v1/archive" => {
+                return crate::snapshot::archive(&service, request.headers(), query).await;
+            }
+            _ => (),
+        }
+    }
+
+    if request.method() == Method::POST
+        && matches!(request.uri().path(), "/v1/waits" | "/v1/waits/preview")
+    {
+        return waits::handle(&service, feed, request).await;
+    }
+    if request.method() == Method::POST
+        && let Some(action) = commands::Action::route(request.uri().path())
+    {
+        return commands::handle(&service, feed, action, request).await;
+    }
+    Err(StatusCode::NOT_FOUND)
+}

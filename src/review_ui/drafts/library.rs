@@ -230,6 +230,5 @@ pub(super) fn copy_all(s: &mut State, tx: &mut Tx) {
         markdown.push_str("\n\n## ");
         markdown.push_str(&export(note));
     }
-    tx.copy(markdown);
-    tx.announce("Copied all review drafts", rune::LiveRegion::Polite);
+    crate::command_ui::navigation::copy_and_announce(tx, markdown, "Copied all review drafts");
 }

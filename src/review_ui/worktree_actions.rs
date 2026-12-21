@@ -37,7 +37,7 @@ fn change(s: &mut State, operation: AgentReviewAction) {
     if s.review.worker.as_ref().is_none_or(|worker| worker.primary_server() != primary)
         || s.hq_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
     {
-        s.review.message = Some("Reconnect the primary HQ server before changing this review.".into());
+        s.review.message = Some("Reconnect the primary Collie Server before changing this review.".into());
         return;
     }
     let r = &mut s.review;
@@ -48,7 +48,7 @@ fn change(s: &mut State, operation: AgentReviewAction) {
         return;
     };
     let Some(revision) = &entry.revision else {
-        r.message = Some("Local review actions need a newer HQ service.".into());
+        r.message = Some("Local review actions need a newer version of Collie Server.".into());
         return;
     };
     let Some(worker) = &r.worker else {
@@ -85,7 +85,7 @@ fn toggle_approval(s: &mut State, _: &mut Tx) {
         Some("manifest") => {
             s.review.message = Some("Pipeline reviews are approved through agent-flow.".into());
         }
-        _ => s.review.message = Some("Local review actions need a newer HQ service.".into()),
+        _ => s.review.message = Some("Local review actions need a newer version of Collie Server.".into()),
     }
 }
 
@@ -94,7 +94,7 @@ fn prepare_remove(s: &mut State) {
     if s.review.worker.as_ref().is_none_or(|worker| worker.primary_server() != primary)
         || s.hq_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
     {
-        s.review.message = Some("Reconnect the primary HQ server before changing this review.".into());
+        s.review.message = Some("Reconnect the primary Collie Server before changing this review.".into());
         return;
     }
     let r = &mut s.review;
@@ -105,7 +105,7 @@ fn prepare_remove(s: &mut State) {
         return;
     };
     let Some(revision) = &entry.revision else {
-        r.message = Some("Local review actions need a newer HQ service.".into());
+        r.message = Some("Local review actions need a newer version of Collie Server.".into());
         return;
     };
     r.worktree_actions.remove = Some((entry.slug.clone(), revision.clone()));

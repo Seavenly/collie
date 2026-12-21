@@ -67,7 +67,7 @@ SDK_BUILD="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 NDK_BIN="$NDK/toolchains/llvm/prebuilt/$NDK_HOST/bin"
 CLANG="$NDK_BIN/${TARGET}26-clang"
-if [[ ! -f "$ANDROID_JAR" || ! -x "$SDK_BUILD/aapt2" || ! -x "$SDK_BUILD/d8" ||
+if [[ ! -f "$ANDROID_JAR" || ! -x "$SDK_BUILD/aapt2" || ! -x "$SDK_BUILD/d8" || ! -x "$SDK_BUILD/dexdump" ||
       ! -x "$SDK_BUILD/zipalign" || ! -x "$SDK_BUILD/apksigner" || ! -x "$CLANG" ]]; then
   echo "Android platform 35, build-tools 35.0.0, or the NDK compiler are missing." >&2
   exit 1
@@ -133,6 +133,7 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol Java_dev_collie_prototype_CollieActivity_prepareCollieAlertService \
   --require-symbol Java_dev_collie_prototype_CollieActivity_cancelCollieAlertServiceStart \
   --require-symbol Java_dev_collie_prototype_CollieAlertService_attachCollieAlertService \
+  --require-symbol Java_dev_collie_prototype_CollieAlertService_networkAvailable \
   --require-symbol Java_dev_collie_prototype_CollieAlertService_detachCollieAlertService
 
 if [[ -n "${COLLIE_FIREBASE_CONFIG:-}" ]]; then
@@ -180,6 +181,7 @@ fi
 python3 scripts/sign-android.py "$PROFILE" "$SDK_BUILD/apksigner" "$DEFAULT_OUT" \
   "$STAGE/aligned.apk" "$STAGE/collie.apk"
 "$SDK_BUILD/zipalign" -c -P 16 4 "$STAGE/collie.apk"
+python3 scripts/check-android-jni.py "$STAGE/collie.apk" "$ABI" "$SDK_BUILD/dexdump" "$NDK_BIN/llvm-nm"
 mv "$STAGE/collie.apk" "$APK"
 echo "Built APK: $APK"
 

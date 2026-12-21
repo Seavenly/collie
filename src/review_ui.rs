@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::{
     borrow::Cow,
     collections::VecDeque,
@@ -418,6 +419,7 @@ pub struct ReviewState {
     gaps: context_gaps::ContextGaps,
     patch_stream: patch_stream::Cache,
     patch_scroll_height: f32,
+    patch_touch_controls: bool,
     viewed_revision: u64,
     file_progress: progress::Cache,
     unviewed_only: bool,
@@ -556,6 +558,7 @@ impl Default for ReviewState {
             gaps: context_gaps::ContextGaps::default(),
             patch_stream: patch_stream::Cache::default(),
             patch_scroll_height: 0.0,
+            patch_touch_controls: false,
             viewed_revision: 0,
             file_progress: progress::Cache::default(),
             unviewed_only: false,
@@ -1296,7 +1299,10 @@ impl ReviewState {
         let Some(file) = self.file() else {
             return;
         };
-        let room_for_headers = 3.0 * diff::line_height(self) + 7.0;
+        // The file heading grows to fit the Viewed checkbox on touch
+        // layouts. Leave room for both the hunk heading and a code line.
+        let room_for_headers = diff::file_header_height(self, self.patch_touch_controls)
+            + 2.0 * diff::line_height(self);
         if self.has_continuous_files()
             && !self.show_file_rail()
             && self.patch_scroll_height > 0.0
@@ -1311,7 +1317,7 @@ impl ReviewState {
                 (line.old.is_some() || line.new.is_some()).then_some(row)
             });
             if let Some(row) = first_code {
-                // The sticky path already names the file above a short keyboard.
+                // Prioritize source when the headings would push it below the keyboard.
                 tx.scroll_key_to(diff_key(self.file, row), 0.0);
                 return;
             }
@@ -2376,7 +2382,7 @@ impl State {
             return false;
         };
         if !self.show_report_in_review(report, tx) {
-            self.review.message = Some("Reconnect HQ to open this task report.".into());
+            self.review.message = Some("Reconnect Collie Server to open this task report.".into());
         }
         true
     }
@@ -3004,8 +3010,9 @@ impl State {
         let Some(value) = value else {
             return false;
         };
-        tx.copy(value);
-        self.review.message = Some("Copied review reference.".into());
+        crate::command_ui::navigation::copy_with_feedback(
+            self, value, "Copied", "Review reference copied", tx,
+        );
         true
     }
 
@@ -3858,6 +3865,8 @@ fn working_copy_scopes(
 
 #[derive(Default)]
 struct PatchSpace {
+    short_landscape: bool,
+    title_in_tabs: bool,
     narrow_keyboard: bool,
     hide_summary: bool,
     options_in_tabs: bool,
@@ -3867,6 +3876,16 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
     let narrow_keyboard = space.narrow_keyboard;
     let r = &s.review;
     if r.selection.is_none() {
+        if !r.queue_visible() && !touch_layout {
+            return empty("No review selected.").child(
+                crate::ui::button("review-show-queue", "Show queue", focus_queue)
+                    .press_on_return()
+                    .h(crate::ui::controls::target_size(touch_controls, 30.)),
+            );
+        }
+        if !r.feed_received && r.worker.is_none() {
+            return empty("No review selected.");
+        }
         return empty("Select a pull request or a saved review.");
     }
     let key = r.selection_key();
@@ -3888,7 +3907,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
     let local = r.local_checkout();
     let patch_loaded = matches!(r.detail, Detail::Diff(_));
     let report_patch = patch_loaded && r.report_origin.is_some();
-    let compact_patch = r.compact_patch && patch_loaded;
+    let compact_patch = (r.compact_patch || space.short_landscape) && patch_loaded;
     let pull = r.selected_pull();
     let info = r.overview.as_ref().and_then(|result| result.as_ref().ok());
     let source_title = r.source_title();
@@ -3946,7 +3965,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
                 size_action(chrome_button("local-diff-refresh", "Refresh", false, |s, _| {
                     s.reload_local_diff(s.review.local_context, false);
                 }))
-                .disabled(r.pending),
+                .disable_action_if(r.pending),
             );
         }
         actions
@@ -4004,7 +4023,11 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         } else {
             format!("@{}", pull.author)
         };
-        format!("{}  ·  {author}", pull.key)
+        if space.title_in_tabs {
+            author
+        } else {
+            format!("{}  ·  {author}", pull.key)
+        }
     } else if let Some(entry) = worktree {
         let mut summary = format!("{}  ·  {}", entry.branch, worktree_status(entry));
         if let Some(range) = r.tuicr_pin.as_ref().or(entry.pinned_range.as_ref()) {
@@ -4114,7 +4137,18 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         buttons = buttons.children(patch_tools.take());
     }
     let heading_file = diff::heading_file(r, title).filter(|_| !compact_report_tools);
-    let mut caption = heading(title).key("review-detail-title");
+    let mut caption = if space.title_in_tabs {
+        let reference = key.unwrap_or(title);
+        let repository = reference.rsplit_once('#').map_or(reference, |(repo, _)| repo);
+        text(repository)
+            .key("review-detail-repository")
+            .font(crate::ui::type_scale::emphasis())
+            .color(color(theme::TEXT))
+            .truncate_head()
+            .help_when_truncated(reference)
+    } else {
+        heading(title).key("review-detail-title")
+    };
     if compact_patch {
         caption = caption.help(format!("{title} · {meta}")).grow(1.0).min_w(0.0);
     }
@@ -4334,7 +4368,7 @@ pub(crate) fn toggle_agent(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub fn toolbar(s: &State, header: El) -> El {
+pub fn toolbar(s: &State, header: El, header_action: impl Fn(El) -> El) -> El {
     if !s.review.open {
         return header;
     }
@@ -4344,7 +4378,7 @@ pub fn toolbar(s: &State, header: El) -> El {
         .label(queue_action(s))
         .help("Toggle Review queue visibility")
         .expanded(queue_visible);
-    let header = header.child(crate::command_ui::panel_icon(queue, true, queue_visible));
+    let header = header.child(header_action(crate::command_ui::panel_icon(queue, true, queue_visible)));
     if let Some(label) = agent_action(s) {
         let agent_visible = s.review.show_agent;
         let agent = chrome_button("review-agent-toggle", "", false, toggle_agent)
@@ -4352,7 +4386,7 @@ pub fn toolbar(s: &State, header: El) -> El {
             .label(label)
             .help("Toggle Review agent visibility")
             .expanded(agent_visible);
-        header.child(crate::command_ui::panel_icon(agent, false, agent_visible))
+        header.child(header_action(crate::command_ui::panel_icon(agent, false, agent_visible)))
     } else {
         header
     }
@@ -4402,7 +4436,7 @@ impl State {
     }
 }
 
-fn compact_agent_context(s: &State) -> Option<El> {
+fn compact_review_context(s: &State) -> Option<El> {
     let review = &s.review;
     review.selection.as_ref()?;
     #[cfg(collie_webview)]
@@ -4484,7 +4518,16 @@ pub fn view(
         let two_bars = mobile_navigation && !vertical_tabs;
         let available = height - if two_bars { 88.0 } else { 44.0 };
         let searching = s.patch_search_visible();
+        // Keep the same title above the patch and its companion. In a
+        // narrow toolbar, give the repository and author a line each.
+        let title_in_tabs = active == CompactPane::Detail
+            && !short_landscape && !s.review.compact_patch && !searching
+            && width >= 320.0
+            && matches!(s.review.detail, Detail::Diff(_))
+            && s.review.selected_pull().is_some();
         let space = PatchSpace {
+            short_landscape,
+            title_in_tabs,
             narrow_keyboard: short_landscape && width < 400.0,
             hide_summary: short_landscape && (searching || available < 124.0),
             options_in_tabs: short_landscape && two_bars && available < 80.0
@@ -4509,6 +4552,9 @@ pub fn view(
                 tx.instant();
             })
         };
+        // A lone Queue tab duplicates the queue heading. Keep the strip
+        // when it also hosts connection status above a short keyboard.
+        let queue_only = !selected && !has_agent && tab_status.is_none();
         let mut keys = if mobile_navigation { Vec::new() } else { vec!["compact-review-queue"] };
         keys.extend(selected.then_some("compact-review-detail"));
         keys.extend(has_agent.then_some("compact-review-agent"));
@@ -4525,8 +4571,8 @@ pub fn view(
             .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)))
             .children(tab_status)
             .children(
-                (active == CompactPane::Agent && !short_landscape)
-                    .then(|| compact_agent_context(s))
+                ((active == CompactPane::Agent && !short_landscape) || title_in_tabs)
+                    .then(|| compact_review_context(s))
                     .flatten(),
             );
         // In a short phone window, navigation can already occupy an entire
@@ -4548,7 +4594,7 @@ pub fn view(
             CompactPane::Queue if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
             CompactPane::Queue => queue::view(
                 s,
-                if vertical_tabs { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
+                if vertical_tabs && !queue_only { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
                 true,
                 short_landscape,
             ).w_full(),
@@ -4568,11 +4614,11 @@ pub fn view(
                     }))
                     .w_full(),
                 )
-                .children(questions::view(s).map(|view| view.w_full())),
+                .children(questions::view(s, touch_controls).map(|view| view.w_full())),
         };
         return layout
             .clip_rounded(0.0)
-            .child(if mobile_navigation && !selected && !has_agent {
+            .child(if queue_only {
                 pane.w_full().grow(1.0)
             } else {
                 crate::ui::compact_pane_layout(controls, pane, vertical_tabs)

@@ -2,7 +2,7 @@
 import base64
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
@@ -101,8 +101,13 @@ class Cache:
             if type(saved) not in (int, float) or row.get("evidence") is None:
                 continue
             warning = row.get("issue")
+            evidence = row["evidence"]
+            if self.label == "GitHub" and isinstance(evidence, dict):
+                evidence = {key: PullEvidence(item["requested"], item["pull"])
+                            if isinstance(item, dict) and "requested" in item and "pull" in item else item
+                            for key, item in evidence.items()}
             self.records[frozen(row.get("key"))] = Entry(
-                row["evidence"], warning if isinstance(warning, str) else None,
+                evidence, warning if isinstance(warning, str) else None,
                 now - max(0.0, wall - saved), frozen(row.get("signature")),
             )
         while len(self.records) > self.LIMIT:
@@ -111,7 +116,13 @@ class Cache:
     def save(self):
         """Write the records; the caller holds the lock."""
         offset = time.time() - time.monotonic()
-        rows = [{"key": key, "evidence": entry.evidence, "issue": entry.issue,
+        def stored(entry):
+            if self.label == "GitHub" and isinstance(entry.evidence, dict):
+                return {key: asdict(item) if isinstance(item, PullEvidence) else item
+                        for key, item in entry.evidence.items()}
+            return entry.evidence
+
+        rows = [{"key": key, "evidence": stored(entry), "issue": entry.issue,
                  "at": entry.at + offset, "signature": entry.signature}
                 for key, entry in self.records.items() if entry.evidence is not None]
         try:

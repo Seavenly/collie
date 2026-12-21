@@ -9,6 +9,7 @@ import org.json.JSONObject
 private fun readyStartup() = WebViewStartup { complete -> complete(true) }
 
 fun main() {
+    verifyReadingCache()
     verifyPendingRenderer()
     verifyStartupTimeout()
     verifyPublishedReadingPosition()
@@ -211,6 +212,12 @@ fun main() {
     check(field("status").get(restored) == "missing") { "The current page's error was ignored" }
     pageCommitted.invoke(reportHandler, reportPage, link.toString())
     check(field("status").get(restored) == "missing") { "The missing report's error document became ready" }
+    load.invoke(restored, link, true)
+    pageCommitted.invoke(reportHandler, reportPage, link.toString())
+    failLoad.invoke(restored, link, "failed", true)
+    check(field("status").get(restored) == "ready" && field("reportRetryPending").get(restored) == false) {
+        "A transport interruption replaced the committed report"
+    }
     println("PASS committed reports keep working links before assets finish and preserve their exact page and errors")
 
     check(run(false, true, fetched, true) == 1 to "loading") { "An interrupted background report did not retry on return" }
@@ -242,7 +249,9 @@ fun main() {
     server.start()
     val endpoint = "http://127.0.0.1:${server.address.port}$report"
     val panel = CollieWebView(Activity(), {}, { _, _, _ -> }, {}, false, readyStartup())
-    val fetch = type.getDeclaredMethod("fetchReport", requestType, java.lang.Boolean.TYPE)
+    val fetchScope = newScope.newInstance(Uri.parse(endpoint + "index.html"), report)
+    field("scope").set(panel, fetchScope)
+    val fetch = type.getDeclaredMethod("fetchReport", requestType, java.lang.Boolean.TYPE, scopeType)
         .apply { isAccessible = true }
     fun responseAt(which: String, main: Boolean = true): android.webkit.WebResourceResponse {
         val request = java.lang.reflect.Proxy.newProxyInstance(requestType.classLoader, arrayOf(requestType)) { _, method, _ ->
@@ -252,7 +261,7 @@ fun main() {
                 else -> error("Unexpected request call: ${method.name}")
             }
         }
-        val response = fetch.invoke(panel, request, which.endsWith(".interactive.html")) as android.webkit.WebResourceResponse
+        val response = fetch.invoke(panel, request, which.endsWith(".interactive.html"), fetchScope) as android.webkit.WebResourceResponse
         response.data.use { it.readBytes() }
         return response
     }
@@ -759,4 +768,93 @@ private fun verifyWorkspaceKeys() {
     check(!key(KeyEvent.KEYCODE_E))
     check(events.size == count)
     println("PASS focused Browser uses shared workspace keys and yields to an open overlay")
+}
+
+private fun verifyReadingCache() {
+    val root = java.nio.file.Files.createTempDirectory("reading-test").toFile()
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+    val path = "/reports/" + "a".repeat(48) + "/index.html"
+    val address = "http://127.0.0.1:${server.address.port}$path"
+    var tag = "rev-a"
+    var sent = 0
+    var removed = false
+    val data = "report content ".repeat(1000).toByteArray()
+    val gzip = java.io.ByteArrayOutputStream().also { stream ->
+        java.util.zip.GZIPOutputStream(stream).use { it.write(data) }
+    }.toByteArray()
+    server.createContext("/") { request ->
+        request.responseHeaders.add("Content-Type", "text/html")
+        request.responseHeaders.add("ETag", tag)
+        when {
+            removed -> request.sendResponseHeaders(404, -1)
+            request.requestHeaders.getFirst("If-None-Match") == tag -> request.sendResponseHeaders(304, -1)
+            else -> {
+                sent++
+                request.responseHeaders.add("Content-Encoding", "gzip")
+                request.sendResponseHeaders(200, gzip.size.toLong())
+                request.responseBody.use { it.write(gzip) }
+            }
+        }
+        request.close()
+    }
+    server.start()
+    try {
+        fun read(scope: String, force: Boolean = false) {
+            val body = ReadingCache(root).fetch(address, scope, "Task", force, true)
+            check(body.stream.use { it.readBytes() }.contentEquals(data))
+        }
+        read("first")
+        read("first")
+        check(sent == 1 && ReadingCache(root).savedBytes() == data.size.toLong())
+        read("second")
+        check(sent == 2)
+        read("first", true)
+        check(sent == 3)
+        tag = "rev-b"
+        read("first")
+        check(sent == 4 && ReadingCache(root).lookup("first", path)?.tag == tag)
+        removed = true
+        check(runCatching { read("second") }.exceptionOrNull() is ReadingCache.Status)
+        check(ReadingCache(root).lookup("second", path) == null)
+        removed = false
+        val small = ReadingCache(root, data.size + 1024L)
+        small.fetch(address, "third", "Other", false, true).stream.close()
+        check(small.library().size == 1)
+        server.stop(0)
+        val offline = small.library().single()
+        check(small.saved(offline.file.name)!!.stream().use { it.readBytes() }.contentEquals(data))
+        check(small.saved("../private") == null)
+        val activity = Activity()
+        val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, readyStartup(), small)
+        val type = surface.javaClass
+        val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
+        val origin = Uri.parse("https://offline.invalid$path")
+        val scope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java)
+            .apply { isAccessible = true }.newInstance(origin, path.substringBeforeLast('/') + "/")
+        scopeType.getDeclaredField("saved").apply { isAccessible = true }.set(scope, offline)
+        val method = type.getDeclaredMethod("fetchReport", android.webkit.WebResourceRequest::class.java,
+            java.lang.Boolean.TYPE, scopeType).apply { isAccessible = true }
+        val requestType = android.webkit.WebResourceRequest::class.java
+        fun load(url: String): android.webkit.WebResourceResponse {
+            val req = java.lang.reflect.Proxy.newProxyInstance(requestType.classLoader, arrayOf(requestType)) { _, m, _ ->
+                when (m.name) {
+                    "getUrl" -> Uri.parse(url)
+                    "isForMainFrame" -> true
+                    else -> error(m.name)
+                }
+            }
+            return method.invoke(surface, req, false, scope) as android.webkit.WebResourceResponse
+        }
+        val page = load(origin.toString())
+        check(page.statusCode == 200 && page.data.use { it.readBytes() }.contentEquals(data))
+        check(page.responseHeaders.getValue("Content-Security-Policy").contains("default-src 'none'"))
+        check(load(origin.toString() + ".missing").statusCode == 404)
+
+        small.clear()
+        check(small.library().isEmpty() && small.savedBytes() == 0L)
+        println("PASS gzip, conditional reads after restart, server isolation, refresh, removal, eviction and offline reading")
+    } finally {
+        server.stop(0)
+        root.deleteRecursively()
+    }
 }

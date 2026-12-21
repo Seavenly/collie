@@ -72,9 +72,22 @@ fn download(s: &mut State, tx: &mut Tx) {
         .as_ref()
         .filter(|c| c.target == target && c.epoch == dialog.epoch && c.path == file.path)
         .and_then(|c| c.version.clone());
+    #[cfg(target_os = "android")]
+    let saved = crate::ssh::private_directory().and_then(|root| {
+        let id = collie::server_id::server_of(&target.session);
+        Some(collie::worker::download::Saved {
+            root: root.join("reading-v1"),
+            server: crate::servers::reading_scope(s, id)?,
+            label: crate::servers::name(s, id).unwrap_or("Rex").to_owned(),
+            force: file.ready || file.confirm.is_some(),
+        })
+    });
+    #[cfg(not(target_os = "android"))]
+    let saved = None;
     let request = Request {
         path: file.path.clone(),
-        version,
+        version: if saved.is_some() || file.ready { None } else { version },
+        saved,
         approved: file.confirm,
     };
     let (reply, pending) = oneshot::channel();
@@ -139,7 +152,7 @@ fn stop(s: &mut State, local: u16) {
     s.kept_previews.retain(|p| p.lease.port != local);
 }
 
-pub(crate) fn active_previews(s: &State, touch: bool) -> Option<El> {
+pub(crate) fn active_previews(s: &State, touch: bool, compact: bool) -> Option<El> {
     if s.kept_previews.is_empty() {
         return None;
     }
@@ -154,52 +167,71 @@ pub(crate) fn active_previews(s: &State, touch: bool) -> Option<El> {
             .unwrap_or("Rex");
         let local = preview.lease.port;
         let height = if touch { 44. } else { 30. };
-        list = list
-            .child(line(format!(
-                "{host} · port {} → localhost:{local}",
-                preview.remote
-            )))
-            .child(
-                row()
-                    .w_full()
-                    .justify_between()
-                    .child(
-                        chrome_button(
-                            &format!("preview-open-{local}"),
-                            "Open",
-                            false,
-                            move |s, tx| {
-                                if s.kept_previews
-                                    .iter()
-                                    .any(|p| p.lease.port == local && p.lease.active())
-                                    && tx.open_url(&format!("http://127.0.0.1:{local}/")).is_err()
-                                {
-                                    crate::command_ui::navigation::set_feedback(
-                                        s,
-                                        "Could not open the browser.".into(),
-                                        tx,
-                                    );
-                                }
-                            },
-                        )
-                        .h(height),
-                    )
-                    .child(
-                        chrome_button(
-                            &format!("preview-stop-{local}"),
-                            "Stop",
-                            false,
-                            move |s, _| stop(s, local),
-                        )
-                        .h(height),
-                    ),
-            );
+        let identity = format!("{host} · port {}", preview.remote);
+        let address = col()
+            .min_w(0.)
+            .gap(3.)
+            .child(line(&identity))
+            .child(label(format!("localhost:{local}")).wrap_anywhere());
+        let open = chrome_button(
+            &format!("preview-open-{local}"),
+            "Open",
+            false,
+            move |s, tx| {
+                if s.kept_previews
+                    .iter()
+                    .any(|p| p.lease.port == local && p.lease.active())
+                    && tx.open_url(&format!("http://127.0.0.1:{local}/")).is_err()
+                {
+                    crate::command_ui::navigation::set_feedback(
+                        s,
+                        "Could not open the browser.".into(),
+                        tx,
+                    );
+                }
+            },
+        )
+        .label(format!("Open {identity}"))
+        .h(height)
+        .min_w(44.)
+        .border(1., color(theme::BORDER));
+        let stop = chrome_button(
+            &format!("preview-stop-{local}"),
+            "Stop",
+            false,
+            move |s, _| stop(s, local),
+        )
+        .label(format!("Stop forwarding {identity}"))
+        .h(height)
+        .min_w(44.)
+        .border(1., color(theme::BORDER));
+        let actions = row().gap(6.);
+        let card = if compact {
+            col()
+                .gap(6.)
+                .child(address.w_full())
+                .child(actions.w_full().child(open.grow(1.)).child(stop.grow(1.)))
+        } else {
+            row()
+                .items_center()
+                .gap(8.)
+                .child(address.grow(1.))
+                .child(actions.child(open).child(stop))
+        };
+        list = list.child(
+            card.key(format!("preview-card-{local}"))
+                .w_full()
+                .padding(8.)
+                .radius(6.)
+                .border(1., color(theme::BORDER)),
+        );
     }
     if s.kept_previews.len() > 1 {
         list = list.child(
             chrome_button("preview-stop-all", "Stop all previews", false, |s, _| {
                 s.kept_previews.clear()
             })
+            .w_full()
             .h(if touch { 44. } else { 30. }),
         );
     }
@@ -543,6 +575,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                         .h(height),
                 );
         } else if file.ready {
+            body = body.child(chrome_button("rex-refresh-file", "Refresh", false, download).h(height));
             if let Some(cache) = s
                 .rex_cache
                 .as_ref()
@@ -625,7 +658,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                     Some(c) if c.status == "missing" => {
                         format!("No matching {provider} transcript found. Keep this terminal open.")
                     }
-                    _ => "HQ could not verify this conversation. Check before closing.".into(),
+                    _ => "Collie Server could not verify this conversation. Check before closing.".into(),
                 };
                 body = body.child(line(message));
             }

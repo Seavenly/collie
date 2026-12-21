@@ -33,6 +33,10 @@ pub(crate) struct Polling {
 pub(crate) struct WorkspaceRetry(u8);
 
 impl WorkspaceRetry {
+    pub(crate) fn healthy(&self) -> bool {
+        self.0 == 0
+    }
+
     pub(crate) fn record(&mut self, healthy: bool) {
         self.0 = if healthy { 0 } else { self.0.saturating_add(1) };
     }

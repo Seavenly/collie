@@ -100,14 +100,19 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
         .count();
     ensure!(first_path_count == 1);
 
-    fs::write(&gate, "pause the second upload")?;
-    rt.key(terminal_control_key('v'));
-    wait(rt, |_| gate.with_extension("ready").is_file())?;
     let has_status = |rt: &Runtime<State>, message| {
         rt.elements().iter().any(|node| {
             node.role == "status" && node.text.as_deref() == Some(message) && node.visible[2] > 0.0
         })
     };
+    let destination = crate::command_ui::navigation::upload_destination(&rt.state, &first);
+    let receipt = format!("File path pasted in {destination}");
+    screenshot(rt, &dir.join("clipboard-complete.png"))?;
+    ensure!(has_status(rt, &receipt), "Missing image paste receipt");
+
+    fs::write(&gate, "pause the second upload")?;
+    rt.key(terminal_control_key('v'));
+    wait(rt, |_| gate.with_extension("ready").is_file())?;
     ensure!(
         has_status(rt, "Saving image on Rex…"),
         "Collie gave no visible feedback for an image still uploading"
@@ -198,7 +203,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
     step(rt);
     step(rt);
     ensure!(
-        has_status(rt, "Pasting an image needs the HQ connection to Rex.")
+        has_status(rt, "Connect to Collie Server to paste an image.")
             && rt.state.terminal_size == size
             && rt
                 .presented("terminal-viewport")

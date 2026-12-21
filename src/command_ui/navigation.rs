@@ -380,6 +380,7 @@ pub(super) struct Feedback {
 #[derive(PartialEq, Eq)]
 enum FeedbackLocation {
     Overlay,
+    Upload,
     Epic,
     Header,
     Confirmation(String),
@@ -390,7 +391,7 @@ enum FeedbackLocation {
 impl FeedbackLocation {
     fn animate_overlay(&self, tx: &mut Tx) {
         // Unprompted updates otherwise mount and unmount immediately.
-        if matches!(self, Self::Overlay | Self::Epic) {
+        if matches!(self, Self::Overlay | Self::Epic | Self::Upload) {
             tx.animated();
         }
     }
@@ -430,6 +431,62 @@ impl Handoff {
 
 pub(crate) fn set_feedback(s: &mut State, message: String, tx: &mut Tx) {
     publish_feedback(s, message, FeedbackLocation::Overlay, tx);
+}
+
+pub(crate) fn upload_destination(s: &State, target: &Target) -> String {
+    let catalog = super::Catalog::new(s);
+    let title = catalog.tab_for_target(target)
+        .map(|tab| super::terminal_identity(Some(tab)))
+        .unwrap_or("the original terminal");
+    match crate::servers::label(s, target) {
+        Some(server) => format!("{server} · {title}"),
+        None => title.into(),
+    }
+}
+
+pub(crate) fn confirm_upload(s: &mut State, destination: &str, tx: &mut Tx) {
+    let message = format!("File path pasted in {destination}");
+    tx.announce(&message, rune::LiveRegion::Polite);
+    publish_feedback(s, message, FeedbackLocation::Upload, tx);
+}
+
+pub(crate) fn clear_upload_receipt(s: &mut State) {
+    s.command.feedback.take_if(|feedback| feedback.location == FeedbackLocation::Upload);
+}
+
+pub(crate) fn upload_receipt(s: &State) -> Option<El> {
+    let feedback = s.command.feedback.as_ref()?;
+    (feedback.location == FeedbackLocation::Upload).then(|| overlay_message(&feedback.message))
+}
+
+/// Rune confirms a clipboard write asynchronously. Keep the previous clipboard
+/// contents out of the message and never present a rejection as a success.
+pub(crate) fn copy_with_feedback(
+    s: &mut State,
+    value: String,
+    caption: &str,
+    details: &str,
+    tx: &mut Tx,
+) {
+    s.command.feedback.take_if(|f| matches!(f.location, FeedbackLocation::Confirmation(_)));
+    let (caption, details) = (caption.to_owned(), details.to_owned());
+    checked_copy(tx, value, move |s, tx| set_confirmation(s, &caption, &details, tx));
+}
+
+pub(crate) fn copy_and_announce(tx: &mut Tx, value: impl Into<String>, message: &'static str) {
+    checked_copy(tx, value, move |_, tx| tx.announce(message, rune::LiveRegion::Polite));
+}
+
+pub(crate) fn checked_copy(tx: &mut Tx, value: impl Into<String>, success: impl FnOnce(&mut State, &mut Tx) + 'static) {
+    tx.copy_then(value, move |s: &mut State, result, tx| match result {
+        Ok(()) => success(s, tx),
+        Err(rune::CopyError::Superseded) => (),
+        Err(_) => {
+            let message = "Copy failed. Try again.";
+            tx.announce(message, rune::LiveRegion::Polite);
+            set_feedback(s, message.into(), tx);
+        }
+    });
 }
 
 pub(crate) fn set_confirmation(s: &mut State, caption: &str, details: &str, tx: &mut Tx) {
@@ -582,12 +639,24 @@ pub(crate) fn feedback(s: &State, confirmation_in_header: bool) -> Option<El> {
     }
 }
 
+// Scope the scroll offset to the current message. Keep diagnostic text out
+// of element paths, which can surface in traces.
+pub(crate) fn notice_scroll_key(message: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    message.hash(&mut hash);
+    format!("notice-scroll/{:x}", hash.finish())
+}
+
 /// A persistent warning can outlive its workspace. Defer it while a
 /// drawer is open and leave enough room to read it without a hover device.
-pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {
+pub(crate) fn notice(s: &State, touch: bool, height: f32) -> Option<El> {
     if s.notice.is_empty() || s.compact_drawer.is_some() || s.drawer_drag.is_some() {
         return None;
     }
+    // Fit complete lines in roughly a quarter of the usable viewport. Long
+    // diagnostics still scroll, especially above the software keyboard.
+    let lines = ((height * 0.25 - 12.) / 15.).floor().clamp(2., 10.);
     let expected = s.notice.clone();
     let dismiss = (expected != crate::SELECTION_PENDING_STATUS).then(|| {
         let size = crate::ui::controls::target_size(touch, 28.0);
@@ -618,21 +687,23 @@ pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {
             .fill(color(theme::PANEL))
             .child(
                 rune::col()
-                    .key("notice-scroll")
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .max_h(if touch { 72.0 } else { 60.0 })
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .scroll_edge_fade(6.0)
+                    .min_w(0.)
+                    .grow(1.)
+                    .py(6.)
                     .child(
-                        label(&s.notice)
-                            .key("collie-notice")
-                            .role("status")
-                            .color(color(theme::WORKING))
-                            .py(6.0)
-                            .wrap_anywhere(),
+                        rune::col()
+                            .key(notice_scroll_key(&s.notice))
+                            .w_full()
+                            .max_h(15. * lines)
+                            .scroll(rune::ScrollSpec { stick_bottom: false })
+                            .scroll_edge_fade(4.)
+                            .child(
+                                label(&s.notice)
+                                    .key("collie-notice")
+                                    .role("status")
+                                    .color(color(theme::WORKING))
+                                    .wrap_anywhere(),
+                            ),
                     ),
             )
             .children(dismiss),

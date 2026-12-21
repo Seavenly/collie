@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use collie::hq::{Agent, TaskNoteKind};
 use rune::{El, Tx, col, row, text};
 
@@ -111,7 +112,7 @@ pub(super) fn notes(s: &State, now: u64) -> Option<El> {
                 })
                 .h(22.0)
                 .px(5.0)
-                .disabled(terminal_for(s, &agent.target).is_none()),
+                .disable_action_if(terminal_for(s, &agent.target).is_none()),
             ),
         ),
     ))

@@ -1,4 +1,5 @@
 //! Native Today panels sharing the active Rex terminal with Command.
+use crate::ui::ActionAvailability;
 use crate::{
     State,
     command_ui::{CommandView, navigation::FocusOrigin},
@@ -662,7 +663,7 @@ impl State {
             return;
         }
         let Some(worker) = &self.hq_worker else {
-            self.today.error = Some("Connect to HQ to open this conversation.".into());
+            self.today.error = Some("Connect to Collie Server to open this conversation.".into());
             return;
         };
         let Some(conversation) = &reference.conversation else {
@@ -722,7 +723,7 @@ impl State {
             }
             Ok(Err(error)) => self.today.error = Some(error),
             Err(TryRecvError::Closed) => {
-                self.today.error = Some("HQ disconnected while opening the conversation.".into());
+                self.today.error = Some("Collie Server disconnected while opening the conversation.".into());
             }
             Err(TryRecvError::Empty) => {
                 self.today.opening_conversation = Some(open);
@@ -1034,9 +1035,13 @@ impl Today {
         }
     }
 
+    fn hq_unavailable(&self) -> bool {
+        self.worker.is_none() && self.error.as_deref() == Some(HQ_OFFLINE)
+    }
+
     pub(super) fn read(&mut self, day: Option<String>) {
         let Some(worker) = &self.worker else {
-            self.error = Some("Connect to the HQ service to open Today.".into());
+            self.error = Some(HQ_OFFLINE.into());
             return;
         };
         let request = self.request.wrapping_add(1);
@@ -1088,7 +1093,7 @@ impl Today {
 
     fn submit(&mut self, choice: Choice) -> bool {
         let Some(worker) = &self.worker else {
-            self.decision_error = Some("Connect to HQ to save the inbox action.".into());
+            self.decision_error = Some("Connect to Collie Server to save the inbox action.".into());
             return false;
         };
         if self.pending || self.pending_decision.is_some() {
@@ -1376,7 +1381,7 @@ fn source_panel(s: &State, source: &SourceView, touch: bool, width: f32) -> El {
                     .help(label)
                     .min_w(target_size(touch, 0.0))
                     .h(target_size(touch, 28.0))
-                    .disabled(s.today.editing.is_some() || s.today.worker.is_none())
+                    .disable_action_if(s.today.editing.is_some() || s.today.worker.is_none())
                 }))
                 .child(
                     chrome_button(
@@ -1563,11 +1568,18 @@ pub(super) fn mobile_tabs(s: &State, width: f32) -> El {
     const BRIEF: &str = "today-cover-brief";
     const TRIAGE: &str = "today-cover-triage";
     const TERMINAL: &str = "today-cover-terminal";
-    // On a 360pt phone, keep the direct terminal tab by giving the
-    // count to the accessible label and the Triage heading.
-    let terminal = width >= 360.0;
-    let show_count = width >= 320.0 && (!terminal || width >= 390.0);
-    let terminal_width = if show_count { 66.0 } else { 58.0 };
+    // Keep the same three tabs on smaller cover screens. Move the count
+    // into the accessible label before shortening the Terminal caption.
+    let terminal = width >= 320.;
+    let show_count = width >= 390.;
+    let terminal_icon = width < 360.;
+    let terminal_width = if terminal_icon {
+        44.
+    } else if show_count {
+        66.
+    } else {
+        58.
+    };
     let mut keys = vec![BRIEF, TRIAGE];
     if terminal {
         keys.push(TERMINAL);
@@ -1599,7 +1611,16 @@ pub(super) fn mobile_tabs(s: &State, width: f32) -> El {
                 )),
         )
         .children(terminal.then(|| {
-            mobile_pane(s, TERMINAL, "Terminal", None)
+            let title = if terminal_icon { "" } else { "Terminal" };
+            mobile_pane(s, TERMINAL, title, None)
+                .children(terminal_icon.then(|| {
+                    text("›_")
+                        .font(font(16., 600.).mono())
+                        .color(color(theme::secondary_text(s.compact_today_terminal)))
+                        .a11y_hidden()
+                }))
+                .label("Terminal")
+                .help("Terminal")
                 .px(2.0)
                 .w(terminal_width)
         }))
@@ -1694,7 +1715,7 @@ pub(super) fn view(
                 .key("today-triage-pane")
                 .min_w(0.0)
                 .min_h(0.0)
-                .child(triage_panel::view(s, pane_width, touch_controls, scroll_footer, show_hints))
+                .child(triage_panel::view(s, pane_width, touch_controls, scroll_footer, show_hints, single_reading))
                 .padding(1.0)
                 .fill(color(theme::PANEL))
                 .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
@@ -1785,6 +1806,8 @@ pub(super) fn view(
 pub(super) mod proof;
 
 mod standup;
+
+const HQ_OFFLINE: &str = "Connect to Collie Server to load Today.";
 
 mod brief_panel;
 pub(crate) use brief_panel::reveal_focused_link as reveal_focused_brief_link;

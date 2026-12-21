@@ -11,6 +11,7 @@ use rune::{El, TextEdit, col};
 
 #[derive(Default)]
 pub(super) struct Form {
+    pub(super) style: servers::Style,
     name: TextEdit,
     host: TextEdit,
     user: TextEdit,
@@ -24,8 +25,8 @@ pub(super) struct Form {
     editing: bool,
     keep_token: bool,
     auto_hq: bool,
-    #[cfg(target_os = "android")]
-    pub(super) pending: Option<(Config, crate::android_connection::CheckReply)>,
+    pub(super) embedded: bool,
+    pub(super) pending: Option<(Config, crate::ssh::CheckReply)>,
     copied: bool,
     show_key: bool,
     setup_notice: Option<&'static str>,
@@ -40,6 +41,7 @@ impl Form {
             ..Config::default()
         });
         Self {
+            embedded: !editing || !cfg.fingerprint.is_empty(),
             editing,
             auto_hq: !editing,
             keep_token: !cfg.hq_port.is_empty(),
@@ -57,18 +59,14 @@ impl Form {
     }
 
     pub(super) fn checking(&self) -> bool {
-        #[cfg(target_os = "android")]
-        return self.pending.is_some();
-        #[cfg(not(target_os = "android"))]
-        false
+        self.pending.is_some()
     }
 
-    #[cfg(target_os = "android")]
     pub(super) fn automatic(&self) -> bool {
         self.auto_hq
     }
 
-    pub(super) fn values(&self, android: bool) -> Config {
+    pub(super) fn values(&self, embedded: bool) -> Config {
         let read = |edit: &TextEdit| edit.text.trim().to_owned();
         let mut cfg = Config {
             name: read(&self.name),
@@ -76,7 +74,7 @@ impl Form {
             socket: read(&self.socket),
             ..Config::default()
         };
-        if android {
+        if embedded {
             cfg.user = read(&self.user);
             cfg.port = read(&self.port);
             cfg.fingerprint = read(&self.fingerprint);
@@ -98,18 +96,55 @@ impl Form {
     }
 }
 
-pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
+fn appearance(style: servers::Style, touch: bool) -> El {
+    let mut panel = col().w_full().gap(5.);
+    for (icons, caption, names) in [
+        (true, "Device icon", &["Desktop", "Laptop", "Server"][..]),
+        (false, "Name color", &["Blue", "Violet", "Mint", "Peach"][..]),
+    ] {
+        let mut choices = rune::row().w_full().gap(3.);
+        for (index, name) in names.iter().enumerate() {
+            let value = index as u8;
+            let selected = value == if icons { style.icon } else { style.tint };
+            let sample = if icons {
+                super::device_icon(servers::Style { icon: value, ..style })
+            } else {
+                rune::el().size(14., 14.).radius(7.)
+                    .fill(color(servers::Style { tint: value, ..style }.ink()))
+            };
+            let key = format!("server-style-{name}");
+            let mut choice = chrome_button(&key, "", selected, move |s, _| {
+                if let Some(form) = &mut s.connection_details.form {
+                    if icons { form.style.icon = value; } else { form.style.tint = value; }
+                }
+            }).label(format!("{caption} {name}")).help(*name).role("radio").checked(selected)
+                .grow(1.).min_w(0.).px(0.).h(if touch { 44. } else { 32. }).child(sample);
+            if selected {
+                choice = choice.border(1., color(theme::TEXT));
+            }
+            choices = choices.child(choice);
+        }
+        panel = panel.child(label(caption)).child(choices);
+    }
+    panel
+}
+
+pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
     let form = s.connection_details.form.as_deref().expect("server editor");
-    let android = s.connection_details.device.is_some();
+    let embedded = s.connection_details.device.is_some() || form.embedded;
     let field = |key: &'static str,
                  caption: &str,
                  edit: &TextEdit,
                  get: fn(&mut Form) -> &mut TextEdit| {
-        let mut input = form_field(edit)
+        let base = if key == "server-fingerprint" {
+            crate::ui::fingerprint_field(edit)
+        } else {
+            form_field(edit).h(if touch { 44. } else { 34. })
+        };
+        let mut input = base
             .key(key)
             .label(caption)
             .w_full()
-            .h(if touch { 44. } else { 34. })
             .border(1., color(theme::QUIET))
             .focus_ring(1., -1., color(theme::LINK))
             .on_edit(move |s: &mut State| get(s.connection_details.form.get_or_insert_default()))
@@ -136,57 +171,60 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             .child(input)
     };
     let mut body = col().key("server-form").w_full().gap(10.);
-    body = body.child(field("server-name", "Server name", &form.name, |f| {
-        &mut f.name
-    }));
+    let name = field("server-name", "Server name", &form.name, |f| &mut f.name);
+    let name = col().w_full().gap(8.).child(name)
+        .children((!rename || servers::multiple(s)).then(|| appearance(form.style, touch)));
     if rename {
-        return body;
+        return body.child(name);
     }
-    if android && !form.editing {
-        body = body.child(
-            chrome_button("server-paste", "Paste setup code", false, paste)
-                .w_full()
-                .h(44.)
-                .border(1., color(theme::BORDER)),
-        );
-        if let Some(key) = servers::public_key(s) {
-            body = body.child(
-                chrome_button(
-                    "server-key",
-                    if form.copied {
-                        "Key copied"
-                    } else {
-                        "Copy SSH public key"
-                    },
-                    false,
-                    copy_key,
-                )
-                .w_full()
-                .h(44.)
-                .border(1., color(theme::BORDER)),
-            );
-            if form.show_key {
-                body = body.child(
-                    label(key)
-                        .key("server-public-key")
-                        .w_full()
-                        .wrap_anywhere()
-                        .selectable(true),
-                );
-            }
-        }
-        body = body.child(
-            label(
-                form.setup_notice
-                    .unwrap_or("Run collie-setup.py on the server or enter details below."),
+    if s.connection_details.device.is_none() && !form.editing {
+        body = body.child(super::setup::actions(compact,
+            Some(chrome_button("server-embedded", "Collie SSH", embedded, |s, _| set_embedded(s, true))),
+            Some(chrome_button("server-system", "Local or OpenSSH", !embedded, |s, _| set_embedded(s, false))),
+        ).key("server-transport"));
+    }
+    if embedded && !form.editing {
+        let paste = chrome_button("server-paste", "Paste setup code", false, paste);
+        let copy = servers::public_key(s).map(|_| {
+            chrome_button(
+                "server-key",
+                if form.copied {
+                    "Key copied"
+                } else {
+                    "Copy SSH public key"
+                },
+                false,
+                copy_key,
             )
-            .w_full()
-            .wrap_anywhere(),
-        );
+        });
+        body = body.child(super::setup::actions(compact, Some(paste), copy));
+        if form.show_key
+            && let Some(key) = servers::public_key(s)
+        {
+            body = body.child(
+                label(key)
+                    .key("server-public-key")
+                    .w_full()
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
+        }
+        body = body
+            .child(
+                label(
+                    form.setup_notice
+                        .unwrap_or("Run collie-setup.py on the server or enter details below."),
+                )
+                .key("setup-hint")
+                .w_full()
+                .wrap_anywhere(),
+            )
+            .child(divider().key("setup-divider"));
     }
+    body = body.child(name);
     if form.editing {
         let mut endpoint = vec![];
-        if android {
+        if embedded {
             endpoint.push(format!(
                 "{}@{} · port {}",
                 form.user.text, form.host.text, form.port.text
@@ -208,16 +246,24 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
                     .w_full()
                     .wrap_anywhere(),
             );
-    } else if android {
+    } else if embedded {
+        let host = field("server-host", "SSH host", &form.host, |f| &mut f.host);
+        let port = field("server-port", "SSH port", &form.port, |f| &mut f.port);
+        body = if compact {
+            body.child(host).child(port)
+        } else {
+            body.child(
+                rune::row()
+                    .key("ssh-endpoint")
+                    .w_full()
+                    .gap(10.)
+                    .child(host.w(0.).grow(1.).min_w(0.))
+                    .child(port.w(84.)),
+            )
+        };
         body = body
-            .child(field("server-host", "SSH host", &form.host, |f| {
-                &mut f.host
-            }))
             .child(field("server-user", "SSH user", &form.user, |f| {
                 &mut f.user
-            }))
-            .child(field("server-port", "SSH port", &form.port, |f| {
-                &mut f.port
             }))
             .child(field(
                 "server-fingerprint",
@@ -244,7 +290,7 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             |f| &mut f.socket,
         ));
     }
-    if android {
+    if embedded {
         body = body
             .child(divider())
             .child(super::setup::hq_choice(form.auto_hq, |s, _| {
@@ -258,18 +304,21 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             return body;
         }
     }
-    body = body.child(divider()).child(
-        label("HQ is optional. Leave both fields blank for terminal access only.")
-            .w_full()
-            .wrap_anywhere(),
-    );
-    if android || !form.host.text.trim().is_empty() {
-        body = body.child(field("server-hq-port", "HQ port", &form.hq_port, |f| {
+    let hint = if form.keep_token && embedded {
+        "Keep the same port and leave the token blank to reuse it. Clear both fields for terminal access only."
+    } else {
+        "Leave both fields blank for terminal access only."
+    };
+    body = body
+        .children((!embedded).then(divider))
+        .child(label(hint).key("manual-hq-hint").w_full().wrap_anywhere());
+    if embedded || !form.host.text.trim().is_empty() {
+        body = body.child(field("server-hq-port", "Collie Server port", &form.hq_port, |f| {
             &mut f.hq_port
         }));
     } else {
         body = body
-            .child(field("server-hq-url", "HQ URL", &form.hq_url, |f| {
+            .child(field("server-hq-url", "Collie Server URL", &form.hq_url, |f| {
                 &mut f.hq_url
             }))
             .child(
@@ -278,23 +327,30 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
                     .wrap_anywhere(),
             );
     }
-    if android {
-        body.child(field("server-token", "HQ token", &form.hq_token, |f| {
+    if embedded {
+        body.child(field("server-token", "Collie Server token", &form.hq_token, |f| {
             &mut f.hq_token
-        }))
-        .children(form.keep_token.then(|| {
-            label("Leave the token blank to keep it on the same HQ port.")
-                .w_full()
-                .wrap_anywhere()
         }))
     } else {
         body.child(field(
             "server-token-file",
-            "HQ token file (local path)",
+            "Collie Server token file (local path)",
             &form.token_file,
             |f| &mut f.token_file,
         ))
     }
+}
+
+fn set_embedded(s: &mut State, embedded: bool) {
+    let Some(form) = &mut s.connection_details.form else { return };
+    if form.embedded == embedded || form.editing || form.checking() { return; }
+    // Never reinterpret a pasted pinned host as an OpenSSH alias.
+    let mut next = Form::new(None);
+    next.embedded = embedded;
+    next.name = TextEdit::new(form.name.text.clone());
+    next.style = form.style;
+    **form = next;
+    s.connection_details.error = None;
 }
 
 pub(super) fn copy_key(s: &mut State, tx: &mut rune::Tx) {
@@ -349,7 +405,9 @@ pub(super) fn paste(s: &mut State, tx: &mut rune::Tx) {
             Err(e) => manager::error(s, e, tx),
             Ok(mut cfg) => {
                 let token = std::mem::take(&mut cfg.hq_token);
+                let style = form.style;
                 **form = Form::new(Some(cfg));
+                form.style = style;
                 form.auto_hq = token.is_empty();
                 form.hq_token = TextEdit::new(token);
                 form.editing = false;

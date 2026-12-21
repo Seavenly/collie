@@ -83,7 +83,7 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     let elements = rt.elements();
     ensure!(
         elements.iter().any(|node| {
-            node.text.as_deref() == Some("Add repositories to review.json on the Collie HQ host.")
+            node.text.as_deref() == Some("Add repositories to review.json on the host running Collie Server.")
         }) && !elements.iter().any(|node| {
             matches!(
                 node.text.as_deref(),
@@ -1424,6 +1424,28 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 ];
                 crate::proof::visible_controls(rt, &search_controls)?;
                 let targets = search_controls.map(|key| rt.presented(key).map(|(bounds, _)| bounds));
+                rt.set_touch_controls(true);
+                rt.set_viewport((760., 680.), 1.);
+                rt.set_keyboard_inset(340.);
+                for _ in 0..12 { step(rt); }
+                screenshot(rt, &dir.join("unfolded-working-copy-find.png"))?;
+                crate::proof::visible_controls(rt, &search_controls)?;
+                let (field, _) = rt.presented(super::diff::FIND).context("Patch query")?;
+                let (next, _) = rt.presented("diff-find-next").context("Next match")?;
+                ensure!((field[1] - next[1]).abs() < 1. && next[3] >= 44.,
+                    "Unfolded Find takes two rows: {field:?} {next:?}");
+                rt.set_keyboard_inset(0.);
+                rt.set_viewport((320., 680.), 1.);
+                for _ in 0..12 { step(rt); }
+                ensure!(crate::proof::focused(rt, super::diff::FIND));
+                tap(rt, "diff-find-clear")?;
+                ensure!(crate::proof::focused(rt, super::diff::FIND)
+                    && rt.find("diff-find-clear").is_none() && rt.find("diff-find-status").is_none());
+                rt.ime(rune::Ime::Commit("modified".into()));
+                step(rt);
+                screenshot(rt, &dir.join("phone-working-copy-find-ready.png"))?;
+                tap(rt, "diff-find-submit")?;
+                ensure!(crate::proof::focused(rt, super::diff::FIND) && rt.elements().iter().any(|node| node.text.as_deref() == Some("1 of 1")));
                 rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
                 step(rt);
                 ensure!(crate::proof::focused(rt, super::diff::SCROLL));
@@ -4730,6 +4752,18 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
             "The capped search should show which requests were partially scanned"
         );
         screenshot(rt, &dir.join("review-partial-github-coverage.png"))?;
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((1280., 800.), 1.);
+        step(rt);
+        select_scope(rt, "review-filter/team")?;
+        screenshot(rt, &dir.join("review-team-freshness-125.png"))?;
+        let status = rt.elements().into_iter()
+            .find(|e| e.key.as_deref() == Some("review-feed-status"))
+            .context("Team refresh status")?;
+        let caption = status.text.as_deref().context("Review age")?;
+        let width = rune::text::measure(caption, &[], crate::ui::font(10.5, 500.), None).0;
+        ensure!(status.visible[2] + 0.5 >= width,
+            "Clipped {caption} at 125%: {} of {width}", status.visible[2]);
         select_scope(rt, "review-filter/saved")?;
         ensure!(rt.find("review-search-coverage").is_none());
         println!(
@@ -6353,6 +6387,7 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
     rt.key(app_chord('v'));
     wait(rt, |s| has_path(s.snapshot.review.tuicr.as_ref()))
         .with_context(|| format!("Image path for tuicr. Status: {}", rt.state.notice))?;
+    rt.set_touch_controls(true);
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
     tap(rt, "compact-review-agent")?;
@@ -6382,12 +6417,19 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
         .into_iter()
         .enumerate()
     {
-        let time = index as f64;
-        rt.touch(3, rune::TouchPhase::Started, x, y, time);
-        rt.frame(time + 0.6);
-        rt.touch(3, rune::TouchPhase::Ended, x, y, time + 0.7);
-        rt.resolve_popup(Some("attach-image"))
-            .context("Holding the phone agent terminal should offer Attach image")?;
+        if index == 0 {
+            rt.touch(3, rune::TouchPhase::Started, x, y, 0.);
+            rt.frame(0.6);
+            rt.touch(3, rune::TouchPhase::Ended, x, y, 0.7);
+            rt.resolve_popup(Some("attach-image"))
+                .context("Holding the phone agent terminal should offer Attach image")?;
+        } else {
+            tap(rt, "compact-terminal-input")?;
+            rt.ime(rune::Ime::Commit("Check rotation".into()));
+            step(rt);
+            screenshot(rt, &dir.join("review-phone-image-picker.png"))?;
+            tap(rt, "composer-attach-image")?;
+        }
         let (kind, options) = rt.file_dialog().context("Open the image picker")?;
         ensure!(
             kind == rune::FileDialogKind::Open
@@ -6415,6 +6457,12 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
             format!("The picker should paste {name} into the linked agent terminal")
         })?;
     }
+    ensure!(crate::proof::focused(rt, "compact-terminal-input"), "Review image picker lost draft focus");
+    let frame = rt.state.snapshot.review.agent.as_ref().context("Agent frame")?
+        .as_ref().map_err(|message| anyhow::anyhow!("{message}"))?;
+    let paths = frame.contents().replace('\n', "");
+    ensure!(paths.split_whitespace().filter(|part| part.contains("collie-image-")).count() == 3,
+        "Image paths should be separated even when the draft is still being edited");
     screenshot(rt, &dir.join("review-phone-image-attached.png"))?;
     ensure!(
         rt.state.snapshot.selected == selected,
@@ -10857,6 +10905,13 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             options[0] >= detail[0] && options[1] + options[3] <= 180.5,
             "Patch options overlap the pane switcher or keyboard: {options:?}, detail {detail:?}"
         );
+        for room in [180., 200., 212., 224., 180.] {
+            rt.set_keyboard_inset(390. - room);
+            for _ in 0..3 { step(rt); }
+            let (patch, _) = rt.presented("diff-scroll").context("Patch behind action search")?;
+            ensure!(patch[3] >= 21. && patch[1] + patch[3] <= room + 0.5,
+                "Keep a code line above the keyboard at {room}: {patch:?}");
+        }
         let wrapped = rt.state.review.display.wrap_lines;
         rt.key(Key::Enter.into());
         step(rt);
@@ -10883,6 +10938,39 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             );
         }
         ensure!(crate::proof::focused(rt, "patch-options-query"));
+        for key in ["patch-options-clear", "patch-options-search-back"] {
+            let (rect, _) = rt.presented(key).context("Action filter controls")?;
+            ensure!(rect[2] >= 44. && rect[3] >= 44. && rect[0] + rect[2] <= 320.5,
+                "Patch search target {key}: {rect:?}");
+        }
+        tap(rt, "patch-options-clear")?;
+        ensure!(crate::proof::focused(rt, "patch-options-query")
+            && rt.find("patch-options-clear").is_none());
+        rt.set_keyboard_inset(0.);
+        step(rt);
+        rt.paste("patch");
+        step(rt);
+        let choices: Vec<_> = rt.elements().into_iter().filter_map(|node| node.key)
+            .filter(|key| key.starts_with("patch-options-result/")).collect();
+        let refresh = choices.iter().position(|key| key == "patch-options-result/diff-refresh")
+            .context("Refresh patch in action search")?;
+        ensure!(choices.len() > 1);
+        for _ in 0..refresh {
+            rt.key(Key::Down.into());
+            step(rt);
+        }
+        rt.update(|s, _| s.review.pending = true);
+        step(rt);
+        ensure!(rt.find("patch-options-result/diff-refresh").is_none());
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(crate::proof::focused(rt, "patch-options-query")
+            && !rt.state.review.finder.open, "Enter ran another action when Refresh became unavailable: {choices:?}");
+        rt.update(|s, _| s.review.pending = false);
+        step(rt);
+        tap(rt, "patch-options-search-back")?;
+        ensure!(rt.state.review.patch_options_open && rt.state.review.patch_options_filter.is_none());
+        tap(rt, "patch-options-filter")?;
         crate::proof::android_back(rt);
         ensure!(
             rt.state.review.patch_options_filter.is_none()
@@ -10915,6 +11003,19 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         }
         screenshot(rt, &dir.join("review-phone-file-picker.png"))?;
         tap(rt, "diff-file-query")?;
+        rt.set_viewport((195., 640.), 1.);
+        step(rt);
+        screenshot(rt, &dir.join("review-file-picker-cover.png"))?;
+        rt.set_viewport((390., 800.), 1.);
+        step(rt);
+        let query_before = rt.presented("diff-file-query").context("Unfiltered files")?.0;
+        rt.ime(rune::Ime::Commit("no-such-file".into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-file-picker-cover-none.png"))?;
+        let query_after = rt.presented("diff-file-query").context("Filtered files")?.0;
+        ensure!(query_before == query_after,
+            "Filtering moved the input from {query_before:?} to {query_after:?}");
+        tap(rt, "diff-file-clear")?;
         rt.set_viewport((664.0, 800.0), 1.0);
         rt.set_display_features([rune::DisplayFeature::hinge(
             [320.0, 0.0, 24.0, 800.0],
@@ -10924,6 +11025,21 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.set_keyboard_inset(620.0);
         step(rt);
         ensure!(crate::proof::focused(rt, "diff-file-query"));
+        rt.set_keyboard_inset(640.);
+        step(rt);
+        rt.ime(rune::Ime::Commit("no-such-file".into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-file-picker-none.png"))?;
+        crate::proof::visible_controls(rt, &["diff-file-none", "diff-file-clear"])?;
+        let (clear, _) = rt.presented("diff-file-clear").context("Clear file query")?;
+        ensure!(clear[2] >= 44. && clear[3] >= 44.);
+        tap(rt, "diff-file-clear")?;
+        ensure!(crate::proof::focused(rt, "diff-file-query") && rt.find("diff-file-clear").is_none());
+        screenshot(rt, &dir.join("review-file-picker-short.png"))?;
+        let (results, _) = rt.presented("diff-file-picker-results").context("Short file list")?;
+        ensure!(results[3] >= 44., "The first file is clipped by the keyboard: {results:?}");
+        rt.set_keyboard_inset(620.);
+        step(rt);
         rt.ime(rune::Ime::Commit("large.txt".into()));
         step(rt);
         screenshot(rt, &dir.join("review-folded-file-picker-keyboard.png"))?;
@@ -12960,7 +13076,20 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .any(|node| node.focused && node.key.as_deref() == Some("task-link-url")),
         "Add link should focus the link field"
     );
+    rt.paste("example.invalid/missing-scheme");
+    rt.key(Key::Enter.into());
+    let start = Instant::now();
+    while rt.find("task-link-error").is_none() && start.elapsed() < Duration::from_secs(5) {
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screenshot(rt, &dir.join("command-task-link-error.png"))?;
+    crate::proof::visible_controls(rt, &["task-link-error", "task-link-url"])?;
+    ensure!(crate::proof::focused(rt, "task-link-url"));
+    rt.key(Key::Command('a').into());
     rt.paste(THREAD);
+    step(rt);
+    ensure!(rt.find("task-link-error").is_none(), "Correcting the URL left a stale link error");
     rt.key(Key::Enter.into());
     step(rt);
     wait(rt, |s| {
@@ -12994,6 +13123,17 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .any(|node| node.text.as_deref() == Some("1 link")),
         "The open list should show the thread by name and the footer should count it"
     );
+    let pr = rt.elements();
+    let inline = pr.iter().find(|node| node.key.as_deref() == Some("sidebar-pr-title/sample/alpha#2"))
+        .context("Selected task PR title")?;
+    ensure!(inline.visible[2] >= 60., "PR signals must leave room for the title");
+    for signal in ["Checks failing", "Changes requested"] {
+        ensure!(pr.iter().any(|node| node.text.as_deref() == Some(signal)
+            && node.rect[0] < inline.rect[0]
+            && node.rect[1] > inline.rect[1]
+            && node.visible[2] >= node.rect[2] - 1.),
+            "Sidebar must show {signal} below the PR title");
+    }
     screenshot(rt, &dir.join("command-task-links.png"))?;
     prove_wait_link(rt, dir, &agent.target, &link)?;
     tap(rt, &format!("task-link-remove/{}", link.id))?;
@@ -13100,7 +13240,9 @@ fn prove_wait_link(
     target: &Target,
     link: &collie::hq::TaskLink,
 ) -> Result<()> {
-    crate::proof::tap_terminal_action(rt, "park-task")?;
+    tap(rt, "terminal-actions")?;
+    crate::proof::visible_controls(rt, &["park-task"])?;
+    tap(rt, "park-task")?;
     step(rt);
     tap(rt, "wait-mode-manual")?;
     rt.update(|_, tx| tx.focus("wait-note", true));
@@ -13464,6 +13606,8 @@ pub(crate) fn prove_inspector_anchors(
             rt.update(|_, tx| tx.scroll_into_view_in("diff-discussion-scroll", &copy));
             step(rt);
             crate::proof::return_on(rt, &copy)?;
+            // Apply the clipboard completion before checking the focus it requested.
+            step(rt);
             let context = clipboard.text().context("Copied discussion excerpt")?;
             ensure!(
                 context.contains("https://github.com/sample/alpha/pull/1")
@@ -13487,7 +13631,9 @@ pub(crate) fn prove_inspector_anchors(
                         &rt.state.snapshot.review.agent,
                         "Discuss removed-thread."
                     ),
-                "The clipboard handoff should focus the linked agent and wait for a paste",
+                "Expected focus on {input} after copying feedback, got {:?} (correct recipient: {})",
+                rt.elements().iter().find(|node| node.focused).map(|node| &node.key),
+                route.target == *target,
             );
         }
         tap(rt, "review-back")?;
@@ -13844,11 +13990,43 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
         mounted < 70,
         "The file picker mounted {mounted} rows of a 1,200-file patch"
     );
+    let file_choice = |rt: &Runtime<State>| -> Result<usize> {
+        let key = crate::proof::search_highlight(rt, "diff-file-query", "diff-file-picker-results")?
+            .context("Current file choice")?;
+        Ok(key.strip_prefix("diff-file-pick/").context("File key")?.parse()?)
+    };
+    let first = file_choice(rt)?;
+    rt.key(Key::PageDown.into());
+    step(rt);
+    let page = file_choice(rt)?;
+    ensure!(page > first + 1 && page < first + 12, "File page from {first} to {page}");
+    crate::proof::visible_controls(rt, &[&format!("diff-file-pick/{page}")])?;
+    rt.key(Key::PageUp.into());
+    step(rt);
+    ensure!(file_choice(rt)? == first);
     for _ in 0..10 {
         rt.key(Key::Up.into());
         step(rt);
     }
     crate::proof::visible_controls(rt, &["diff-file-pick/1199"])?;
+    // A swipe through a large result list should move rows without
+    // rebuilding the surrounding patch or selecting a different file.
+    let (bounds, _) = rt.presented("diff-file-picker-results").context("File results")?;
+    let x = bounds[0] + bounds[2] / 2.;
+    let y = bounds[1] + 24.;
+    rt.touch(91, rune::TouchPhase::Started, x, y, 0.);
+    rt.frame(1. / 60.);
+    let before = rt.stats.rebuilds;
+    for frame in 1..=14 {
+        rt.touch(91, rune::TouchPhase::Moved, x, y + 10. * frame as f32, frame as f64 / 60.);
+        rt.frame(1. / 60.);
+    }
+    let rebuilds = rt.stats.rebuilds - before;
+    rt.touch(91, rune::TouchPhase::Ended, x, y + 140., 0.5);
+    step(rt);
+    ensure!(rt.find("diff-file-pick/1199").is_none() && rt.state.review.file == first,
+        "Dragging the picker should scroll the results without opening a file");
+    println!("Review file swipe across 1,200 results used {rebuilds} view rebuilds");
     rt.paste("chngs");
     for _ in 0..4 {
         step(rt);
@@ -14418,6 +14596,49 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
         s.review.highlight.is_some()
             && preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
+    let before = rt.state.review_agent_route().cloned();
+    let anchor = (rt.state.review.file, rt.state.review.highlight);
+    rt.set_touch_controls(true);
+    rt.set_viewport((390., 800.), 1.);
+    for _ in 0..5 { step(rt); }
+    tap(rt, "compact-review-agent")?;
+    let reveal = format!("review-question-details/{question}");
+    let jump = format!("review-question/{question}");
+    screenshot(rt, &dir.join("questions-phone.png"))?;
+    crate::proof::visible_controls(rt, &[&reveal, &jump])?;
+    tap(rt, &reveal)?;
+    screenshot(rt, &dir.join("questions-phone-open.png"))?;
+    for key in [&reveal, &jump] {
+        let (rect, _) = rt.presented(key).context("Review question action")?;
+        ensure!(rect[2] >= 44. && rect[3] >= 44., "{key} needs a touch target: {rect:?}");
+    }
+    tap(rt, "compact-terminal-input")?;
+    rt.set_keyboard_inset(375.);
+    for _ in 0..6 { step(rt); }
+    screenshot(rt, &dir.join("questions-phone-keyboard.png"))?;
+    crate::proof::visible_controls(rt, &["compact-terminal-input", "compact-terminal-send"])?;
+    rt.set_keyboard_inset(0.);
+    for _ in 0..6 { step(rt); }
+    tap(rt, &reveal)?;
+    tap(rt, &jump)?;
+    wait(rt, |s| s.active_compact_review_pane() == super::CompactPane::Detail && s.review.highlight.is_some())?;
+    screenshot(rt, &dir.join("questions-phone-patch.png"))?;
+    crate::proof::visible_controls(rt, &["review-detail-title", "review-detail-repository", "review-detail-pr-reference"])?;
+    ensure!(rt.presented("review-detail-title").context("Patch title")?.0[2] > 154.);
+    for width in [320., 500., 620.] {
+        rt.set_viewport((width, 800.), 1.);
+        for _ in 0..4 { step(rt); }
+        screenshot(rt, &dir.join(format!("questions-patch-{width}.png")))?;
+        crate::proof::visible_controls(rt, &["review-detail-title", "diff-options"])?;
+        let repository = rt.elements().into_iter().find(|node| {
+            node.key.as_deref() == Some("review-detail-repository")
+        });
+        ensure!(repository.and_then(|node| node.text).as_deref()
+            == Some("sample/alpha"));
+    }
+    ensure!(rt.state.review_agent_route() == before.as_ref()
+        && (rt.state.review.file, rt.state.review.highlight) == anchor);
+    rt.set_touch_controls(false);
     crate::proof::laptop_scale(rt, true);
     rt.set_viewport((1040.0, 640.0), 1.0);
     for _ in 0..5 {

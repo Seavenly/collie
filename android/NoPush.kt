@@ -6,6 +6,9 @@ import org.json.JSONObject
 @Suppress("UNUSED_PARAMETER")
 internal class ColliePush(activity: CollieActivity, emit: (String) -> Unit, changed: (Boolean) -> Unit) {
     val ready = false
+    fun delivery(feeds: JSONObject) = "Live listener · This build has no push support."
+    val canRetry = false
+    fun retry() {}
     fun resume() {}
     fun close() {}
     fun sync(feeds: JSONObject, enabled: Boolean) {}

@@ -1,0 +1,7 @@
+title state isDraft reviewDecision mergeable author { login }
+    labels(first: 20) { nodes { name color } }
+    latestOpinionatedReviews(last: 20) {
+      pageInfo { hasPreviousPage }
+      nodes { author { login __typename } state }
+    }
+    head: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }

@@ -13,8 +13,14 @@ fi
 # Stop on failure so the failing command is the last one printed.
 echo "Checking Android release feed"
 "$python" scripts/test-android-feed.py
-echo "Checking HQ push registration and delivery"
-"$python" scripts/test-hq-push.py
+echo "Checking Collie Server push registration and legacy delivery"
+# The standalone Python tests can run without Rust. A release check must
+# also verify authenticated registry changes across a server upgrade.
+if [[ -z "${COLLIE_TEST_SERVER:-}" ]]; then
+    cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
+    COLLIE_TEST_SERVER="${CARGO_TARGET_DIR:-server/target}/debug/collie-server"
+fi
+COLLIE_TEST_SERVER="$COLLIE_TEST_SERVER" "$python" scripts/test-hq-push.py
 for check in signing update host webview push alert-delivery; do
     echo "Checking test-android-$check.sh"
     bash "scripts/test-android-$check.sh"

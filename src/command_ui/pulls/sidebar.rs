@@ -1,4 +1,7 @@
-use crate::command_ui::sidebar::pt;
+use crate::command_ui::{
+    sidebar::{pt, touch_target},
+    task_row::Layout,
+};
 use collie::{
     backend::Target,
     review::{Overview, Pull},
@@ -53,7 +56,12 @@ fn row_key(target: &Target, key: &str) -> String {
     format!("{SIDEBAR_ROW}{}/{key}", target.block)
 }
 
-pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<El> {
+pub(in crate::command_ui) fn sidebar_rows(
+    s: &State,
+    target: &Target,
+    layout: Layout,
+) -> Option<El> {
+    let height = touch_target(layout.touch || s.compact_layout, ROW_HEIGHT);
     let open = entries(s, target);
     if open.is_empty() {
         return None;
@@ -99,57 +107,62 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
         let terminal = target.clone();
         let owned = key.to_owned();
         let keyboard = (terminal.clone(), owned.clone());
-        rows = rows.child(
-            row()
-                .key(row_key(target, key))
-                .w_full()
-                .h(ROW_HEIGHT)
-                .px(6.0)
-                .gap(5.0)
-                .items_center()
-                .radius(4.0)
-                .role("button")
-                .label(format!("Preview {description}"))
-                .help(description)
-                .focusable(true)
-                .focus_ring(1.0, -1.0, color(theme::LINK))
-                // These rows sit inside their agent's highlighted block: a light wash
-                // over it marks the one shown in the inspector and the one under the pointer.
-                .fill(if selected == Some(key) {
-                    color(theme::TEXT).alpha(0.1)
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .hover(color(theme::TEXT).alpha(0.06))
-                .on_press_tx(crate::journal::press("sidebar-pr", move |s, tx| {
-                    open_sidebar_row(s, &terminal, &owned, tx)
-                }))
-                .on_key(move |s, event, tx| sidebar_key(s, event, tx, &keyboard.0, &keyboard.1))
-                .children(
-                    status
-                        .as_ref()
-                        .map(|status| status.mark(&format!("sidebar-pr-mark/{key}"), false)),
-                )
-                .child(
-                    text(format!("#{reference}"))
-                        .font(font(pt(10.0), 500.0).mono())
-                        .color(color(theme::LINK)),
-                )
-                .child(
-                    text(title)
-                        .font(font(pt(11.0), 400.0))
-                        .color(color(theme::TEXT))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate()
-                        .help_when_truncated(title),
-                )
-                .children(
-                    wait.map(|wait| label(if wait.ready { "✓" } else { "◷" }).help(&wait.note)),
-                )
-                // How it stands, in words at the row's end, as Herdr's PR rows say it.
-                .children(status.as_ref().map(|status| status.words(pt(10.5)))),
-        );
+        rows =
+            rows.child(
+                col()
+                    .key(row_key(target, key))
+                    .w_full()
+                    .min_h(height)
+                    .px(6.0)
+                    .py(3.0)
+                    .justify_center()
+                    .radius(4.0)
+                    .role("button")
+                    .label(format!("Preview {description}"))
+                    .help(description)
+                    .focusable(true)
+                    .focus_ring(1.0, -1.0, color(theme::LINK))
+                    // These rows sit inside their agent's highlighted block: a light wash
+                    // over it marks the one shown in the inspector and the one under the pointer.
+                    .fill(if selected == Some(key) {
+                        color(theme::TEXT).alpha(0.1)
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover(color(theme::TEXT).alpha(0.06))
+                    .on_press_tx(crate::journal::press("sidebar-pr", move |s, tx| {
+                        open_sidebar_row(s, &terminal, &owned, tx)
+                    }))
+                    .on_key(move |s, event, tx| sidebar_key(s, event, tx, &keyboard.0, &keyboard.1))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(5.0)
+                            .items_center()
+                            .children(status.as_ref().map(|status| {
+                                status.mark(&format!("sidebar-pr-mark/{key}"), false)
+                            }))
+                            .child(
+                                text(format!("#{reference}"))
+                                    .font(font(pt(10.0), 500.0).mono())
+                                    .color(color(theme::LINK)),
+                            )
+                            .child(
+                                text(title)
+                                    .key(format!("sidebar-pr-title/{key}"))
+                                    .font(font(pt(11.0), 400.0))
+                                    .color(color(theme::TEXT))
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .truncate()
+                                    .help_when_truncated(title),
+                            )
+                            .children(wait.map(|wait| {
+                                label(if wait.ready { "✓" } else { "◷" }).help(&wait.note)
+                            })),
+                    )
+                    .children(status.as_ref().map(|status| status.words(pt(10.5)))),
+            );
     }
     if open.len() > SIDEBAR_LIMIT {
         let terminal = target.clone();
@@ -163,7 +176,7 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
                     preview_task(s, terminal.clone(), tx);
                 },
             )
-            .h(ROW_HEIGHT)
+            .h(height)
             .on_key(move |s, event, tx| more_key(s, event, tx, &keyboard)),
         );
     }
@@ -171,7 +184,7 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
         row()
             .key(format!("sidebar-pr-list/{}", target.block))
             .w_full()
-            .pl(25.0)
+            .pl(if layout.width < 220.0 { 8.0 } else { 25.0 })
             .pr(6.0)
             .gap(4.0)
             .items_stretch()

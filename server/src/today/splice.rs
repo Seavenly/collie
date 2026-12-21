@@ -1,0 +1,330 @@
+//! Line-preserving inbox edits. Undo finds the current task by identity,
+//! retaining annotations added after completion and the original line ending.
+use crate::notes::inbox::{self, Task};
+use anyhow::{Context, Result, ensure};
+use regex::Regex;
+use serde_json::{Value, json};
+use std::{ops::Range, sync::LazyLock};
+
+static DONE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \t]\*\*Done \d{4}-\d{2}-\d{2}\.\*\*([ \t]*)$").unwrap());
+const MISSING: &str = "That item is no longer open.";
+const INVALID: &str = "Invalid inbox edit record.";
+
+struct Document {
+    lines: Vec<String>,
+    ending: bool,
+    eol: &'static str,
+}
+fn strip(raw: &str) -> &str {
+    raw.trim_end_matches(['\r', '\n'])
+}
+fn eol(raw: &str) -> Option<&'static str> {
+    ["\r\n", "\n", "\r"].into_iter().find(|s| raw.ends_with(s))
+}
+fn task(raw: &str) -> Option<Task> {
+    inbox::extract(
+        strip(raw).trim_start().strip_prefix("- [ ]")?.trim_start(),
+        0,
+    )
+}
+impl Document {
+    fn new(text: &str) -> Self {
+        let mut start = 0;
+        let mut lines = Vec::new();
+        for end in inbox::BREAK.find_iter(text) {
+            lines.push(text[start..end.end()].to_string());
+            start = end.end();
+        }
+        if start < text.len() {
+            lines.push(text[start..].to_string());
+        }
+        let ending = eol(text).is_some();
+        let eol = lines.iter().find_map(|s| eol(s)).unwrap_or("\n");
+        Self { lines, ending, eol }
+    }
+    fn section(&self, name: &str) -> Result<Option<Range<usize>>> {
+        let mut start = None;
+        let mut end = None;
+        for (index, raw) in self.lines.iter().enumerate() {
+            let Some(heading) = raw.strip_prefix("## ") else {
+                continue;
+            };
+            if start.is_some() {
+                end.get_or_insert(index);
+            }
+            if heading.trim().eq_ignore_ascii_case(name) {
+                ensure!(
+                    start.is_none(),
+                    "wiki/inbox.md needs one ## {name} section."
+                );
+                start = Some(index + 1);
+            }
+        }
+        Ok(start.map(|i| i..end.unwrap_or(self.lines.len())))
+    }
+    fn open(&self) -> Result<Range<usize>> {
+        self.section("Open")?
+            .context("wiki/inbox.md needs one ## Open section.")
+    }
+    fn items(&self) -> Result<Vec<(usize, Task)>> {
+        Ok(self
+            .open()?
+            .filter_map(|i| Some((i, task(&self.lines[i])?)))
+            .collect())
+    }
+    fn insert(&mut self, at: usize, mut raw: String) {
+        if at > 0 && eol(&self.lines[at - 1]).is_none() {
+            self.lines[at - 1].push_str(self.eol);
+        }
+        if eol(&raw).is_none() {
+            raw.push_str(self.eol);
+        }
+        self.lines.insert(at, raw);
+    }
+    fn finish(self) -> String {
+        let mut text = self.lines.concat();
+        if !self.ending
+            && let Some(ending) = eol(&text)
+        {
+            text.truncate(text.len() - ending.len());
+        }
+        text
+    }
+    fn first(&self, mut range: Range<usize>) -> usize {
+        range
+            .find(|i| !self.lines[*i].trim().is_empty())
+            .unwrap_or(range.end)
+    }
+}
+
+pub(super) fn complete(content: &str, item: &Value, day: &str) -> Result<(String, Value)> {
+    let mut doc = Document::new(content);
+    let pos = item["line"]
+        .as_u64()
+        .and_then(|i| i.checked_sub(1))
+        .context(MISSING)? as usize;
+    let open = doc.open()?;
+    ensure!(
+        open.contains(&pos) && task(&doc.lines[pos]).is_some_and(|t| item["id"] == t.id),
+        MISSING
+    );
+    let original = doc.lines.remove(pos);
+    let previous = (pos > open.start).then(|| doc.lines[pos - 1].clone());
+    let done = format!(
+        "{} **Done {day}.**",
+        original.trim_end().replacen("- [ ]", "- [x]", 1)
+    );
+    let mut created = None;
+    if doc.section("Done")?.is_none() {
+        let padding = doc.lines.last().is_some_and(|s| !s.trim().is_empty());
+        created = Some(padding);
+        if padding {
+            doc.insert(doc.lines.len(), doc.eol.to_owned());
+        }
+        doc.insert(doc.lines.len(), "## Done".into());
+        doc.insert(doc.lines.len(), doc.eol.to_owned());
+    }
+    let to = doc.first(doc.section("Done")?.context(INVALID)?);
+    doc.insert(to, format!("{done}{}", eol(&original).unwrap_or(doc.eol)));
+    Ok((
+        doc.finish(),
+        json!({"original":original,"done":done,"position":pos,"previous":previous,"created_done":created}),
+    ))
+}
+
+pub(super) fn reopen(content: &str, id: &str, edit: &Value) -> Result<String> {
+    let mut doc = Document::new(content);
+    let done = doc
+        .section("Done")?
+        .context("wiki/inbox.md needs one ## Done section.")?;
+    let original = edit["original"].as_str().context(INVALID)?;
+    let mut matches = Vec::new();
+    for i in done.clone() {
+        let raw = &doc.lines[i];
+        let line = strip(raw);
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("- [x]") && !trimmed.starts_with("- [X]") {
+            continue;
+        }
+        let Some(stamp) = DONE.captures(line) else {
+            continue;
+        };
+        let mut reopened = format!("{}{}", &line[..stamp.get(0).unwrap().start()], &stamp[1]);
+        let mark = line.len() - trimmed.len() + 3;
+        reopened.replace_range(mark..mark + 1, " ");
+        if let Some(parsed) = task(&reopened)
+            && parsed.id == id
+        {
+            if edit["done"] == line || reopened == original.trim_end() {
+                reopened = original.to_owned();
+            } else {
+                reopened.push_str(&raw[line.len()..]);
+            }
+            matches.push((i, reopened, parsed.tag));
+        }
+    }
+    ensure!(
+        matches.len() == 1,
+        "That exact item is no longer in the Done section."
+    );
+    let (index, line, tag) = matches.pop().unwrap();
+    doc.lines.remove(index);
+    let mut header = done.start - 1;
+    if !edit["created_done"].is_null()
+        && doc.lines[header] == format!("## Done{}", doc.eol)
+        && doc.lines[done.start..done.end - 1] == [doc.eol]
+    {
+        if edit["created_done"] == true && header > 0 && doc.lines[header - 1] == doc.eol {
+            header -= 1;
+        }
+        doc.lines.drain(header..done.end - 1);
+    }
+    let opened = doc.open()?;
+    let items = doc.items()?;
+    ensure!(
+        !items.iter().any(|(_, t)| t.id == id),
+        "That item already appears in the Open section."
+    );
+    let mut destination = opened.start;
+    if let Some(prior) = edit["previous"].as_str() {
+        let pos = edit["position"].as_u64().context(INVALID)? as usize;
+        if pos > 0 && opened.contains(&(pos - 1)) && doc.lines[pos - 1] == prior {
+            destination = pos;
+        } else {
+            let anchors = opened
+                .filter(|i| doc.lines[*i] == prior)
+                .collect::<Vec<_>>();
+            if anchors.len() == 1 {
+                destination = anchors[0] + 1;
+            } else if let Some((i, _)) = items
+                .iter()
+                .rev()
+                .find(|(_, t)| t.tag == tag)
+                .or_else(|| items.last())
+            {
+                destination = i + 1;
+            }
+        }
+    }
+    doc.insert(destination, line);
+    Ok(doc.finish())
+}
+
+fn link(r: &Value) -> Option<String> {
+    let mut address = r["value"].clone();
+    match r["kind"].as_str()? {
+        "pr" => {
+            let (repo, n) = address.as_str()?.split_once('#')?;
+            address = format!("https://github.com/{repo}/pull/{n}").into();
+        }
+        "url" => (),
+        _ => return None,
+    }
+    let mut url = super::document::url(&address)?.to_owned();
+    for c in ['(', ')', '<', '>'] {
+        url = url.replace(c, &format!("%{:02X}", c as u32));
+    }
+    let label = r["label"].as_str()?.replace(['[', ']'], "");
+    (!label.is_empty()).then(|| format!(" [{label}]({url})"))
+}
+
+pub(super) fn keep(content: &str, item: &Value, day: &str) -> Result<(String, Value)> {
+    let mut doc = Document::new(content);
+    let tag = item["tag"].as_str().context(INVALID)?;
+    let title = item["title"]
+        .as_str()
+        .context(INVALID)?
+        .replace('\u{2014}', "-");
+    let source = item["source"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("brief")
+        .replace('\u{2014}', "-");
+    let mut line = format!("- [ ] {day} #{tag} {title} ({source}; morning brief)");
+    for s in item["refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(link)
+    {
+        line.push_str(&s);
+    }
+    let kept = task(&line).context("The brief item has no text to keep.")?;
+    let items = doc.items()?;
+    ensure!(
+        !items.iter().any(|(_, t)| t.id == kept.id),
+        "That item is already in the inbox."
+    );
+    let rank = |name: &str| match name {
+        "mine" => 0,
+        "waiting" => 1,
+        _ => 2,
+    };
+    let at = if let Some((i, _)) = items.iter().rev().find(|(_, t)| t.tag == tag) {
+        i + 1
+    } else if let Some((i, _)) = items.iter().find(|(_, t)| rank(&t.tag) > rank(tag)) {
+        *i
+    } else if let Some((i, _)) = items.last() {
+        i + 1
+    } else {
+        doc.first(doc.open()?)
+    };
+    doc.insert(at, line.clone());
+    Ok((doc.finish(), json!({"kept":kept.id,"line":line})))
+}
+
+pub(super) fn unkeep(content: &str, edit: &Value) -> Result<String> {
+    let mut doc = Document::new(content);
+    let matches = doc
+        .items()?
+        .into_iter()
+        .filter(|(_, t)| edit["kept"] == t.id)
+        .collect::<Vec<_>>();
+    ensure!(
+        matches.len() == 1 && edit["line"] == strip(&doc.lines[matches[0].0]),
+        "The kept item changed or is no longer unique in the inbox."
+    );
+    doc.lines.remove(matches[0].0);
+    Ok(doc.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const OPEN: &str = "## Open\r\n\r\n- [ ] 2026-11-16 #waiting Ask ops about DNS\r\n- [ ] 2026-11-05 #fyi Watch releases";
+    const DAY: &str = "2026-11-24";
+
+    #[test]
+    fn undo_preserves_line_endings_and_external_edits() -> Result<()> {
+        let id = Document::new(OPEN).items()?[0].1.id.clone();
+        let item = json!({"id":id,"line":3});
+        for suffix in ["", "\r\n\r\n## Done", "\r\n\r\n## Done\r\n"] {
+            let text = format!("{OPEN}{suffix}");
+            let (changed, edit) = complete(&text, &item, DAY)?;
+            assert!(changed.contains("DNS **Done 2026-11-24.**"));
+            assert_eq!(reopen(&changed, &id, &edit)?, text);
+            let edited = changed
+                .replace(DAY, "2026-11-25")
+                .replace("Watch", "Review");
+            assert_eq!(
+                reopen(&edited, &id, &edit)?,
+                text.replace("Watch", "Review")
+            );
+        }
+        assert!(complete(&format!("{OPEN}\n## Open"), &item, DAY).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn keep_requires_a_unique_unchanged_line_to_undo() -> Result<()> {
+        let item = json!({"tag":"waiting","title":"Nudge security","source":"standup",
+            "refs":[{"kind":"pr","value":"sample/alpha#5","label":"[PR]"}]});
+        let (kept, edit) = keep(OPEN, &item, DAY)?;
+        assert!(kept.contains("[PR](https://github.com/sample/alpha/pull/5)\r\n- [ ] 2026-11-05"));
+        assert!(keep(&kept, &item, DAY).is_err());
+        assert!(unkeep(&kept.replace("Nudge", "Ping"), &edit).is_err());
+        assert_eq!(unkeep(&kept, &edit)?, OPEN);
+        Ok(())
+    }
+}

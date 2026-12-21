@@ -322,7 +322,7 @@ were left unchanged.
 - With a live terminal open in the Android 16 emulator, changing the
   system font scale from 1.0 to 1.15 recreated the Activity. In 0.2.204
   an SSH channel closed outside Tokio and the app aborted. The regression
-  test in `android_ssh.rs` cancelled a real channel and hit the same panic.
+  test in `ssh.rs` cancelled a real channel and hit the same panic.
   The worker now drops pending readers within the runtime.
 - After upgrading to 0.2.205, four scale changes recreated the Activity
   in the same process with no panic. Live HQ reads resumed each time.

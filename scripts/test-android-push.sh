@@ -16,7 +16,8 @@ fun main() {
         "token" to "token", "project" to "project"))
     val key = ByteArray(32) { it.toByte() }
     val text = decryptPush(binding, key.copyOf(), bytes)
-    check(text == """{"id":"event","title":"Café · done","at":123}""")
+    check(text == """{"id":"event","title":"Café · done","at":123}""" ||
+          text == """{"at":123,"id":"event","title":"Café · done"}""")
     check(runCatching { decryptPush("wrong", key.copyOf(), bytes) }.isFailure)
     bytes[12] = (bytes[12].toInt() xor 1).toByte()
     check(runCatching { decryptPush(binding, key.copyOf(), bytes) }.isFailure)
@@ -33,3 +34,7 @@ print(hq_push.message(device, "event", "Café · done", 123)["message"]["data"][
 PY
 java -jar "$stage/test.jar" < "$stage/fixture"
 echo "PASS HQ push decryption, server binding and rejection of damaged messages"
+COLLIE_TEST_PUSH_ENVELOPE="$stage/rust" cargo test --locked --manifest-path server/Cargo.toml \
+    --lib push::tests::android_push_envelope -- --exact
+java -jar "$stage/test.jar" < "$stage/rust"
+echo "PASS Collie Server push decryption, server binding and rejection of damaged messages"

@@ -1,5 +1,6 @@
 //! A lost receipt can mean Rex already accepted the paste. Resolve it only
 //! for the exact draft, connection and terminal that opened this dialog.
+use crate::ui::ActionAvailability;
 use super::{Destination, drafts_mut, retry_needed};
 use crate::{State, theme, ui};
 use rune::{El, Tx, row};
@@ -106,7 +107,7 @@ pub(crate) fn dialog(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             .px(3.)
             .h(height)
             .min_w(44.)
-            .disabled(!current),
+            .disable_action_if(!current),
         )
         .child(rune::el().grow(1.))
         .child(
@@ -119,7 +120,7 @@ pub(crate) fn dialog(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             .press_on_return()
             .px(5.)
             .h(height)
-            .disabled(!current),
+            .disable_action_if(!current),
         );
     Some(
         ui::form_overlay("retry-overlay", bounds).padding(4.).child(

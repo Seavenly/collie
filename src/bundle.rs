@@ -19,8 +19,40 @@ pub struct Bundle {
     pub socket: Option<String>,
     hq: Option<Hq>,
     ssh: Option<Ssh>,
+    #[serde(default, deserialize_with = "pinned_profile")]
+    pub(crate) collie_ssh: Option<crate::servers::Config>,
     #[serde(skip)]
     resources: PathBuf,
+}
+
+fn pinned_profile<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<crate::servers::Config>, D::Error> {
+    use serde::de::Error;
+    let code = String::deserialize(input)?;
+    public_profile(&code).map(Some).map_err(D::Error::custom)
+}
+
+fn public_profile(code: &str) -> Result<crate::servers::Config> {
+    let config = crate::connection_ui::setup::parse(code)?;
+    ensure!(config.hq_token.is_empty(), "Use a public Collie setup code without --include-hq");
+    Ok(config)
+}
+
+// Rebuild the public setup code from an explicit allowlist. The packaging
+// process must never embed input verbatim, including ignored JSON fields.
+#[cfg(feature = "desktop")]
+pub(crate) fn package_profile() -> Result<()> {
+    use std::io::Read;
+    let mut code = String::new();
+    std::io::stdin().lock().take(4097).read_to_string(&mut code)?;
+    let config = public_profile(&code)?;
+    let public = serde_json::json!({
+        "name": config.name, "host": config.host, "port": config.port.parse::<u16>()?,
+        "user": config.user, "socket": config.socket, "fingerprint": config.fingerprint,
+    });
+    println!("collie-v1:{public}");
+    Ok(())
 }
 
 #[derive(Clone, Deserialize)]
@@ -64,6 +96,7 @@ pub struct Tunnel {
 
 impl Tunnel {
     pub fn new(mut bundle: Bundle, wake: Waker, use_bundle_hq: bool) -> Result<Option<Self>> {
+        ensure!(bundle.collie_ssh.is_none(), "Pinned profiles require embedded SSH");
         if !use_bundle_hq {
             bundle.hq = None;
         }
@@ -123,7 +156,7 @@ impl Tunnel {
             update = Some(Update::Unavailable(if self.direct_ssh() {
                 "The SSH connection was interrupted. Reconnecting…".into()
             } else {
-                "The HQ connection was interrupted. Retrying…".into()
+                "The Collie Server connection was interrupted. Retrying…".into()
             }));
         }
         if let Some(start) = &self.starting {
@@ -180,6 +213,7 @@ impl Bundle {
         Self {
             demo: false,
             socket: None,
+            collie_ssh: None,
             ssh: Some(Ssh {
                 host: config.host.clone(),
                 socket: config.socket.clone(),
@@ -224,6 +258,10 @@ impl Bundle {
             !bundle.demo,
             "This is a demo app. Package an app with a Rex connection to check it."
         );
+        #[cfg(not(target_os = "android"))]
+        if let Some(config) = &bundle.collie_ssh {
+            return Self::check_pinned(config);
+        }
         let private_socket = bundle.prepare_socket()?;
         let ssh = bundle.ssh.is_some();
         let mut forward = if ssh {
@@ -256,30 +294,57 @@ impl Bundle {
                 forward = Some(
                     bundle
                         .connect(|| {})
-                        .context("Could not open the HQ forward")?,
+                        .context("Could not open the Collie Server forward")?,
                 );
             }
             let (origin, token) = forward
                 .as_ref()
                 .and_then(|forward| forward.hq.as_ref())
-                .context("The HQ forward did not provide a connection")?;
+                .context("The Collie Server forward did not provide a connection")?;
             let attention =
-                hq::check_attention(origin, token).context("HQ connection check failed")?;
-            let live = attention
-                .agents
-                .iter()
-                .filter(|agent| agent.archived_at.is_none() && !agent.background_viewer);
-            let claude = live
-                .clone()
-                .filter(|agent| agent.provider == hq::Provider::Claude)
-                .count();
-            let codex = live
-                .filter(|agent| agent.provider == hq::Provider::Codex)
-                .count();
-            println!("HQ connected. Tracked conversations: {claude} Claude, {codex} Codex.");
+                hq::check_attention(origin, token).context("Collie Server connection check failed")?;
+            Self::print_attention(&attention);
         }
         drop(forward);
         drop(private_socket);
+        Ok(())
+    }
+
+    fn print_attention(attention: &hq::Attention) {
+        let live = attention
+            .agents
+            .iter()
+            .filter(|agent| agent.archived_at.is_none() && !agent.background_viewer);
+        let claude = live
+            .clone()
+            .filter(|agent| agent.provider == hq::Provider::Claude)
+            .count();
+        let codex = live
+            .filter(|agent| agent.provider == hq::Provider::Codex)
+            .count();
+        println!("HQ connected. Tracked conversations: {claude} Claude, {codex} Codex.");
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn check_pinned(config: &crate::servers::Config) -> Result<()> {
+        let profile = config.ssh_profile()?;
+        let identity = crate::servers::desktop::identity()?;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        // Dropping a russh channel schedules its close on the active runtime.
+        runtime.block_on(async {
+            let endpoint = crate::ssh::connect(&profile, &identity).await?;
+            let control = Control::connect_endpoint(&endpoint, crate::protocol::API_REVISION).await?;
+            println!("Rex connected ({}, API {})", control.version, control.api_revision);
+            Ok::<_, anyhow::Error>(())
+        })?;
+        if config.hq_port.is_empty() {
+            println!("Terminal only. Use --hq-token to check Collie Server.");
+        } else {
+            let forward = crate::ssh::HqForward::start(profile, identity, config.hq_port.parse()?)?;
+            let attention = hq::check_attention(&forward.origin, Path::new(&config.token_file))
+                .context("Collie Server connection check failed")?;
+            Self::print_attention(&attention);
+        }
         Ok(())
     }
 
@@ -293,23 +358,75 @@ impl Bundle {
             .map(|ssh| (ssh.host.as_str(), ssh.socket.as_str()))
     }
 
+    #[cfg(feature = "desktop")]
+    fn from_source(path: &OsStr) -> Result<Self> {
+        use std::io::Read;
+        let mut code = String::new();
+        std::fs::File::open(path)
+            .context("Cannot open Collie SSH setup file")?
+            .take(4097)
+            .read_to_string(&mut code)?;
+        let hq = std::env::var_os("COLLIE_SOURCE_HQ_PORT")
+            .map(|port| -> Result<Hq> {
+                Ok(Hq {
+                    client: None,
+                    token: std::env::var_os("COLLIE_HQ_TOKEN_FILE")
+                        .context("Missing Collie Server token file")?.into(),
+                    port: port.to_str().context("Invalid Collie Server port")?.parse()?,
+                })
+            })
+            .transpose()?;
+        Self {
+            demo: false,
+            socket: None,
+            ssh: None,
+            collie_ssh: Some(public_profile(&code)?),
+            hq,
+            resources: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        }
+        .validated()
+    }
+
     pub fn discover() -> Result<Option<Self>> {
         let executable = std::env::current_exe()?;
         let Some(resources) = resources_for(&executable) else {
+            #[cfg(feature = "desktop")]
+            if let Some(path) = std::env::var_os("COLLIE_SOURCE_SSH") {
+                return Self::from_source(&path).map(Some);
+            }
             return Ok(None);
         };
         // Bundles packaged as Rune Rex name their settings rune-rex.json.
-        let settings = match std::fs::read(resources.join("collie.json"))
-            .or_else(|_| std::fs::read(resources.join("rune-rex.json")))
-        {
-            Ok(settings) => settings,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e).context("Cannot open Collie app settings"),
-        };
+        let current = resources.join("collie.json");
+        let settings = match std::fs::symlink_metadata(&current) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::read(resources.join("rune-rex.json"))
+            }
+            Err(e) => Err(e),
+            Ok(_) => std::fs::read(current),
+        }
+        .context("Cannot open Collie app settings")?;
         let mut bundle: Self =
             serde_json::from_slice(&settings).context("Invalid Collie app settings")?;
         bundle.resources = resources;
-        Ok(Some(bundle))
+        bundle.validated().map(Some)
+    }
+
+    fn validated(mut self) -> Result<Self> {
+        let modes = [self.demo, self.socket.is_some(), self.ssh.is_some(), self.collie_ssh.is_some()];
+        ensure!(
+            modes.into_iter().filter(|selected| *selected).count() == 1,
+            "Choose one connection in the Collie app settings"
+        );
+        if let Some(config) = &mut self.collie_ssh {
+            if let Some(hq) = &self.hq {
+                ensure!(hq.client.is_none(), "Collie SSH does not use a Rex CLI");
+                config.hq_port = hq.port.to_string();
+                config.token_file = hq.token.to_str().context("Invalid token path")?.into();
+            }
+            config.validate()?;
+        }
+        Ok(self)
     }
 
     fn connect(&self, wake: impl FnOnce() + Send + 'static) -> Result<Forward> {
@@ -340,7 +457,7 @@ impl Bundle {
             let hq = self
                 .hq
                 .as_ref()
-                .context("The Collie app has no HQ configuration.")?;
+                .context("The Collie app has no Collie Server configuration.")?;
             let client = hq
                 .client
                 .as_ref()
@@ -384,7 +501,7 @@ impl Bundle {
             if self.ssh.is_some() {
                 "SSH forward unavailable."
             } else {
-                "Rex HQ forward unavailable. Connect to the host in Rex before opening Collie."
+                "Rex cannot forward Collie Server. Connect to the host in Rex before opening Collie."
             }
         );
         Ok(Forward {

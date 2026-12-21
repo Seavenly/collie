@@ -14,8 +14,7 @@ use crate::{
 use super::{Detail, ReviewState, Selection};
 
 fn copied(s: &mut State, tx: &mut Tx, value: String, message: &'static str) {
-    tx.copy(value);
-    navigation::set_confirmation(s, message, message, tx);
+    navigation::copy_with_feedback(s, value, message, message, tx);
 }
 
 pub(in crate::review_ui) fn line_context(
@@ -36,20 +35,38 @@ pub(in crate::review_ui) fn line_context(
 }
 
 pub(in crate::review_ui) fn copy_for_agent(s: &mut State, tx: &mut Tx, value: String, about: &str) {
-    tx.copy(value);
-    let has_agent = !s.review_companions().is_empty();
-    if has_agent {
-        s.review.show_agent = true;
-        s.sync_review_previews();
-        s.focus_review_agent(tx);
-    }
     let confirmation = format!("Copied {about}");
-    let details = if has_agent {
-        format!("{confirmation} for the agent")
-    } else {
-        confirmation.clone()
-    };
-    navigation::set_confirmation(s, &confirmation, &details, tx);
+    if s.review_companions().is_empty() {
+        navigation::copy_with_feedback(s, value, &confirmation, &confirmation, tx);
+        return;
+    }
+    let file = FileAddress::current(&s.review);
+    let highlight = s.review.highlight;
+    let serial = s.review.agent_serial;
+    let target = s.review_companion().map(|agent| agent.target().clone());
+    let focus = tx.focused().map(str::to_owned);
+    navigation::checked_copy(tx, value, move |s, tx| {
+        // A menu item can disappear on activation. Never take focus from a
+        // different control, patch or agent while waiting for the clipboard.
+        if s.review.open
+            && !s.show_notifications
+            && !s.review.pending
+            && file == FileAddress::current(&s.review)
+            && highlight == s.review.highlight
+            && serial == s.review.agent_serial
+            && target.as_ref() == s.review_companion().map(|agent| agent.target())
+            && !s.review_companions().is_empty()
+            && (tx.focused().is_none() || tx.focused() == focus.as_deref()
+                || tx.focused() == Some(s.review.patch_keyboard_target()))
+        {
+            s.review.show_agent = true;
+            s.sync_review_previews();
+            s.focus_review_agent(tx);
+            navigation::set_confirmation(s, &confirmation, &format!("{confirmation} for the agent"), tx);
+        } else {
+            tx.announce(confirmation, rune::LiveRegion::Polite);
+        }
+    });
 }
 
 pub(super) fn copy_report_href(s: &mut State, tx: &mut Tx, (href, verified): (String, bool)) {
@@ -64,8 +81,7 @@ pub(super) fn copy_report_href(s: &mut State, tx: &mut Tx, (href, verified): (St
             "Copied a line-number link for the report",
         )
     };
-    tx.copy(href);
-    navigation::set_confirmation(s, caption, details, tx);
+    navigation::copy_with_feedback(s, href, caption, details, tx);
 }
 
 pub(super) fn selection_report_href(
@@ -291,7 +307,7 @@ pub(in crate::review_ui) fn copy_linked_changes(s: &mut State, tx: &mut Tx) -> b
     true
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct FileAddress {
     patch_revision: u64,
     file_epoch: u64,

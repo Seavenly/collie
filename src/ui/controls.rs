@@ -4,6 +4,73 @@ use rune::{El, Tx};
 use super::chrome_button;
 use crate::State;
 
+/// Confirmation belongs to the view that requested the write. Replacing
+/// that view or starting a new copy invalidates the previous callback.
+#[derive(Default)]
+pub(crate) enum CopyState {
+    #[default]
+    Idle,
+    Pending(std::sync::Arc<()>),
+    Copied,
+    Failed,
+}
+
+impl CopyState {
+    pub fn write(
+        s: &mut State,
+        tx: &mut Tx,
+        field: fn(&mut State) -> &mut Self,
+        text: String,
+        success: &'static str,
+    ) {
+        let ticket = std::sync::Arc::new(());
+        *field(s) = Self::Pending(ticket.clone());
+        tx.copy_then(text, move |s: &mut State, result, tx| {
+            let state = field(s);
+            if !matches!(state, Self::Pending(current) if std::sync::Arc::ptr_eq(current, &ticket)) {
+                return;
+            }
+            let message = match result {
+                Ok(()) => {
+                    *state = Self::Copied;
+                    success
+                }
+                Err(rune::CopyError::Superseded) => {
+                    *state = Self::Idle;
+                    return;
+                }
+                Err(_) => {
+                    *state = Self::Failed;
+                    "Copy failed. Try again."
+                }
+            };
+            tx.announce(message, rune::LiveRegion::Polite);
+        });
+    }
+
+    pub fn copied(&self) -> bool {
+        matches!(self, Self::Copied)
+    }
+
+    pub fn failed(&self) -> bool {
+        matches!(self, Self::Failed)
+    }
+}
+
+/// Pair with a status label that gives the same information in text.
+pub(crate) fn progress_track(fraction: f32, ink: rune::Color) -> El {
+    rune::row()
+        .min_w(0.)
+        .h(4.)
+        .radius(2.)
+        .a11y_hidden()
+        .fill(super::color(crate::theme::BORDER))
+        .child(
+            rune::el().w_frac(fraction.clamp(0., 1.))
+                .h(4.).radius(2.).fill(ink),
+        )
+}
+
 pub(crate) fn target_size(touch: bool, desktop: f32) -> f32 {
     if touch { desktop.max(44.0) } else { desktop }
 }
@@ -19,8 +86,25 @@ impl ListViewport {
         move |pos| position.set(pos)
     }
 
+    /// Filtering selects a new result. Keeping the old top row anchored
+    /// can hide that selection when a one-row match expands to the full list.
+    pub fn search_results(&self, key: &'static str) -> El {
+        rune::col()
+            .key(key)
+            .no_scroll_anchor()
+            .on_scroll_offset(self.observe())
+    }
+
     pub fn offset(&self) -> f32 {
         self.0.get().offset[1]
+    }
+
+    /// A selection can have a pending reveal even before the offset changes.
+    /// Avoid repeatedly resetting a stationary list while the user types.
+    pub fn reset_search<T>(&self, selection: &mut Option<T>, key: &'static str, tx: &mut Tx) {
+        if selection.take().is_some() || self.offset() != 0. {
+            tx.scroll_to_y(key, 0.);
+        }
     }
 
     pub fn page(&self, count: usize) -> usize {
@@ -75,6 +159,8 @@ pub(crate) fn pane_tab(
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     chrome_button(key, title, active, action)
+        // A tab often fills its scroll viewport. Keep both horizontal edges visible.
+        .focus_ring(1., -1., super::color(crate::theme::LINK))
         .role("tab")
         .focus_selected(active)
         .h(44.0)
@@ -127,6 +213,80 @@ pub(crate) fn search_field(query: El, clear: Option<El>, height: f32, touch: boo
         .child(button.pin(None, Some((height - size) / 2.), Some(0.), None))
 }
 
+/// Find in a terminal or a report. Reserve room for two arrows, Done,
+/// the counter and the editable portion before fitting a clear button.
+pub(crate) const TOUCH_FIND_CLEAR_WIDTH: f32 = 312.;
+
+pub(crate) fn find_field(query: El, clear: Option<El>, touch: bool) -> El {
+    use super::{color, font};
+    use crate::theme;
+
+    let query = query.align_y(rune::Align::Center).px(7.);
+    let query = if touch {
+        query
+            .font(super::type_scale::body())
+            .min_w(44.)
+            .radius(5.)
+            .fill(color(theme::FIELD))
+            .border(1., color(theme::BORDER))
+            .focus_ring(1., -1., color(theme::LINK))
+    } else {
+        query.font(font(12., 500.))
+    };
+    search_field(query, clear, target_size(touch, 26.), touch)
+}
+
+pub(crate) fn find_row(
+    query: El,
+    counter: El,
+    actions: [El; 3],
+    height: f32,
+    touch: bool,
+) -> El {
+    use super::{color, font};
+    use crate::theme;
+
+    rune::row()
+        .w_full()
+        .h(height)
+        .items_center()
+        .gap(if touch { 1. } else { 6. })
+        .px(if touch { 4. } else { 8. })
+        .fill(color(theme::PANEL))
+        .child(query)
+        .child(
+            counter
+                .pl(if touch { 4. } else { 0. })
+                .role("status")
+                .shrink()
+                .min_w(0.)
+                .font(font(11., 500.))
+                .color(color(theme::MUTED))
+                .truncate(),
+        )
+        .children(actions.map(|action| {
+            if touch {
+                action.size(44., 44.).px(2.).preserve_focus_on_press(true)
+            } else {
+                action.h(25.).px(8.)
+            }
+        }))
+}
+
+pub(crate) fn search_width(width: f32) -> f32 {
+    (width - if width < 256. { 8. } else { 24. }).clamp(0., 610.)
+}
+
+// Reserve space for the task filters, a full result and its footer when
+// moving actions below the input. Both modes must make the same decision.
+pub(crate) fn search_bar_height(touch: bool, width: f32, height: f32) -> f32 {
+    if touch && width < 250. && super::search_height(height) >= 240. {
+        94.
+    } else {
+        50.
+    }
+}
+
 /// Keep the editable field and dismiss action in place between search modes.
 pub(crate) fn search_bar(
     query: El,
@@ -135,28 +295,44 @@ pub(crate) fn search_bar(
     close: El,
     touch: bool,
     width: f32,
+    height: f32,
 ) -> El {
     let compact = width < 360.0;
+    let narrow = width < 220.;
+    let query = if narrow { query.font(super::type_scale::result_title()) } else { query };
     let action = |control: El| {
         control
             .h(target_size(touch, 28.0))
             .min_w(if touch { 44.0 } else { 0.0 })
-            .px(if compact { 5.0 } else { 8.0 })
+            .px(if narrow { 3. } else if compact { 5.0 } else { 8.0 })
             .preserve_focus_on_press(true)
     };
+    let field = search_field(
+        query.tab_index(1).align_y(rune::Align::Center),
+        clear,
+        target_size(touch, 22.),
+        touch,
+    );
+    if height > 50. {
+        return rune::col()
+            .key("stacked-search-bar")
+            .w_full()
+            .h(height)
+            .px(7.)
+            .child(rune::row().w_full().h(50.).items_center().child(field))
+            .child(rune::row().w_full().gap(4.)
+                .child(action(switch).grow(1.))
+                .child(action(close)));
+    }
     rune::row()
+        .key("inline-search-bar")
         .w_full()
         .h(50.0)
-        .px(if compact { 6.0 } else { 12.0 })
+        .px(if narrow { 3. } else if compact { 6.0 } else { 12.0 })
         .items_center()
-        .gap(if compact { 3.0 } else { 8.0 })
-        .children((!compact).then(|| super::search_icon().a11y_hidden()))
-        .child(search_field(
-            query.tab_index(1).align_y(rune::Align::Center),
-            clear,
-            target_size(touch, 22.),
-            touch,
-        ))
+        .gap(if narrow { 2. } else if compact { 3.0 } else { 8.0 })
+        .children((!compact).then(|| super::search_icon().key("search-bar-icon").a11y_hidden()))
+        .child(field)
         .child(action(switch))
         .child(action(close))
 }
@@ -390,4 +566,19 @@ pub(crate) fn activity_ring(diameter: f32, tone: rune::Color, center: Option<El>
             .center()
             .children(center),
     )
+}
+
+/// Keep the visible size and baseline independent of the active font.
+pub(crate) fn more_button(
+    key: &str,
+    selected: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let ink = super::color(crate::theme::MUTED);
+    let shape = [1., 6.5, 12.].into_iter().fold(rune::Shape::new(), |shape, x| {
+        shape.rounded_rect([x, 6.5, 3., 3.], 1.5, ink)
+    });
+    chrome_button(key, "", selected, action)
+        .px(4.)
+        .child(rune::canvas(shape).size(16., 16.).a11y_hidden())
 }

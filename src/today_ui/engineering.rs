@@ -1,4 +1,5 @@
 //! A manual publication on the primary Today host. Only Generate requests research.
+use crate::ui::ActionAvailability;
 use super::{
     ReadingPane, brief_prose, chrome_button, color, font, label, prefix_key, scroll, surface,
     target_size, theme, warning,
@@ -7,7 +8,7 @@ use crate::{
     State,
     ui::{divider, primary_button},
 };
-use collie::today::{EngineeringPage, EngineeringResult, Story};
+use collie::today::{EngineeringPage, EngineeringResult, EngineeringWatch, Story};
 use rune::{El, Key, TextEdit, Tx, col, row, text};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -36,12 +37,13 @@ impl Section {
 #[derive(Default)]
 pub(super) struct Reader {
     pub(super) open: bool,
+    watch: Option<EngineeringWatch>,
     section: Section,
     cursor: u64,
     pub(super) page: Option<EngineeringPage>,
     expanded: Option<u64>,
     recommendations: bool,
-    copied: Option<u64>,
+    copy: crate::ui::controls::CopyState,
     pub(super) pending: Option<(Receiver<EngineeringResult>, bool)>,
     pub(super) check: Option<Instant>,
     error: Option<String>,
@@ -55,7 +57,7 @@ fn request(s: &mut State, action: &str, story: u64, value: i8) {
     let checking = reader.check.take().is_some() && action == "read" && reader.page.is_some();
     reader.error = None;
     let Some(worker) = &s.today.worker else {
-        reader.error = Some("Connect to HQ to load Engineering Brief.".into());
+        reader.error = Some("Connect to Collie Server to load Engineering Brief.".into());
         return;
     };
     let run = reader.page.as_ref().map(|p| &p.run);
@@ -78,7 +80,7 @@ fn navigate(s: &mut State, tx: &mut Tx, section: Section, cursor: u64) {
     r.cursor = cursor;
     r.page = None;
     r.expanded = None;
-    r.copied = None;
+    r.copy = Default::default();
     tx.scroll_to_y(SCROLL, 0.0);
     request(s, "read", 0, 0);
 }
@@ -90,6 +92,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     s.today.reading_pane = ReadingPane::Brief;
     s.compact_today_terminal = false;
     s.today.engineering.open = true;
+    s.today.engineering.watch = s.today.worker.as_ref().map(|worker| worker.watch_engineering());
     navigate(s, tx, Section::Edition, 0);
     tx.focus_when_shown("today-brief", tx.by_keys());
 }
@@ -104,16 +107,20 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !r.open {
         return false;
     }
-    // A running edition occupies the entire compact reading pane. Keep
-    // the deadline while covered so returning checks immediately, once.
-    if r.check.is_some_and(|at| Instant::now() >= at) {
-        if !s.today.open || (s.compact_layout
-            && (s.compact_today_terminal || s.today.reading_pane != ReadingPane::Brief))
-        {
-            return false;
+    // Keep the change pending while covered or writing. A workspace
+    // event can signal a different client's edits even during research,
+    // so it always needs a full page rather than a progress-only reply.
+    let covered = !s.today.open || (s.compact_layout
+        && (s.compact_today_terminal || s.today.reading_pane != ReadingPane::Brief));
+    if !covered && r.pending.is_none() {
+        let changed = r.watch.as_ref().is_some_and(EngineeringWatch::changed);
+        if changed {
+            r.check = None;
         }
-        request(s, "read", 0, 0);
-        return true;
+        if changed || r.check.is_some_and(|at| Instant::now() >= at) {
+            request(s, "read", 0, 0);
+            return true;
+        }
     }
     let Some((reply, checking)) = &mut r.pending else {
         return false;
@@ -121,7 +128,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     match reply.try_recv() {
         Err(TryRecvError::Empty) => return false,
         Err(TryRecvError::Closed) => {
-            r.error = Some("HQ disconnected. Reload to check progress.".into())
+            r.error = Some("Collie Server disconnected. Reload to check progress.".into())
         }
         Ok(Err(error)) => r.error = Some(error),
         Ok(Ok(page)) => {
@@ -137,7 +144,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 r.cursor = first.id;
             }
             if page.running && r.section == Section::Edition && r.cursor == 0 {
-                let wait = Duration::from_secs(12);
+                let wait = r.watch.as_ref().map_or(Duration::from_secs(12), EngineeringWatch::progress_interval);
                 r.check = Some(Instant::now() + wait);
                 tx.wake_after(wait);
             }
@@ -163,7 +170,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.announce(error, rune::LiveRegion::Polite);
     }
     r.pending = None;
+    tx.wake_after(Duration::ZERO);
     true
+}
+
+fn source_host(address: &str) -> Option<String> {
+    let uri = address.parse::<ureq::http::Uri>().ok()?;
+    if uri.scheme_str() != Some("https") {
+        return None;
+    }
+    uri.host().map(str::to_owned)
 }
 
 fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
@@ -198,15 +214,16 @@ fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
     }
     let mut links = Vec::new();
     for (idx, (author, address)) in sources.into_iter().enumerate() {
+        let Some(host) = source_host(address) else { continue };
         let url = address.clone();
-        if !url.starts_with("https://") {
-            continue;
+        if links.is_empty() {
+            card = card.child(label("Inspired by").key(key("sources")));
         }
         links.push(url.clone());
         card = card.child(
             chrome_button(
                 &key(&format!("evidence-{idx}")),
-                &format!("↗ {author}"),
+                "",
                 false,
                 move |s, tx| {
                     if let Err(error) = tx.open_url(&url) {
@@ -214,9 +231,17 @@ fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
                     }
                 },
             )
-            .h(height)
+            .label(format!("Open {author} at {host}"))
+            .h(height.max(40.))
             .px(4.)
             .w_full()
+            .gap(6.)
+            .child(
+                col().grow(1.).min_w(0.)
+                    .child(label(author).color(color(theme::TEXT)).truncate())
+                    .child(label(host).font(crate::ui::type_scale::metadata()).truncate()),
+            )
+            .child(label("↗").color(color(theme::LINK)))
             .help(address),
         );
     }
@@ -256,7 +281,7 @@ fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
                 })
                 .h(height)
                 .px(7.)
-                .disabled(s.hq_worker.is_none())
+                .disable_action_if(s.hq_worker.is_none())
                 .help(
                     "Edit the suggested task and choose where to run it before starting an agent",
                 ),
@@ -270,7 +295,7 @@ fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
                 )
                 .h(height)
                 .px(6.)
-                .disabled(s.today.engineering.pending.is_some()),
+                .disable_action_if(s.today.engineering.pending.is_some()),
             ),
     )
 }
@@ -281,10 +306,8 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
     let expanded = reader.expanded == Some(id);
     let key = |name: &str| format!("engineering/{id}/{name}");
     let url = story.url.clone();
-    let origin = url.parse::<ureq::http::Uri>().ok();
-    let host = origin.as_ref()
-        .filter(|uri| uri.scheme_str() == Some("https"))
-        .and_then(|uri| uri.host());
+    let domain = source_host(&url);
+    let host = domain.as_deref();
     let source = if narrow || story.duration.is_empty() {
         story.medium.clone()
     } else {
@@ -327,7 +350,7 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
         })
         .h(height)
         .px(5.0)
-        .disabled(reader.pending.is_some())
+        .disable_action_if(reader.pending.is_some())
     };
     if expanded {
         card = card.child(brief_prose::view(&story.detail, false));
@@ -350,16 +373,17 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
         };
         if let Some(host) = host {
             let address = url.clone();
-            let copied = reader.copied == Some(id);
+            let copied = reader.copy.copied();
             card = card.child(
                 row().w_full().items_center().gap(6.)
                     .child(label(host).min_w(0.).grow(1.).wrap_anywhere().selectable(true))
                     .child(
                         chrome_button(&key("copy-link"), if copied { "Copied" } else { "Copy link" },
                             false, move |s, tx| {
-                                tx.copy(address.clone());
-                                s.today.engineering.copied = Some(id);
-                                tx.announce("Source link copied", rune::LiveRegion::Polite);
+                                crate::ui::controls::CopyState::write(
+                                    s, tx, |s| &mut s.today.engineering.copy,
+                                    address.clone(), "Source link copied",
+                                );
                             })
                             .label(format!("Copy source link for {}", story.title))
                             .min_w(72.)
@@ -367,10 +391,15 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
                             .h(height),
                     ),
             );
+            if reader.copy.failed() {
+                card = card.child(warning("Copy failed. Select the link below to copy it manually.").key(key("copy-error")))
+                    .child(label(&url).key(key("source-address")).wrap_anywhere().selectable(true));
+            }
         }
         card = card
             .child(
                 group()
+                    .key(key("idea-actions"))
                     .children((!story.idea.is_empty()).then(|| toggle(
                         "idea_saved",
                         if story.idea_saved {
@@ -393,11 +422,12 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
                         })
                         .px(5.0)
                         .h(height)
-                        .disabled(s.hq_worker.is_none()),
+                        .disable_action_if(s.hq_worker.is_none()),
                     ),
             )
             .child(
                 group()
+                    .key(key("ratings"))
                     .child(toggle("rating", "More like this", story.rating == 1, 1))
                     .child(toggle("rating", "Less like this", story.rating == -1, -1)),
             );
@@ -420,7 +450,7 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
                 .px(4.0)
                 .min_w(0.0)
                 .shrink()
-                .disabled(host.is_none())
+                .disable_action_if(host.is_none())
                 .label(format!("{} at {}", story.medium, host.unwrap_or("unavailable source")))
                 .help(&story.url),
             )
@@ -446,7 +476,7 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
                     expanded,
                     move |s, tx| {
                         s.today.engineering.expanded = (!expanded).then_some(id);
-                        s.today.engineering.copied = None;
+                        s.today.engineering.copy = Default::default();
                         tx.scroll_into_view_in(SCROLL, format!("engineering/{id}/card"));
                     },
                 )
@@ -460,8 +490,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
     let r = &s.today.engineering;
     let height = target_size(touch, 28.0);
     let busy = r.pending.is_some();
-    let mut tabs = row()
-        .key("engineering/tabs")
+    let tabs = row()
+        .key("engineering/navigation")
         .w_full()
         .items_center()
         .gap(2.0)
@@ -478,6 +508,18 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
             .px(3.0),
         )
         .child(rune::el().grow(1.0));
+    let mut sections = row()
+        .key("engineering/tabs")
+        .role("tablist")
+        .label("Engineering brief")
+        .focus_group()
+        .on_key(|_: &mut State, event, tx| {
+            crate::ui::browse_tabs(
+                &["engineering/edition", "engineering/saved", "engineering/ideas"],
+                event, tx, None,
+            )
+        })
+        .gap(2.);
     for (section, title) in [
         (
             Section::Edition,
@@ -490,8 +532,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
         (Section::Saved, "Saved"),
         (Section::Ideas, "Ideas"),
     ] {
-        tabs = tabs.child(
-            chrome_button(
+        sections = sections.child(
+            crate::ui::controls::pane_tab(
                 &format!("engineering/{}", section.name()),
                 title,
                 r.section == section,
@@ -500,25 +542,30 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
             .px(if width < 230.0 { 2.0 } else { 6.0 })
             .min_w(target_size(touch, 32.0))
             .h(height)
-            .disabled(busy),
+            .disable_action_if(busy),
         );
     }
     let mut body = col().w_full().gap(8.0).py(4.0);
     // Failed actions can originate many screens below the first story.
     // Keep recovery in view without jumping the reader back to the top.
     let error_strip = r.error.as_ref().map(|error| {
+        if s.today.worker.is_none() {
+            return crate::connection_ui::hq_unavailable(
+                "engineering/servers", "Connect to Collie Server to load the engineering brief.",
+            ).key("engineering/error");
+        }
         row().items_center().w_full().gap(6.).py(4.)
             .child(warning(error).key("engineering/error")
                 .grow(1.).min_w(0.).max_lines(3).help_when_truncated(error))
             .child(chrome_button("engineering/reload", "Reload", false, |s, _| {
                 request(s, "read", 0, 0)
-            }).h(height).disabled(busy))
+            }).h(height).disable_action_if(busy))
     });
     if let Some(page) = &r.page {
         if r.section == Section::Edition && r.cursor == 0 {
             if page.running {
                 body = body.child(
-                    label("Researching on HQ… You can leave Today.")
+                    label("Researching on Collie Server… You can leave Today.")
                         .key("engineering/running")
                         .wrap(),
                 );
@@ -530,13 +577,13 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                     body = body.child(text("Engineering brief").key("engineering/welcome").font(font(19.0, 650.0).lh(24.0))
                         .color(color(theme::TEXT)).wrap())
                         .child(brief_prose::view("Catch up on model releases, AI news, developer tools and career advice in five minutes or less.", false).key("engineering/explanation"))
-                        .child(label("Uses Codex on HQ only when you generate a brief.").key("engineering/manual").wrap());
+                        .child(label("Uses Codex on Collie Server only when you generate a brief.").key("engineering/manual").wrap());
                     body = body.child(
                         primary_button("engineering/generate", "Generate brief", |s, _| {
                             request(s, "generate", 0, 0);
                         })
                         .h(height)
-                        .disabled(busy || r.error.is_some()),
+                        .disable_action_if(busy || r.error.is_some()),
                     );
                 }
             }
@@ -554,7 +601,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                     )
                     .px(5.0)
                     .h(height)
-                    .disabled(busy || cursor == 0),
+                    .disable_action_if(busy || cursor == 0),
                 );
             }
             body = body.child(nav);
@@ -581,8 +628,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                         request(s, "generate", 0, 0);
                     })
                     .h(height)
-                    .help("Use Codex on HQ to look for new stories")
-                    .disabled(busy || r.error.is_some()),
+                    .help("Use Codex on Collie Server to look for new stories")
+                    .disable_action_if(busy || r.error.is_some()),
                 );
             }
             body = body
@@ -654,7 +701,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
             };
             true
         })
-        .child(tabs)
+        .child(tabs.child(sections))
         .child(divider().key("engineering/divider"))
         .children(error_strip)
         .child(scroll(SCROLL, body))

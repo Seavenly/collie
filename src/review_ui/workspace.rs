@@ -24,6 +24,7 @@ pub(super) fn view(
             body,
             crate::local_html::view(s, touch_controls).key("review-report-pane"),
             linked,
+            touch_controls,
         );
     }
     match &r.detail {
@@ -33,6 +34,7 @@ pub(super) fn view(
             body,
             diff::view(s, diff, touch_controls, header),
             linked,
+            touch_controls,
         ),
         Detail::Tuicr(target) => {
             let review = tuicr::pane(s, target);
@@ -60,7 +62,7 @@ pub(super) fn view(
     }
 }
 
-fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
+fn patch_panes(s: &State, body: El, patch: El, linked: bool, touch_controls: bool) -> El {
     let body = body.on_layout_tx(|s: &mut State, [_, _, width, height], tx| {
         let was_beside = sizing::agent_beside_patch(s);
         let width_changed = s.review.agent_split.layout(width);
@@ -99,7 +101,7 @@ fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
                 .shrink()
                 .child(agent::view(s, None))
         };
-        if let Some(view) = questions::view(s) {
+        if let Some(view) = questions::view(s, touch_controls) {
             companion = if beside {
                 companion
                     .child(divider())

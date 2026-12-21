@@ -1,0 +1,479 @@
+//! Commands invoked locally by agents, including while the service is offline.
+//! Unrecognized syntax falls back to Python. Once a
+//! command starts, errors are final so a side effect can never be replayed.
+mod dismissals;
+pub mod hooks;
+mod patch;
+mod pins;
+pub(crate) use pins::line as title_line;
+mod session;
+mod tasks;
+use crate::{database, host, publish, rex};
+use anyhow::{Context, Result, ensure};
+use clap::{Args, Parser, Subcommand};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::{ffi::OsString, path::PathBuf};
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Manage Collie workspaces, agent sessions and terminal attention."
+)]
+struct Cli {
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Serve the workspace on loopback
+    Serve {
+        /// Listen on this TCP port, or choose an available port with 0
+        #[arg(long, default_value_t = 8765)]
+        port: u16,
+    },
+    /// Test a workspace upgrade on an in-memory copy without changing the database
+    CheckUpgrade { database: PathBuf },
+    /// Record Claude Code usage windows on this host
+    SetupClaudeUsage,
+    #[command(hide = true)]
+    RecordClaude { root: PathBuf },
+    /// Launch Claude Code with Collie hooks and pass all arguments to Claude
+    Claude,
+    /// Read a Claude Code hook event from standard input
+    ClaudeHook,
+    /// Read a Codex hook event from standard input
+    CodexHook,
+    /// Print opt-in settings for Claude Code
+    ClaudeSettings,
+    /// Print the Codex hooks.json fragment for session tracking
+    CodexHooks,
+    #[command(hide = true)]
+    LaunchInteractive(crate::launch::provider::Interactive),
+    #[command(hide = true)]
+    ConversationTicket(crate::launch::resume::conversation::Ticket),
+    #[command(hide = true)]
+    ResumeTicket(crate::launch::resume::Ticket),
+    /// Restart the specified conversation with current hooks
+    Restart {
+        #[arg(long)]
+        conversation: String,
+    },
+    /// Print a sample Today brief
+    BriefExample {
+        #[arg(long)]
+        date: String,
+    },
+    /// Validate a Today brief
+    CheckBrief {
+        #[arg(long)]
+        date: String,
+        file: PathBuf,
+    },
+    /// Save a brief from its standup terminal
+    PublishBrief {
+        #[arg(long)]
+        run: String,
+        file: PathBuf,
+    },
+    /// Print the directory for this task’s report and assets
+    ReportDir,
+    /// Build a review link for a pull request or local patch
+    ReportPatchLink(patch::Patch),
+    /// Describe a session by ID, unique prefix or conversation ID
+    Session {
+        reference: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Associate a pull request with an agent session
+    LinkPr {
+        pr: String,
+        #[arg(long)]
+        remove: bool,
+        /// Mark this conversation as reviewing the pull request
+        #[arg(long)]
+        review: bool,
+        /// Target a tracked conversation by ID instead of the current terminal
+        #[arg(long, value_name = "ID")]
+        conversation: Option<String>,
+    },
+    /// Keep a URL with an agent session
+    Link {
+        url: String,
+        #[arg(long, default_value = "")]
+        label: String,
+        #[arg(long)]
+        remove: bool,
+        /// Target a tracked conversation by ID instead of the current terminal
+        #[arg(long, value_name = "ID")]
+        conversation: Option<String>,
+    },
+    /// List links for an agent session
+    Links {
+        /// Target a tracked conversation by ID instead of the current terminal
+        #[arg(long, value_name = "ID")]
+        conversation: Option<String>,
+    },
+    /// Name an agent session
+    Rename {
+        name: String,
+        /// Target a tracked conversation by ID instead of the current terminal
+        #[arg(long, value_name = "ID")]
+        conversation: Option<String>,
+    },
+    /// List requests dismissed in Collie
+    Dismissals {
+        #[arg(long, default_value_t = 20, allow_negative_numbers = true)]
+        limit: i64,
+        #[arg(long,value_parser=["brief","reply","tool","approval","ask"])]
+        source: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Publish an HTML file as this task’s report
+    PublishReport {
+        file: PathBuf,
+        /// Print only the portable report URL
+        #[arg(long)]
+        url: bool,
+    },
+    /// Record a question for this terminal
+    Ask(Ask),
+    /// Publish progress and decisions for the tracked task
+    UpdateTask {
+        summary: Option<String>,
+        /// Record a decision, repeating the flag for more decisions
+        #[arg(long)]
+        decision: Vec<String>,
+        /// Remove the saved summary
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Pin a decision to this conversation
+    Decided(Note),
+    /// Pin a note to this conversation
+    Fyi(Note),
+    /// List questions and notes for this conversation
+    Pins {
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value_t = 100)]
+        limit: i64,
+    },
+    /// Record a reply to a question by ID or "last"
+    Answer {
+        id: String,
+        /// Keep this answer in the pin history
+        #[arg(long)]
+        answer: Option<String>,
+    },
+    /// Park this terminal until a timer expires or the wait is cleared
+    Wait {
+        note: String,
+        #[arg(long,group="timer",required_unless_present_any=["until","until_cleared"])]
+        seconds: Option<i64>,
+        /// Duration or local time on the Rex host
+        #[arg(long, group = "timer")]
+        until: Option<String>,
+        #[arg(long, group = "timer")]
+        until_cleared: bool,
+        #[arg(long)]
+        link: Option<String>,
+        /// Target a tracked conversation by ID instead of the current terminal
+        #[arg(long, value_name = "ID")]
+        conversation: Option<String>,
+    },
+    /// Wait for approval, merge or any change to a GitHub pull request
+    WaitPr {
+        pr: String,
+        #[arg(long = "for", default_value = "approval", value_parser = ["approval", "merge", "change"])]
+        condition: String,
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Target a tracked conversation by ID instead of the current terminal
+        #[arg(long, value_name = "ID")]
+        conversation: Option<String>,
+    },
+    /// Show this terminal’s current wait
+    ShowWait,
+    /// Clear this terminal’s wait
+    ClearWait,
+}
+
+#[derive(Args)]
+struct Note {
+    body: String,
+    /// Stable event ID for deduplication
+    #[arg(long)]
+    key: Option<String>,
+}
+
+#[derive(Args)]
+struct Ask {
+    #[command(flatten)]
+    note: Note,
+    /// Also post to the notification center
+    #[arg(long)]
+    notify: bool,
+    /// Open this pull request at the question
+    #[arg(long, value_name = "OWNER/REPO#N")]
+    review: Option<String>,
+    /// Repository-relative path in the review
+    #[arg(long, value_name = "PATH")]
+    file: Option<String>,
+    /// Changed text to find in the file
+    #[arg(long, value_name = "TEXT")]
+    find: Option<String>,
+    /// Brief context for comparing the choices
+    #[arg(long, default_value = "")]
+    context: String,
+    /// Add a choice, repeating the flag for more choices
+    #[arg(long, value_name = "KEY=TEXT")]
+    option: Vec<String>,
+    /// Highlight a choice
+    #[arg(long, value_name = "KEY")]
+    recommend: Option<String>,
+}
+
+pub enum Dispatch {
+    Done,
+    Compatibility,
+    Serve(u16),
+    Hook(&'static str),
+}
+
+pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
+    let mut args = args.peekable();
+    let name = args.next();
+    // Preserve every argument including --, --help and non-UTF-8 paths.
+    // Claude must also inherit the caller's umask.
+    if args.peek().is_some_and(|s| s == "claude") {
+        args.next();
+        crate::launch::provider::claude(args.collect())?;
+        return Ok(Dispatch::Done);
+    }
+    let native = args
+        .peek()
+        .is_some_and(|s| s == "serve" || s == "check-upgrade");
+    let cli = match Cli::try_parse_from(name.into_iter().chain(args)) {
+        Ok(cli) => cli,
+        Err(error) if native || !error.use_stderr() => error.exit(),
+        Err(_) => return Ok(Dispatch::Compatibility),
+    };
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+    Ok(match cli.action {
+        Action::Serve { port } => Dispatch::Serve(port),
+        Action::CheckUpgrade { database } => {
+            database::check_upgrade(&database)?;
+            Dispatch::Done
+        }
+        Action::CodexHook => Dispatch::Hook("codex"),
+        Action::ClaudeHook => Dispatch::Hook("claude"),
+        Action::Claude => unreachable!("Claude arguments bypass parsing"),
+        Action::SetupClaudeUsage => {
+            crate::usage::setup()?;
+            Dispatch::Done
+        }
+        Action::RecordClaude { root } => {
+            crate::usage::record(&root);
+            Dispatch::Done
+        }
+        action => {
+            if execute(action)? {
+                Dispatch::Done
+            } else {
+                Dispatch::Compatibility
+            }
+        }
+    })
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn execute(action: Action) -> Result<bool> {
+    match action {
+        Action::ClaudeSettings | Action::CodexHooks => {
+            crate::launch::settings::print(if matches!(action, Action::ClaudeSettings) {
+                "claude"
+            } else {
+                "codex"
+            })?;
+            return Ok(true);
+        }
+        Action::LaunchInteractive(launch) => return launch.run().await,
+        Action::ConversationTicket(ticket) => return ticket.run().await,
+        Action::ResumeTicket(ticket) => return ticket.run().await,
+        _ => (),
+    }
+    if let Action::ReportPatchLink(patch) = action {
+        println!("{}", patch.link().await?);
+        return Ok(true);
+    }
+    if let Action::BriefExample { date } = action {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&crate::brief::document::example(&date)?)?
+        );
+        return Ok(true);
+    }
+    if let Action::CheckBrief { date, file } = action {
+        crate::brief::document::checked(&file, &date)?;
+        println!("ok");
+        return Ok(true);
+    }
+    let root = host::state()?;
+    let mut db = database::initialize(&root)?;
+    use serde_json::json;
+    match action {
+        Action::PublishBrief { run, file } => {
+            let address = rex::terminal().await?;
+            let path = crate::brief::publish(&mut db, &run, &address, &file).await?;
+            println!("{}", path.display());
+            return Ok(true);
+        }
+        Action::Restart { conversation } => {
+            let target = tokio::task::spawn_blocking(move || {
+                crate::launch::resume::restart::cli(&root, &mut db, &conversation)
+            })
+            .await??;
+            println!("{target}");
+            return Ok(true);
+        }
+        Action::Session { reference, json } => {
+            session::show(&root, &mut db, &reference, json)?;
+            return Ok(true);
+        }
+        Action::Dismissals {
+            limit,
+            source,
+            json,
+        } => {
+            dismissals::list(&db, limit, source, json)?;
+            return Ok(true);
+        }
+        Action::LinkPr { .. }
+        | Action::Link { .. }
+        | Action::Links { .. }
+        | Action::Rename { .. } => {
+            tasks::run(&mut db, action).await?;
+            return Ok(true);
+        }
+        Action::Wait {
+            note,
+            seconds,
+            until,
+            until_cleared,
+            link,
+            conversation,
+        } => {
+            crate::waits::cli(&mut db,conversation,json!({"note":note,"seconds":seconds,"when":until,"manual":until_cleared,"link":link})).await?;
+            return Ok(true);
+        }
+        Action::WaitPr {
+            pr,
+            condition,
+            note,
+            conversation,
+        } => {
+            crate::waits::cli(
+                &mut db,
+                conversation,
+                json!({"note":note,"pr":pr,"condition":condition}),
+            )
+            .await?;
+            return Ok(true);
+        }
+        _ => (),
+    }
+    let address = rex::terminal().await?;
+    match action {
+        Action::ShowWait => println!("{}", crate::waits::show(&db, address)?),
+        Action::ReportDir => publish::report(&root, &mut db, address, None, false)?,
+        Action::PublishReport { file, url } => {
+            publish::report(&root, &mut db, address, Some(&file), url)?
+        }
+        command => {
+            let behavior = if matches!(command, Action::Pins { .. }) {
+                TransactionBehavior::Deferred
+            } else {
+                TransactionBehavior::Immediate
+            };
+            let tx = db.transaction_with_behavior(behavior)?;
+            database::check(&tx)?;
+            let result = match command {
+                Action::UpdateTask {
+                    summary,
+                    decision,
+                    clear,
+                } => {
+                    update_task(&tx, address, summary, decision, clear)?;
+                    None
+                }
+                Action::ClearWait => {
+                    tx.execute("DELETE FROM waits WHERE id IN (SELECT id FROM active_waits WHERE session=? AND block=?)",address)?;
+                    None
+                }
+                Action::ReportDir | Action::PublishReport { .. } => unreachable!(),
+                command => Some(pins::run(&tx, address, command)?),
+            };
+            tx.commit()?;
+            if let Some(line) = result {
+                println!("{line}");
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn active_agent(db: &Connection, session: &str, block: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT id FROM agent_sessions WHERE session=? AND block=? AND archived_at IS NULL
+        ORDER BY rowid DESC LIMIT 1",
+            [&session, &block],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn update_task(
+    db: &Connection,
+    [session, block]: [String; 2],
+    summary: Option<String>,
+    decisions: Vec<String>,
+    clear: bool,
+) -> Result<()> {
+    let decisions: Vec<_> = decisions.iter().map(|s| s.trim()).collect();
+    let text = summary.as_deref().unwrap_or_default().trim();
+    if clear {
+        ensure!(
+            summary.is_none() && decisions.is_empty(),
+            "Choose either a task summary or --clear."
+        );
+    } else {
+        ensure!(
+            (1..=2048).contains(&text.chars().count()),
+            "Supply a task summary of 1–2,048 characters or use --clear."
+        );
+        ensure!(
+            decisions.len() <= 8
+                && decisions
+                    .iter()
+                    .all(|d| (1..=320).contains(&d.chars().count())),
+            "Include up to eight decisions of 1–320 characters each."
+        );
+    }
+    let agent = active_agent(db, &session, &block)?
+        .context("This terminal has no tracked Claude or Codex task.")?;
+    if clear {
+        db.execute("DELETE FROM agent_standing WHERE agent=?", [&agent])?;
+        db.execute("DELETE FROM agent_last_reply WHERE agent=?", [&agent])?;
+    } else {
+        db.execute("INSERT INTO agent_standing(agent,summary,decisions,updated) VALUES(?,?,?,?)
+            ON CONFLICT(agent) DO UPDATE SET summary=excluded.summary, decisions=excluded.decisions, updated=excluded.updated",
+            params![agent,text,serde_json::to_string(&decisions)?,jiff::Timestamp::now().as_second()])?;
+    }
+    Ok(())
+}

@@ -44,6 +44,9 @@ struct SearchRequest {
 pub(super) struct Readers {
     pub catalog: watch::Receiver<Catalog>,
     pub preview: PreviewReader,
+    // Browser leases belong to this connection, across focus changes.
+    // Dropping the connection cancels all listeners and their streams.
+    pub forwards: tokio::task::JoinSet<()>,
     catalog_request: watch::Sender<u64>,
     task: JoinHandle<()>,
 }
@@ -65,6 +68,7 @@ impl Readers {
         Self {
             catalog,
             preview: PreviewReader::start_for(endpoint, wake, Role::Command),
+            forwards: tokio::task::JoinSet::new(),
             catalog_request,
             task: catalog_task,
         }

@@ -163,7 +163,7 @@ fn undo_button(s: &State, offer: &Offer, touch: bool) -> El {
             .label(format!("Undo {}. {}", offer.caption, offer.title))
             .preserve_focus_on_press(true)
             .help(if s.today.worker.is_none() {
-                "Undo is available after HQ reconnects"
+                "Undo is available after Collie Server reconnects"
             } else {
                 "Undo this inbox decision"
             }),

@@ -297,7 +297,7 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
             })
             .children(
                 (short_landscape && (!tight || tracking_hint.is_none()))
-                    .then(|| super::compact_agent_context(s))
+                    .then(|| super::compact_review_context(s))
                     .flatten(),
             )
             .children(tracking_hint.filter(|_| tight).map(|message| {

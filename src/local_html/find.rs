@@ -1,9 +1,9 @@
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 
 use super::native::{self, FindStatus};
 use crate::{
     State, theme,
-    ui::{button, color, font, label},
+    ui::{chrome_button, color, controls, label},
 };
 
 const INPUT: &str = "browser-find-input";
@@ -123,13 +123,16 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
         FindStatus::Missing => Some("No matches".into()),
         FindStatus::Unavailable => Some("Search unavailable".into()),
     };
-    let count = if very_narrow && let FindStatus::Found(Some((active, total))) = find.result {
+    let inline = touch && width >= controls::TOUCH_FIND_CLEAR_WIDTH;
+    let count = if (very_narrow || inline)
+        && let FindStatus::Found(Some((active, total))) = find.result
+    {
         Some(format!("{active}/{total}"))
     } else {
         None
     };
     let arrow = |key, title, name, backwards| {
-        button(key, title, move |s, tx| {
+        chrome_button(key, title, false, move |s, tx| {
             step(s, backwards);
             if !touch || tx.by_keys() {
                 tx.focus(INPUT, true);
@@ -138,6 +141,7 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
         .press_on_return()
         .preserve_focus_on_press(touch)
         .label(name)
+        .help(name)
         .h(control_height)
         .min_w(if touch { control_height } else { 0.0 })
         .px(8.0)
@@ -150,6 +154,13 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
         result.as_deref().map(|status| {
             let text = if let Some(count) = &count {
                 count
+            } else if inline {
+                match find.result {
+                    FindStatus::Searching => "…",
+                    FindStatus::Missing => "0",
+                    FindStatus::Unavailable => "Error",
+                    _ => status,
+                }
             } else if narrow {
                 status.strip_prefix("Match ").unwrap_or(status)
             } else {
@@ -170,36 +181,48 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
             .gap(if packed { 3.0 } else { 6.0 })
             .px(if packed { 4.0 } else { 10.0 })
     };
-    let controls = row_controls()
-        .h(if touch { 48.0 } else { 33.0 })
-        .child(
-            text_input(&find.query, font(12.0, 500.0))
-                .key(INPUT)
-                .role("searchbox")
-                .label("Find in page")
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .px(7.0)
-                .h(if touch { control_height } else { 26.0 })
-                .align_y(rune::Align::Center)
-                .color(color(theme::TEXT))
-                .placeholder("Find in page…", color(theme::MUTED))
-                .on_edit(|s: &mut State| {
-                    &mut s.html.find.as_mut().expect("browser find is open").query
-                })
-                .on_input_key(input_key),
-        )
-        .children((!touch).then(&status).flatten());
-    let close = button("browser-find-close", "×", |s, tx| {
-        dismiss(s, tx);
-    })
+    let query = controls::search_input(
+        &find.query,
+        INPUT,
+        "Find in page",
+        "local-html-surface",
+        if touch { "Find…" } else { "Find in page…" },
+    )
+    .on_edit(|s: &mut State| &mut s.html.find.as_mut().expect("browser find is open").query)
+    .on_input_key(input_key);
+    let clear = (inline && !find.query.text.is_empty()).then(|| {
+        controls::clear_search("browser-find-clear", INPUT, touch, |s, _| {
+            if let Some(find) = &mut s.html.find {
+                find.query.clear();
+                poll(s);
+            }
+        })
+        .tab_index(-1)
+    });
+    let field = controls::find_field(query, clear, touch);
+    let close = chrome_button(
+        "browser-find-close",
+        if touch { "Done" } else { "×" },
+        false,
+        |s, tx| {
+            dismiss(s, tx);
+        },
+    )
     .press_on_return()
     .label("Close Find")
     .shortcut_hint("Escape")
     .h(control_height)
     .min_w(if touch { control_height } else { 0.0 })
-    .px(8.0);
+    .px(if touch { 2. } else { 8. });
+    if inline {
+        let [previous, next] = navigation;
+        let counter = status().unwrap_or_else(|| text(""));
+        return controls::find_row(field, counter, [previous, next, close], 48., touch);
+    }
+    let controls = row_controls()
+        .h(if touch { 48.0 } else { 33.0 })
+        .child(field)
+        .children((!touch).then(&status).flatten());
     let (controls, results) = if narrow {
         (
             controls.child(close),

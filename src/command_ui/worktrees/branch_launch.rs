@@ -65,7 +65,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Ok(Err(error)) => Some(error),
             Err(TryRecvError::Closed) => {
-                Some("Lost the HQ reply. Check the Rex tabs for the review.".into())
+                Some("Lost the Collie Server reply. Check the Rex tabs for the review.".into())
             }
             Err(TryRecvError::Empty) => None,
         }

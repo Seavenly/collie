@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use collie::{
     backend::Target,
@@ -15,10 +15,10 @@ use crate::{
     State,
     command_ui::finder::match_words,
     theme,
-    ui::{chrome_button, color, font, label},
+    ui::{chrome_button, color, controls, font, label},
 };
 
-const INPUT: &str = "git-base-input";
+pub(super) const INPUT: &str = "git-base-input";
 const LIST: &str = "git-base-options";
 const VISIBLE_CHOICES: usize = 80;
 const PAGE_ROWS: usize = 6;
@@ -39,9 +39,10 @@ pub(super) struct Picker {
     pub root: String,
     mode: Mode,
     destination: Destination,
-    query: TextEdit,
+    pub(super) query: TextEdit,
     cursor: Option<String>,
     cursor_query: String,
+    viewport: controls::ListViewport,
 }
 
 impl Picker {
@@ -53,16 +54,17 @@ impl Picker {
             query: TextEdit::new(""),
             cursor: None,
             cursor_query: String::new(),
+            viewport: Default::default(),
         }
     }
 
-    fn active(&self, choices: &[Choice<'_>]) -> Option<usize> {
+    fn active(&self, choices: &[Choice]) -> Option<usize> {
         if self.cursor_query == self.query.text
             && let Some(reference) = &self.cursor
         {
             return choices
                 .iter()
-                .position(|choice| choice.reference == reference);
+                .position(|choice| &choice.reference == reference);
         }
         (!choices.is_empty()).then_some(0)
     }
@@ -80,8 +82,8 @@ fn current(git: &WorktreeView) -> Option<(&Picker, &Target, &Repository)> {
     (repo.root == picker.root).then_some((picker, target, repo))
 }
 
-struct Choice<'a> {
-    reference: &'a str,
+struct Choice {
+    reference: String,
     badge: &'static str,
     kind: Option<&'static str>,
 }
@@ -99,7 +101,7 @@ fn references(branches: &Branches) -> impl Iterator<Item = (&str, bool)> + Clone
         )
 }
 
-fn options<'a>(repo: &'a Repository, picker: &Picker) -> Vec<Choice<'a>> {
+fn options(repo: &Repository, picker: &Picker) -> Vec<Choice> {
     let Some(branches) = &repo.branches else {
         return Vec::new();
     };
@@ -150,22 +152,22 @@ fn options<'a>(repo: &'a Repository, picker: &Picker) -> Vec<Choice<'a>> {
                     score,
                     !preferred,
                     name,
-                    Choice {
-                        reference,
-                        badge,
-                        kind: kind.filter(|_| duplicates.contains(branch)),
-                    },
+                    reference,
+                    badge,
+                    kind.filter(|_| duplicates.contains(branch)),
                 )
             })
         })
         .collect();
-    choices.sort_unstable_by(|a, b| {
-        (a.0, a.1, &a.2, a.3.reference).cmp(&(b.0, b.1, &b.2, b.3.reference))
-    });
+    choices.sort_unstable_by(|a, b| (a.0, a.1, &a.2, a.3).cmp(&(b.0, b.1, &b.2, b.3)));
     choices
         .into_iter()
         .take(VISIBLE_CHOICES)
-        .map(|(_, _, _, branch)| branch)
+        .map(|(_, _, _, reference, badge, kind)| Choice {
+            reference: reference.to_owned(),
+            badge,
+            kind,
+        })
         .collect()
 }
 
@@ -275,10 +277,11 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             choose(s, &base, tx);
         }
     } else {
+        let page = picker.viewport.page(choices.len()) as isize;
         let delta = match event.key {
             Key::Up => -1,
-            Key::PageUp => -(PAGE_ROWS as isize),
-            Key::PageDown => PAGE_ROWS as isize,
+            Key::PageUp => -page,
+            Key::PageDown => page,
             _ => 1,
         };
         let index = cursor.map_or(0, |index| {
@@ -312,9 +315,15 @@ pub(super) fn start_review(s: &mut State, tx: &mut Tx, target: &Target, root: &s
     start(s, tx, target, root, Mode::Topic);
 }
 
-fn destination_button(picker: &Picker, dest: Destination, key: &str, title: &str) -> El {
+fn destination_button(
+    picker: &Picker,
+    dest: Destination,
+    key: &str,
+    title: &str,
+    touch: bool,
+) -> El {
     let active = picker.destination == dest;
-    chrome_button(key, title, active, move |s, tx| {
+    let button = chrome_button(key, title, active, move |s, tx| {
         if let Some(picker) = s.command.worktree.compare.as_mut()
             && matches!(picker.mode, Mode::Topic)
         {
@@ -324,7 +333,12 @@ fn destination_button(picker: &Picker, dest: Destination, key: &str, title: &str
             tx.focus(INPUT, false);
         }
     })
-    .checked(active)
+    .checked(active);
+    if touch {
+        button.h(44.).min_w(44.).grow(1.)
+    } else {
+        button
+    }
 }
 
 pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch: bool) -> El {
@@ -363,56 +377,9 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch
         }
         return actions;
     };
-    let choices = options(repo, picker);
+    let choices: Rc<[Choice]> = options(repo, picker).into();
     let active = picker.active(&choices);
-    let mut list = col().w_full().gap(3.0);
-    for (index, choice) in choices.iter().enumerate() {
-        let reference = choice.reference.to_owned();
-        let name = escaped_path(branch_name(&reference));
-        let description = choice
-            .kind
-            .map_or_else(|| name.to_string(), |kind| format!("{name}, {kind} branch"));
-        let mut item = row()
-            .key(option_key(&reference))
-            .role("option")
-            .focusable(true)
-            .focus_selected(active == Some(index))
-            .press_on_return()
-            .label(description)
-            .help(escaped_path(&reference))
-            .w_full()
-            .h(25.0)
-            .px(7.0)
-            .gap(6.0)
-            .items_center()
-            .radius(4.0)
-            .fill(color(if active == Some(index) {
-                theme::SELECTED
-            } else {
-                theme::CHROME
-            }))
-            .hover(color(theme::option_hover(active == Some(index))))
-            .child(
-                text(name)
-                    .font(font(11.0, 500.0).mono())
-                    .color(color(theme::TEXT))
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-            );
-        let metadata = [
-            choice.kind,
-            (!choice.badge.is_empty()).then_some(choice.badge),
-        ];
-        for caption in metadata.into_iter().flatten() {
-            item = item.child(label(caption));
-        }
-        list = list.child(
-            item.on_press_tx(crate::journal::press("branch-choice", move |s, tx| {
-                choose(s, &reference, tx)
-            })),
-        );
-    }
+    let mut list = col().key("git-branch-rows").w_full().gap(3.);
     if choices.is_empty() {
         list = list.child(
             label(if let Some(error) = &repo.branch_error {
@@ -432,6 +399,21 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch
             })
             .wrap(),
         );
+    } else {
+        let keys = Rc::clone(&choices);
+        let rows = Rc::clone(&choices);
+        let height = super::control_size(touch, 25.);
+        list = list
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                choices.len(),
+                height,
+                move |_: &State, index| option_key(&keys[index].reference).into(),
+                move |_: &State, index| {
+                    choice_row(&rows[index], active == Some(index), touch, height)
+                },
+            )
+            .virtual_overscan(1., 0.6);
     }
     let (heading, placeholder, leave) = match &picker.mode {
         Mode::Compare => (None, "Find a base branch", "Close"),
@@ -464,7 +446,7 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch
         .controls(LIST)
         .help("Use Up, Down, Page Up, or Page Down to browse the matching branches")
         .single_line()
-        .h(28.0)
+        .align_y(rune::Align::Center)
         .grow(1.0)
         .min_w(0.0)
         .px(6.0)
@@ -482,18 +464,32 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch
         })
         .on_input_change(|s: &mut State, tx| {
             if let Some(picker) = &mut s.command.worktree.compare {
-                picker.cursor = None;
+                picker.viewport.reset_search(&mut picker.cursor, LIST, tx);
             }
-            tx.scroll_to_instant(LIST, 0.0, 0.0);
         })
         .on_input_key(input_key);
     if let Some(active) = active {
-        search = search.active_descendant(option_key(choices[active].reference));
+        search = search.active_descendant(option_key(&choices[active].reference));
     }
-    let mut panel = col().key("git-branch-picker").w_full().gap(6.0);
+    let clear = (!picker.query.text.is_empty()).then(|| {
+        controls::clear_search("git-base-clear", INPUT, touch, |s, tx| {
+            if let Some(picker) = &mut s.command.worktree.compare {
+                picker.query.clear();
+                picker.viewport.reset_search(&mut picker.cursor, LIST, tx);
+            }
+        })
+        .tab_index(-1)
+    });
+    let search = controls::search_field(search, clear, super::control_size(touch, 28.), touch);
+    let mut panel = col()
+        .key("git-branch-picker")
+        .w_full()
+        .gap(if touch { 4. } else { 6. });
     if matches!(picker.mode, Mode::Topic) {
         panel = panel.child(
             row()
+                .key("git-review-destination")
+                .w_full()
                 .items_center()
                 .gap(4.0)
                 .child(destination_button(
@@ -501,34 +497,52 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch
                     Destination::Native,
                     "git-review-native",
                     "Native diff",
+                    touch,
                 ))
                 .child(destination_button(
                     picker,
                     Destination::Tuicr,
                     "git-review-tuicr",
                     "tuicr",
+                    touch,
                 )),
         );
     }
-    if let Some(heading) = heading {
-        panel = panel.child(label(heading.as_str()).key("git-branch-step").wrap());
+    if let Some(heading) = heading.filter(|_| !touch || !matches!(picker.mode, Mode::Topic)) {
+        let title = label(&heading).key("git-branch-step");
+        panel = panel.child(if touch {
+            title.truncate().help_when_truncated(&heading)
+        } else {
+            title.wrap()
+        });
     }
+    let results = picker.viewport.search_results(LIST)
+        .role("listbox")
+        .label("Matching branches")
+        .w_full();
+    let results = if touch {
+        results.grow(1.).min_h(0.)
+    } else {
+        results.h((choices.len().clamp(1, PAGE_ROWS) as f32) * 28.)
+    };
     let panel = panel
         .child(
-            row().w_full().items_center().gap(4.0).child(search).child(
-                chrome_button("git-compare-close", leave, false, close)
-                    .press_on_return()
-                    .h(26.0)
-                    .px(7.0),
-            ),
+            row()
+                .key("git-branch-search")
+                .w_full()
+                .items_center()
+                .gap(4.0)
+                .child(search)
+                .child(
+                    chrome_button("git-compare-close", leave, false, close)
+                        .press_on_return()
+                        .h(super::control_size(touch, 26.))
+                        .min_w(super::control_size(touch, 0.))
+                        .px(7.0),
+                ),
         )
         .child(
-            col()
-                .key(LIST)
-                .role("listbox")
-                .label("Matching branches")
-                .w_full()
-                .h((choices.len().clamp(1, PAGE_ROWS) as f32) * 28.0)
+            results
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -545,4 +559,50 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch
     } else {
         panel
     }
+}
+
+fn choice_row(choice: &Choice, selected: bool, touch: bool, height: f32) -> El {
+    let reference = choice.reference.to_owned();
+    let name = escaped_path(branch_name(&reference));
+    let description = choice
+        .kind
+        .map_or_else(|| name.to_string(), |kind| format!("{name}, {kind} branch"));
+    let mut item = row()
+        .key(option_key(&reference))
+        .role("option")
+        .focusable(true)
+        .focus_selected(selected)
+        .press_on_return()
+        .label(description)
+        .help(escaped_path(&reference))
+        .w_full()
+        .h(height)
+        .px(7.0)
+        .gap(6.0)
+        .items_center()
+        .radius(4.0)
+        .fill(color(if selected {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
+        .hover(color(theme::option_hover(selected)))
+        .child(
+            text(name)
+                .font(font(if touch { 13. } else { 11. }, 500.).mono())
+                .color(color(theme::TEXT))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    let metadata = [
+        choice.kind,
+        (!choice.badge.is_empty()).then_some(choice.badge),
+    ];
+    for caption in metadata.into_iter().flatten() {
+        item = item.child(label(caption));
+    }
+    item.on_press_tx(crate::journal::press("branch-choice", move |s, tx| {
+        choose(s, &reference, tx)
+    }))
 }

@@ -84,7 +84,7 @@ fn refresh(r: &mut ReviewState) {
     let sent = r
         .worker
         .as_ref()
-        .ok_or_else(|| "Reconnect HQ to read saved tuicr notes.".into())
+        .ok_or_else(|| "Reconnect Collie Server to read saved tuicr notes.".into())
         .and_then(|worker| {
             worker
                 .send(Action::PinnedComments(scope))
@@ -114,7 +114,7 @@ pub(super) fn receive(
 pub(super) fn interrupted(r: &mut ReviewState) {
     if r.local_comments.pending {
         r.local_comments.pending = false;
-        r.local_comments.error = Some("Reconnect HQ, then refresh the saved notes.".into());
+        r.local_comments.error = Some("Reconnect Collie Server, then refresh the saved notes.".into());
     }
 }
 

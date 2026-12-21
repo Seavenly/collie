@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import shutil
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -234,7 +235,8 @@ import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 root = Path(os.environ["BRIEF_FIXTURE"])
-host = [sys.executable, os.environ["BRIEF_HOST"]]
+host = ([os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER")
+        else [sys.executable, os.environ["BRIEF_HOST"]])
 prompt = sys.argv[-1]
 assert "skills/standup/SKILL.md" in prompt and "notes with spaces" in prompt
 day = re.search(r"for (\\d{4}-\\d{2}-\\d{2})", prompt)[1]
@@ -277,25 +279,28 @@ time.sleep(60)
             "flavor": "com.superlogical.terminal.shell", "options": {
                 "shell": "none", "cwd": str(root), "command": command}}}}],
     }), text=True, env=env))
-    serve = [interpreter, str(HOST), "serve", "--port", "0"]
+    server = os.environ.get("COLLIE_TEST_SERVER")
+    serve = ([server] if server else [interpreter, str(HOST)]) + ["serve", "--port", "0"]
     if focus_delay == "reply":
-        env["PYTHONPATH"] = str(HOST.parent)
-        serve[1:1] = ["-c", """
-import os, runpy, sys, time
+        # Hold the Rex call made by the launcher, independent of which server
+        # owns the claim. The fixture itself uses the absolute Rex executable.
+        env["REAL_REX"] = rex
+        shim = root / "delay" / "rex"
+        shim.parent.mkdir()
+        env["PATH"] = f"{shim.parent}:{env['PATH']}"
+        shim.write_text(f"#!{interpreter}\n" + """
+import os, sys, time
 from pathlib import Path
-from hq_brief import Service
-original = Service.request
 root = Path(os.environ["BRIEF_FIXTURE"])
-def delayed(self, scope):
+if "session.create" in sys.argv:
     (root / "launch-held").touch()
-    deadline = time.monotonic() + 7
+    deadline = time.monotonic() + 4
     while not (root / "launch-released").exists() and time.monotonic() < deadline:
         time.sleep(.02)
-    return original(self, scope)
-Service.request = delayed
-sys.argv.pop(0)
-runpy.run_path(sys.argv[0], run_name="__main__")
-"""]
+sys.argv[0] = os.environ["REAL_REX"]
+os.execv(sys.argv[0], sys.argv)
+""")
+        shim.chmod(0o700)
     service = subprocess.Popen(serve, env=env,
                                stdout=subprocess.PIPE, text=True)
     stack.callback(retire, service)
@@ -332,6 +337,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     subprocess.run([str(binary), "--proof", str(output)], env=proof_env, check=True, timeout=70)
     assert (root / "started").read_text().splitlines() == [provider]
     assert len(list((notes / "briefs").glob("*.json"))) == 1
+    with sqlite3.connect(state / "attention.sqlite3") as db:
+        progress = db.execute("SELECT dismissed FROM brief_events WHERE title='Morning brief is being written'").fetchall()
+        assert len(progress) == 1 and progress[0][0] is not None, progress
     assert (notes / "wiki" / "inbox.md").read_text() == "## Open\n"
     print(f"PASS {provider} launched once in the configured checkout and published only the Today brief")
 

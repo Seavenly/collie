@@ -563,6 +563,7 @@ impl TuicrSource {
 }
 
 pub enum Action {
+    Revalidate,
     Watch(Option<Duration>),
     Refresh,
     Snooze {
@@ -642,14 +643,14 @@ impl Owners {
             .iter()
             .find(|c| c.server == server_of(id))
             .cloned()
-            .context("This server has no connected HQ service")
+            .context("Collie Server is disconnected on this host")
     }
 }
 
 pub struct Worker {
     primary: String,
     owners: Owners,
-    feed: mpsc::SyncSender<Action>,
+    feed: Arc<mpsc::SyncSender<Action>>,
     patch: ReadRequests<Action>,
     context: ReadRequests<(u64, ContextRequest)>,
     launch: mpsc::SyncSender<Action>,
@@ -730,6 +731,8 @@ impl Worker {
         let (deliver, results) = mpsc::channel();
         let wake = Arc::new(wake);
         let (feed, feed_actions) = mpsc::sync_channel(8);
+        let feed = Arc::new(feed);
+        let signal = Arc::downgrade(&feed);
         let feed_client = client.clone();
         let feed_deliver = deliver.clone();
         let feed_wake = wake.clone();
@@ -737,13 +740,17 @@ impl Worker {
             .name("review-feed-client".into())
             .spawn(move || {
                 let mut interval = None;
+                let mut subscription = None;
                 let mut previous = None;
                 let mut validator = crate::hq::SnapshotValidator::default();
                 let mut retry = crate::polling::WorkspaceRetry::default();
                 loop {
                     let action = if let Some(interval) = interval {
                         let delay = retry.delay(crate::polling::current().workspace(interval));
-                        crate::hq::passive_read(&feed_actions, delay, None)
+                        let watch = subscription.get_or_insert_with(|| {
+                            feed_client.watch(collie_protocol::Workspace::Review, signal.clone(), || Action::Revalidate)
+                        });
+                        crate::hq::passive_read(&feed_actions, watch.delay(delay, retry.healthy()), None)
                     } else {
                         feed_actions
                             .recv()
@@ -752,7 +759,7 @@ impl Worker {
                     // Changing between the sidebar and Review only adjusts the
                     // polling interval. Keep validating the same visible feed.
                     if let Ok(request) = &action
-                        && !matches!(request, Action::Watch(Some(_)))
+                        && !matches!(request, Action::Watch(Some(_)) | Action::Revalidate)
                     {
                         validator.reset();
                     }
@@ -760,6 +767,7 @@ impl Worker {
                         Ok(Action::Watch(value)) => {
                             interval = value;
                             if interval.is_none() {
+                                subscription = None;
                                 retry = Default::default();
                                 previous = None;
                                 continue;
@@ -798,7 +806,14 @@ impl Worker {
                             feed_wake();
                             continue;
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => poll_feed(&feed_client, &mut validator),
+                        Ok(Action::Revalidate) => {
+                            if !subscription.as_ref().is_some_and(|s| s.take_change()) { continue; }
+                            poll_feed(&feed_client, &mut validator)
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Some(watch) = &subscription { watch.take_change(); }
+                            poll_feed(&feed_client, &mut validator)
+                        }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Ok(_) => continue,
                     };
@@ -910,10 +925,11 @@ impl Worker {
     pub fn send(&self, action: Action) -> Result<()> {
         let sender = match action {
             Action::Watch(_)
+            | Action::Revalidate
             | Action::Refresh
             | Action::Snooze { .. }
             | Action::MarkSeen { .. }
-            | Action::AgentReview { .. } => &self.feed,
+            | Action::AgentReview { .. } => self.feed.as_ref(),
             Action::Overview { key, refresh } => {
                 return self.overview.send(|pending| {
                     let refresh = refresh
@@ -986,7 +1002,7 @@ fn checked(mut response: Response<ureq::Body>) -> Result<Response<ureq::Body>> {
             .limit(64 * 1024)
             .read_json::<Failure>()
             .map_or_else(
-                |_| format!("HQ Review returned {status}."),
+                |_| format!("Collie Server returned {status}."),
                 |failure| failure.message,
             );
         bail!("{message}");
@@ -1012,7 +1028,7 @@ fn refresh_feed(client: &Client) -> Result<Feed> {
         .build()
         .header("Authorization", &client.authorization)
         .send_empty()
-        .context("Could not reach HQ Review")?;
+        .context("Could not load reviews from Collie Server")?;
     read_feed(client, response)
 }
 
@@ -1080,7 +1096,7 @@ fn fetch_overview(client: &Client, key: &str, refresh: bool) -> Result<Overview>
         .read_json()?;
     ensure!(
         overview.key == key,
-        "HQ returned details for another pull request."
+        "Collie Server returned details for another pull request."
     );
     Ok(overview)
 }
@@ -1160,7 +1176,7 @@ fn fetch_context(client: &Client, request: &ContextRequest) -> Result<ContextLin
                         ContextTake::All => reply.start == request.start,
                     }
             },
-        "HQ returned unchanged lines for a different range."
+        "Collie Server returned unchanged lines for a different range."
     );
     Ok(reply)
 }
@@ -1280,12 +1296,12 @@ fn fetch_local_diff(
     if matches!(scope, DiffScope::BranchPair { .. }) {
         ensure!(
             patch.local_range.is_some(),
-            "Update HQ to read this branch comparison’s commits."
+            "Update Collie Server to read this branch comparison’s commits."
         );
     }
     ensure!(
         range.is_none() || range == patch.local_range.as_ref(),
-        "HQ could not reproduce the loaded branch comparison."
+        "Collie Server could not reproduce the loaded branch comparison."
     );
     if matches!(scope, DiffScope::Untracked(path) | DiffScope::Conflict { path, .. } if path == "-")
         && let Some(file) = patch
@@ -1326,14 +1342,14 @@ fn read_patch(client: &Client, response: Response<ureq::Body>) -> Result<LoadedP
             let (base, head) = (base.to_str()?, head.to_str()?);
             ensure!(
                 commit_id(base) && commit_id(head),
-                "HQ returned an invalid Git commit range."
+                "Collie Server returned an invalid Git commit range."
             );
             Some(PinnedRange {
                 base: base.into(),
                 head: head.into(),
             })
         }
-        _ => bail!("HQ returned an incomplete Git commit range."),
+        _ => bail!("Collie Server returned an incomplete Git commit range."),
     };
     let context_header = |name: &str| {
         response

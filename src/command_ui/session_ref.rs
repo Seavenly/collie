@@ -36,6 +36,5 @@ pub(crate) fn copy(s: &mut State, target: &Target, tx: &mut Tx) {
         super::navigation::set_feedback(s, "Session link unavailable".into(), tx);
         return;
     };
-    tx.copy(reference);
-    super::navigation::set_confirmation(s, "Copied session", "Session reference copied", tx);
+    super::navigation::copy_with_feedback(s, reference, "Copied session", "Session reference copied", tx);
 }

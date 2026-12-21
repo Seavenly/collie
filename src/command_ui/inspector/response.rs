@@ -70,6 +70,7 @@ pub(super) fn button(question: &Question, touch: bool) -> El {
     .label("Draft a reply in this terminal")
     .help("Open the task and edit its draft before sending")
     .h(ui::controls::target_size(touch, 20.0))
+    .min_w(ui::controls::target_size(touch, 0.))
     .px(5.0)
 }
 

@@ -5,6 +5,14 @@ reading task reports. The interface and terminal grid run on the client. Rex kee
 sessions and processes on the server. Collie draws its interface with the
 [Rune](https://github.com/anomalyco/rune) UI framework.
 
+Collie Server supplies agent tracking, alerts, reports, Today and Review.
+Rex handles terminals independently. The client calls the service
+**Collie Server** for both the Rust preview and compatible Python HQ
+installations. Existing `collie-hq` commands, `COLLIE_HQ_*` settings and
+token paths still work. See [connectivity and migration](docs/connectivity.md)
+for the transport measurements, preview installation and rollback. See the
+[desktop and second host handoff](docs/migration-handoff.md) for rollout status.
+
 Collie was called Rune Rex. Setups made under that name keep working:
 `RUNE_REX_*` and `RUNE_HQ_*` variables are read as their `COLLIE_*` names
 when those are unset. The first launch of the app or HQ moves the old folders
@@ -28,24 +36,38 @@ Open **Settings** in the Command sidebar and choose **Servers**, then **Add serv
 The connection indicator also opens **Servers** directly.
 On a phone the indicator is in **Details**. Give each server a short name.
 Once you save a second server the indicator shows how many are online.
+With multiple servers, the same name and color appear in Sessions and the
+terminal header. Choose a server and select **Edit server** to change its
+name, device icon or color. These preferences stay on this device.
 Choose a server to inspect connection details, disconnect, rename or remove it.
 Opening its controls keeps the current task in place. Choose **Open workspace**
 to switch to a connected server.
 The original connection stays available and can be disconnected.
 
-- On desktop, enter an SSH destination or OpenSSH alias and the absolute Rex
-  socket path on that machine. Check that SSH works without a password prompt
-  and that the host key is already trusted. Leave the SSH host empty to use a
-  local Unix socket.
-- For agent features, add the matching HQ service. For SSH use its remote
+- On desktop, **Collie SSH** uses a separate Ed25519 key for this installation.
+  Choose **Copy SSH public key** and authorize that public key on the host.
+  Paste a setup code from `scripts/collie-setup.py` or enter the connection
+  details. Verify the host fingerprint against a trusted copy before saving.
+  **Auto-connect Collie Server** reads the token over SSH. For terminals alone, turn it off
+  and leave both Collie Server fields blank. Collie checks the connection before saving.
+- Choose **Local or OpenSSH** for a local Unix socket or an existing SSH alias.
+  Enter the absolute Rex socket path. Leave the host empty for local access.
+  For aliases, check that SSH works without a password prompt and that the
+  host key is already trusted. Existing desktop profiles keep their transport.
+- For agent features with **Local or OpenSSH**, add the matching Collie Server connection.
+  For SSH use its remote
   loopback port. For local connections use an origin such as
   `http://127.0.0.1:8765`. Specify the absolute path to the token file on
-  the client. Both HQ fields can stay blank for terminal access.
+  the client. Both Collie Server fields can stay blank for terminal access.
 - Android uses the phone's SSH key and the host's fingerprint. Follow
   [Android setup](android/README.md#connect-another-server). New Android connections
-  retrieve HQ credentials over verified SSH by default. On the Rex server, run
-  `python3 scripts/collie-setup.py --install-hq` to check or start HQ and print
-  a setup code without credentials.
+  retrieve Collie Server credentials over verified SSH by default. On the Rex server, run
+  `python3 scripts/collie-setup.py --install-server` to start the existing
+  service or install the [Rust preview](#collie-server-preview) on a new host.
+  The setup code contains no credentials. Use `--install-hq` for a new
+  Python installation. For Phone alerts without an ongoing
+  listener notification, [configure push on every HQ host](android/PUSH.md#add-push-to-another-rex-server).
+  Pairing alone does not configure the sender.
 
 Collie keeps one list of agents, spaces, pinned tasks, alerts and archived
 conversations. Finder, Archive and Notifications show the server name.
@@ -58,7 +80,7 @@ space. A split stays with its original terminal. Running processes stay
 on the server that created them.
 
 Use **Make primary** in the server's settings to choose the
-primary HQ. Today, Review and Epic use that source. Disconnecting it leaves
+primary Collie Server. Today, Review and Epic use that source. Disconnecting it leaves
 those feeds unavailable until you reconnect or choose another primary.
 An alert for a daily brief on another server stays in Notifications.
 Make its server primary to open the brief.
@@ -70,6 +92,9 @@ this device. A network outage triggers retries. **Disconnect** stops retries
 until you explicitly reconnect and leaves the remote processes running.
 Desktop stores the extra server settings in `servers.json` under the Collie
 configuration folder for the current profile. It records token file paths only.
+With Collie SSH, changing the Collie Server port or token, adding agent
+features or switching back to terminal-only access keeps the current Rex
+terminal connected. A failed save leaves the previous connection in place.
 To change a server's endpoint or host key, remove it and add it again. The new
 connection gets its own identity and cannot inherit the old host's drafts.
 
@@ -178,9 +203,10 @@ HQ logs to
 `launchctl bootout "gui/$(id -u)/local.collie.hq"` and delete
 `~/Library/LaunchAgents/local.collie.hq.plist`.
 
-The live-conversation checks in HQ read Linux procfs. On a Mac they are
-skipped: Archive resumes through HQ's registry of tracked sessions, and HQ
-can't detect an untracked conversation that is already running.
+Collie Server and legacy HQ use Linux procfs to detect live conversations.
+On macOS, [Archive resume](docs/connectivity.md#archive-resume-and-restart)
+uses the registry of tracked sessions and can't detect an untracked
+conversation that is already running.
 
 To move a Claude conversation that's running in Herdr, use `collie-adopt` from
 the dotfiles `bin/`. `collie-adopt --list` shows Herdr terminals that run Claude.
@@ -201,20 +227,40 @@ copied: Collie reads the same epic run, which names the conversation.
 
 ### Run directly from source
 
-From this directory:
+The launcher fetches the pinned Rune source and Zig toolchain and builds the
+app. The first build takes several minutes. When the Rune pin changes, the
+launcher preserves the old downloaded source under `.deps/` and installs the
+new snapshot.
+
+For **Collie SSH**, choose **Servers → Add server → Copy SSH public key**
+on the Mac. Authorize that key on the Rex host. Run
+`python3 scripts/collie-setup.py` on the host and save the public setup
+line to a file on the Mac. Verify
+the fingerprint over a trusted channel before connecting. Use a separate
+local token file for Collie Server.
+
+```sh
+./scripts/run-mac.sh --collie-ssh "$HOME/.config/collie/setup.txt" \
+  --hq-token "$HOME/.config/collie/hq.token"
+```
+
+This uses the same embedded SSH client as Android. Rex and Collie Server
+reconnect independently. Omit the token option for terminal access alone.
+With a token, Collie Server defaults to port 8765. Use `--hq-port` for a
+different port. Append `-- --check-connection` for a connection test.
+If the token file is unavailable, Rex still opens. Restore the file and
+choose **Retry now** in the server settings.
+
+For an existing **OpenSSH** alias, run the following command.
 
 ```sh
 ./scripts/run-mac.sh --ssh YOUR_SSH_HOST
 ```
 
-The launcher fetches the pinned Rune source and Zig toolchain, builds the app,
-and forwards a private Unix socket through your existing SSH configuration.
-When the Rune pin changes, the launcher preserves the old downloaded source
-under `.deps/` and installs the newly pinned snapshot.
-The first build takes several minutes. The app uses the forwarded socket for
-its own WebSocket connection to Rex. The server is never exposed over TCP.
-The launcher closes only its SSH tunnel when the app quits; Rex's sessions
-keep running.
+This mode forwards a private Unix socket through your existing SSH
+configuration. The app uses the forwarded socket for its own WebSocket
+connection to Rex. The launcher closes its SSH tunnel when the app quits.
+Rex sessions keep running in either mode.
 
 The default remote socket is `/run/user/1000/rex/server.sock`, matching the
 server used during development. Override it when necessary:
@@ -277,8 +323,35 @@ place, and the HQ token file stays at its configured path.
 If the bundle's HQ port forward ends, Collie tries to reopen it through the
 configured Rex socket and keeps displaying the last loaded workspace data.
 
-To open Collie directly from Finder or the Dock over SSH, package it with an
-existing SSH destination or host alias. OpenSSH uses the Mac's SSH config,
+To open a pinned **Collie SSH** connection from Finder or the Dock, first
+authorize the desktop public key from **Servers → Add server → Copy SSH
+public key** on the Rex host. Run `python3 scripts/collie-setup.py` on
+that host. Transfer the single public setup line to a file on your Mac
+and verify its fingerprint against the host's Ed25519 key over a trusted
+channel. Package it with the same embedded SSH client used on Android.
+
+```sh
+./scripts/package-mac.sh --collie-ssh "$HOME/.config/collie/setup.txt" \
+  --hq-token "$HOME/.config/collie/hq.token"
+```
+
+The bundle stores the public endpoint and the path to your token file.
+The device key stays in the local Collie configuration directory. A setup
+code generated with `--include-hq` is rejected. Omit `--hq-token` for a
+terminal-only bundle. The desktop app opens separate SSH transports for
+Rex and Collie Server. Run the bundled executable with `--check-connection`
+to verify host trust and both endpoints. `--from-app` preserves the pin
+even after you remove the original setup file. When you launch a pinned app
+from a shell, it uses the bundled Rex and Collie Server settings even if
+the shell still has `COLLIE_SOCKET`, `COLLIE_HQ_URL` or a token file set.
+To use a local socket instead, run `scripts/run-mac.sh --local PATH`.
+
+If the app cannot read its connection settings, the original connection
+stays offline. Restore the app from a known good copy or rebuild it with
+the verified setup file, then reopen it. Both the app and `--from-app` look
+for the older `rune-rex.json` only when the `collie.json` entry is absent.
+
+For an existing SSH destination or host alias, use `--ssh`. OpenSSH uses the Mac's SSH config,
 agent or key, and known hosts. Confirm the host and finish SSH setup from a
 terminal before launching the app.
 
@@ -312,7 +385,12 @@ the connection indicator. Repeated failures show **HQ recovering**.
    arrow keys to move, **Tab** to switch sections, and **Escape** to focus the terminal.
    **Return** folds or unfolds a space's shell list in the regular sidebar.
    Use **Shift-Up** or **Shift-Down** to move the focused space, shell tab,
-   or agent. Space and shell tab moves update the order shared by Rex
+   or agent. In Sessions, drag an agent across other rows in its group. On
+   touch, hold until the row lifts, then drag. Release at the insertion line.
+   A quick swipe scrolls. Release a hold in place or right-click for **Move up**
+   or **Move down** to reorder within its group. Only available directions
+   appear. Use **Pin to top** to keep agents together across status changes.
+   Space and shell tab moves update the order shared by Rex
    clients. Their right-click menus also offer move and rename actions.
    With Rex API revision 24, **Move tab to Space…** in the command palette or tab
    context menu moves the running tab to another Space. Agent reports and PR
@@ -594,9 +672,13 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Line counts** shows staged and unstaged additions, deletions, and
    binary changes for the checkout and its tracked files.
    **Find files** searches paths and rename sources across the host's change
-   list. Use **Up/Down** to select a match and **Return** to open its patch.
-   **Other worktrees** lists sibling checkouts on the Rex host. Select an
-   available checkout to open its shell or reuse a terminal already at that path.
+   list. Use **Up/Down** to select a match, **Page Up** and **Page Down**
+   to move by a page, and **Return** to open the selected patch. On a phone,
+   tap **×** inside the field to clear the filter or **Done** to leave search.
+   A focused file or branch search stays open when you fold or unfold the phone.
+   **Other worktrees** lists sibling checkouts on the Rex host. **Switch**
+   reuses a terminal at that path on the same server. **Open** creates a new
+   workspace. A locked worktree can still be opened.
    **Archive** filters archived Claude and Codex sessions by provider, task
    title, checkout, saved update, or parked note. With search focused, use
    **Up** and **Down** to choose a session, **Page Up** and **Page Down**
@@ -673,7 +755,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    and the IDs of the selected session and terminal.
    Drag to select output or double-click a word. Copy with **Command-C** on
    Mac or **Control-Shift-C** on Linux. Right-click for **Copy selection**,
-   **Paste**, and **Find output**. Right-click an underlined terminal web link
+   **Paste**, or **Find output**. Use **Attach image** for a PNG or JPEG,
+   or **Attach file** in Command for other files. Collie pastes the path and
+   leaves submission to you. Right-click an underlined terminal web link
    to copy its address or open the displayed host in your browser.
    With HQ connected, **Control-V** saves a clipboard image on the Rex host
    and pastes its file path into the focused terminal. With no image,
@@ -685,6 +769,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
 7. Choose **Browse repositories** in **Sidebar options** or press
    **Command-P** to open a project folder on the Rex host.
    Pick an existing workspace or create a new one with a shell in that folder.
+   Use **Page Up** and **Page Down** to browse a page at a time. **Clear search**
+   returns to the top of the list and keeps the field focused.
    **Pin** keeps a folder at the top of Repos. Recently opened folders follow.
    You can type an absolute host path. With HQ connected, Collie searches for
    checkouts and linked worktrees under `$COLLIE_PROJECTS_DIR`, `$PROJECTS_DIR`,
@@ -695,7 +781,7 @@ in the terminal or under **Servers** to skip the wait for that server. A
 late retry leaves a recovered session intact. **Reconnect** in connection
 details deliberately restarts the connection. **Catalog delayed** means
 Collie is retrying the session list. An attached terminal stays usable while its Rex control connection is
-healthy. If the SSH tunnel from `scripts/run-mac.sh` itself exits,
+healthy. If the OpenSSH tunnel from `scripts/run-mac.sh --ssh` itself exits,
 quit and rerun that launcher to establish a new tunnel.
 
 ## Agent usage
@@ -712,6 +798,55 @@ Opening the dialog can reuse the last Codex reading for 45 seconds. With
 the matching HQ installed, **Refresh** requests a fresh reading. Claude
 limits come from the last status line update on that host. See
 [Android account limits](android/README.md#account-limits) for setup.
+
+## Collie Server preview
+
+On a Linux systemd host or a Mac running Rex, run the installer under the
+same user as Rex. Back up the state directory including the token first.
+Existing databases must already use schema 11. For an older database, use
+the [HQ upgrade instructions](#agent-questions-waits-and-reports) first.
+Keep the service and shell state directory settings in sync if you use
+`COLLIE_HQ_STATE` or `XDG_STATE_HOME`.
+
+```sh
+python3 scripts/install-server.py
+```
+
+This builds the Rust server with Cargo. It installs matching Python 3.10+
+scripts for hook and command compatibility and rollback. Rust handles database
+upgrades directly. To test the Rust migration before changing a host, build
+the binary and run `collie-server check-upgrade /path/to/attention.sqlite3`.
+This reads the workspace into memory and leaves its schema and rows unchanged.
+The installer requires schema 11 so the previous release can resume. It runs
+the same check before stopping the existing service. Allow enough memory
+for an in-memory copy of the database.
+The running server needs no persistent Python process. To use
+a binary built from this checkout, pass
+`--binary /path/to/collie-server`. Rerun the installer for upgrades. It
+stages each release under `~/.local/lib/collie-server/releases`, checks it
+against disposable state, then restarts the workspace service and checks
+authenticated live attention. Rex stays running on its own endpoint.
+Existing agents can keep calling `collie-hq` and `rune-hq`. Both aliases
+start the Rust binary directly for native commands. Saved hooks that pass
+the alias to Python still work. The same commands are also available
+through `collie-server`. Keep the release directories
+while old agents or launch tickets may still reference them. New agents
+select the current Rust hook at invocation time and can follow a rollback
+to the legacy Python installation. Existing sessions may offer to restart
+for updated hooks. Their saved commands continue working during the upgrade.
+
+The service keeps the `collie-hq.service` or `local.collie.hq` name. Linux
+uses a systemd drop-in. macOS keeps the existing launch agent environment.
+Use the installer for updates once you switch. The manual legacy install
+commands below can overwrite managed files.
+
+If activation fails the installer attempts to restore the previous service.
+For an interrupted switch or to undo the most recent file change, run
+`python3 scripts/install-server.py --rollback`. This restores the service and
+commands and leaves the database, token and newer agent activity in place.
+On a fresh installation rollback removes the service. The Linux tests use
+disposable processes. Real launchd and device checks remain pending. See
+[connectivity checks](docs/connectivity.md) for verification and migration coverage.
 
 ## Agent questions, waits, and reports
 
@@ -820,6 +955,8 @@ New questions from the provider hooks also appear under **Notifications**.
 Choose **Open notifications** or **Search notifications** in the command
 palette from any workspace. Search matches loaded titles, messages and
 sources. Turn on **History** to include dismissed alerts.
+Choose **More** on a shortened notification to read the full title and message
+without leaving the list or marking it read. **Less** restores the preview.
 On Mac, enable **Mac alerts** in Notifications to receive banners for agent
 requests and ready waits while Collie is in the background. Choosing a banner
 follows the same request or wait as opening it inside Collie.
@@ -985,7 +1122,8 @@ connection also stops forwarding. Closing just the browser tab does not.
 Choose **Keep open** to return to work with the preview running. **Servers**
 then lists each server, remote port and local address. **Open** opens the
 root page. Reopen the original terminal link to revisit its path. Use
-**Stop** on one entry or **Stop all previews**. Kept previews expire when
+**Stop** on one entry or **Stop all previews**. You can switch to a different
+Rex server while a kept preview is running. Kept previews expire when
 their terminal disappears, the connection drops or Collie exits.
 
 Only forward trusted HTTP apps. Other software on the device can connect
@@ -1168,7 +1306,7 @@ or closure. An any-change wait watches reviews, comments, pushes, and checks.
 
 Ready waits also appear under **Notifications**. Open the associated PR or
 return to the agent from there. Archived agents can be resumed from a
-notification. **Hide toasts** clears the on-screen cards while keeping them
+notification. **Hide previews** clears the on-screen cards while keeping them
 unread. From a terminal with the optional prefix enabled, **Ctrl-A** then
 **D** does the same. Dismissals and the latest 200 notifications survive a host
 service restart. Both Claude and Codex use the same host wait commands.
@@ -1675,7 +1813,8 @@ Select **Link PR** in the PR inspector to paste a GitHub URL or a
 coordinate such as `owner/repository#42`. For an unlinked task, **Find by branch**
 is also available directly in the PR inspector. It checks the active checkout
 in the selected terminal. Pick an open PR suggestion, then choose
-**Link**. Each link opens that PR in Review. **Unlink** removes the association.
+**Link**. Folding or unfolding the phone keeps the active field and its draft.
+Each link opens that PR in Review. **Unlink** removes the association.
 PRs named in a Claude or Codex task's wait stay linked after the wait is cleared.
 For an open discussion thread, **View in diff** in the PR inspector opens the
 commented line in Review. The **GitHub** button opens the discussion itself.
@@ -1722,7 +1861,8 @@ collie-hq ask --review 'owner/repository#42' --file 'src/cache.rs' \
 A task keeps links with its conversation, such as the Slack threads it waits
 on, so they can be opened from Collie instead of hunted for. In Activity, the
 footer's **Add link** (or **N links**) opens the list: paste a link, give it an
-optional label, and press **Return**. A Slack thread without a label is named
+optional label, and press **Return**. The editor follows the keyboard when you
+fold or unfold the phone. A Slack thread without a label is named
 by the day it started ("Slack thread · Dec 1"). Choose a link to open it in the
 browser, which hands Slack links to Slack. The links follow the conversation
 through archive and resume.
@@ -1766,6 +1906,10 @@ collie-hq session 0f3c9a1e5b7d4c2a8e6f1b0d9c4a7e2f
 Claude or Codex conversation ID, and prints the session's conversation and
 transcript, folder, Rex terminal, pull requests, links, epic, wait, where it
 stands, open requests and recent notes (`--json` for the same as data).
+With the [Collie Server preview](#collie-server-preview), you can also use
+`collie-server session` with the same arguments while the service is offline.
+If local transcripts disagree about the provider or original folder, the
+command omits their paths and still prints the rest of the session.
 
 A question with a review link has a **View diff** button in Command. It selects
 the file and centers a unique matching line. Repeated matches open the file
@@ -2213,6 +2357,10 @@ check its temporary output with `collie-hq check-brief --date DATE FILE`, then
 publish from that exact Rex terminal. Publication validates the whole document
 before replacing the day's JSON and sends an in-app notification linking to
 that day. The skill and any data sources it uses are configured locally.
+The Collie Server preview runs `brief-example`, `check-brief` and
+`publish-brief` in Rust through either command name. Rust also schedules
+runs, opens standup terminals through Rex and starts Claude or Codex
+with the same hooks as an interactive agent launch.
 
 Before it writes the brief, the run ingests the notes that came in since the
 last ingest: every `raw/**/*.md` in the notes directory changed in the last 30

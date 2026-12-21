@@ -92,22 +92,22 @@ impl Worker {
     /// Reuse live connections. An absent primary never falls back to another
     /// host for actions that lack an explicit owner (Today, Review, etc).
     pub fn combine(servers: Vec<(String, Worker)>, primary: &str) -> Result<Self> {
-        ensure!(!servers.is_empty(), "No HQ connections");
+        ensure!(!servers.is_empty(), "No Collie Server connections");
         let mut seen = HashSet::new();
         let mut members = Vec::new();
         for (server, worker) in servers {
             ensure!(
                 seen.insert(server.clone()) && !server.contains('~'),
-                "Invalid or duplicate HQ server"
+                "Invalid or duplicate Collie Server"
             );
             ensure!(
                 worker.members.len() == 1,
-                "Expected an individual HQ connection"
+                "Expected an individual Collie Server connection"
             );
             let mut member = worker.members[0].clone();
             ensure!(
                 member.client.server.is_empty() || member.client.server == server,
-                "HQ connection belongs to another server"
+                "Collie Server connection belongs to another server"
             );
             member.client.server = server;
             members.push(member);
@@ -139,7 +139,7 @@ impl Worker {
         self.members
             .iter()
             .find(|m| m.client.server == server)
-            .context("This server has no connected HQ service")
+            .context("Collie Server is disconnected on this host")
     }
 
     pub(super) fn client_for(&self, server: &str) -> Result<Client> {
@@ -529,7 +529,7 @@ impl Attention {
 pub(super) fn local_id(server: &str, id: &str) -> Result<String> {
     ensure!(
         server_of(id) == server,
-        "HQ identifiers belong to different servers"
+        "Collie Server identifiers belong to different servers"
     );
     Ok(local(id).to_owned())
 }
@@ -617,7 +617,7 @@ impl Worker {
         member
             .commands
             .try_send((server.to_owned(), action))
-            .context("HQ operation could not be queued")
+            .context("Collie Server operation could not be queued")
     }
 }
 

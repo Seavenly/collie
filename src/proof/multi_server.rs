@@ -37,7 +37,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
             token_file: std::env::var("COLLIE_SECOND_HQ_TOKEN_FILE")?,
             ..Default::default()
         };
-        servers::save(&mut rt.state, None, config.clone())?;
+        servers::save_with_style(&mut rt.state, None, config.clone(),
+            servers::Style { tint: 1, icon: 1 })?;
         ensure!(
             servers::save(
                 &mut rt.state,
@@ -173,13 +174,216 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
             session: space.session_id.clone(),
             block: space.blocks[0].block_id.clone(),
         };
+        {
+            // Both live servers run in the same fixture directory.
+            let catalog = crate::command_ui::Catalog::new(&rt.state);
+            let path = &space.blocks[0].cwd;
+            ensure!(!path.is_empty() && rt.state.snapshot.sessions.iter()
+                .all(|session| session.blocks[0].cwd == *path), "Expected matching checkout paths");
+            for session in rt.state.snapshot.sessions.iter() {
+                let expected = crate::Target {
+                    session: session.session_id.clone(),
+                    block: session.blocks[0].block_id.clone(),
+                };
+                let actual = crate::command_ui::repositories::checkout_targets(&catalog, &expected).remove(path.as_str());
+                ensure!(actual.as_ref() == Some(&expected),
+                    "Worktree reuse crossed Rex hosts: {actual:?} instead of {expected:?}");
+            }
+            println!("PASS identical worktree paths reuse the terminal on the selected Rex host");
+        }
+        let sender = crate::terminal::file_upload::fixture(&mut rt.state);
+        let home_name = servers::name(&rt.state, "").context("home name")?.to_owned();
         rt.update(|s, tx| s.open_terminal(&remote, tx));
         wait(rt, |s| shows(s, "SECOND"))?;
+        sender.send(collie::worker::UploadStatus::Finished(Ok(())))?;
+        for _ in 0..12 { step(rt); }
+        screenshot(rt, &dir.join("upload-complete-switched.png"))?;
+        let expected = format!("File path pasted in {home_name} · Same task");
+        ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some("navigation-feedback")
+            && el.text.as_deref() == Some(&expected)), "Expected upload receipt for {expected}");
+        rt.update(|s, tx| {
+            crate::command_ui::navigation::poll_feedback(s, Instant::now() + Duration::from_secs(5), tx);
+        });
         rt.update(|s, tx| crate::command_ui::order::set_pinned(s, &remote.block, true, tx));
         step(rt);
         command(rt, "owner-check")?;
         wait(rt, |s| shows(s, "owner-check"))?;
+        tap_sidebar_option(rt, "show-repos")?;
+        ensure!(rt.elements().iter().any(|item| {
+            item.key.as_deref() == Some("repo-picker-status")
+                && item.text.as_deref().is_some_and(|text| text.contains("Office"))
+        }), "The repository picker should identify the selected Rex server");
+        expect_element(rt, "repo-picker-error")?;
+        ensure!(rt.elements().iter().any(|item| item.text.as_deref()
+            .is_some_and(|text| text.contains("Enter a full path"))));
+        screenshot(rt, &dir.join("repo-picker-office.png"))?;
+        let original_viewport = rt.window_viewport();
+        rt.set_touch_controls(true);
+        rt.set_viewport((340., 640.), 1.);
+        rt.set_keyboard_inset(474.);
+        step(rt);
+        screenshot(rt, &dir.join("repo-picker-office-keyboard.png"))?;
+        visible_controls(rt, &["repo-picker-input", "repo-picker-close", "repo-picker-refresh", "repo-picker-error"])?;
+        let result = rt.elements().into_iter().filter_map(|node| node.key)
+            .find(|key| key.starts_with("repo-picker-result/")).context("Missing local fallback")?;
+        visible_controls(rt, &[&result])?;
+        ensure!(rt.elements().iter().any(|item| item.key.as_deref() == Some("repo-picker-status")
+            && item.text.as_deref().is_some_and(|text| text.contains("Office"))),
+            "Short keyboard view lost the selected server");
+        ensure!(focused(rt, "repo-picker-input"));
+        tap(rt, "repo-picker-refresh")?;
+        expect_element(rt, "repo-picker-result//projects/office-repo")?;
+        ensure!(rt.find("repo-picker-error").is_none());
+        screenshot(rt, &dir.join("repo-picker-office-recovered.png"))?;
+        ensure!(focused(rt, "repo-picker-input"), "Rescan dropped search focus");
+        let tree = rt.accessibility_json();
+        let field = accessibility_node(&tree, "repo-picker-input").context("Missing search field")?;
+        ensure!(field["activeDescendant"] == result, "Rescan moved the selection");
+        rt.ime(rune::Ime::Commit("office".into()));
+        step(rt);
+        visible_controls(rt, &["repo-picker-clear", "repo-picker-result//projects/office-repo"])?;
+        ensure!(rt.find(&result).is_none());
+        println!("PASS repository discovery retains the host and recovers on Rescan above the keyboard");
+        rt.set_keyboard_inset(0.);
+        rt.set_viewport(original_viewport, 1.);
+        rt.set_touch_controls(false);
+        step(rt);
+        tap(rt, "repo-picker-close")?;
+        ensure!(shows(&rt.state, "SECOND"));
         screenshot(rt, &dir.join("unified.png"))?;
+        rt.set_touch_controls(true);
+        rt.set_viewport((195., 740.), 1.);
+        step(rt);
+        let alerts = rt.state.toast_ids.clone();
+        ensure!(!alerts.is_empty());
+        tap(rt, "mobile-sessions")?;
+        for width in [195., 256., 390.] {
+            rt.set_viewport((width, 740.), 1.);
+            for _ in 0..18 { step(rt); }
+            screenshot(rt, &dir.join(format!("unified-{width}.png")))?;
+            ensure!(rt.find("notification-toasts").is_none());
+            ensure!(rt.state.toast_ids == alerts);
+            let badges: Vec<_> = rt.elements().iter()
+                .filter(|el| el.key.as_deref().is_some_and(|key| key.starts_with("task-server/")))
+                .map(|el| (el.text.clone(), el.text_cut)).collect();
+            ensure!(badges.len() == 2 && badges.iter().all(|(_, cut)| !cut), "{badges:?}");
+        }
+        tap(rt, "close-compact-drawer")?;
+        for _ in 0..18 { step(rt); }
+        ensure!(rt.state.toast_ids == alerts && rt.find("notification-toasts").is_some());
+        for width in [195., 256., 320., 390., 740.] {
+            rt.set_viewport((width, 740.), 1.);
+            for _ in 0..18 { step(rt); }
+            screenshot(rt, &dir.join(format!("active-host-{width}.png")))?;
+            let elements = rt.elements();
+            for key in ["terminal-task-title", "terminal-server"] {
+                let item = elements.iter().find(|item| item.key.as_deref() == Some(key))
+                    .with_context(|| format!("Missing {key} at {width}"))?;
+                ensure!(!item.text_cut && item.rect[0] + item.rect[2] <= width,
+                    "{key} clipped at {width}: {:?}", item.rect);
+            }
+        }
+        let home = servers::config(&rt.state, "")?;
+        let office = servers::config(&rt.state, &owner)?;
+        servers::save(&mut rt.state, Some(""), servers::Config {
+            name: "Development host 01".into(), ..home.clone()
+        })?;
+        servers::save(&mut rt.state, Some(&owner), servers::Config {
+            name: "Development host 02".into(), ..office.clone()
+        })?;
+        laptop_scale(rt, true);
+        ensure!((rt.zoom() - 1.25).abs() < 0.01);
+        for width in [320., 390., 500.] {
+            rt.set_viewport((width, 800.), 1.);
+            for _ in 0..18 { step(rt); }
+            screenshot(rt, &dir.join(format!("long-host-{width}.png")))?;
+            for key in ["terminal-task-title", "terminal-server"] {
+                ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some(key)
+                    && !el.text_cut && el.visible[2] >= el.rect[2] - 0.5),
+                    "Lost {key} at 125% on {width}");
+            }
+            tap(rt, "mobile-sessions")?;
+            for _ in 0..18 { step(rt); }
+            screenshot(rt, &dir.join(format!("long-sessions-{width}.png")))?;
+            let elements = rt.elements();
+            let badges: Vec<_> = elements.iter()
+                .filter(|el| el.key.as_deref().is_some_and(|key| key.starts_with("task-server/")))
+                .collect();
+            ensure!(badges.len() == 2 && badges.iter().all(|el| el.visible[2] >= 63.),
+                "Use the drawer width to size server labels at {width}");
+            if width == 320. {
+                servers::save(&mut rt.state, Some(""), servers::Config {
+                    name: "Development workstation east 01".into(), ..home.clone()
+                })?;
+                rt.set_viewport((244., 820.), 1.);
+                for _ in 0..18 { step(rt); }
+                tap(rt, "sidebar-archive-toggle")?;
+                for _ in 0..18 { step(rt); }
+                screenshot(rt, &dir.join("long-archive-list.png"))?;
+                for id in [&home_archive, &remote_archive] {
+                    let key = format!("sidebar-archive-provider/{id}");
+                    ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some(&key)
+                        && !el.text_cut && el.visible[2] >= el.rect[2] - 0.5),
+                        "Archived provider obscured on {id}");
+                }
+                tap(rt, "sidebar-archive-toggle")?;
+                tap(rt, "close-compact-drawer")?;
+                for _ in 0..18 { step(rt); }
+                tap(rt, "mobile-details")?;
+                for _ in 0..18 { step(rt); }
+                select_inspector_panel(rt, "inspector-archive")?;
+                for _ in 0..18 { step(rt); }
+                screenshot(rt, &dir.join("long-archive-details.png"))?;
+                for id in [&home_archive, &remote_archive] {
+                    let key = format!("archive-provider/{id}");
+                    ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some(&key)
+                        && !el.text_cut && el.text.as_deref() == Some("Codex")),
+                        "The server name clipped the provider on {id}");
+                }
+                select_inspector_panel(rt, "inspector-activity")?;
+                rt.set_viewport((width, 800.), 1.);
+                for _ in 0..18 { step(rt); }
+            }
+            tap(rt, "close-compact-drawer")?;
+            for _ in 0..18 { step(rt); }
+        }
+        servers::save(&mut rt.state, Some(&owner), servers::Config {
+            name: "Development workstation east 02".into(), ..office.clone()
+        })?;
+        for width in [244., 320., 390., 1040.] {
+            rt.set_viewport((width, 820.), 1.);
+            for _ in 0..18 { step(rt); }
+            tap(rt, "show-finder")?;
+            rt.set_keyboard_inset(if width < 500. { 400. } else { 0. });
+            for _ in 0..18 { step(rt); }
+            screenshot(rt, &dir.join(format!("long-finder-{width}.png")))?;
+            rt.paste("completed");
+            for _ in 0..18 { step(rt); }
+            screenshot(rt, &dir.join(format!("long-finder-archive-{width}.png")))?;
+            let results = rt.elements();
+            for (id, suffix) in [(&home_archive, "01"), (&remote_archive, "02")] {
+                let field = |part: &str| {
+                    let key = format!("finder-{part}/{id}");
+                    results.iter().find(|el| el.key.as_deref() == Some(&key))
+                        .with_context(|| format!("Missing {key} at {width}"))
+                };
+                let host = field("server")?;
+                let status = field("context")?;
+                let note = field("note")?;
+                ensure!(host.visible[2] >= 55. && host.text.as_deref().is_some_and(|s| s.ends_with(suffix)));
+                ensure!(status.visible[2] >= 48. && status.text.as_deref().is_some_and(|s| s.starts_with("Archived")));
+                ensure!(note.visible[2] >= 32. && note.text.as_deref() == Some("Check deployment logs"));
+            }
+            tap(rt, "finder-close")?;
+            rt.set_keyboard_inset(0.);
+        }
+        laptop_scale(rt, false);
+        servers::save(&mut rt.state, Some(""), home)?;
+        servers::save(&mut rt.state, Some(&owner), office)?;
+        rt.set_touch_controls(false);
+        rt.set_viewport(original_viewport, 1.);
+        step(rt);
+        wait(rt, |s| shows(s, "SECOND"))?;
         visible_controls(
             rt,
             &["connection-details", "show-agent-usage", "show-finder"],
@@ -211,6 +415,16 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         step(rt);
         ensure!(rt.state.launch.server == owner);
         screenshot(rt, &dir.join("launch.png"))?;
+        // Simulate losing the selected destination while the form is open.
+        rt.update(|s, _| s.launch.server.clear());
+        step(rt);
+        visible_controls(rt, &["launch-unavailable"])?;
+        rt.update(|s, tx| s.submit_launch(tx));
+        step(rt);
+        ensure!(rt.state.launch.open && !rt.state.launch.pending && rt.state.launch.error.is_none());
+        rt.update(|s, _| s.launch.server = owner.to_string());
+        step(rt);
+        ensure!(rt.find("launch-unavailable").is_none());
         tap(rt, "launch-server/")?;
         wait(rt, |s| shows(s, "FIRST"))?;
         ensure!(rt.state.launch.server.is_empty() && rt.state.launch.session.is_none());
@@ -301,6 +515,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 2 && shows(s, "SECOND"))?;
         let owner = servers::active(&rt.state);
         ensure!(!owner.is_empty() && servers::primary(&rt.state) == owner);
+        ensure!(servers::style(&rt.state, Some(&owner)) == servers::Style { tint: 1, icon: 1 },
+            "Server appearance lost after rename or restart");
         wait(rt, |s| {
             s.attention.agents.len() == 2 && s.archive.agents.len() == 2
         })?;

@@ -75,6 +75,15 @@ def main():
                                 env=env, capture_output=True, text=True, check=True).stdout
         assert "## Tell me if you want it migrated?" in output and "reply · Cache tidy" in output, output
         assert "Which region?" not in output and "kept the old key format" in output
+        if server := os.environ.get("COLLIE_TEST_SERVER"):
+            for flags in ([], ["--source", "reply"], ["--limit", "1"], ["--source", "approval"], ["--json"]):
+                cmd = ["dismissals", *flags]
+                expected = subprocess.check_output([sys.executable, SCRIPTS / "hq-host.py", *cmd], env=env, text=True)
+                actual = subprocess.check_output([server, *cmd], env=dict(env, PATH="/missing"), text=True)
+                if "--json" in flags:
+                    assert json.loads(actual) == json.loads(expected)
+                else:
+                    assert actual == expected, (actual, expected)
         print("PASS collie-hq dismissals lists them, with the turn each was read from")
 
 

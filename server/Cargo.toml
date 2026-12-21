@@ -1,0 +1,52 @@
+[workspace]
+members = ["protocol"]
+resolver = "3"
+
+[package]
+name = "collie-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+futures-util = "0.3"
+anyhow = "1"
+blake2 = "0.10"
+flate2 = "1"
+jiff = "0.2"
+libc = "0.2"
+sha2 = "0.10"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json"] }
+collie-protocol = { path = "protocol" }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "webpki-roots", "aws-lc-rs", "tls12"] }
+gcp_auth = { version = "0.13", default-features = false, features = ["aws-lc-rs", "webpki-roots"] }
+async-trait = "0.1"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
+aws-lc-rs = "1"
+base64 = "0.22"
+zeroize = "1"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+subtle = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal", "process", "io-util", "fs"] }
+rustix = { version = "1", features = ["fs","process"] }
+getrandom = { version = "0.4", features = ["std"] }
+percent-encoding = "2"
+mime_guess = "2"
+tokio-util = { version = "0.7", features = ["io"] }
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+caseless = "0.2"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+
+[profile.dev]
+debug = 0
+incremental = false

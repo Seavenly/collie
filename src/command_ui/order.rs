@@ -9,7 +9,7 @@ use super::{Catalog, CommandView, Tab};
 use crate::State;
 
 /// An agent row with its second line (an approval, a wait, a background view). Agent rows
-/// move with Alt-Up and Alt-Down (`key`); there is no pointer reordering.
+/// share their movement rules between keyboard and context menu.
 pub(super) const ROW_HEIGHT: f32 = super::sidebar::pt(34.0);
 /// An agent row with only its title line, as most are.
 pub(super) const LINE_HEIGHT: f32 = super::sidebar::pt(22.0);
@@ -223,12 +223,31 @@ fn active_order_id<'a>(s: &'a State, block: &'a str) -> &'a str {
         .map_or(block, |agent| agent.id.as_str())
 }
 
-fn destination(source: &str, peers: &[String], direction: isize) -> Option<(String, bool)> {
+pub(super) fn destination(source: &str, peers: &[String], direction: isize) -> Option<(String, bool)> {
     let start = peers.iter().position(|peer| peer == source)?;
     let end = start
         .saturating_add_signed(direction)
         .min(peers.len().saturating_sub(1));
     (end != start).then(|| (peers[end].clone(), end > start))
+}
+
+// Status, grouping or pins can change while the menu is open. Resolve the
+// neighbor again at selection time, using the same sections as the sidebar.
+pub(super) fn visible_peers(s: &State, catalog: &Catalog<'_>, source: &str) -> Option<Rc<[String]>> {
+    catalog.agent_sections(s).into_iter().filter(|section| !section.folded).find_map(|section| {
+        let tab = section.tabs.iter().find(|tab| tab.block.block_id == source)?;
+        Peers::new(s, &section.tabs).of(s, tab)
+    })
+}
+
+mod drag;
+pub(super) use drag::{AgentDrag, bind_drag};
+
+pub(super) fn menu_move(s: &mut State, source: &str, direction: isize, tx: &mut Tx) {
+    let Some(peers) = visible_peers(s, &Catalog::new(s), source) else { return };
+    if let Some((target, after)) = destination(source, &peers, direction) {
+        apply(s, source, &target, after, tx);
+    }
 }
 
 fn apply(s: &mut State, source: &str, target: &str, after: bool, tx: &mut Tx) {
@@ -246,6 +265,7 @@ fn apply(s: &mut State, source: &str, target: &str, after: bool, tx: &mut Tx) {
     order.insert(to + usize::from(after), moved);
     if order != s.command.preferences.task_order {
         CommandView::change(s, move |prefs| prefs.task_order = order.clone());
+        tx.animated();
         tx.scroll_into_view_in(super::sidebar::AGENTS, format!("block/{source}"));
         tx.announce("Task moved", rune::LiveRegion::Polite);
     }

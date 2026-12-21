@@ -154,7 +154,7 @@ impl Sizing {
             && if self.compact_at(command, window) {
                 self.compact_inspector_open
             } else {
-                command.preferences.inspector
+                self.compact_inspector_open || command.preferences.inspector
             }
     }
 }
@@ -198,6 +198,16 @@ pub(crate) fn restore_button() -> El {
     chrome_button(RESTORE_PANELS, "Show panels", true, toggle_focus)
         .press_on_return()
         .help("Restore the Spaces and Agents sidebar and inspector layout")
+}
+
+/// Carry an open editor into the dock without persisting a desktop preference.
+pub(crate) fn carry_inspector(s: &mut State) {
+    if s.compact_layout {
+        Drawer::Details.show(s);
+    } else {
+        s.command.sizing.side_panels_hidden = false;
+        s.command.sizing.compact_inspector_open = true;
+    }
 }
 
 pub(super) fn show(s: &mut State, pane: Pane) {
@@ -246,6 +256,7 @@ pub(super) fn toggle(s: &mut State, pane: Pane, tx: &mut Tx) {
     }
     if hiding {
         if pane == Pane::Inspector {
+            s.command.sizing.compact_inspector_open = false;
             s.command.inspector.picker_open = false;
         } else {
             s.command.sidebar_menu = None;
@@ -285,7 +296,7 @@ pub(crate) fn layout(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
             s.foreground_fit = None;
         }
         s.command.sizing.window = size;
-        if !s.command.sizing.compact(&s.command) {
+        if !s.command.sizing.compact(&s.command) && super::inspector::focused_editor(s).is_none() {
             s.command.sizing.compact_inspector_open = false;
         }
         tx.instant();

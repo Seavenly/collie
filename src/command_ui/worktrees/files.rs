@@ -9,10 +9,10 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
 use super::{SCROLL, WorktreeView, control_size, file_diff, file_row_key};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, form_field, search_icon},
+    ui::{chrome_button, color, controls, form_field, search_icon},
 };
 
-const INPUT: &str = "git-file-search-input";
+pub(super) const INPUT: &str = "git-file-search-input";
 const OPEN: &str = "git-file-search-open";
 pub(super) const RESULTS: &str = "git-changed-files";
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(180);
@@ -20,7 +20,7 @@ pub(super) const DEBOUNCE: Duration = Duration::from_millis(180);
 #[derive(Default)]
 pub(super) struct Search {
     root: Option<String>,
-    input: TextEdit,
+    pub(super) input: TextEdit,
     pub(super) requested: Option<String>,
     pub(super) loaded: Option<String>,
     pub(super) highlighted: Option<String>,
@@ -71,7 +71,7 @@ impl Search {
         } else if query.is_some() {
             match repo.file_matches {
                 Some(0) => Some("No matching files"),
-                None => Some("File search unavailable on this HQ host"),
+                None => Some("File search unavailable on this host"),
                 Some(_) => None,
             }
         } else {
@@ -167,7 +167,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         close(s, tx);
         return true;
     }
-    if !matches!(event.key, Key::Enter | Key::Up | Key::Down) {
+    if !matches!(
+        event.key,
+        Key::Enter | Key::Up | Key::Down | Key::PageUp | Key::PageDown
+    ) {
         return false;
     }
     let git = &s.command.worktree;
@@ -202,11 +205,17 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     } else {
         let last = repo.files.len().saturating_sub(1);
-        let index = match (cursor, event.key == Key::Down) {
-            (None, true) => 0,
-            (None, false) => last,
-            (Some(index), true) => (index + 1).min(last),
-            (Some(index), false) => index.saturating_sub(1),
+        let down = matches!(event.key, Key::Down | Key::PageDown);
+        let distance = if matches!(event.key, Key::PageUp | Key::PageDown) {
+            git.viewport.page(repo.files.len())
+        } else {
+            1
+        };
+        let index = match (cursor, down) {
+            (None, true) => (distance - 1).min(last),
+            (None, false) => last.saturating_sub(distance - 1),
+            (Some(index), true) => (index + distance).min(last),
+            (Some(index), false) => index.saturating_sub(distance),
         };
         if cursor != Some(index)
             && let Some(file) = repo.files.get(index)
@@ -234,7 +243,7 @@ pub(super) fn open_button(git: &WorktreeView, repo: &Repository, touch: bool) ->
             files.input = TextEdit::new("");
             files.highlighted = None;
             files.review_visit = None;
-            if crate::command_ui::pane_sizes::compact_tools(s) {
+            if touch || crate::command_ui::pane_sizes::compact_tools(s) {
                 tx.scroll_to_instant(SCROLL, 0.0, 0.0);
             }
             tx.focus_when_shown(INPUT, tx.by_keys());
@@ -255,7 +264,7 @@ pub(super) fn search_field(git: &WorktreeView, repo: &Repository, touch: bool) -
             .role("searchbox")
             .label("Find changed files")
             .controls(RESULTS)
-            .help("Use Up and Down to select a matching file, then Return to open it")
+            .help("Use the arrow keys or Page Up and Page Down to select a file, then Return to open it")
             .placeholder("File path or name…", color(theme::MUTED))
             .grow(1.0)
             .min_w(0.0)
@@ -268,6 +277,14 @@ pub(super) fn search_field(git: &WorktreeView, repo: &Repository, touch: bool) -
         {
             input = input.active_descendant(file_row_key(file));
         }
+        let clear = (!git.files.input.text.is_empty()).then(|| {
+            controls::clear_search("git-file-search-clear", INPUT, touch, |s, tx| {
+                s.command.worktree.files.input.clear();
+                tx.scroll_to_instant(SCROLL, 0., 0.);
+            })
+            .tab_index(-1)
+        });
+        let input = controls::search_field(input, clear, control_size(touch, 29.), touch);
         row()
             .key("git-file-search")
             .w_full()
@@ -278,7 +295,8 @@ pub(super) fn search_field(git: &WorktreeView, repo: &Repository, touch: bool) -
             .sticky_top(0.0)
             .child(input)
             .child(
-                chrome_button("git-file-search-close", "Close", false, close)
+                chrome_button("git-file-search-close", "Done", false, close)
+                    .label("Close changed file search")
                     .press_on_return()
                     .shortcut_hint("Escape")
                     .h(control_size(touch, 26.0))

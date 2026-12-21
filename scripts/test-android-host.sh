@@ -34,6 +34,15 @@ mod worker {
     pub fn resume_connections() { WAKES.fetch_add(1, Ordering::Relaxed); }
     pub fn wakes() -> usize { WAKES.load(Ordering::Relaxed) }
 }
+mod ssh {
+    pub mod handoff {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static EVENTS: AtomicUsize = AtomicUsize::new(0);
+        pub fn radio(_: i32) {}
+        pub fn network_changed() { EVENTS.fetch_add(1, Ordering::Relaxed); }
+        pub fn count() -> usize { EVENTS.load(Ordering::Relaxed) }
+    }
+}
 mod system_back { pub fn dispatching(_: bool) {} }
 use jni::{JNIEnv, objects::JObject, sys::jboolean};
 
@@ -60,6 +69,12 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_takeRefresh(
     _: JNIEnv<'_>, _: JObject<'_>,
 ) -> jboolean {
     android_host::take_resume().into()
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieActivity_handoffs(
+    _: JNIEnv<'_>, _: JObject<'_>,
+) -> jni::sys::jint {
+    ssh::handoff::count() as i32
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_collie_prototype_CollieActivity_wakes(
@@ -96,8 +111,128 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_networkSample(
     })
 }
 RUST
+# Drive the production callback with controlled network identity changes.
+cp android/CollieNetworkMonitor.kt "$stage/"
+cat > "$stage/Handler.kt" <<'KOTLIN'
+package android.os
+class Handler(val looper: Any)
+KOTLIN
+cat > "$stage/Context.kt" <<'KOTLIN'
+package android.content
+class Context(val manager: android.net.ConnectivityManager) {
+    val mainLooper = Any()
+    fun <T> getSystemService(type: Class<T>): T? = type.cast(manager)
+}
+KOTLIN
+cat > "$stage/Network.kt" <<'KOTLIN'
+package android.net
+class Network
+class NetworkCapabilities(val unmetered: Boolean, vararg val transports: Int) {
+    companion object {
+        const val NET_CAPABILITY_NOT_METERED = 11
+        const val TRANSPORT_WIFI = 1
+        const val TRANSPORT_CELLULAR = 0
+        const val TRANSPORT_VPN = 4
+    }
+    fun hasTransport(type: Int) = type in transports
+    fun hasCapability(capability: Int) = unmetered && capability == NET_CAPABILITY_NOT_METERED
+}
+class ConnectivityManager(var activeNetwork: Network?) {
+    val listeners = mutableListOf<NetworkCallback>()
+    var denied = false
+    open class NetworkCallback {
+        open fun onAvailable(network: Network) {}
+        open fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {}
+        open fun onLost(network: Network) {}
+    }
+    fun registerDefaultNetworkCallback(listener: NetworkCallback, handler: android.os.Handler) {
+        if (denied) throw SecurityException()
+        listeners.add(listener)
+    }
+    fun unregisterNetworkCallback(listener: NetworkCallback) { check(listeners.remove(listener)) }
+}
+KOTLIN
 cat > "$stage/Test.kt" <<'KOTLIN'
 package dev.collie.prototype
+import android.net.*
+
+fun handoff() {
+    val wifi = Network()
+    val cellular = Network()
+    val manager = ConnectivityManager(wifi)
+    val context = android.content.Context(manager)
+    val samples = mutableListOf<Pair<Boolean, Boolean>>()
+    val radios = mutableListOf<Int>()
+    var foreground = 0
+    var background = 0
+    val activity = CollieNetworkMonitor(context, { foreground++ }) { value, known, radio ->
+        radios.add(radio)
+        samples.add(value to known)
+    }
+    val service = CollieNetworkMonitor(context, { background++ })
+    manager.denied = true
+    service.start()
+    check(manager.listeners.isEmpty())
+    manager.denied = false
+    activity.start()
+    service.start()
+    service.start()
+    check(manager.listeners.size == 2)
+    val (window, listener) = manager.listeners
+    window.onAvailable(wifi)
+    listener.onAvailable(wifi)
+    check(foreground == 0 && background == 0)
+    window.onCapabilitiesChanged(wifi, NetworkCapabilities(true))
+    activity.stop()
+    window.onAvailable(cellular)
+    listener.onAvailable(cellular)
+    listener.onLost(wifi)
+    listener.onAvailable(cellular)
+    check(foreground == 0 && background == 1)
+    check(samples == listOf(false to true))
+    listener.onLost(cellular)
+    listener.onAvailable(cellular)
+    check(background == 2)
+    service.stop()
+    manager.activeNetwork = null
+    service.start()
+    listener.onAvailable(wifi)
+    check(background == 2)
+    manager.listeners.single().onAvailable(wifi)
+    check(background == 3)
+    service.stop()
+    check(manager.listeners.isEmpty())
+    println("PASS background handoff, return after loss, stale callbacks and denied registration")
+
+    // A VPN can stay the default Network while the radio underneath it changes.
+    val vpn = Network()
+    manager.activeNetwork = vpn
+    activity.start()
+    service.start()
+    val (screen, alerts) = manager.listeners
+    val tunnel = NetworkCapabilities.TRANSPORT_VPN
+    val wlan = NetworkCapabilities.TRANSPORT_WIFI
+    val mobile = NetworkCapabilities.TRANSPORT_CELLULAR
+    for (monitor in listOf(screen, alerts)) {
+        monitor.onAvailable(vpn)
+        monitor.onCapabilitiesChanged(vpn, NetworkCapabilities(true, tunnel, wlan))
+        monitor.onCapabilitiesChanged(vpn, NetworkCapabilities(false, tunnel, wlan))
+        monitor.onCapabilitiesChanged(wifi, NetworkCapabilities(false, mobile))
+    }
+    check(foreground == 0 && background == 3)
+    for (monitor in listOf(screen, alerts)) {
+        monitor.onCapabilitiesChanged(vpn, NetworkCapabilities(false, tunnel, mobile))
+        monitor.onCapabilitiesChanged(vpn, NetworkCapabilities(false, tunnel, mobile))
+    }
+    check(foreground == 1 && background == 4) { "VPN handoff did not wake SSH once" }
+    screen.onCapabilitiesChanged(vpn, NetworkCapabilities(true, tunnel, wlan))
+    check(radios.takeLast(5) == listOf(1,1,2,2,1))
+    check(foreground == 2 && samples.last() == (false to true))
+    activity.stop()
+    service.stop()
+    println("PASS Wi-Fi and cellular changes under the same VPN wake both monitors")
+}
+
 class CollieActivity {
     var bytes = -1L
     var samples = 0
@@ -107,10 +242,11 @@ class CollieActivity {
         samples += 1
         return bytes
     }
-    external fun setMetered(value: Boolean, known: Boolean)
+    external fun setMetered(value: Boolean, known: Boolean, radio: Int = 0)
     external fun meterKnown(): Boolean
     external fun metered(): Boolean
     external fun meterChanged(): Boolean
+    external fun handoffs(): Int
     external fun wakes(): Int
     external fun networkAvailable()
     external fun takeRefresh(): Boolean
@@ -124,6 +260,7 @@ class CollieActivity {
 }
 
 fun main(argv: Array<String>) {
+    handoff()
     System.load(argv.single())
     val old = CollieActivity()
     check(old.install())
@@ -152,9 +289,9 @@ fun main(argv: Array<String>) {
     check(!fresh.metered() && !fresh.meterChanged())
     fresh.takeRefresh() // clear the refresh due to replacing the activity
     old.networkAvailable()
-    check(fresh.wakes() == 2 && !fresh.takeRefresh())
+    check(fresh.handoffs() == 0 && fresh.wakes() == 2 && !fresh.takeRefresh())
     fresh.networkAvailable()
-    check(fresh.wakes() == 3 && fresh.takeRefresh() && !fresh.takeRefresh())
+    check(fresh.handoffs() == 1 && fresh.wakes() == 3 && fresh.takeRefresh() && !fresh.takeRefresh())
     fresh.setReducedMotion(true)
     old.setActivityVisible(false)
     old.setReducedMotion(false)
@@ -175,7 +312,7 @@ fun main(argv: Array<String>) {
     fresh.setActivityVisible(true)
     fresh.detachCollieHost()
     fresh.networkAvailable()
-    check(fresh.wakes() == 4)
+    check(fresh.wakes() == 4 && fresh.handoffs() == 1)
     println("PASS network recovery wakes only the current visible host")
     check(!fresh.visible()) { "Detaching must clear visibility" }
     old.setActivityVisible(true)
@@ -190,7 +327,7 @@ cp Cargo.lock "$stage/Cargo.lock"
 export CARGO_TARGET_DIR="$stage/target"
 cd "$stage"
 cargo build --offline --quiet
-kotlinc Test.kt -include-runtime -d test.jar
+kotlinc ./*.kt -include-runtime -d test.jar
 case "$(uname)" in
     Darwin) suffix=dylib ;;
     *) suffix=so ;;

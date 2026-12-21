@@ -20,6 +20,8 @@ pub(crate) use archive::{ArchiveUndo, poll as poll_archive, undo_archive, undo_i
 use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
 mod completion;
+#[cfg(any(all(target_os = "android", collie_webview), test))]
+pub(crate) mod live_alerts;
 mod rex_completion;
 #[cfg(target_os = "macos")]
 pub(crate) use desktop as system;
@@ -232,18 +234,27 @@ fn server_name<'a>(s: &'a State, event: &Notification) -> Option<&'a str> {
     crate::servers::name(s, collie::server_id::server_of(&event.id))
 }
 
-fn toast(s: &State, event: &Notification) -> El {
+fn toast(s: &State, event: &Notification, touch: bool, width: f32, height: f32) -> El {
     let id = event.id.clone();
     let open_id = id.clone();
     let open = move |s: &mut State, tx: &mut Tx| open_toast(s, tx, &open_id);
     let action = center::toast_action(s, event);
     let action = server_name(s, event).map_or_else(|| action.to_owned(), |host| format!("{host} · {action}"));
     let needs_you = center::agent_request(event);
-    let dismiss_size = if cfg!(target_os = "android") || s.compact_layout {
+    let dismiss_size = if touch {
         44.0
     } else {
         24.0
     };
+    // A landscape keyboard can leave room for only one compact card.
+    let compact = height < 132.;
+    let stack_status = needs_you && width < 320. && !compact;
+    let preview = |line: El| {
+        if compact { line.truncate() } else { line.wrap_anywhere().max_lines(2) }
+    };
+    let status = || text("Needs you")
+        .font(font(10.5, 650.0))
+        .color(color(theme::WORKING));
     row()
         .key(format!("toast/{id}"))
         .w_full()
@@ -276,6 +287,7 @@ fn toast(s: &State, event: &Notification) -> El {
                     }
                     true
                 })
+                .children(stack_status.then(status))
                 .child(
                     row()
                         .w_full()
@@ -283,23 +295,17 @@ fn toast(s: &State, event: &Notification) -> El {
                         .items_center()
                         .child(notification_dot(&event.level))
                         .child(
-                            text(&event.title)
+                            preview(text(&event.title)
                                 .font(font(13.0, 650.0))
                                 .color(color(theme::TEXT))
                                 .grow(1.0)
-                                .min_w(0.0)
-                                .truncate(),
+                                .min_w(0.0)),
                         )
-                        .children(needs_you.then(|| {
-                            text("Needs you")
-                                .font(font(10.5, 650.0))
-                                .color(color(theme::WORKING))
-                        })),
+                        .children((needs_you && !stack_status).then(status)),
                 )
-                .child(label(&event.body).truncate())
+                .child(preview(label(&event.body)))
                 .child(
-                    text(format!("{action} ›"))
-                        .truncate()
+                    preview(text(format!("{action} ›")))
                         .font(font(11.0, 550.0))
                         .color(color(theme::LINK)),
                 ),
@@ -327,7 +333,10 @@ pub(super) fn toasts(
 ) -> Option<El> {
     let touch = cfg!(target_os = "android") || s.compact_layout || cx.touch_controls();
     let today = crate::today_ui::undo_toast(s, touch);
-    if (s.toast_ids.is_empty()
+    // Leave time-sensitive Undo actions available while browsing a drawer.
+    // Ordinary alerts stay queued until the workspace is uncovered.
+    let show_alerts = !s.toast_ids.is_empty() && s.compact_drawer.is_none() && s.drawer_drag.is_none();
+    if (!show_alerts
         && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
         && today.is_none()
         && !crate::command_ui::recorder_failed(s))
@@ -343,7 +352,7 @@ pub(super) fn toasts(
     let margin = if width < 370.0 { 12.0 } else { 22.0 };
     let vertical_margin = if height <= 260.0 { 8.0 } else { margin };
     let header_height = cx.layout_with("app-header", |rect| rect[3]).unwrap_or(0.0);
-    let composer_height = if cx.keyboard_inset() > 0.0 {
+    let composer_height = if touch || cx.keyboard_inset() > 0.0 {
         composer_height(cx)
     } else {
         0.0
@@ -352,9 +361,10 @@ pub(super) fn toasts(
     if stack_height <= 0.0 {
         return None;
     }
+    let stack_width = (width - 2.0 * margin).clamp(0.0, 326.0);
     let mut stack = col()
         .key("notification-toasts")
-        .w((width - 2.0 * margin).clamp(0.0, 326.0))
+        .w(stack_width)
         .max_h(stack_height)
         .gap(8.0)
         .pin(
@@ -366,10 +376,10 @@ pub(super) fn toasts(
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    if !s.toast_ids.is_empty() {
+    if show_alerts {
         stack = stack.child(
             row().w_full().justify_end().child(
-                chrome_button("hide-toasts", "Hide toasts", false, |s, tx| {
+                chrome_button("hide-toasts", "Hide previews", false, |s, tx| {
                     hide_toasts(s);
                     if tx.by_keys() {
                         tx.focus_when_shown("show-notifications", true);
@@ -393,9 +403,9 @@ pub(super) fn toasts(
         .attention
         .notifications
         .iter()
-        .filter(|event| s.toast_ids.contains(&event.id))
+        .filter(|event| show_alerts && s.toast_ids.contains(&event.id))
     {
-        stack = stack.child(toast(s, event));
+        stack = stack.child(toast(s, event, touch, stack_width, stack_height));
     }
     Some(stack)
 }

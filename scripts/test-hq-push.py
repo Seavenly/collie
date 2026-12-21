@@ -1,6 +1,10 @@
 """Offline tests against a disposable HQ database, without any Google credentials."""
 import base64
 import json
+from http.client import HTTPConnection
+import os
+import select
+import subprocess
 from pathlib import Path
 import runpy
 import tempfile
@@ -29,6 +33,52 @@ class PushTests(unittest.TestCase):
         self.push.register(self.data)
         self.assertTrue(self.sent.pop()["validate_only"])
         self.now = int(time.time())
+
+    @unittest.skipUnless(os.environ.get("COLLIE_TEST_SERVER"), "requires Collie Server")
+    def test_rust_upgrade_removes_legacy_binding_without_sending(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        # Seed the registry with the legacy sender, then exercise the Rust
+        # service's authenticated removal path. No event or send is needed.
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption())
+        credentials = self.root / "fixture.json"
+        credentials.write_text(json.dumps(dict(
+            type="service_account", project_id="demo", private_key=pem.decode(),
+            client_email="fixture@example.invalid", token_uri="https://oauth2.googleapis.com/token")))
+        env = dict(HOME=str(self.root), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(self.root),
+                   COLLIE_FCM_CREDENTIALS=str(credentials), PYTHONDONTWRITEBYTECODE="1")
+        binary = os.environ["COLLIE_TEST_SERVER"]
+        with subprocess.Popen([binary, "serve", "--port", "0"], env=env,
+                              text=True, stdout=subprocess.PIPE) as server:
+            try:
+                self.assertTrue(select.select([server.stdout], [], [], 15)[0])
+                address = server.stdout.readline().strip().split()[-1]
+                self.assertTrue(address.startswith("127.0.0.1:"))
+                token = (self.root / "token").read_text().strip()
+                for auth, status in [("invalid", 404), (token, 200)]:
+                    connection = HTTPConnection(address, timeout=5)
+                    try:
+                        body = json.dumps(dict(binding=self.data["binding"], remove=True))
+                        connection.request("POST", "/v1/push/register", body,
+                                           {"Authorization": "Bearer " + auth, "Content-Type": "application/json"})
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, status)
+                        if status == 200:
+                            self.assertEqual(json.load(response), {"registered": True})
+                        else:
+                            self.assertEqual(len(self.push.devices(self.now)), 1)
+                    finally:
+                        connection.close()
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=6)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+        self.assertEqual(self.push.devices(self.now), [])
 
     def test_rejected_sender_keeps_existing_registration(self):
         self.push.send = lambda _: False

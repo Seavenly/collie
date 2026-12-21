@@ -19,7 +19,7 @@ rex_cli=${REX_CLI:-"$HOME/Library/Application Support/com.superlogical.rex/RexSe
 # so the agent keeps an absolute interpreter path. A mise shim follows mise's
 # global Python across upgrades; a versioned install path would not.
 supported() { [[ "$1" == /* && -x "$1" ]] && "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; }
-python=${COLLIE_HQ_PYTHON:-${RUNE_HQ_PYTHON:-}}
+python=${COLLIE_HQ_PYTHON:-${RUNE_HQ_PYTHON:-${RUNE_REX_HQ_PYTHON:-}}}
 if [[ -z "$python" ]]; then
   for candidate in "$HOME/.local/share/mise/shims/python3" /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 || true)"; do
     if supported "$candidate"; then python=$candidate; break; fi
@@ -34,6 +34,10 @@ supported "$python" ||
   { echo "COLLIE_HQ_PYTHON can't contain whitespace: collie-hq names it in its shebang." >&2; exit 69; }
 [[ -x "$rex_cli" ]] ||
   { echo "Rex CLI not found at $rex_cli. Install Rex.app, or set REX_CLI." >&2; exit 69; }
+
+if [[ -L "$HOME/.local/lib/collie-server/current" ]]; then
+  exec "$python" scripts/install-server.py
+fi
 
 mkdir -p "$bin" "$(dirname "$agent")" "$(dirname "$log")"
 for module in scripts/hq_*.py; do

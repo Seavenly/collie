@@ -1,4 +1,5 @@
-//! The folded draft sheet's scrollable terminal key row.
+//! Terminal shortcuts shared by the grouped key panel and reorderable draft sheet.
+use crate::ui::ActionAvailability;
 use rune::{Color, El, Key, KeyEvent, Mods, Tx, col, row};
 
 use super::{TerminalKeys, button, chrome_button, color};
@@ -136,6 +137,28 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+fn shortcut(key: &'static TerminalKey, review: bool, editing: bool) -> El {
+    let id = key.id;
+    action(&key_name(id), key.label, move |s, tx| {
+        if editing {
+            if let Editing::Active { selected, .. } = &mut s.sheet_key_edit {
+                *selected = Some(id);
+                tx.scroll_into_view_in(SCROLL, key_name(id));
+            }
+        } else if s.sheet_key_edit == Editing::Off {
+            let mut event = KeyEvent::from(key.key.clone());
+            event.mods = Mods { shift: key.shift, ctrl: key.ctrl, ..Mods::default() };
+            crate::terminal::compact_key(s, review, event, tx);
+        }
+    }).label(spoken_name(key))
+}
+
+pub(super) fn grouped(review: bool, inline: bool, id: &str) -> El {
+    let key = KEYS.iter().find(|key| key.id == id).expect("known terminal shortcut");
+    let button = shortcut(key, review, false);
+    if inline { button.px(6.) } else { button.px(1.).grow(1.) }
+}
+
 pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
     let editing = s.sheet_key_edit != Editing::Off;
     // With a tall keyboard the usual two rows would cover the draft.
@@ -149,17 +172,7 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
     };
     let buttons = order.iter().filter_map(|id| KEYS.iter().find(|key| key.id == *id)).map(|key| {
         let id = key.id;
-        let mut event = KeyEvent::from(key.key.clone());
-        event.mods = Mods { shift: key.shift, ctrl: key.ctrl, ..Mods::default() };
-        let button = action(&key_name(id), key.label, move |s, tx| {
-            if s.sheet_key_edit == Editing::Off {
-                crate::terminal::compact_key(s, review, event.clone(), tx);
-            } else if let Editing::Active { selected, .. } = &mut s.sheet_key_edit {
-                *selected = Some(id);
-                tx.scroll_into_view_in(SCROLL, key_name(id));
-            }
-        });
-        let button = button.label(spoken_name(key)).h(height);
+        let button = shortcut(key, review, editing).h(height);
         if !editing {
             return button;
         }
@@ -192,15 +205,18 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
     if !editing {
         return (bar.h(height).child(strip.w_full()), height);
     }
+    // Resizing can move the same controls between one and two rows.
+    // Retire the old arrangement immediately so it cannot cover the new one.
+    let bar = bar.instant_changes();
     let move_button = |key, caption, title, change: fn(usize) -> usize, enabled: bool| {
         action(key, caption, move |s, tx| {
             if let Some((id, index)) = selected {
                 move_key(s, id, change(index), tx);
             }
-        }).label(title).disabled(!enabled).h(height)
+        }).label(title).disable_action_if(!enabled).h(height)
     };
     let mut tools = row().key("sheet-key-order-tools").h(height).gap(4.0).scroll_x();
-    if !packed || selected.is_some() {
+    if selected.is_some() {
         tools = tools
             .child(move_button("sheet-key-first", if packed { "First" } else { "Move first" },
                 "Move selected key first", |_| 0, selected.is_some_and(|(_, index)| index > 0)))
@@ -216,7 +232,7 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
         ("Reset", "Reset terminal key order")
     };
     // Keep keyboard focus and the tap target stable as Reset becomes Undo.
-    let tools = tools.child(action("sheet-key-reset", caption, |s, tx| {
+    let reset = action("sheet-key-reset", caption, |s, tx| {
         let Editing::Active { selected, before_reset } = &mut s.sheet_key_edit else {
             return;
         };
@@ -230,17 +246,35 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
         CommandView::save_sheet_key_order(s, keys);
         tx.announce(message, rune::LiveRegion::Polite);
         tx.scroll_to_x(SCROLL, 0.0);
-    }).label(hint).h(height).disabled(!undo && s.command.sheet_key_order().is_empty()));
+    }).label(hint).w(52.).h(height).disable_action_if(!undo && s.command.sheet_key_order().is_empty());
     let done = chrome_button("sheet-key-done", "Done", false, finish)
         .label("Finish reordering terminal keys")
         .preserve_focus_on_press(true).press_on_return().h(height).min_w(44.0);
     if packed {
-        let tools = tools.w(if selected.is_some() { 142.0 } else { 52.0 }).min_w(0.0).shrink();
+        let tools = if selected.is_some() {
+            tools.child(reset).w(142.).min_w(0.).shrink().scroll_edge_fade(5.)
+        } else {
+            reset
+        };
         let strip = strip.w(0.0).min_w(48.0).grow(1.0);
         (bar.h(height).gap(4.0).child(tools).child(strip).child(done), height)
     } else {
-        let tools = row().w_full().h(height).gap(4.0)
-            .child(tools.w(0.0).grow(1.0)).child(done);
+        let movement = if selected.is_some() {
+            tools.scroll_edge_fade(5.)
+        } else {
+            super::label("Select a key to move")
+                .key("sheet-key-hint")
+                .role("status")
+                .wrap()
+        };
+        // The hint and arrows occupy the same space. An exiting row
+        // would paint over the incoming text while the sheet slides.
+        let tools = row().w_full().h(height).gap(4.0).items_center()
+            .instant_changes()
+            .transition(rune::Transition::none())
+            .child(movement.w(0.).min_w(0.).grow(1.))
+            .child(reset)
+            .child(done);
         (bar.h(height * 2.0).child(tools).child(strip.w_full()), height * 2.0)
     }
 }

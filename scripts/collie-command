@@ -1,0 +1,24 @@
+#!/bin/sh
+""":"
+# Follow the installed aliases without changing the caller's working
+# directory. Both macOS and Linux supply readlink at this path.
+case $0 in
+    /*) command_path=$0 ;;
+    *) command_path=./$0 ;;
+esac
+while [ -L "$command_path" ]; do
+    target=$(/usr/bin/readlink "$command_path") || exit 1
+    case $target in
+        /*) command_path=$target ;;
+        *) command_path=${command_path%/*}/$target ;;
+    esac
+done
+exec "${command_path%/*}/collie-server" "$@"
+":"""
+# Hooks saved before the migration run "python /path/to/collie-hq ...".
+# Keep that path valid without starting Python for ordinary invocations.
+import os
+import sys
+
+binary = os.path.join(os.path.dirname(os.path.realpath(__file__)), "collie-server")
+os.execv(binary, [binary, *sys.argv[1:]])

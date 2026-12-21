@@ -55,7 +55,8 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
     # HQ prefers mise shims over PATH. Never launch a real provider in this fixture.
     env["MISE_DATA_DIR"] = str(root / "mise")
     script = Path(__file__).with_name("hq-host.py")
-    subprocess.run([sys.executable, str(script), "setup-claude-usage"], env=env, check=True)
+    host = [os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER") else [sys.executable, str(script)]
+    subprocess.run(host + ["setup-claude-usage"], env=env, check=True)
     settings = json.loads(settings_file.read_text())
     assert settings["language"] == "english"
     subprocess.run(shlex.split(settings["statusLine"]["command"]), check=True, text=True,
@@ -65,12 +66,12 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
                    }}))
     settings["statusLine"]["command"] = "existing-status-line"
     settings_file.write_text(json.dumps(settings))
-    existing = subprocess.run([sys.executable, str(script), "setup-claude-usage"], env=env,
+    existing = subprocess.run(host + ["setup-claude-usage"], env=env,
                               capture_output=True, text=True)
     assert existing.returncode != 0 and "already has a status line" in existing.stderr
     assert json.loads(settings_file.read_text()) == settings
     with subprocess.Popen(
-        [sys.executable, str(script), "serve", "--port", "0"],
+        host + ["serve", "--port", "0"],
         env=env, text=True, stdout=subprocess.PIPE,
     ) as service:
         try:

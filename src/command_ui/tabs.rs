@@ -315,7 +315,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
                 .min_w(0.0)
                 .truncate(),
         )
-        .children(server.filter(|_| all_shells).map(|name| super::task_row::server_badge(name, true)))
+        .children(server.filter(|_| all_shells).map(|name| super::task_row::server_badge(s, name, true)))
         .children(zoomed.then(|| {
             text("Z")
                 .key("shell-tab-zoom")

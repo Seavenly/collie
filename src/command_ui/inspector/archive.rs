@@ -31,7 +31,7 @@ const SCROLL: &str = "inspector-archive-scroll";
 pub(super) struct View {
     query: TextEdit,
     provider: Option<Provider>,
-    choice: Option<(String, String)>,
+    choice: Option<(String, u64)>,
     hidden: bool,
     filters_open: bool,
     matches: RefCell<Matches>,
@@ -85,10 +85,7 @@ fn row_key(id: &str) -> String {
 fn browse_from_top(s: &mut State, tx: &mut Tx) {
     s.pending_resume = None;
     let archive = &mut s.command.inspector.archive;
-    let had_choice = archive.choice.take().is_some();
-    if had_choice || archive.scroll.offset() > 0.0 {
-        tx.scroll_to_y(SCROLL, 0.0);
-    }
+    archive.scroll.reset_search(&mut archive.choice, SCROLL, tx);
 }
 
 fn change_provider(s: &mut State, tx: &mut Tx, provider: Option<Provider>) {
@@ -123,14 +120,13 @@ fn set_hidden(s: &mut State, tx: &mut Tx, id: &str, at: u64, hidden: bool) {
 fn active(s: &State, rows: &[usize]) -> Option<usize> {
     let view = &s.command.inspector.archive;
     let agent = |index| &s.archive.agents[index];
-    view.choice
-        .as_ref()
-        .filter(|(query, _)| query == &view.query.text)
-        .and_then(|(_, id)| {
-            rows.iter()
-                .position(|&index| &agent(index).id == id && agent(index).archive_ready())
-        })
-        .or_else(|| rows.iter().position(|&index| agent(index).archive_ready()))
+    match &view.choice {
+        Some((id, at)) => rows.iter().position(|&index| {
+            let entry = agent(index);
+            entry.id == *id && entry.archived_at == Some(*at) && entry.archive_ready()
+        }),
+        None => rows.iter().position(|&index| agent(index).archive_ready()),
+    }
 }
 
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -146,16 +142,17 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let rows = rows(s);
-    let Some(current) = active(s, &rows) else {
-        tx.live_only();
-        return true;
-    };
+    let current = active(s, &rows);
     if event.key == Key::Enter {
+        let Some(current) = current else {
+            tx.live_only();
+            return true;
+        };
         if !tx.key_repeat() {
             if s.hq_worker.is_none() {
                 navigation::set_feedback(
                     s,
-                    "Archive actions are available when HQ reconnects.".into(),
+                    "Archive actions are available when Collie Server reconnects.".into(),
                     tx,
                 );
                 return true;
@@ -179,19 +176,19 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let ready = |&index: &usize| s.archive.agents[rows[index]].archive_ready();
     let next = if matches!(event.key, Key::Down | Key::PageDown) {
-        (current + 1..rows.len()).filter(ready).take(steps).last()
+        (current.map_or(0, |i| i + 1)..rows.len()).filter(ready).take(steps).last()
     } else {
-        (0..current).rev().filter(ready).take(steps).last()
+        (0..current.unwrap_or(rows.len())).rev().filter(ready).take(steps).last()
     };
     let Some(next) = next else {
         tx.live_only();
         return true;
     };
     s.pending_resume = None;
-    let id = s.archive.agents[rows[next]].id.clone();
+    let agent = &s.archive.agents[rows[next]];
+    let id = agent.id.clone();
     tx.scroll_into_view_in(SCROLL, row_key(&id));
-    let view = &mut s.command.inspector.archive;
-    view.choice = Some((view.query.text.clone(), id));
+    s.command.inspector.archive.choice = agent.archived_at.map(|at| (id, at));
     true
 }
 
@@ -210,7 +207,8 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
 
 fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     let age = agent.archived_at.and_then(|at| relative_age(at, now));
-    let provider = match crate::servers::label(s, &agent.target) {
+    let server = crate::servers::label(s, &agent.target);
+    let provider = match server {
         Some(server) => format!("{server} · {}", agent.provider_name()),
         None => agent.provider_name().to_owned(),
     };
@@ -236,20 +234,26 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
                 .w_full()
                 .gap(5.0)
                 .items_center()
-                .child(label(&provider).min_w(0.).truncate().help_when_truncated(&provider))
+                .children(server.map(|name| crate::command_ui::task_row::server_badge(s, name, false)
+                    .font(crate::ui::type_scale::metadata()).max_w(144.).shrink()))
+                .children(server.map(|_| label("·").a11y_hidden()))
+                .child(label(agent.provider_name()).key(format!("archive-provider/{}", agent.id))
+                    .shrink_by(0.))
                 .child(el().grow(1.0))
                 .children(age.as_deref().map(label)),
         )
         .child(
             text(&agent.title)
+                .key(format!("archive-title/{}", agent.id))
                 .font(font(13.0, 600.0))
                 .color(color(theme::TEXT))
-                .truncate()
+                .wrap_anywhere().max_lines(2)
                 .help_when_truncated(&agent.title),
         );
     if !agent.cwd.is_empty() {
         card = card.child(
             text(&agent.cwd)
+                .key(format!("archive-directory/{}", agent.id))
                 .font(font(10.5, 450.0).mono())
                 .color(color(theme::MUTED))
                 .truncate()
@@ -285,7 +289,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
         let id = agent.id.clone();
         let history = agent.archive_has_cleanup;
         card = card.child(
-            row().child(with_availability(
+            row().key(format!("archive-cleanup-row/{id}")).child(with_availability(
                 chrome_button(
                     &format!("archive-cleanup/{id}"),
                     if history {
@@ -311,10 +315,10 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     }
     card = card.children(crate::task_cleanup_ui::recovery_button(s, agent, touch));
     if agent.archive_cleaning {
-        return card.child(label("Finishing cleanup…"));
+        return card.child(label("Finishing cleanup…").key(format!("archive-cleaning/{}", agent.id)));
     }
     if agent.starting {
-        return card.child(label("Starting…"));
+        return card.child(label("Starting…").key(format!("archive-starting/{}", agent.id)));
     }
     let hidden = agent.archive_hidden;
     let Some(archived_at) = agent.archived_at else {
@@ -341,13 +345,14 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
         )
     };
     if hidden {
-        return card.child(row().w_full().child(visibility));
+        return card.child(row().key(format!("archive-restore/{}", agent.id)).w_full().child(visibility));
     }
     let id = agent.id.clone();
     let name_id = id.clone();
     let online = s.hq_worker.is_some();
     card.child(
         row()
+            .key(format!("archive-actions/{id}"))
             .w_full()
             .flex_wrap()
             .gap(6.0)
@@ -381,13 +386,50 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     )
 }
 
+fn compact_filters(height: f32, touch: bool) -> bool {
+    touch && height < 380.
+}
+
+fn has_snapshot(s: &State) -> bool {
+    s.archive_loaded.is_some() || (s.attention_loaded && s.attention.archive_version.is_none())
+}
+
+fn load_error(s: &State) -> Option<&str> {
+    s.archive_error.as_deref().or(s.hq_error.as_deref())
+}
+
+pub(super) fn header_action(s: &State, width: f32, height: f32, touch: bool) -> Option<El> {
+    if !compact_filters(height, touch) {
+        return None;
+    }
+    if !has_snapshot(s) {
+        return load_error(s).map(|_| crate::connection_ui::hq_servers_button("archive-servers"));
+    }
+    let archive = &s.command.inspector.archive;
+    let caption = match (archive.hidden, archive.provider) {
+        (true, Some(provider)) => format!("Hidden{}{}", if width < 236. { "\n" } else { " · " }, provider.name()),
+        (true, None) => "Hidden".into(),
+        (false, Some(provider)) => provider.name().into(),
+        (false, None) => "Filters".into(),
+    };
+    Some(chrome_button("archive-toggle-filters", &caption, archive.filters_open, |s, tx| {
+        let view = &mut s.command.inspector.archive;
+        view.filters_open = !view.filters_open;
+        tx.scroll_to_instant(SCROLL, 0., 0.);
+    })
+    .expanded(archive.filters_open)
+    .label(format!("Archive filters and actions · {}", caption.replace('\n', " · ")))
+    .preserve_focus_on_press(true)
+    .h(44.)
+    .min_w(44.))
+}
+
 pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
     let archive = &s.command.inspector.archive;
     let cards = rows(s);
     let active = active(s, &cards);
     let mut stack = col().w_full().grow(1.0).min_h(0.0);
-    let mut scroller = col()
-        .key(SCROLL)
+    let mut scroller = archive.scroll.search_results(SCROLL)
         .role("list")
         .label("Archived conversations")
         .grow(1.0)
@@ -395,8 +437,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
         .w_full()
         .scroll(ScrollSpec {
             stick_bottom: false,
-        })
-        .on_scroll_offset(archive.scroll.observe());
+        });
     let mut query = text_input(&archive.query, font(12.0, 450.0))
         .key(SEARCH)
         .role("searchbox")
@@ -411,7 +452,14 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
         .radius(4.0)
         .fill(color(theme::FIELD))
         .color(color(theme::TEXT))
-        .placeholder("Search archive…", color(theme::MUTED))
+        .placeholder(
+            if archive.choice.is_some() && active.is_none() {
+                "Choose a conversation…"
+            } else {
+                "Search archive…"
+            },
+            color(theme::MUTED),
+        )
         .on_edit(|s: &mut State| &mut s.command.inspector.archive.query)
         .on_input_change(browse_from_top)
         .on_input_key(input_key);
@@ -479,7 +527,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
     }
     // Keep room for a whole action above the IME. Let filters scroll
     // with the cards first, then the search field on the shortest screens.
-    let short = touch && height < 380.0;
+    let short = compact_filters(height, touch);
     let search = row()
         .key("archive-query-row")
         .w_full()
@@ -498,68 +546,53 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
             }),
             target_size(touch, 31.),
             touch,
-        ))
-        .children(short.then(|| {
-            let caption = match (archive.hidden, archive.provider) {
-                (true, _) => "Hidden",
-                (_, Some(Provider::Claude)) => "Claude",
-                (_, Some(Provider::Codex)) => "Codex",
-                _ => "Filters",
-            };
-            chrome_button(
-                "archive-toggle-filters",
-                caption,
-                archive.filters_open,
-                |s, tx| {
-                    let view = &mut s.command.inspector.archive;
-                    view.filters_open = !view.filters_open;
-                    tx.scroll_to_instant(SCROLL, 0.0, 0.0);
-                },
-            )
-            .expanded(archive.filters_open)
-            .label(format!("Archive filters and actions · {caption}"))
-            .preserve_focus_on_press(true)
-            .h(44.0)
-            .min_w(44.0)
-        }));
+        ));
     if touch && height < 244.0 {
         scroller = scroller.child(search);
     } else {
         stack = stack.child(search);
+    }
+    if !has_snapshot(s) {
+        let status = col().w_full().px(10.).py(6.).gap(6.);
+        let status = if let Some(error) = load_error(s) {
+            status
+                .child(label("Archive unavailable").role("status").color(color(theme::WORKING)))
+                .child(label(error).wrap_anywhere())
+                .children((!short).then(|| {
+                    row().child(crate::connection_ui::hq_servers_button("archive-servers"))
+                }))
+        } else {
+            status.child(label("Loading archived conversations…").role("status").wrap())
+        };
+        return stack.child(scroller.child(status));
     }
     if short {
         scroller = scroller.children(archive.filters_open.then_some(controls));
     } else {
         stack = stack.child(controls);
     }
-    let has_snapshot =
-        s.archive_loaded.is_some() || (s.attention_loaded && s.attention.archive_version.is_none());
-    if !has_snapshot {
-        let error = s.archive_error.as_deref().or(s.hq_error.as_deref());
-        let status = if let Some(error) = error {
-            label("Archive unavailable").help(error)
-        } else {
-            label("Loading archived conversations…")
-        };
-        return stack.child(scroller.child(status.px(10.0).wrap()));
-    }
     if cards.is_empty() {
-        return stack.child(
-            scroller.child(
-                label(
-                    if archive.query.text.trim().is_empty() && archive.provider.is_none() {
-                        if archive.hidden {
-                            "No hidden conversations"
-                        } else {
-                            "No archived agents"
-                        }
-                    } else {
-                        "No matches"
-                    },
+        let hidden = if archive.hidden { "hidden " } else { "" };
+        let message = match archive.provider {
+            Some(provider) => format!("No {hidden}{} conversations match", provider.name()),
+            None if !archive.query.text.trim().is_empty() => format!("No {hidden}conversations match"),
+            None if archive.hidden => "No hidden conversations".into(),
+            None => "No archived agents".into(),
+        };
+        let empty = col().w_full().px(10.).py(6.).gap(6.)
+            .child(label(message).role("status").wrap())
+            .children((archive.provider.is_some() && short && !archive.filters_open).then(|| {
+                row().child(
+                    chrome_button("archive-show-providers", "All providers", false, |s, tx| {
+                        change_provider(s, tx, None);
+                    })
+                    .preserve_focus_on_press(true)
+                    .press_on_return()
+                    .h(44.)
+                    .border(1., color(theme::BORDER)),
                 )
-                .px(10.0),
-            ),
-        );
+            }));
+        return stack.child(scroller.child(empty));
     }
     let now = unix_time();
     let keys = Rc::clone(&cards);

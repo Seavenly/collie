@@ -5,7 +5,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use super::{Detail, agent, subhead};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider},
+    ui::{chrome_button, color, controls::target_size, divider},
 };
 
 pub(super) const QUESTION_LIST: &str = "review-question-list";
@@ -189,7 +189,7 @@ pub(crate) fn android_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -
         && dismiss(s, tx)
 }
 
-pub(super) fn view(s: &State) -> Option<El> {
+pub(super) fn view(s: &State, touch: bool) -> Option<El> {
     if !s.review.questions_visible() {
         return None;
     }
@@ -214,7 +214,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 text(&question.body)
                     .font(crate::ui::type_scale::control())
                     .color(color(theme::TEXT))
-                    .wrap(),
+                    .wrap_anywhere(),
             );
         let mut actions = row().items_center().gap(4.0).flex_wrap();
         if let Some(focus) = &question.review {
@@ -226,7 +226,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                     false,
                     move |s, tx| s.focus_question(focus.clone(), tx),
                 )
-                .h(25.0)
+                .h(target_size(touch, 25.0))
                 .press_on_return(),
             );
         }
@@ -244,7 +244,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                         }
                     },
                 )
-                .h(25.0)
+                .h(target_size(touch, 25.0))
                 .press_on_return()
                 .expanded(expanded),
             );
@@ -272,7 +272,8 @@ pub(super) fn view(s: &State) -> Option<El> {
             .min_w(0.0)
             .min_h(0.0)
             .fill(color(theme::PANEL))
-            .child(
+            // On short phones the agent toolbar already labels the open section.
+            .children((!(s.compact_layout && s.review.compact_patch)).then(|| {
                 row()
                     .h(if s.review.compact_patch { 30.0 } else { 37.0 })
                     .px(12.0)
@@ -287,8 +288,8 @@ pub(super) fn view(s: &State) -> Option<El> {
                             },
                         )
                         .color(color(theme::PROSE)),
-                    ),
-            )
+                    )
+            }))
             .child(divider())
             .child(
                 col()

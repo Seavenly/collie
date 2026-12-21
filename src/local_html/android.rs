@@ -19,6 +19,7 @@ const REPORT_DRAFT_CHANNEL: &str = include_str!("../../native/report_draft_chann
 #[serde(default)]
 struct Page {
     status: String,
+    committed: bool,
     url: Option<String>,
     title: Option<String>,
     revision: Option<String>,
@@ -288,11 +289,17 @@ pub(super) fn open_local(_path: &Path) {
     choose_file();
 }
 
-pub(super) fn open_report(url: &str) {
+pub(super) fn committed() -> bool {
+    inbox(|inbox| inbox.page.committed && inbox.page.status == "loading")
+}
+
+pub(super) fn open_report(url: &str, scope: Option<String>, title: &str) {
     send(json!({
         "op": "open",
         "url": url,
         "report": true,
+        "cacheScope": scope,
+        "cacheTitle": title,
         "source": REPORT_SCRIPT,
         "draftChannel": REPORT_DRAFT_CHANNEL,
     }));

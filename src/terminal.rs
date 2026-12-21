@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use crate::{
     State,
     ui::{color, font},
@@ -203,10 +204,23 @@ pub(super) fn shared_grid_needs_fit(s: &State) -> bool {
 
 pub(crate) use recovery::{last_screen, remember_screen, transport_ready};
 
-pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
-    let padding = if tight {
+pub(super) struct ViewLayout {
+    pub compact_padding: bool,
+    pub tight: bool,
+    pub height: f32,
+    pub touch: bool,
+}
+
+impl ViewLayout {
+    fn show_hint(&self) -> bool {
+        self.height >= 340.
+    }
+}
+
+pub(super) fn view(s: &State, layout: ViewLayout) -> El {
+    let padding = if layout.tight {
         1.0
-    } else if short_landscape {
+    } else if layout.compact_padding {
         6.0
     } else {
         PADDING
@@ -253,8 +267,10 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
         surface = surface.focus_return("terminal");
     }
     if !transport_ready(s) {
-        surface = recovery::view(s, surface, cells, size, offline);
+        surface = recovery::view(s, surface, cells, size, offline, &layout);
     } else if let Some(frame) = &s.snapshot.frame {
+        #[cfg(feature = "embedded-ssh")]
+        crate::ssh::handoff::frame(s.snapshot.connection_epoch, frame, true);
         surface =
             surface.on_magnify(|s, event, tx| font_zoom::magnify(s, Surface::Command, event, tx));
         let highlight = search::highlight(s);
@@ -398,7 +414,7 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                 )
             }));
     } else if s.snapshot.selected.is_none() {
-        surface = surface.children(empty_content(s));
+        surface = surface.children(empty_content(s, &layout));
     }
     surface.children(font_zoom::confirmation(s, Surface::Command))
 }
@@ -421,7 +437,7 @@ pub(crate) fn shows_empty_workspace_action(s: &State) -> bool {
         && matches!(s.snapshot.connection, Connection::Online(_))
 }
 
-fn empty_content(s: &State) -> Option<El> {
+fn empty_content(s: &State, layout: &ViewLayout) -> Option<El> {
     let starting = shows_empty_workspace_action(s);
     let existing = s
         .snapshot
@@ -435,6 +451,13 @@ fn empty_content(s: &State) -> Option<El> {
         Connection::Online(_) if starting || s.snapshot.sessions.is_empty() => "No open terminals",
         Connection::Online(_) => "Choose a terminal",
     };
+    let hint = match (starting, existing) {
+        (true, Some(space)) => format!("Open a shell in {}", space.label),
+        (true, None) => "Create a space to start your first shell.".into(),
+        (false, _) if s.snapshot.catalog_loaded && s.snapshot.catalog_error.is_none()
+            && !s.snapshot.sessions.is_empty() => "Open Sessions to see your shells and agents.".into(),
+        _ => String::new(),
+    };
     Some(
         col()
             .key("terminal-empty")
@@ -444,10 +467,13 @@ fn empty_content(s: &State) -> Option<El> {
             .gap(10.0)
             .child(
                 text(title)
-                    .font(crate::ui::font(14.0, 520.0))
-                    .color(color(crate::theme::MUTED))
+                    .font(crate::ui::type_scale::heading())
+                    .color(color(crate::theme::TEXT))
                     .role("status"),
             )
+            .children((layout.show_hint() && !hint.is_empty()).then(|| {
+                crate::ui::label(hint).key("terminal-empty-hint").min_w(0.).truncate()
+            }))
             .children(starting.then(|| {
                 let pending = s.pending_shell.is_some();
                 let title = match (existing.is_some(), pending) {
@@ -472,6 +498,8 @@ fn empty_content(s: &State) -> Option<El> {
                     }
                 })
                 .w(125.0)
+                .h(crate::ui::controls::target_size(layout.touch, 32.))
+                .disable_action_if(pending)
                 .help(help)
             })),
     )
@@ -1499,6 +1527,34 @@ pub(crate) fn compact_key(s: &mut State, review: bool, event: KeyEvent, tx: &mut
         } else {
             crate::command_ui::navigation::clear_command_handoff(s);
         }
+    }
+}
+
+pub(crate) fn composer_image(s: &mut State, review: bool, target: &Target, tx: &mut Tx) {
+    if review {
+        if let Some(visit) = routes::ReviewVisit::capture(s, ReviewTerminal::Agent)
+            .map(routes::RoutedTerminal::Review)
+            .filter(|visit| visit.target() == target && clipboard_image::hq_available(s, target))
+        {
+            clipboard_image::pick(s, visit, tx);
+        } else {
+            crate::command_ui::navigation::set_feedback(
+                s, "Connect the review agent to Collie Server to attach an image.".into(), tx,
+            );
+        }
+    } else if s.snapshot.selected.as_ref() == Some(target) {
+        attach_image(s, tx);
+    }
+}
+
+// Menu commands briefly own focus while a picker is opening. Return to the
+// composer before the system dialog resolves, including on cancellation.
+fn picker_from_draft(s: &State, tx: &mut Tx) -> bool {
+    if crate::command_ui::terminal_tools::from_draft(s) {
+        tx.focus_when_shown("compact-terminal-input", false);
+        true
+    } else {
+        tx.focused() == Some("compact-terminal-input")
     }
 }
 

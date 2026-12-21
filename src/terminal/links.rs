@@ -52,8 +52,9 @@ impl Visit {
 
 pub(crate) fn copy(s: &mut State, tx: &mut Tx) {
     if let Some(visit) = tx.focused().and_then(|focus| Visit::capture(s, focus)) {
-        tx.copy(visit.link.url);
-        tx.announce("Copied terminal link", rune::LiveRegion::Polite);
+        crate::command_ui::navigation::copy_with_feedback(
+            s, visit.link.url, "Copied", "Terminal link copied", tx,
+        );
     }
 }
 

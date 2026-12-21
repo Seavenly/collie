@@ -8,17 +8,21 @@ Usage: $0 --socket PATH [--hq-token FILE --rex-cli PATH] [--hq-port PORT]
           [--binary PATH] [--output PATH.app]
        $0 --ssh HOST [--remote-socket PATH] [--ssh-config FILE]
           [--hq-token FILE] [--hq-port PORT] [--binary PATH] [--output PATH.app]
+       $0 --collie-ssh SETUP_FILE [--hq-token FILE] [--hq-port PORT]
+          [--binary PATH] [--output PATH.app]
        $0 --demo [--binary PATH] [--output PATH.app]
        $0 --from-app OLD.app [--binary PATH] [--output PATH.app]
 
 Use a connected Rex socket, a local Unix socket, or an existing SSH host or alias.
+For embedded SSH use the public setup code from collie-setup.py without --include-hq.
 Use --from-app to keep an existing bundle's connection settings in a new version.
 USAGE
 }
-socket='' ssh_host='' ssh_config='' remote_socket='' token='' client='' output='' binary='' demo='' previous='' port=8765 custom_port=''
+socket='' pinned='' ssh_host='' ssh_config='' remote_socket='' token='' client='' output='' binary='' demo='' previous='' port=8765 custom_port=''
 while (($#)); do
   case "$1" in
     --socket) socket=${2:?Missing Unix socket path}; shift 2 ;;
+    --collie-ssh) pinned=${2:?Missing public Collie setup file}; shift 2 ;;
     --ssh) ssh_host=${2:?Missing SSH host}; shift 2 ;;
     --ssh-config) ssh_config=${2:?Missing SSH config path}; shift 2 ;;
     --remote-socket) remote_socket=${2:?Missing remote Rex socket path}; shift 2 ;;
@@ -35,25 +39,28 @@ while (($#)); do
 done
 [[ "$(uname -s)" == Darwin ]] || { echo "Build the app bundle on your Mac." >&2; exit 69; }
 if [[ -n "$previous" ]]; then
-  [[ -z "$socket$ssh_host$ssh_config$remote_socket$token$client$demo$custom_port" ]] ||
+  [[ -z "$socket$pinned$ssh_host$ssh_config$remote_socket$token$client$demo$custom_port" ]] ||
     { echo "Use --from-app by itself for connection settings." >&2; exit 64; }
   exec python3 - "$source_dir/scripts/package-mac.sh" "$previous" "$binary" "$output" <<'PYTHON'
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 script, previous, binary, output = sys.argv[1:]
 bundle = Path(previous)
 settings = bundle / "Contents" / "Resources" / "collie.json"
-if not settings.exists():
-    # A bundle packaged as Rune Rex, before the rename to Collie.
-    settings = settings.with_name("rune-rex.json")
 
 def invalid():
     sys.exit("Could not read connection settings from the existing Collie app.")
 
 try:
+    try:
+        settings.lstat()
+    except FileNotFoundError:
+        # Only a genuinely absent entry identifies an older Rune Rex bundle.
+        settings = settings.with_name("rune-rex.json")
     with settings.open("rb") as stream:
         contents = stream.read(65537)
     if len(contents) > 65536 or bundle.suffix != ".app":
@@ -74,8 +81,9 @@ def include(flag, value, optional=False):
     args.extend((flag, value))
 
 demo, local, ssh, hq = (data.get(key) for key in ("demo", "socket", "ssh", "hq"))
+pinned = data.get("collie_ssh")
 if (demo is not None and not isinstance(demo, bool)
-        or sum((demo is True, local is not None, ssh is not None)) != 1):
+        or sum((demo is True, local is not None, ssh is not None, pinned is not None)) != 1):
     invalid()
 if demo:
     if hq is not None:
@@ -83,6 +91,10 @@ if demo:
     args.append("--demo")
 elif local is not None:
     include("--socket", local)
+elif pinned is not None:
+    if not isinstance(pinned, str):
+        invalid()
+    include("--collie-ssh", "-")
 else:
     if not isinstance(ssh, dict):
         invalid()
@@ -102,11 +114,18 @@ if binary:
     include("--binary", binary)
 if output:
     include("--output", output)
+if pinned is not None:
+    # Keep the old setup code off the command line, including on validation errors.
+    sys.exit(subprocess.run(args, input=pinned.encode()).returncode)
 os.execv(script, args)
 PYTHON
 fi
 if [[ -n "$demo" ]]; then
-  [[ -z "$socket$ssh_host$ssh_config$remote_socket$token$client" ]] || { usage >&2; exit 64; }
+  [[ -z "$socket$pinned$ssh_host$ssh_config$remote_socket$token$client" ]] || { usage >&2; exit 64; }
+elif [[ -n "$pinned" ]]; then
+  [[ -z "$ssh_host$socket$client$remote_socket$ssh_config" ]] || { usage >&2; exit 64; }
+  [[ -z "$token" || ( "$token" == /* && -r "$token" ) ]] ||
+    { echo "Use a readable, absolute Mac token path." >&2; exit 64; }
 elif [[ -n "$ssh_host" ]]; then
   [[ -z "$socket$client" && "$ssh_host" != -* && "$ssh_host" != *[[:space:]]* ]] || { usage >&2; exit 64; }
   remote_socket=${remote_socket:-/run/user/1000/rex/server.sock}
@@ -168,13 +187,15 @@ install -m 755 "$source_dir/scripts/run-with-rex.sh" "$contents/Resources/script
 install -m 755 "$source_dir/scripts/forward-ssh.sh" "$contents/Resources/scripts/forward-ssh.sh"
 # Built from assets/icon.png by scripts/make-icon.sh.
 install -m 644 "$source_dir/assets/Collie.icns" "$contents/Resources/Collie.icns"
-python3 - "$contents" "$version" "$socket" "$token" "$client" "$port" "$demo" "$ssh_host" "$ssh_config" "$remote_socket" <<'PY'
+python3 - "$contents" "$version" "$socket" "$token" "$client" "$port" "$demo" "$ssh_host" "$ssh_config" "$remote_socket" "$pinned" 3<&0 <<'PY'
 import json
+import os
+import subprocess
 from pathlib import Path
 import plistlib
 import sys
 
-contents, version, socket, token, client, port, demo, ssh_host, ssh_config, remote_socket = sys.argv[1:]
+contents, version, socket, token, client, port, demo, ssh_host, ssh_config, remote_socket, pinned = sys.argv[1:]
 contents = Path(contents)
 info = {
     "CFBundleDevelopmentRegion": "en",
@@ -206,6 +227,19 @@ if ssh_host:
     settings["ssh"] = {"host": ssh_host, "socket": remote_socket}
     if ssh_config:
         settings["ssh"]["config"] = ssh_config
+if pinned:
+    # The app shares setup validation with Android. Only its public
+    # projection may enter the bundle, never the supplied text itself.
+    try:
+        with (os.fdopen(3, "rb") if pinned == "-" else open(pinned, "rb")) as file:
+            raw = file.read(4097)
+        public = subprocess.check_output([contents / "MacOS/collie", "--public-setup"],
+                                         input=raw, stderr=subprocess.DEVNULL, timeout=5)
+        if not public.startswith(b"collie-v1:"):
+            raise ValueError
+        settings["collie_ssh"] = public.decode().strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        sys.exit("Use a public collie-v1 setup code from collie-setup.py without --include-hq.")
 if token:
     settings["hq"] = {"token": token, "port": int(port)}
     if client:

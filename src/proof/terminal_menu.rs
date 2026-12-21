@@ -55,6 +55,15 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
     let y = grid[1] + crate::terminal::CELL_H / 2.0;
     let x = grid[0] + 0.2 * cell;
+    for action in ["attach-image", "attach-file"] {
+        open(rt, (x, y))?;
+        rt.resolve_popup(Some(action))?;
+        let (_, options) = rt.file_dialog().context("Desktop attachment picker")?;
+        ensure!(options.filters.is_empty() == (action == "attach-file"));
+        rt.resolve_file_dialog_handle(None)?;
+        step(rt);
+        ensure!(output(&rt.state, "MENU_SOURCE_READY") && !crate::terminal::file_upload::uploading(&rt.state));
+    }
     drag_terminal(rt, (x, y), (grid[0] + 16.8 * cell, y));
     wait(rt, |s| {
         s.snapshot
@@ -72,6 +81,15 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     })
     .context("Copy selection from the context menu")?;
 
+    clipboard.fail_writes(Some("Unavailable"));
+    open(rt, (x, y))?;
+    rt.resolve_popup(Some("copy-screen"))?;
+    for _ in 0..8 { step(rt); }
+    screenshot(rt, &dir.join("terminal-menu-copy-failed.png"))?;
+    ensure!(clipboard.text().is_some_and(|text| text.as_str() == "MENU_SOURCE_READY"));
+    ensure!(rt.elements().iter().any(|el| el.text.as_deref() == Some("Copy failed. Try again.")),
+        "Rejected screen copy needs visible feedback");
+    clipboard.fail_writes(None);
     open(rt, (x, y))?;
     rt.resolve_popup(Some("copy-screen"))?;
     wait(rt, |_| clipboard.text().is_some_and(|text| text.contains("Review 日本")

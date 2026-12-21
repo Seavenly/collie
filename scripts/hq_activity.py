@@ -182,6 +182,9 @@ def turn_key(turn):
 
 
 def permission_hook_guard(command, root, directory):
+    # Rex tickets use the resolved directory. Keep the hook stamp identical
+    # when the host sees a symlink such as /var on macOS.
+    root = root.resolve()
     # A tool completion normally needs no Python process or database access.
     return (
         f'state="${{COLLIE_HQ_STATE:-}}"; [ -n "$state" ] || state={shlex.quote(str(root))}; '

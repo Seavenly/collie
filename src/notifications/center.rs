@@ -29,13 +29,18 @@ fn end_search(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_instant(LIST, 0., 0.);
 }
 
-fn search_bar(query: &rune::TextEdit, height: f32) -> El {
+fn search_bar(query: &rune::TextEdit, touch: bool, narrow: bool) -> El {
+    let height = crate::ui::controls::target_size(touch, 28.);
     let field = crate::ui::controls::search_input(
         query,
         QUERY,
         "Search notifications",
         LIST,
-        "Search alerts…",
+        if narrow {
+            "Search…"
+        } else {
+            "Search alerts…"
+        },
     )
     .align_y(rune::Align::Center)
     .h(height)
@@ -66,15 +71,22 @@ fn search_bar(query: &rune::TextEdit, height: f32) -> El {
         .gap(4.)
         .child(field)
         .children((!query.text.is_empty()).then(|| {
-            chrome_button("notification-clear", "×", false, |s, tx| {
+            crate::ui::controls::clear_search("notification-clear", QUERY, touch, |s, tx| {
                 s.notification_search = Some(rune::TextEdit::new(""));
-                begin_search(s, tx);
+                tx.scroll_to_instant(LIST, 0., 0.);
             })
-            .size(height, height)
-            .preserve_focus_on_press(true)
-            .label("Clear search")
         }))
-        .child(chrome_button("notification-search-done", "Done", false, end_search).h(height))
+        .child(
+            chrome_button("notification-search-done", "Done", false, end_search)
+                .h(height)
+                .px(if narrow { 6. } else { 8. }),
+        )
+}
+
+fn task_name<'a>(s: &'a State, event: &Notification) -> Option<&'a str> {
+    let id = event.agent.as_deref()?;
+    let name = s.attention.agents.iter().find(|a| a.id == id)?.title.trim();
+    (!name.is_empty() && !event.title.contains(name)).then_some(name)
 }
 
 fn matches_query(s: &State, query: &str, event: &Notification) -> bool {
@@ -82,12 +94,18 @@ fn matches_query(s: &State, query: &str, event: &Notification) -> bool {
         return true;
     }
     let title = event.title.to_lowercase();
+    let task = task_name(s, event).unwrap_or_default().to_lowercase();
     let body = event.body.to_lowercase();
-    let server = super::server_name(s, event).unwrap_or_default().to_lowercase();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|term| title.contains(term) || body.contains(term) || event.source.contains(term) || server.contains(term))
+    let server = super::server_name(s, event)
+        .unwrap_or_default()
+        .to_lowercase();
+    query.to_lowercase().split_whitespace().all(|term| {
+        title.contains(term)
+            || task.contains(term)
+            || body.contains(term)
+            || event.source.contains(term)
+            || server.contains(term)
+    })
 }
 
 pub(super) fn agent_request(event: &Notification) -> bool {
@@ -170,7 +188,14 @@ pub(crate) fn sync_focus(s: &State, next: &[Notification], tx: &mut Tx) {
     if let Some(neighbor) = neighbor {
         focus_item(tx, neighbor);
     } else {
-        tx.focus(if s.notification_search.is_some() { QUERY } else { "notification-filter" }, false);
+        tx.focus(
+            if s.notification_search.is_some() {
+                QUERY
+            } else {
+                "notification-filter"
+            },
+            false,
+        );
     }
 }
 
@@ -493,7 +518,14 @@ fn dismiss(s: &mut State, tx: &mut Tx, id: &str) {
     if let Some(neighbor) = neighbor {
         focus_item(tx, &neighbor);
     } else {
-        tx.focus(if s.notification_search.is_some() { QUERY } else { "notification-filter" }, false);
+        tx.focus(
+            if s.notification_search.is_some() {
+                QUERY
+            } else {
+                "notification-filter"
+            },
+            false,
+        );
     }
 }
 
@@ -567,7 +599,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 return false;
             }
             let position = current
-                .rsplit_once('/')
+                .split_once('/')
                 .and_then(|(_, id)| items.iter().position(|event| event.id == id));
             match key {
                 "open" | "d" => {
@@ -580,6 +612,8 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     let id = item.id.clone();
                     if key == "d" || current.starts_with("notification-dismiss/") {
                         dismiss(s, tx, &id);
+                    } else if current.starts_with("notification-expand/") {
+                        toggle_preview(s, tx, &id);
                     } else {
                         let route = match current.split_once('/').map(|(prefix, _)| prefix) {
                             Some("notification-agent") => Some(Route::Agent),
@@ -638,21 +672,101 @@ fn notification_detail_preserves_custom_wait_notes() {
     assert_eq!(event_detail("agent", title, title), None);
 }
 
-fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> El {
+fn toggle_preview(s: &mut State, tx: &mut Tx, id: &str) {
+    if !s.expanded_notifications.remove(id) {
+        s.expanded_notifications.insert(id.to_owned());
+    }
+    tx.scroll_into_view_in(LIST, &format!("notification-title/{id}"));
+}
+
+fn exceeds(value: &str, style: rune::tok::TextStyle, width: f32, lines: usize) -> bool {
+    rune::text::measure_lines_with(
+        value,
+        style,
+        Some(width.max(1.)),
+        rune::text::RichLayoutOptions::new().wrap_anywhere(),
+    )
+    .len()
+        > lines
+}
+
+fn event_row(
+    s: &State,
+    event: &Notification,
+    now: u64,
+    control_height: f32,
+    narrow: bool,
+    text_width: f32,
+) -> El {
+    let needs_you = event.dismissed.is_none() && agent_request(event) && !s.notification_needs_you;
+    let age = crate::ui::relative_age(event.at, now);
+    let stamp_font = crate::ui::type_scale::metadata().mono();
+    let title_font = crate::ui::type_scale::title();
+    let age_width = age
+        .as_ref()
+        .map_or(0., |age| rune::text::advance(age, stamp_font) + 8.);
+    let badge_width = if !narrow && needs_you {
+        rune::text::advance("Needs you", crate::ui::type_scale::control()) + 20.
+    } else {
+        0.
+    };
+    let body = event_detail(&event.source, &event.title, &event.body);
+    let body_lines = if narrow { 4 } else { 2 };
+    let expanded = s.expanded_notifications.contains(&event.id);
+    let clipped = expanded
+        || exceeds(
+            &event.title,
+            title_font,
+            text_width - 14. - age_width - badge_width,
+            if narrow { 2 } else { 1 },
+        )
+        || body.is_some_and(|body| {
+            exceeds(
+                body,
+                crate::ui::type_scale::control(),
+                text_width,
+                body_lines,
+            )
+        });
     let mut actions = row().gap(3.0).items_center();
+    if clipped {
+        let id = event.id.clone();
+        actions = actions.child(
+            chrome_button(
+                &format!("notification-expand/{id}"),
+                if expanded { "Less" } else { "More" },
+                false,
+                move |s, tx| toggle_preview(s, tx, &id),
+            )
+            .label(if expanded {
+                "Collapse notification"
+            } else {
+                "Read full notification"
+            })
+            .expanded(expanded)
+            .h(control_height),
+        );
+    }
     for route in [Route::Agent, Route::Review, Route::Today] {
         if let Some(destination) = destination(s, event, route) {
             let (prefix, action) = destination.button();
             let id = event.id.clone();
             let available = destination.available(s);
-            let button = chrome_button(&format!("{prefix}/{id}"), action, false, move |s, tx| {
+            let caption = match destination {
+                Destination::Terminal(_) if narrow => "Terminal",
+                Destination::Engineering if narrow => "Engineering",
+                _ => action,
+            };
+            let button = chrome_button(&format!("{prefix}/{id}"), caption, false, move |s, tx| {
                 follow(s, tx, &id, Some(route));
             })
+            .label(action)
+            .px(if narrow { 4. } else { 8. })
             .h(control_height);
             actions = actions.child(if available {
                 button
             } else {
-                with_availability(button.help("Available when HQ reconnects"), false)
+                with_availability(button.help("Available when Collie Server reconnects"), false)
             });
         }
     }
@@ -677,17 +791,29 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
         "agent" => "Agent",
         "engineering" => "Engineering",
         "today" => "Today",
-        _ => "HQ",
+        _ => "Collie Server",
     };
     let can_open = primary(s, event).is_some();
     let host = super::server_name(s, event);
     let mut status = host.map_or_else(|| source.to_owned(), |name| format!("{name} · {source}"));
+    if let Some(name) = task_name(s, event) {
+        status.push_str(" · ");
+        status.push_str(name);
+    }
+
+    let badge = || {
+        label("Needs you")
+            .color(color(theme::WORKING))
+            .px(6.0)
+            .radius(4.0)
+            .fill(color(theme::CHROME))
+    };
     if needs_primary(s, event) {
         status.push_str(" · Make this server primary to open");
     } else if event.agent_archived_at.is_some() {
         status.push_str(" · Archived");
-    } else if !can_open {
-        status.push_str(" · No action");
+    } else if !can_open && event.agent.is_some() {
+        status.push_str(" · Task unavailable");
     }
     if !unread {
         status.push_str(" · Dismissed");
@@ -695,12 +821,42 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
     let metadata = label(&status)
         .font(crate::ui::type_scale::metadata())
         .help_when_truncated(&status);
-    let footer = if host.is_some() && control_height >= 44.0 {
-        col().w_full().gap(2.0)
-            .child(metadata.wrap())
+    let stamp = || {
+        age.as_ref().map(|age| {
+            let stamp = label(age).font(stamp_font);
+            match time::OffsetDateTime::from_unix_timestamp(event.at as i64) {
+                Ok(t) => stamp.help(format!(
+                    "{} {:02}:{:02}:{:02} UTC",
+                    t.date(),
+                    t.hour(),
+                    t.minute(),
+                    t.second()
+                )),
+                Err(_) => stamp,
+            }
+        })
+    };
+    let footer = if narrow || clipped || (host.is_some() && control_height >= 44.0) {
+        col()
+            .w_full()
+            .gap(2.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(4.)
+                    .flex_wrap()
+                    .child(metadata.min_w(0.).wrap_anywhere())
+                    .children(expanded.then(stamp).flatten())
+                    .children(((narrow || expanded) && needs_you).then(badge)),
+            )
             .child(actions.w_full().flex_wrap())
     } else {
-        row().w_full().min_w(0.0).gap(6.0).items_center()
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
             .child(metadata.truncate().grow(1.0).min_w(0.0))
             .child(actions)
     };
@@ -708,12 +864,15 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
         .key(row_key(&event.id))
         .w_full()
         .min_w(0.0)
-        .gap(4.0)
+        .gap(if narrow { 2. } else { 4. })
         .px(10.0)
-        .py(7.0)
+        .py(if narrow { 4. } else { 7. })
         .radius(6.0)
         .focusable(true)
-        .label(host.map_or_else(|| event.title.clone(), |name| format!("{} · {name}", event.title)))
+        .label(host.map_or_else(
+            || event.title.clone(),
+            |name| format!("{} · {name}", event.title),
+        ))
         .focus_ring(1.0, -1.0, color(theme::LINK))
         .fill(color(if unread { theme::PANEL } else { theme::FIELD }))
         .child(
@@ -722,43 +881,43 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
                 .min_w(0.0)
                 .gap(8.0)
                 .items_center()
-                .child(notification_dot(if unread { &event.level } else { "idle" }))
-                .child(
-                    text(&event.title)
-                        .font(crate::ui::type_scale::title())
+                .child({
+                    let dot = notification_dot(if unread { &event.level } else { "idle" });
+                    if expanded {
+                        dot.mt(6.).self_start()
+                    } else {
+                        dot
+                    }
+                })
+                .child({
+                    let title = text(&event.title)
+                        .key(format!("notification-title/{}", event.id))
+                        .font(title_font)
                         .color(color(if unread { theme::TEXT } else { theme::MUTED }))
                         .grow(1.0)
                         .min_w(0.0)
-                        .truncate()
-                        .help_when_truncated(&event.title),
-                )
-                .children(
-                    (unread && !s.notification_needs_you && agent_request(event)).then(|| {
-                        label("Needs you")
-                            .color(color(theme::WORKING))
-                            .px(6.0)
-                            .radius(4.0)
-                            .fill(color(theme::CHROME))
-                    }),
-                )
-                .children(crate::ui::relative_age(event.at, now).map(|age| {
-                    let stamp = label(age).font(crate::ui::type_scale::metadata().mono());
-                    match time::OffsetDateTime::from_unix_timestamp(event.at as i64) {
-                        Ok(t) => stamp.help(format!(
-                            "{} {:02}:{:02}:{:02} UTC",
-                            t.date(),
-                            t.hour(),
-                            t.minute(),
-                            t.second()
-                        )),
-                        Err(_) => stamp,
+                        .help_when_truncated(&event.title);
+                    if expanded {
+                        title.wrap_anywhere()
+                    } else if narrow {
+                        title.wrap_anywhere().max_lines(2)
+                    } else {
+                        title.truncate()
                     }
-                })),
+                })
+                .children((!expanded && !narrow && needs_you).then(badge))
+                .children((!expanded).then(stamp).flatten()),
         )
-        .children(
-            event_detail(&event.source, &event.title, &event.body)
-                .map(|body| label(body).wrap().max_lines(2).help_when_truncated(body)),
-        )
+        .children(body.map(|body| {
+            let detail = label(body)
+                .key(format!("notification-body/{}", event.id))
+                .wrap_anywhere();
+            if expanded {
+                detail
+            } else {
+                detail.max_lines(body_lines).help_when_truncated(body)
+            }
+        }))
         .child(footer);
     if can_open {
         let id = event.id.clone();
@@ -781,8 +940,19 @@ pub(crate) fn view(
         return None;
     }
     let touch = touch || s.compact_layout;
+    let narrow = width < 330.;
     let searching = s.notification_search.is_some();
-    let short = touch && available <= 300.0;
+    let short = touch && available <= 360.0;
+    // Ease the outer spacing back in as the keyboard retreats. A taller
+    // viewport should never make the search results shorter.
+    let room = if touch {
+        ((available - 360.) / 120.).clamp(0., 1.)
+    } else {
+        1.
+    };
+    let margin = if narrow { 6. } else { 18. };
+    let padding = if narrow { 8. } else { 8. + 5. * room };
+    let text_width = (width - 2. * margin).min(650.) - 2. * padding - 20.;
     let control_height = if touch { 44.0 } else { 28.0 };
     // Count both scopes against the current search and History selection.
     // Keep the unread count separate for the bulk action.
@@ -807,50 +977,53 @@ pub(crate) fn view(
             indices.push(index);
         }
     }
+    let cover = width < 240.;
+    let all_label = format!("All · {all}");
+    let needs_label = format!("Needs you · {requests}");
+    let scope = |button: El| {
+        button
+            .h(control_height)
+            .min_w(if touch { 44. } else { 0. })
+            .px(if cover { 2. } else { 8. })
+    };
     let scopes = row()
         .key("notification-scopes")
         .w_full()
-        .gap(6.0)
+        .gap(if cover { 2. } else { 6. })
         .items_center()
         .flex_wrap()
         .child(
-            chrome_button(
+            scope(chrome_button(
                 "notification-all",
-                &format!("All · {all}"),
+                if cover { "All" } else { &all_label },
                 !s.notification_needs_you,
                 |s, tx| select_scope(s, tx, false),
-            )
-            .h(control_height)
-            .press_on_return()
+            ))
+            .label(all_label)
             .checked(!s.notification_needs_you),
         )
         .child(
-            chrome_button(
+            scope(chrome_button(
                 "notification-needs-you",
-                &format!("Needs you · {requests}"),
+                if cover { "Needs you" } else { &needs_label },
                 s.notification_needs_you,
                 |s, tx| select_scope(s, tx, true),
-            )
-            .h(control_height)
-            .press_on_return()
+            ))
+            .label(needs_label)
             .checked(s.notification_needs_you)
             .help("Show questions and approvals from agents. Press A to switch back to All."),
         )
         .child(el().grow(1.0))
         .child(
-            chrome_button(
+            scope(chrome_button(
                 "notification-filter",
                 "History",
                 s.show_dismissed,
                 toggle_history,
-            )
-            .h(control_height)
-            .press_on_return()
+            ))
             .checked(s.show_dismissed)
             .label("Include dismissed notifications")
-            .help(format!(
-                "Include {dismissed} dismissed notifications"
-            )),
+            .help(format!("Include {dismissed} dismissed notifications")),
         )
         .children(
             (unread > 0 && !s.notification_needs_you && !searching).then(|| {
@@ -867,13 +1040,17 @@ pub(crate) fn view(
             }),
         );
     let mut controls = row().w_full().gap(6.0).items_center().child(
-        text("Notifications")
-            .key("notification-heading")
-            .font(font(17.0, 650.0))
-            .color(color(theme::TEXT))
-            .grow(1.0)
-            .min_w(0.0)
-            .truncate(),
+        text(if width < 240. {
+            "Alerts"
+        } else {
+            "Notifications"
+        })
+        .key("notification-heading")
+        .font(font(17.0, 650.0))
+        .color(color(theme::TEXT))
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate(),
     );
     #[cfg(collie_webview)]
     let scopes = match super::system::controls(s) {
@@ -905,6 +1082,7 @@ pub(crate) fn view(
         );
     let now = crate::ui::unix_time();
     let mut events = col().key("notification-rows").w_full().gap(5.0);
+    let single_result = indices.len() <= 1;
     let no_results = indices.is_empty();
     if no_results {
         events = events.child(
@@ -943,18 +1121,29 @@ pub(crate) fn view(
                         &s.attention.notifications[rows[index]],
                         now,
                         control_height,
+                        narrow,
+                        text_width,
                     )
                 },
             )
             .virtual_overscan(1.0, 0.5);
     } else {
-        events = events.children(
-            indices
-                .into_iter()
-                .map(|index| event_row(s, &s.attention.notifications[index], now, control_height)),
-        );
+        events = events.children(indices.into_iter().map(|index| {
+            event_row(
+                s,
+                &s.attention.notifications[index],
+                now,
+                control_height,
+                narrow,
+                text_width,
+            )
+        }));
     }
-    let max_height = if short { available } else { available * 0.80 };
+    let max_height = if touch {
+        (available * 0.80).max(360.).min(available)
+    } else {
+        available * 0.80
+    };
     let mut dialog =
         crate::ui::controls::dialog("notification-dialog", "Notifications", theme::CHROME)
             .modal_tx(true, |s: &mut State, tx| {
@@ -969,10 +1158,11 @@ pub(crate) fn view(
             .max_w(650.0)
             .max_h(max_height.min(620.0))
             .shrink()
-            .padding(if short { 8.0 } else { 13.0 })
-            .gap(if short { 6.0 } else { 9.0 })
+            .padding(padding)
+            .pb(if short { 4. } else { padding })
+            .gap(6. + 3. * room)
             .child(match &s.notification_search {
-                Some(query) => search_bar(query, control_height),
+                Some(query) => search_bar(query, touch, narrow),
                 None => controls,
             });
     let mut list = col()
@@ -996,24 +1186,23 @@ pub(crate) fn view(
             .help_when_truncated(error)
     });
     if short {
-        list = list.gap(9.).children(warning);
-        // With barely a card of space, prioritize the match. History remains
-        // available on an empty search and when the keyboard retreats.
-        if !searching || available >= 250. {
-            list = list.child(scopes).child(divider).child(events);
-        } else if no_results {
-            list = list.child(events).child(divider).child(scopes);
+        list = list.gap(3.).children(warning);
+        // Let the first match take priority above a tall keyboard. Filters
+        // are still reachable by scrolling, even with a single result.
+        if searching && single_result && available < 250. {
+            list = list.child(events).child(scopes);
         } else {
-            list = list.child(events);
+            list = list.child(scopes).child(events);
         }
     } else {
         dialog = dialog.child(scopes).child(divider).children(warning);
         list = list.child(events);
     }
-    let overlay =
-        search_overlay("notification-overlay", bounds).px(if width < 330. { 6. } else { 18. });
-    let overlay = if short {
-        overlay.pt(8.0).pb(6.0)
+    let overlay = search_overlay("notification-overlay", bounds).px(margin);
+    let overlay = if room < 1. {
+        overlay
+            .pt(8. + (available * 0.1 - 8.) * room)
+            .pb(4. + 4. * room)
     } else {
         overlay
     };

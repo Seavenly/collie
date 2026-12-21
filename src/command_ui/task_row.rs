@@ -203,52 +203,65 @@ fn bind_task_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
     let target = tab.id();
     let epoch = s.snapshot.connection_epoch;
     card.on_secondary_press(move |s: &mut State, press, tx| {
-        let catalog = super::Catalog::new(s);
-        let Some(tab) = catalog.all().find(|tab| tab.space.session_id == target.session
-            && tab.block.block_id == target.block) else {
-            return;
-        };
-        let ready = matches!(s.snapshot.connection, collie::worker::Connection::Online(_));
-        let can_wait = ready && s.hq_worker.is_some() && s.wait_pending.is_none();
-        let mut menu = PopupMenu::new()
-            .item(PopupItem::new("rename-task", "Rename task…").enabled(ready))
-            .item(PopupItem::new("edit-task-wait", if tab.wait.is_some() { "Edit wait…" } else { "Set wait…" })
-                .enabled(can_wait));
-        if tab.wait.is_some() {
-            menu = menu.item(PopupItem::new("return-task-wait", "Return from wait").enabled(can_wait));
-        }
-        let menu = menu.separator().item(if tab.pinned(s) {
-            PopupItem::new("unpin-task", "Unpin")
-        } else {
-            PopupItem::new("pin-task", "Pin to top")
-        });
-        let target = target.clone();
-        let anchor = if s.compact_layout {
-            rune::PopupAnchor::from(format!("block/{}", target.block))
-        } else {
-            press.into()
-        };
-        tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| {
-            if s.snapshot.connection_epoch != epoch || crate::ui::terminal_for(s, &target).is_none() {
-                return;
-            }
-            match item {
-                Some("rename-task") => super::rename::task(s, &target, tx),
-                Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
-                Some("return-task-wait") if s.hq_worker.is_some() => {
-                    if let Some(id) = s.attention.waits.iter()
-                        .find(|wait| wait.target == target && !wait.id.is_empty())
-                        .map(|wait| wait.id.clone())
-                    {
-                        s.return_from_wait(&id, &target, tx);
-                    }
-                }
-                Some("pin-task") => order::set_pinned(s, &target.block, true, tx),
-                Some("unpin-task") => order::set_pinned(s, &target.block, false, tx),
-                _ => (),
-            }
-        });
+        task_menu(s, &target, epoch, press, tx);
     })
+}
+
+pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune::PointerPress, tx: &mut rune::Tx) {
+    let catalog = super::Catalog::new(s);
+    let Some(tab) = catalog.all().find(|tab| tab.space.session_id == target.session
+        && tab.block.block_id == target.block) else {
+        return;
+    };
+    let ready = matches!(s.snapshot.connection, collie::worker::Connection::Online(_));
+    let can_wait = ready && s.hq_worker.is_some() && s.wait_pending.is_none();
+    let mut menu = PopupMenu::new()
+        .item(PopupItem::new("rename-task", "Rename task…").enabled(ready))
+        .item(PopupItem::new("edit-task-wait", if tab.wait.is_some() { "Edit wait…" } else { "Set wait…" })
+            .enabled(can_wait));
+    if tab.wait.is_some() {
+        menu = menu.item(PopupItem::new("return-task-wait", "Return from wait").enabled(can_wait));
+    }
+    menu = menu.separator().item(if tab.pinned(s) {
+        PopupItem::new("unpin-task", "Unpin")
+    } else {
+        PopupItem::new("pin-task", "Pin to top")
+    });
+    if let Some(peers) = order::visible_peers(s, &catalog, &target.block) {
+        for (id, label, direction) in [("move-task-up", "Move up", -1), ("move-task-down", "Move down", 1)] {
+            if order::destination(&target.block, &peers, direction).is_some() {
+                menu = menu.item(PopupItem::new(id, label));
+            }
+        }
+    }
+    let target = target.clone();
+    let anchor = if s.compact_layout {
+        rune::PopupAnchor::from(format!("block/{}", target.block))
+    } else {
+        press.into()
+    };
+    tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| {
+        if s.snapshot.connection_epoch != epoch || crate::ui::terminal_for(s, &target).is_none() {
+            return;
+        }
+        match item {
+            Some("rename-task") => super::rename::task(s, &target, tx),
+            Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
+            Some("return-task-wait") if s.hq_worker.is_some() => {
+                if let Some(id) = s.attention.waits.iter()
+                    .find(|wait| wait.target == target && !wait.id.is_empty())
+                    .map(|wait| wait.id.clone())
+                {
+                    s.return_from_wait(&id, &target, tx);
+                }
+            }
+            Some("move-task-up") => order::menu_move(s, &target.block, -1, tx),
+            Some("move-task-down") => order::menu_move(s, &target.block, 1, tx),
+            Some("pin-task") => order::set_pinned(s, &target.block, true, tx),
+            Some("unpin-task") => order::set_pinned(s, &target.block, false, tx),
+            _ => (),
+        }
+    });
 }
 
 /// The link a wait is on and its name: the one it keeps, else a kept link its note names.
@@ -539,13 +552,18 @@ fn state_color(tab: &Tab<'_>, current: bool, fallback: theme::Role) -> Color {
     }
 }
 
-pub(super) fn server_badge(name: &str, compact: bool) -> El {
+pub(super) fn server_badge(s: &State, name: &str, compact: bool) -> El {
+    server_text(name, compact, crate::servers::named_style(s, name))
+}
+
+pub(super) fn server_text(name: &str, compact: bool, style: crate::servers::Style) -> El {
     text(name)
-        .font(font(pt(if compact { 9. } else { 9.5 }), 500.))
-        .color(color(theme::MUTED))
+        .font(font(pt(if compact { 9.5 } else { 10. }), 550.))
+        .color(color(style.ink()))
         .min_w(0.)
         .max_w(if compact { 54. } else { 64. })
-        .truncate()
+        // Hostnames and addresses often differ only in their final characters.
+        .truncate_middle()
         .help(name)
 }
 
@@ -644,7 +662,7 @@ pub(super) fn compact(
                     .color(color(theme::secondary_text(current)))
                 }))
                 .children(server.map(|name| {
-                    server_badge(name, true).key(format!("task-server/{}", tab.block.block_id))
+                    server_badge(s, name, true).key(format!("task-server/{}", tab.block.block_id))
                 }))
                 .children(request)
                 .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
@@ -658,10 +676,24 @@ pub(super) fn compact(
         card = card.shortcut_hint(navigation::agent_chord(number));
     }
     if let Some(peers) = peers {
+        card = order::bind_drag(card, s, tab, peers.clone());
         let source = tab.block.block_id.clone();
         card = card.on_key(move |s, key, tx| order::key(s, &source, &peers, key, tx));
     }
     bind_task_menu(card, s, tab)
+}
+
+// A drawer can be open while the docked sidebar has zero width.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub width: f32,
+    pub touch: bool,
+}
+
+impl Layout {
+    pub(super) fn host(self, s: &State, name: &str) -> El {
+        server_badge(s, name, self.width < 220.)
+    }
 }
 
 pub(super) fn view(
@@ -671,7 +703,7 @@ pub(super) fn view(
     shortcut: Option<usize>,
     row_title: &str,
     inline_pulls: bool,
-    touch: bool,
+    layout: Layout,
 ) -> El {
     let target = tab.id();
     let target_id = target.block.clone();
@@ -684,8 +716,7 @@ pub(super) fn view(
     );
     let signal = signal(tab);
     let approval = tab.questions.latest_approval;
-    let sidebar_width = super::pane_sizes::width(s, super::pane_sizes::Pane::Sidebar);
-    let narrow_approval = approval.is_some() && sidebar_width < 210.0;
+    let narrow_approval = approval.is_some() && layout.width < 210.0;
     let indicator = status_mark(
         tab,
         state_color(tab, current, theme::SUBTLE),
@@ -697,7 +728,7 @@ pub(super) fn view(
     let detail = description(tab, signal.as_deref(), pull.as_ref());
     let server = crate::servers::label(s, &target);
     let badge = || server.map(|name| {
-        server_badge(name, sidebar_width < 220.).key(format!("task-server/{target_id}"))
+        layout.host(s, name).key(format!("task-server/{target_id}"))
     });
     let title = text(row_title)
         .key(format!("task-title/{target_id}"))
@@ -908,7 +939,7 @@ pub(super) fn view(
         }))
         .w_full()
         .h(sidebar::touch_target(
-            touch,
+            layout.touch,
             if tab.group.is_some() {
                 height(tab)
             } else {
@@ -949,6 +980,7 @@ pub(super) fn view(
     }
 
     if let Some(peers) = peers {
+        card = order::bind_drag(card, s, tab, peers.clone());
         card = card.on_key(move |s, key, tx| order::key(s, &target_id, &peers, key, tx));
     }
     bind_task_menu(card, s, tab)

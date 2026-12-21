@@ -5,7 +5,7 @@ use super::background_lease::{Access, Lease};
 use crate::{
     State,
     android_host::{alerts_enabled, set_alerts},
-    android_ssh::{HqForward, Identity, SshProfile},
+    ssh::{HqForward, Identity, SshProfile},
     backend::{
         Backend, Session,
         catalog::{Read, Reader},
@@ -31,11 +31,13 @@ use std::{
 
 #[derive(Default)]
 pub(crate) struct View {
+    delivery: (String, bool),
     permission: bool,
 }
 
 #[derive(Default)]
 struct Inbox {
+    delivery: Option<(String, bool)>,
     permission: Option<(bool, Option<&'static str>)>,
     activation: Option<(String, Option<String>, Option<String>)>,
     reply: Option<(String, String, String)>,
@@ -102,13 +104,16 @@ async fn rex_feed(
 ) {
     let mut tracker = super::rex_completion::Tracker::default();
     let mut fallback: Option<Reader> = None;
+    let mut interest = crate::android_host::catalog_interest();
     loop {
         let interval = crate::polling::current().catalog();
         if !alerts_enabled() {
             fallback = None;
             tracker = super::rex_completion::Tracker::default();
             catalog.mark_unchanged();
-            tokio::time::sleep(interval).await;
+            if interest.wait_for(|state| state.alerts).await.is_err() {
+                return;
+            }
             continue;
         }
         // The UI already polls the catalog. If it goes away or stalls,
@@ -125,7 +130,7 @@ async fn rex_feed(
             shared
         } else {
             if fallback.is_none()
-                && let Ok(endpoint) = crate::android_ssh::connect(&profile, &identity).await
+                && let Ok(endpoint) = crate::ssh::connect(&profile, &identity).await
             {
                 fallback = Backend::connect_endpoint(&endpoint)
                     .await
@@ -293,6 +298,34 @@ pub extern "system" fn Java_dev_collie_prototype_CollieAlertService_attachCollie
     })
 }
 
+// While the Activity is stopped it has no network callback or UI poll.
+// Only the attached service may wake its own leased readers. The bounded
+// refresh queue coalesces handoffs without replaying terminal actions.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieAlertService_networkAvailable(
+    env: JNIEnv<'_>,
+    service: JObject<'_>,
+) {
+    let connections = background(|state| {
+        let interest = crate::android_host::interest();
+        let (_, attached) = state.service.as_ref()?;
+        if interest.visible || !interest.alerts || !state.connection.is_held()
+            || !env.is_same_object(attached.as_obj(), &service).unwrap_or(false)
+        {
+            return None;
+        }
+        state.connections.upgrade()
+    });
+    if let Some(connections) = connections {
+        crate::worker::resume_connections();
+        for connection in connections.values() {
+            if let Some((worker, _)) = &connection._hq {
+                worker.resume_attention();
+            }
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_collie_prototype_CollieAlertService_detachCollieAlertService(
     env: JNIEnv<'_>,
@@ -338,10 +371,11 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
             let registrations = registrations.clone();
             let request = event["request"].clone();
             std::thread::spawn(move || {
+                let mut failed_server = None;
                 let ok = active.upgrade().is_some_and(|connections| {
                     let mut ok = !registrations.is_empty();
                     for (id, item) in registrations {
-                        ok &= connections.get(&id).is_some_and(|connection| {
+                        let registered = connections.get(&id).is_some_and(|connection| {
                             item["scope"] == connection.scope
                                 && connection._hq.as_ref().is_some_and(|(worker, _)| {
                                     worker
@@ -349,11 +383,25 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
                                         .unwrap_or(false)
                                 })
                         });
+                        if !registered {
+                            failed_server.get_or_insert(id);
+                            ok = false;
+                        }
                     }
                     ok
                 });
-                dispatch(json!({"op":"pushResult","request":request,"ok":ok}));
+                dispatch(json!({"op":"pushResult","request":request,"ok":ok,"failedServer":failed_server}));
             });
+        });
+        return;
+    }
+    if let Some(delivery) = event["delivery"].as_str() {
+        crate::android_host::update_current(env, activity, |_| {
+            let wake = inbox(|i| {
+                i.delivery = Some((delivery.to_owned(), event["retryPush"].as_bool().unwrap_or(false)));
+                i.wake.clone()
+            });
+            if let Some(wake) = wake { wake(); }
         });
         return;
     }
@@ -411,6 +459,20 @@ pub(super) fn channel_settings() {
     dispatch(json!({"op":"channelSettings"}));
 }
 
+pub(crate) fn delivery_status(s: &State) -> Option<El> {
+    let (status, retry) = &s.desktop_alerts.delivery;
+    if !s.command.desktop_alerts() || !s.desktop_alerts.permission || status.is_empty() {
+        return None;
+    }
+    Some(rune::col().w_full().gap(4.)
+        .child(crate::ui::label(status).w_full().wrap_anywhere().role("status"))
+        .children(retry.then(|| {
+            chrome_button("retry-push", "Retry push", false, |_, _| {
+                dispatch(json!({"op":"retryPush"}));
+            }).h(44.)
+        })))
+}
+
 pub(crate) fn controls(s: &State) -> Option<El> {
     let enabled = s.command.desktop_alerts() && s.desktop_alerts.permission;
     Some(
@@ -434,11 +496,10 @@ pub(crate) fn controls(s: &State) -> Option<El> {
     )
 }
 
-/// Run from the HQ reader, which keeps polling while Rune has no drawing surface.
+/// The attention reader also drives the live listener with no drawing surface.
 pub(crate) fn attention_feed() -> (u64, ManagedAgents, impl FnMut(&Attention) + Send + 'static) {
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-    let mut previous: Option<HashSet<String>> = None;
-    let mut completions = super::completion::Tracker::default();
+    let mut tracker = super::live_alerts::Tracker::default();
     let managed = ManagedAgents::default();
     let hq_agents = managed.clone();
     let observe = move |attention: &Attention| {
@@ -448,43 +509,11 @@ pub(crate) fn attention_feed() -> (u64, ManagedAgents, impl FnMut(&Attention) + 
             .filter(|agent| agent.archived_at.is_none() && agent.phase_revision != 0)
             .map(|agent| agent.target.block.clone())
             .collect();
-        let live: HashSet<_> = attention
-            .notifications
-            .iter()
-            .filter(|event| super::system_alert(event))
-            .map(|event| event.id.clone())
-            .collect();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let completed = completions.observe(&attention.agents, now);
-        if let Some(previous) = &previous {
-            for id in previous.difference(&live) {
-                deliver(json!({ "op": "remove", "id": id, "generation": generation }));
-            }
-            if alerts_enabled() {
-                for event in attention
-                    .notifications
-                    .iter()
-                    .filter(|event| live.contains(&event.id) && !previous.contains(&event.id))
-                {
-                    let title: String = event.title.chars().take(120).collect();
-                    deliver(json!({ "op": "post", "id": event.id, "title": title,
-                        "generation": generation }));
-                }
-                if let Some((agent, id)) = completed
-                    .into_iter()
-                    .max_by_key(|(agent, _)| agent.phase_changed_at.unwrap_or(now))
-                {
-                    let task: String = agent.title.chars().take(90).collect();
-                    deliver(json!({ "op": "post", "id": id,
-                        "title": format!("{} finished · {task}", agent.provider.name()),
-                        "generation": generation }));
-                }
-            }
-        }
-        previous = Some(live);
+        tracker.observe(attention, now, generation, alerts_enabled(), deliver);
     };
     (generation, managed, observe)
 }
@@ -527,17 +556,23 @@ pub(crate) fn configure(s: &State, connections: &Arc<Connections>) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let (permission, activation, error) = inbox(|inbox| {
+    let (delivery, permission, activation, error) = inbox(|inbox| {
         (
+            inbox.delivery.take(),
             inbox.permission.take(),
             inbox.activation.take(),
             inbox.error.take(),
         )
     });
+    let delivery_changed = delivery.is_some_and(|value| {
+        let changed = s.desktop_alerts.delivery != value;
+        s.desktop_alerts.delivery = value;
+        changed
+    });
     let changed = permission.is_some_and(|(allowed, blocked)| {
         let previous = std::mem::replace(&mut s.blocked_alert_channel, blocked);
         std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed || previous != blocked
-    });
+    }) || delivery_changed;
     if let Some((id, scope, reply)) = activation {
         let server = crate::server_id::server_of(&id);
         // New intents carry the endpoint fingerprint. Legacy intents were

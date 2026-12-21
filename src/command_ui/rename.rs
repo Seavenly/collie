@@ -188,7 +188,7 @@ fn save(s: &mut State, _: &mut Tx) {
         Subject::Agent(id) => s
             .hq_worker
             .as_ref()
-            .ok_or_else(|| "Connect to HQ to save the task name.".to_owned())
+            .ok_or_else(|| "Connect to Collie Server to save the task name.".to_owned())
             .and_then(|worker| {
                 worker
                     .rename_agent(id, name, reply)

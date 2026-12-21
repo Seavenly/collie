@@ -5,7 +5,7 @@ use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{chrome_button, color, font, label, search_icon},
+    ui::{chrome_button, color, controls, font, label, search_icon},
 };
 
 const INPUT: &str = "patch-options-query";
@@ -33,10 +33,16 @@ fn open(s: &mut State, tx: &mut Tx) {
     let origin = tx.focused().unwrap_or("diff-file-picker").to_owned();
     s.review.patch_options_filter = Some(Filter {
         query: TextEdit::new(""),
-        selected: 0,
+        selected: None,
         origin,
     });
     tx.focus_when_shown(INPUT, tx.by_keys());
+}
+
+fn back(s: &mut State, tx: &mut Tx) {
+    if let Some(filter) = s.review.patch_options_filter.take() {
+        tx.focus_when_shown(&filter.origin, tx.by_keys());
+    }
 }
 
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -53,8 +59,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.review.patch_options_filter.is_some() && event.key == Key::Escape {
         if !tx.key_repeat() {
-            let origin = s.review.patch_options_filter.take().unwrap().origin;
-            tx.focus_when_shown(origin, tx.by_keys());
+            back(s, tx);
         }
         return true;
     }
@@ -100,6 +105,17 @@ fn result_key(item: &Item) -> String {
     format!("patch-options-result/{}", item.key)
 }
 
+// Refreshes can hide unavailable actions while the menu is open.
+// A missing selection must not transfer Enter to its former neighbour.
+fn selected_index(filter: &Filter, results: &[Candidate<'_>]) -> Option<usize> {
+    match filter.selected {
+        Some(key) => results
+            .iter()
+            .position(|candidate| candidate.item.key == key),
+        None => (!results.is_empty()).then_some(0),
+    }
+}
+
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if key(s, event, tx) {
         return true;
@@ -115,28 +131,38 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if results.is_empty() {
         return true;
     }
-    let index = filter.selected.min(results.len() - 1);
+    let index = selected_index(filter, &results);
     if event.key == Key::Enter {
-        if !tx.key_repeat() {
+        if !tx.key_repeat()
+            && let Some(index) = index
+        {
             results[index].item.run(s, tx);
         }
     } else {
+        let last = results.len() - 1;
         let next = if event.key == Key::Up {
-            index.saturating_sub(1)
+            index.map_or(last, |i| i.saturating_sub(1))
         } else {
-            (index + 1).min(results.len() - 1)
+            index.map_or(0, |i| (i + 1).min(last))
         };
         if let Some(filter) = &mut s.review.patch_options_filter {
-            filter.selected = next;
+            filter.selected = Some(results[next].item.key);
         }
         tx.scroll_into_view_in(RESULTS, result_key(results[next].item));
     }
     true
 }
 
+fn query_changed(s: &mut State, tx: &mut Tx) {
+    if let Some(filter) = &mut s.review.patch_options_filter {
+        filter.selected = None;
+    }
+    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+}
+
 pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32, row_height: f32) -> El {
     let matches = matches(menu, &filter.query.text);
-    let active = matches.get(filter.selected.min(matches.len().saturating_sub(1)));
+    let active = selected_index(filter, &matches).map(|index| &matches[index]);
     let input_height = row_height.max(32.0);
     let mut input = text_input(&filter.query, font(13.0, 500.0))
         .key(INPUT)
@@ -148,7 +174,9 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32, row_height:
         .color(color(theme::TEXT))
         .fill(color(theme::FIELD))
         .radius(4.0)
-        .w_full()
+        .grow(1.)
+        .min_w(0.)
+        .align_y(rune::Align::Center)
         .h(input_height)
         .px(7.0)
         .on_edit(|s: &mut State| {
@@ -159,16 +187,33 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32, row_height:
                 .expect("Patch filter is open")
                 .query
         })
-        .on_input_change(|s: &mut State, tx| {
-            if let Some(filter) = &mut s.review.patch_options_filter {
-                filter.selected = 0;
-            }
-            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-        })
+        .on_input_change(query_changed)
         .on_input_key(input_key);
     if let Some(active) = active {
         input = input.active_descendant(result_key(active.item));
     }
+    let touch = row_height >= super::TOUCH_ROW_HEIGHT;
+    let clear = (!filter.query.text.is_empty()).then(|| {
+        controls::clear_search("patch-options-clear", INPUT, touch, |s, tx| {
+            if let Some(filter) = &mut s.review.patch_options_filter {
+                filter.query.clear();
+                query_changed(s, tx);
+            }
+        })
+    });
+    let search = rune::row()
+        .w_full()
+        .gap(4.)
+        .h(input_height)
+        .child(
+            chrome_button("patch-options-search-back", "‹", false, back)
+                .label("Back to patch options")
+                .help("Back to patch options")
+                .shortcut_hint("Escape")
+                .press_on_return()
+                .size(input_height, input_height),
+        )
+        .child(controls::search_field(input, clear, input_height, touch));
     let mut results = col()
         .key(RESULTS)
         .role("listbox")
@@ -205,6 +250,6 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32, row_height:
         .min_h(0.0)
         .shrink()
         .gap(6.0)
-        .child(input)
+        .child(search)
         .child(results)
 }

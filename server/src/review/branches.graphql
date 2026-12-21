@@ -1,0 +1,18 @@
+query CollieBranchPulls($owner: String!, $name: String!, $upOwner: String!, $upName: String!,
+                      $branch: String!, $includeUpstream: Boolean!) {
+  origin: repository(owner: $owner, name: $name) {
+    nameWithOwner
+    ...BranchPulls
+  }
+  upstream: repository(owner: $upOwner, name: $upName) @include(if: $includeUpstream) {
+    nameWithOwner
+    ...BranchPulls
+  }
+}
+fragment BranchPulls on Repository {
+  pullRequests(first: 30, states: [OPEN], headRefName: $branch,
+               orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pageInfo { hasNextPage }
+    nodes { number title state headRefName headRepository { nameWithOwner } }
+  }
+}

@@ -338,18 +338,18 @@ impl Client {
         if let Some(previous) = &cached {
             request = request.header("If-None-Match", &previous.tag);
         }
-        let mut response = request.call().context("Could not reach the HQ archive")?;
+        let mut response = request.call().context("Could not reach the Collie Server archive")?;
         if response.status() == 409 {
             return Ok(None);
         }
         let revision = response.headers().get("X-Collie-Archive-Version");
         let tag = response.headers().get("ETag").cloned();
         if response.status() == 304 {
-            let mut previous = cached.context("HQ returned an uncached archive page")?;
+            let mut previous = cached.context("Collie Server returned an uncached archive page")?;
             ensure!(
                 revision.is_some_and(|value| value == version)
                     && tag.as_ref() == Some(&previous.tag),
-                "HQ returned an unmatched archive validator"
+                "Collie Server returned an unmatched archive validator"
             );
             previous.version = version.to_owned();
             return Ok(Some((
@@ -360,7 +360,7 @@ impl Client {
         let paged = revision.is_some();
         ensure!(
             revision.is_none_or(|value| value == version),
-            "HQ returned an unexpected archive revision"
+            "Collie Server returned an unexpected archive revision"
         );
         check_status(&mut response)?;
         let body = response
@@ -373,7 +373,7 @@ impl Client {
         let expected_body_version = if paged { None } else { Some(version) };
         ensure!(
             page.version.as_deref() == expected_body_version,
-            "HQ returned an archive page for the wrong version"
+            "Collie Server returned an archive page for the wrong version"
         );
         let entry = tag.filter(|_| paged).map(|tag| CachedPage {
             version: version.to_owned(),
@@ -405,13 +405,13 @@ impl Client {
             };
             ensure!(
                 page.agents.iter().all(|agent| agent.archived_at.is_some()),
-                "HQ returned a live task in the archive"
+                "Collie Server returned a live task in the archive"
             );
             ensure!(
                 page.next.is_none_or(|next| {
                     !page.agents.is_empty() && before.is_none_or(|current| next < current)
                 }),
-                "HQ did not advance the archive position"
+                "Collie Server did not advance the archive position"
             );
             if let Some(entry) = entry {
                 cache.remember(before, entry);

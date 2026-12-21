@@ -559,6 +559,14 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("diff-file-picker-heading").is_some());
     screenshot(rt, &dir.join("report-patch-linked-files.png"))?;
     let before = rt.window_viewport();
+    rt.set_viewport((195., 640.), 1.);
+    for _ in 0..4 { step(rt); }
+    screenshot(rt, &dir.join("report-picker-cover.png"))?;
+    for key in ["diff-pick-report", "diff-pick-files", "diff-pick-hunks", "diff-file-picker-close"] {
+        let (rect, _) = rt.presented(key).with_context(|| key.to_owned())?;
+        ensure!(rect[2] >= 44. && rect[3] >= 44. && rect[0] + rect[2] <= 195.,
+            "Cover display clipped {key}: {rect:?}");
+    }
     rt.set_viewport((740.0, 800.0), 1.0);
     rt.set_display_features([rune::DisplayFeature::hinge(
         [300.0, 0.0, 20.0, 800.0],
@@ -638,6 +646,25 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_display_features([]);
     rt.set_keyboard_inset(0.0);
     crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((195., 640.), 1.);
+    for _ in 0..4 { step(rt); }
+    screenshot(rt, &dir.join("report-picker-zoom.png"))?;
+    for key in ["diff-pick-report", "diff-pick-files", "diff-pick-hunks", "diff-file-picker-close"] {
+        let (rect, _) = rt.presented(key).with_context(|| key.to_owned())?;
+        ensure!(rect[2] >= 44. && rect[3] >= 44. && rect[0] + rect[2] <= 156.,
+            "125% cover display clipped {key}: {rect:?}");
+    }
+    tap(rt, "diff-file-query")?;
+    rt.paste("no-longer");
+    step(rt);
+    screenshot(rt, &dir.join("report-picker-missing-match.png"))?;
+    let file = rt.state.review.file;
+    ensure!(rt.elements().iter().any(|node| node.text.as_deref() == Some("src/no-longer-in-patch.rs")
+        && node.visible[3] > 0.), "A missing report path should be visible without hovering");
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(rt.state.review.file == file && rt.find("diff-file-query").is_some());
+    tap(rt, "diff-file-clear")?;
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {
         step(rt);
@@ -1402,8 +1429,21 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             );
         }
         rt.update(|_, tx| tx.focus("diff-scroll", false));
+        clipboard.fail_writes(Some("Unavailable"));
         rt.key(Key::Text("!".into()).into());
-        step(rt);
+        for _ in 0..5 { step(rt); }
+        ensure!(crate::proof::focused(rt, "diff-scroll"),
+            "A rejected copy must leave focus on the patch");
+        clipboard.fail_writes(None);
+        let highlight = rt.state.review.highlight;
+        rt.key(Key::Text("!".into()).into());
+        rt.update(|s, _| s.review.highlight = None);
+        for _ in 0..5 { step(rt); }
+        ensure!(crate::proof::focused(rt, "diff-scroll"),
+            "A late clipboard confirmation must respect a new selection");
+        rt.update(|s, _| s.review.highlight = highlight);
+        rt.key(Key::Text("!".into()).into());
+        for _ in 0..5 { step(rt); }
         ensure!(
             clipboard.text().is_some_and(|text| {
                 text.starts_with("Unstaged file in ")
@@ -1419,8 +1459,8 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         } else {
             rt.update(|_, tx| tx.focus("diff-scroll", false));
             rt.key(Key::Text("?".into()).into());
-            step(rt);
         }
+        for _ in 0..5 { step(rt); }
         ensure!(
             clipboard.text().is_some_and(|text| {
                 text.starts_with("Unstaged file in ")
@@ -1429,7 +1469,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             }) && rt.elements().iter().any(|node| {
                 node.focused && node.key.as_deref() == Some(&review_ui::agent::input_key(&agent))
             }),
-            "Copy line should preserve the exact Git line and focus the working-copy agent"
+            "Copy line should preserve the exact Git line and focus the working-copy agent ({provider}, focus {:?}, text {:?})", rt.elements().iter().find(|node| node.focused).and_then(|node| node.key.clone()), clipboard.text()
         );
         let question = format!("QUESTION_{provider}_CONTEXT");
         let input = review_ui::agent::input_key(&agent);
@@ -1701,7 +1741,26 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "Saving, copying, canceling and pasting should keep one action row"
             );
             screenshot(rt, &dir.join("review-long-ask-narrow-125.png"))?;
+            clipboard.fail_writes(Some("Clipboard unavailable"));
             tap(rt, "review-question-copy")?;
+            for _ in 0..5 { step(rt); }
+            screenshot(rt, &dir.join("review-question-rejected.png"))?;
+            ensure!(rt.find("review-draft-input").is_some(),
+                "A rejected write must keep the question editor open");
+            clipboard.fail_writes(None);
+            // Type between the press and the clipboard acknowledgement.
+            let (x, y) = rt.find("review-question-copy").context("Retry copy")?;
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.update(|_, tx| tx.focus("review-draft-input", true));
+            rt.key(Key::End.into());
+            rt.paste("!");
+            for _ in 0..5 { step(rt); }
+            ensure!(rt.find("review-draft-input").is_some(), "Late copy closed an edited question");
+            ensure!(clipboard.text().as_deref() == Some(&expected_copy));
+            let expected_copy = format!("{question}\n{details}!\n\n{source}");
+            tap(rt, "review-question-copy")?;
+            for _ in 0..5 { step(rt); }
             rt.set_viewport((1040.0, 640.0), 1.0);
             step(rt);
             ensure!(rt.find(&format!("diff-draft-hunk/{hunk}")).is_some());
@@ -2424,6 +2483,8 @@ fn prove_selection_report_link(
         clipboard.text().as_deref().map(String::as_str) == Some(expected.0.as_str()),
         "Copy the exact highlighted line on a laptop before checking its status"
     );
+    // The runtime delivers the clipboard acknowledgement on a later frame.
+    for _ in 0..4 { step(rt); }
     let bounds = |key| rt.presented(key).map(|(rect, _)| rect);
     let header = bounds("app-header").context("App header")?;
     let tabs = bounds("workspace-tabs").context("Workspace tabs")?;

@@ -8,7 +8,7 @@ use super::{companion, pane_sizes, rename, split, tabs};
 use crate::{
     State, theme,
     ui::{
-        anchored_menu, chrome_button, color, font, label, menu_item, terminal_for,
+        anchored_menu, color, font, label, menu_item, terminal_for,
         with_availability,
     },
 };
@@ -16,6 +16,15 @@ use crate::{
 pub(crate) const TRIGGER: &str = "terminal-actions";
 pub(crate) const CLOSE_ACTION: &str = "close-terminal";
 const MENU: &str = "terminal-action-strip";
+
+pub(super) struct Menu {
+    target: Target,
+    from_draft: bool,
+}
+
+pub(crate) fn from_draft(s: &State) -> bool {
+    expanded(s) && s.command.terminal_tools.as_ref().is_some_and(|menu| menu.from_draft)
+}
 
 pub(super) fn owns_focus(tx: &Tx) -> bool {
     tx.focus_within(MENU) || tx.focused() == Some(TRIGGER)
@@ -97,7 +106,7 @@ fn expanded(s: &State) -> bool {
     s.command
         .terminal_tools
         .as_ref()
-        .is_some_and(|target| s.snapshot.selected.as_ref() == Some(target))
+        .is_some_and(|menu| s.snapshot.selected.as_ref() == Some(&menu.target))
 }
 
 fn escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -110,12 +119,20 @@ fn escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn trigger(s: &State, folded: bool) -> El {
-    chrome_button(TRIGGER, "⋯", expanded(s), move |s, tx| {
+    // Preserve the composer for attachments, but let other editors lose
+    // focus so they don't dismiss the menu as it opens.
+    let from_draft = s.snapshot.selected.as_ref()
+        .and_then(|target| s.compact_drafts.get(target))
+        .is_some_and(|draft| draft.focused);
+    crate::ui::controls::more_button(TRIGGER, expanded(s), move |s, tx| {
         if expanded(s) {
             reset(s);
             return;
         }
-        s.command.terminal_tools = s.snapshot.selected.clone();
+        s.command.terminal_tools = s.snapshot.selected.clone().map(|target| Menu {
+            target,
+            from_draft: tx.focused() == Some("compact-terminal-input"),
+        });
         let first = if folded || new_in_menu(s) {
             "new-terminal-from-actions"
         } else if s.snapshot.terminal_owned_elsewhere && layout_in_menu(s) {
@@ -129,6 +146,7 @@ pub(crate) fn trigger(s: &State, folded: bool) -> El {
         };
         tx.focus_when_shown(first, tx.by_keys());
     })
+    .preserve_focus_on_press(from_draft)
     .press_on_return()
     .w(28.0)
     .h(26.0)
@@ -277,6 +295,18 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
     [rename, reference, park, restart]
 }
 
+pub(crate) fn open_report(s: &mut State, owner: &Target, tx: &mut Tx) {
+    #[cfg(collie_webview)]
+    if s.snapshot.selected.as_ref() == Some(owner) {
+        crate::local_html::show_task(s, owner);
+        if tx.by_keys() && s.html.open() {
+            crate::local_html::focus_returned_report(s, tx);
+        }
+    }
+    #[cfg(not(collie_webview))]
+    let _ = (s, owner, tx);
+}
+
 fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
     #[cfg(collie_webview)]
     if crate::reports::published(s, target).is_some() {
@@ -285,10 +315,7 @@ fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
             menu_item("terminal-menu-report", "Open task report", false, move |s, tx| {
                 if expanded(s) && s.snapshot.selected.as_ref() == Some(&owner) {
                     reset(s);
-                    crate::local_html::show_task(s, &owner);
-                    if tx.by_keys() && s.html.open() {
-                        crate::local_html::focus_returned_report(s, tx);
-                    }
+                    open_report(s, &owner, tx);
                 }
             })
             .h(height),
@@ -299,7 +326,7 @@ fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
     None
 }
 
-pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
+pub(crate) fn popover(s: &State, touch: bool, folded: bool, bounds: [f32; 4]) -> Option<El> {
     let target = s.snapshot.selected.as_ref()?;
     #[cfg(collie_webview)]
     if s.html.open() {
@@ -311,18 +338,23 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
         let resize = target.clone();
         let create = target.clone();
         let height = if touch { 44.0 } else { 26.0 };
-        let menu = anchored_menu(MENU, "Terminal actions", TRIGGER);
-        let menu = if touch {
-            menu.anchored_fit(TRIGGER, Side::Bottom, Align::End, 4.0)
-                .anchored_in("workspace-terminal-pane")
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
+        // In short windows or above the keyboard, use the full height
+        // beside the trigger without moving or resizing the terminal.
+        let beside = bounds[3] < 300.;
+        let (side, align, boundary) = if beside {
+            (Side::Left, Align::Start, "terminal-actions-bounds")
         } else {
-            menu
+            (Side::Bottom, Align::End, "workspace-terminal-pane")
         };
-        let menu = menu.w(230.0)
+        let menu = anchored_menu(MENU, "Terminal actions", TRIGGER)
+            .anchored_fit(TRIGGER, side, align, 4.0)
+            .anchored_in(boundary)
+            .scroll_edge_fade(6.)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .w(230.0)
             .on_key(escape)
             .children((folded || new_in_menu(s)).then(|| {
                 menu_item(
@@ -347,22 +379,22 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
         let menu = menu.children(crate::terminal::selection::touch_actions(s).into_iter().flatten());
         let menu = menu.child(
             menu_item("terminal-attach-file", "Attach file…", false, |s, tx| {
-                reset(s);
                 crate::terminal::file_upload::pick(s, tx);
+                reset(s);
             }).h(height)
         );
-        let menu = menu.children((touch || s.compact_layout || cfg!(target_os = "android")).then(|| {
+        let menu = menu.child(
             menu_item(
                 "terminal-attach-image",
                 "Attach image…",
                 false,
                 |s, tx| {
-                    reset(s);
                     crate::terminal::attach_image(s, tx);
+                    reset(s);
                 },
             )
-            .h(44.0)
-        }));
+            .h(height)
+        );
         #[cfg(all(target_os = "android", collie_webview))]
         let menu = menu.child(
             menu_item(
@@ -380,7 +412,7 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
             )
             .h(height),
         );
-        menu
+        let menu = menu
             .children(
                 (s.snapshot.terminal_owned_elsewhere && (folded || layout_in_menu(s))).then(|| {
                     menu_item(
@@ -474,6 +506,11 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
                     }
                 })
                 .h(height),
-            )
+            );
+        if beside {
+            crate::ui::dialog_layer("terminal-actions-bounds", bounds).child(menu)
+        } else {
+            menu
+        }
     })
 }

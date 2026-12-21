@@ -24,6 +24,7 @@ use crate::{
 
 const CANCEL: &str = "cleanup-cancel";
 const LIST: &str = "cleanup-steps";
+const DECISION: &str = "cleanup-decision-scroll";
 const POLL: Duration = Duration::from_millis(150);
 
 pub(super) struct Dialog {
@@ -207,7 +208,7 @@ impl Phase {
 fn receive<T>(pending: &Pending<T>) -> Option<Result<T, String>> {
     match pending.try_recv() {
         Ok(result) => Some(result),
-        Err(TryRecvError::Disconnected) => Some(Err("HQ stopped responding to cleanup.".into())),
+        Err(TryRecvError::Disconnected) => Some(Err("Collie Server stopped responding to cleanup.".into())),
         Err(TryRecvError::Empty) => None,
     }
 }
@@ -219,7 +220,7 @@ pub(super) fn open(s: &mut State, target: &Target, tx: &mut Tx) {
     if !matches!(s.snapshot.connection, Connection::Online(_)) || s.hq_worker.is_none() {
         crate::command_ui::navigation::set_feedback(
             s,
-            "Task cleanup needs the Rex and HQ connections.".into(),
+            "Task cleanup needs the Rex and Collie Server connections.".into(),
             tx,
         );
         return;
@@ -516,7 +517,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         return true;
                     }
                     None => {
-                        let message = "HQ disconnected. The Rex host may still be running cleanup.";
+                        let message = "Collie Server disconnected. The Rex host may still be running cleanup.";
                         let changed = dialog.error.as_deref() != Some(message);
                         dialog.error = Some(message.into());
                         *next = now + Duration::from_secs(1);
@@ -596,6 +597,9 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     };
     if let Some(armed) = dialog.armed {
+        if crate::ui::controls::scroll_key(DECISION, event, tx) {
+            return true;
+        }
         let mut mods = event.mods;
         mods.shift = false;
         let include = mods == Default::default()
@@ -707,8 +711,7 @@ fn folder_actions(folder: &str, online: bool, verified: bool, index: usize) -> E
                 "Copy path",
                 false,
                 move |_, tx| {
-                    tx.copy(copy.clone());
-                    tx.announce("Worktree path copied", rune::LiveRegion::Polite);
+                    crate::command_ui::navigation::copy_and_announce(tx, copy.clone(), "Worktree path copied");
                 },
             )
             .press_on_return()
@@ -741,7 +744,12 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
         .as_ref()
         .and_then(|progress| progress.steps.iter().find(|outcome| outcome.id == step.id));
     let checked = dialog.selected[index];
-    let armed = dialog.armed == Some(index);
+    let required = matches!(dialog.phase, Phase::Review) && step.kind.required();
+    let detail = match (required, step.detail.is_empty()) {
+        (true, false) => format!("Required · {}", step.detail),
+        (true, true) => "Required".into(),
+        _ => step.detail.clone(),
+    };
     let can_toggle =
         matches!(dialog.phase, Phase::Review) && dialog.error.is_none() && selectable(step);
     let (mark, tone) = match outcome.map(|outcome| outcome.status) {
@@ -763,13 +771,11 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
                 .color(color(theme::TEXT))
                 .wrap(),
         )
-        .children((!step.detail.is_empty()).then(|| label(&step.detail).wrap()));
+        .children((!detail.is_empty()).then(|| label(detail).wrap_anywhere()));
     if let Some(detail) = outcome.and_then(|outcome| outcome.detail.as_deref()) {
         details = details.child(label(detail).color(color(tone)).wrap());
     } else if !step.reasons.is_empty() && outcome.is_none_or(|step| step.status != Status::Done) {
-        let action = if armed {
-            "Confirm this step"
-        } else if checked {
+        let action = if checked {
             "Confirmed"
         } else {
             "Keep"
@@ -792,17 +798,14 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
             || outcome.holding_folder.is_none()
             || dialog.verified_holders.iter().any(|path| path == folder);
         if !verified {
-            details = details.child(label("HQ could not verify this holding folder.").wrap());
+            details = details.child(label("Collie Server could not verify this holding folder.").wrap());
         }
         details = details.child(folder_actions(folder, online, verified, index));
     }
     let mark = text(mark).font(font(12.0, 650.0)).color(color(tone));
     let mark = row().w(15.0).h(15.0).center().radius(3.0).child(mark);
     let mark = if can_toggle {
-        mark.border(
-            1.0,
-            color(if armed { theme::WORKING } else { theme::MUTED }),
-        )
+        mark.border(1.0, color(theme::MUTED))
         .fill(color(if checked {
             theme::SELECTED
         } else {
@@ -837,9 +840,12 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
             .focus_ring(1.0, 0.0, color(theme::LINK))
             .on_press_tx(crate::journal::press(
                 "cleanup-step",
-                move |s: &mut State, _| {
+                move |s: &mut State, tx| {
                     if let Some(dialog) = &mut s.task_cleanup {
                         toggle(dialog, index);
+                        if dialog.armed.is_some() {
+                            tx.focus_when_shown("cleanup-step-keep", tx.by_keys());
+                        }
                     }
                 },
             ));
@@ -877,9 +883,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let dialog = s.task_cleanup.as_ref()?;
     let history = matches!(dialog.phase, Phase::History(_));
     let archived = dialog.address.archived_at.is_some();
-    let touch_decision = if touch { dialog.armed } else { None };
-    let compact = touch && height <= 300.0;
-    let title = if touch_decision.is_some() {
+    let decision = dialog.armed;
+    let compact = height <= 300.0;
+    let title = if decision.is_some() {
         "Include this step?"
     } else if history {
         "Cleanup results"
@@ -900,7 +906,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let mut steps = col().w_full().gap(2.0).padding(8.0);
     if let Some(plan) = &dialog.plan {
         let context = label(format!("{} · {}", plan.title, plan.space)).wrap();
-        if compact && touch_decision.is_none() {
+        if compact && decision.is_none() {
             steps = steps.child(context.px(8.0).pb(4.0));
         } else if !compact {
             heading = heading.child(context);
@@ -918,6 +924,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         visit_history(s, &entry, tx);
                     },
                 )
+                .h(secondary_height)
                 .press_on_return(),
             );
         }
@@ -931,6 +938,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         visit_history(s, &entry, tx);
                     },
                 )
+                .h(secondary_height)
                 .press_on_return(),
             );
         }
@@ -939,7 +947,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let online = matches!(s.snapshot.connection, Connection::Online(_))
         && s.hq_worker.is_some()
         && dialog.epoch == s.snapshot.connection_epoch;
-    if let Some(index) = touch_decision {
+    if let Some(index) = decision {
         steps = steps.child(step_decision(dialog.plan.as_ref()?.steps.get(index)?));
     } else if let Some(plan) = &dialog.plan {
         for (index, step) in plan.steps.iter().enumerate() {
@@ -961,8 +969,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         Phase::Finished(None) => Some("Done. See the kept worktree folders above."),
         Phase::History(Some(_)) => Some("Loading cleanup results…"),
         Phase::History(None) => None,
-        Phase::Review if touch_decision.is_some() => None,
-        Phase::Review if dialog.armed.is_some() => Some("Press Y to confirm this step."),
+        Phase::Review if decision.is_some() => {
+            (!touch && width >= 420.).then_some("Press Y to confirm this step.")
+        }
         Phase::Review
             if archived
                 && dialog.error.is_none()
@@ -996,7 +1005,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         .map(|error| label(error).color(color(theme::WORKING)).wrap()),
                 ),
         );
-    let actions = if let Some(index) = touch_decision {
+    let actions = if let Some(index) = decision {
         let decide = |include| {
             move |s: &mut State, tx: &mut Tx| {
                 if let Some(dialog) = &mut s.task_cleanup {
@@ -1073,7 +1082,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     .child(divider())
                     .child(
                         col()
-                            .key(if touch_decision.is_some() { "cleanup-decision-scroll" } else { LIST })
+                            .key(if decision.is_some() { DECISION } else { LIST })
                             .w_full()
                             .min_h(0.0)
                             .shrink()

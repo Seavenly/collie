@@ -11,15 +11,15 @@ use collie::{
     worker::{Command, Connection, ShellPlace},
 };
 use rune::{
-    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
+    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input,
 };
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};
-use crate::ui::controls::target_size;
+use crate::ui::controls::{self, target_size};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, form_overlay, label},
+    ui::{ActionAvailability, chrome_button, color, divider, font, label, picker_overlay},
 };
 
 const INPUT: &str = "repo-picker-input";
@@ -59,6 +59,7 @@ enum OpenFrom {
 #[derive(Default)]
 pub(super) struct Dialog {
     query: TextEdit,
+    viewport: controls::ListViewport,
     selected: Option<(String, String)>,
     error: Option<String>,
     for_launch: bool,
@@ -93,7 +94,7 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
     show(s, tx, None);
 }
 
-pub(super) fn from_sidebar(s: &mut State, tx: &mut Tx, anchor: &'static str) {
+pub(super) fn from_control(s: &mut State, tx: &mut Tx, anchor: &'static str) {
     show(s, tx, Some(anchor));
 }
 
@@ -461,6 +462,19 @@ pub(super) fn opening_workspace(s: &State) -> bool {
     s.command.repositories.pending.is_some()
 }
 
+pub(crate) fn checkout_targets<'a>(catalog: &'a Catalog<'_>, origin: &Target) -> HashMap<&'a str, Target> {
+    let server = crate::server_id::server_of(&origin.session);
+    let mut targets = HashMap::new();
+    for tab in catalog.all() {
+        if crate::server_id::server_of(&tab.space.session_id) == server
+            && let Some(folder) = absolute(tab.folder())
+        {
+            targets.entry(folder).or_insert_with(|| tab.id());
+        }
+    }
+    targets
+}
+
 pub(super) fn open_checkout(s: &mut State, origin: &Target, root: &str, path: &str, tx: &mut Tx) {
     if opening_workspace(s)
         || !matches!(s.snapshot.connection, Connection::Online(_))
@@ -474,10 +488,7 @@ pub(super) fn open_checkout(s: &mut State, origin: &Target, root: &str, path: &s
     }
     let Some(path) = absolute(path) else { return };
     let catalog = Catalog::new(s);
-    let existing = catalog
-        .all()
-        .find(|tab| absolute(tab.folder()) == Some(path))
-        .map(|tab| tab.id());
+    let existing = checkout_targets(&catalog, origin).remove(path.trim_end_matches('/'));
     if let Some(target) = existing {
         s.open_terminal(&target, tx);
         return;
@@ -537,7 +548,7 @@ fn active(dialog: &Dialog, results: &[Candidate]) -> usize {
 }
 
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.mods == Default::default() && matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+    if event.mods == Default::default() && matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter) {
         let Some(dialog) = &s.command.repositories.dialog else {
             return false;
         };
@@ -549,11 +560,9 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     choose(s, items.swap_remove(index), tx);
                 }
             } else {
-                let next = if matches!(event.key, Key::Down) {
-                    (index + 1) % items.len()
-                } else {
-                    (index + items.len() - 1) % items.len()
-                };
+                let next = dialog.viewport.next(
+                    &event.key, matches!(event.key, Key::Down), index, items.len(),
+                );
                 let item = &items[next];
                 tx.scroll_into_view_in(RESULTS, item.key());
                 let dialog = s
@@ -610,7 +619,7 @@ fn candidate_row(
     {
         "Use directory"
     } else if item.target.is_some() {
-        "Open space"
+        "Switch"
     } else if item.typed {
         "Open folder"
     } else {
@@ -620,7 +629,9 @@ fn candidate_row(
     row()
         .key(item.key())
         .role("button")
-        .label(format!("{} · {}", item.name(), detail))
+        .label(format!("{detail} · {}", item.path))
+        .help(&item.path)
+        .focus_ring(1., -1., color(theme::LINK))
         .w_full()
         .h(row_height)
         .px(if narrow { 4.0 } else { 9.0 })
@@ -669,8 +680,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let count = results.len();
     let row_height = target_size(touch, ROW_HEIGHT);
     let narrow = touch && width < 320.0;
-    let inline = touch && height < 180.0;
-    let inset = if touch && height < 200.0 { 6.0 } else { 12.0 };
+    let inline = touch && height <= 200.0;
+    let inset = if inline { 6.0 } else { 12.0 };
     let rows = if count == 0 {
         row()
             .h(46.0)
@@ -723,26 +734,37 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let opening = repos.pending.as_ref().is_some_and(
         |pending| matches!(pending.from, OpenFrom::Picker(id) if id == repos.generation),
     );
-    let status = if opening {
-        Some("Opening workspace…")
+    let host = crate::servers::name(s, &repos.server).filter(|_| crate::servers::multiple(s));
+    let mut status = if opening {
+        "Opening workspace…".to_owned()
+    } else if repos.loading {
+        "Scanning…".to_owned()
+    } else if count == 1 {
+        "1 result".to_owned()
     } else {
-        (!touch).then_some("↑ ↓ Move     Return Go     Esc Close")
+        format!("{count} results")
     };
+    if let Some(host) = host {
+        status.push_str(&format!(" · {host}"));
+    } else if !touch && !opening && width >= 490. {
+        status.push_str("     ↑ ↓ Move     Return Go     Esc Close");
+    }
+    let status = label(status)
+        .key("repo-picker-status")
+        .role("status")
+        .truncate()
+        .min_w(0.0)
+        .grow(1.0);
     let mut controls = row()
-        .h(if touch { 47.0 } else { 43.0 })
+        .h(if inline { 20.0 } else if touch { 47.0 } else { 43.0 })
         .px(12.0)
         .gap(8.0)
         .items_center()
-        .child(
-            status
-                .map_or_else(el, |message| label(message).truncate())
-                .min_w(0.0)
-                .grow(1.0),
-        );
+        .child(status);
     let refresh = || {
         chrome_button(
             "repo-picker-refresh",
-            if inline { "↻" } else { "Rescan" },
+            if inline && width < 390. { "↻" } else { "Rescan" },
             false,
             |s, _| s.command.repositories.request(true),
         )
@@ -751,6 +773,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .label("Rescan repositories")
         .help("Rescan repositories")
         .h(target_size(touch, 27.0))
+        .disable_action_if(repos.loading)
     };
     if !inline && repos.worker.is_some() {
         controls = controls.child(refresh());
@@ -766,7 +789,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .min_w(0.0)
         .color(color(theme::TEXT))
         .placeholder(
-            if narrow {
+            if narrow || inline || width < 390. {
                 "Find repo"
             } else {
                 "Repository name or absolute path…"
@@ -784,9 +807,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         })
         .on_input_change(|s: &mut State, tx| {
             if let Some(dialog) = &mut s.command.repositories.dialog {
-                dialog.selected = None;
+                dialog.viewport.reset_search(&mut dialog.selected, RESULTS, tx);
+                dialog.error = None;
             }
-            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
         })
         .on_input_key(input_key);
     if touch {
@@ -795,6 +818,16 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     if let Some(active_key) = active_key {
         query = query.active_descendant(active_key);
     }
+    let clear = (!dialog.query.text.is_empty()).then(|| {
+        controls::clear_search("repo-picker-clear", INPUT, touch, |s, tx| {
+            if let Some(dialog) = &mut s.command.repositories.dialog {
+                dialog.query.clear();
+                dialog.viewport.reset_search(&mut dialog.selected, RESULTS, tx);
+                dialog.error = None;
+            }
+        })
+    });
+    let query = controls::search_field(query, clear, target_size(touch, 32.), touch);
     let title = if dialog.for_launch {
         "Choose the task repository"
     } else {
@@ -802,7 +835,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     };
     let mut modal = crate::ui::controls::dialog("repo-picker", title, crate::theme::CHROME)
         .w((width - 2.0 * inset).clamp(0.0, 610.0))
-        .max_h((height - 2.0 * inset).max(0.0))
+        .shrink()
         .modal_tx(true, close)
         .child(
             row()
@@ -827,8 +860,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         )
         .child(divider())
         .child(
-            col()
-                .key(RESULTS)
+            dialog.viewport.search_results(RESULTS)
                 .role("group")
                 .label("Repository results")
                 .w_full()
@@ -844,20 +876,29 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 })
                 .child(list),
         );
-    if let Some(error) = dialog.error.as_ref().or(repos.warning.as_ref()) {
+    let warning = repos.warning.as_ref().filter(|_| !repos.loading);
+    if let Some(error) = dialog.error.as_ref().or(warning) {
         modal = modal.child(
-            row().key("repo-picker-error").px(12.0).py(6.0).child(
-                text(error)
-                    .font(font(11.0, 500.0))
-                    .color(color(theme::WORKING))
-                    .wrap(),
-            ),
+            col()
+                .key("repo-picker-error")
+                .role("status")
+                .w_full()
+                .max_h(if inline { 24. } else { (height * 0.22).clamp(34., 100.) })
+                .scroll(ScrollSpec { stick_bottom: false })
+                .px(12.)
+                .py(if inline { 2. } else { 6. })
+                .child(
+                    text(error)
+                        .font(font(11., 500.))
+                        .color(color(theme::WORKING))
+                        .wrap_anywhere(),
+                ),
         );
     }
-    if !inline {
+    if !inline || opening || host.is_some() || repos.loading {
         modal = modal
             .child(divider().key("repo-picker-actions-divider"))
             .child(controls.key("repo-picker-actions"));
     }
-    Some(form_overlay("repo-picker-overlay", bounds).child(modal))
+    Some(picker_overlay("repo-picker-overlay", bounds).child(modal))
 }

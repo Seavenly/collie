@@ -2,6 +2,7 @@
 """Publish an HTML report on the Rex host and read it through the HQ service."""
 
 from contextlib import ExitStack
+import gzip
 import json
 import os
 from pathlib import Path
@@ -53,7 +54,8 @@ def prove(root, stack, binary):
     first = target("Report task", first_output)
     other = target("Other task")
     blank = target("Task without report", blank_output)
-    host = [sys.executable, str(Path(__file__).with_name("hq-host.py"))]
+    host = ([os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER")
+            else [sys.executable, str(Path(__file__).with_name("hq-host.py"))])
     state = root / "hq"
     home = root / "home"
     home.mkdir(mode=0o700)
@@ -118,6 +120,27 @@ def prove(root, stack, binary):
     assert "frame-src 'self'" in headers["Content-Security-Policy"]
     assert "script-src" not in headers["Content-Security-Policy"]
     report_dir = Path(cli(first, "report-dir").stdout.strip())
+    asset = report_dir / "data.json"
+    asset.write_bytes(b'["' + b'content' * 12000 + b'"]')
+    req = Request(endpoint + location + asset.name, headers={"Accept-Encoding": "gzip"})
+    with urlopen(req, timeout=6) as response:
+        compressed = response.read()
+        assert response.headers["Content-Encoding"] == "gzip"
+        assert gzip.decompress(compressed) == asset.read_bytes() and len(compressed) < 1000
+        req.add_header("If-None-Match", response.headers["ETag"])
+    try:
+        urlopen(req, timeout=6)
+        raise AssertionError("Unchanged assets must not be downloaded again")
+    except HTTPError as error:
+        assert error.code == 304 and error.read() == b""
+    asset.write_bytes(b"[]")
+    assert urlopen(req, timeout=6).read() == b"[]"
+    asset.unlink()
+    try:
+        urlopen(req, timeout=6)
+        raise AssertionError("A validator cannot resurrect a removed file")
+    except HTTPError as error:
+        assert error.code == 404
     interactive = b"<output>static</output><script>document.querySelector('output').value='running'</script>"
     (report_dir / "meter.interactive.html").write_bytes(interactive)
     got, headers = get(location + "meter.interactive.html")

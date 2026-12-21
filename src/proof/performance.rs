@@ -93,6 +93,11 @@ pub(super) fn states(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             };
         });
         screenshot(rt, &dir.join(format!("phone-{key}.png")))?;
+        ensure!(rt.find("workspace-tabs").is_none(), "A single workspace should not reserve a tab row");
+        if key == "empty" {
+            visible_controls(rt, &[crate::terminal::EMPTY_WORKSPACE_ACTION])?;
+            ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some(crate::terminal::EMPTY_WORKSPACE_ACTION) && el.rect[3] >= 44.));
+        }
         if key != "empty" {
             visible_controls(rt, &["terminal-connection-details"])?;
             let position = rt.find("terminal-connection-details");
@@ -151,7 +156,10 @@ pub(super) fn states(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }
         screenshot(rt, &dir.join(format!("wide-{name}.png")))?;
         match name {
-            "today" => visible_controls(rt, &["today-brief-error", "today-triage-unavailable"])?,
+            "today" => {
+                visible_controls(rt, &["today-brief-servers", "today-triage-unavailable"])?;
+                ensure!(rt.find("today-triage-servers").is_none());
+            }
             "review" => visible_controls(rt, &["review-queue-offline"])?,
             "epic" => visible_controls(rt, &["epic-index-offline", "epic-graph-offline"])?,
             _ => {}

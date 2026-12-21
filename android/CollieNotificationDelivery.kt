@@ -70,10 +70,9 @@ internal object CollieNotificationDelivery {
             val id = command.optString("id")
             if (!state.isCurrent(command.optLong("generation"), id) || !idPattern.matches(id)) return@post
             val manager = app.getSystemService(NotificationManager::class.java)
-            val completion = CollieAlertDeliveryState.isCompletion(id)
             if (operation == "remove") {
                 state.removeTag(id)?.let { manager.cancel(it, 1) }
-            } else if (state.canPost(CollieAlertService.running, completion) && permission(manager)) {
+            } else if (state.canPost(CollieAlertService.running) && permission(manager)) {
                 val scope = state.scope(id) ?: return@post
                 show(app, id, scope, command.getString("title"), state.label(id))
                 state.posted(id)
@@ -88,9 +87,10 @@ internal object CollieNotificationDelivery {
         app: Context, id: String, scope: String, fullTitle: String, serverLabel: String,
         preview: JSONObject? = null,
     ) {
+        if (!state.allowsBanner()) return
+        val completion = CollieAlertDeliveryState.isCompletion(id)
         val manager = app.getSystemService(NotificationManager::class.java)
         if (!permission(manager)) return
-        val completion = CollieAlertDeliveryState.isCompletion(id)
         val channel = if (completion) COMPLETIONS else CHANNEL
         val intent = Intent(app, CollieActivity::class.java)
             .setData(Uri.parse("collie-alert://attention/$id?scope=$scope"))

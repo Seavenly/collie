@@ -489,7 +489,7 @@ pub(crate) fn open_thread_patch(s: &mut State, key: &str, id: &str, tx: &mut Tx)
     if s.review.worker.is_none() {
         s.command.inspector.pulls.message = Some((
             key.to_owned(),
-            "The patch will be available when HQ reconnects.".into(),
+            "The patch will be available when Collie Server reconnects.".into(),
         ));
         return;
     }
@@ -648,6 +648,7 @@ fn row_view(
     cached: Option<&Overview>,
     selected: bool,
     owners: &[Owner<'_>],
+    touch: bool,
 ) -> El {
     let title = pull
         .map(|pull| pull.title.as_str())
@@ -667,14 +668,19 @@ fn row_view(
         .grow(1.0)
         .min_w(0.0);
     heading = heading.child(if selected {
-        title_text.wrap()
+        title_text.wrap_anywhere()
+    } else if title == key {
+        title_text.truncate_head()
     } else {
         title_text.truncate()
     });
-    let mut caption = row().min_w(0.0).gap(5.0).flex_wrap().items_center();
+    let mut caption = row().w_full().min_w(0.0).gap(5.0).flex_wrap().items_center();
     if title != key {
         caption = caption.child(
             text(key)
+                .shrink()
+                .min_w(0.)
+                .wrap_anywhere()
                 .font(font(10.0, 550.0).mono())
                 .color(color(theme::LINK)),
         );
@@ -718,6 +724,7 @@ fn row_view(
         ))
         .on_key(move |s, event, tx| row_key(s, &on_key, event, tx))
         .w_full()
+        .min_h(target_size(touch, 0.))
         .gap(4.0)
         .padding(8.0)
         .radius(4.0)
@@ -822,6 +829,7 @@ fn details(
                 .filter(|owner| state.space_wide || owner.wait.is_some())
                 .map(|owner| {
                     row()
+                        .key(format!("inspector-pr-owner/{}", owner.target.block))
                         .min_w(0.0)
                         .gap(7.0)
                         .items_center()
@@ -836,7 +844,7 @@ fn details(
                 }),
         );
     if let Some((_, message)) = state.message.as_ref().filter(|(for_key, _)| for_key == key) {
-        detail = detail.child(label(message).wrap());
+        detail = detail.child(label(message).key("inspector-pr-message").wrap());
     }
     if let Some(saved) = state.saved(key) {
         if let Some(data) = &saved.data {
@@ -861,9 +869,9 @@ fn details(
                 "Couldn’t load details"
             };
             detail = detail
-                .child(label(format!("{prefix}. {error}")).wrap())
+                .child(label(format!("{prefix}. {error}")).key("inspector-pr-error").wrap())
                 .child(
-                    row().child(
+                    row().key("inspector-pr-retry-row").child(
                         chrome_button("inspector-pr-retry", "Retry", false, move |s, _| {
                             request(s, &key, true);
                         })
@@ -873,11 +881,11 @@ fn details(
                 );
         }
     } else {
-        detail = detail.child(label(if s.review.worker.is_some() {
+        detail = detail.child(super::inspector::status(if s.review.worker.is_some() {
             "Reading from GitHub…"
         } else {
-            "Waiting for HQ to reconnect…"
-        }));
+            "Waiting for Collie Server to reconnect…"
+        }).key("inspector-pr-loading"));
     }
     detail
 }
@@ -890,7 +898,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         .padding(10.0)
         .on_key(escape_rail);
     let (Some((session, block)), Some(scope)) = (selected_terminal(s), Scope::current(s)) else {
-        return rail.child(label("Show a task to see its pull requests.").wrap());
+        return rail.child(super::inspector::status("Select a task to see its pull requests."));
     };
     let view = &s.command.inspector.pulls;
     let refs = references(s, &scope);
@@ -965,7 +973,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             .min_w(0.0)
             .radius(5.0)
             .border(1.0, color(theme::BORDER))
-            .child(row_view(key, pull, cached, expanded, owners))
+            .child(row_view(key, pull, cached, expanded, owners, touch))
             .children(expanded.then(|| details(s, key, owners, pull, agent, touch)));
         rail = rail.child(card);
     }

@@ -1,9 +1,22 @@
 mod form;
 mod manager;
 pub(crate) mod setup;
-#[cfg(target_os = "android")]
 pub(crate) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
-    manager::poll_check(s, tx)
+    if s.connection_details.open
+        && matches!(s.connection_details.page, manager::Page::Details(_))
+        && s.connection_details.device.is_some()
+        && crate::ssh::handoff::pending()
+    {
+        let now = std::time::Instant::now();
+        let next = s.connection_details.next_sample.get_or_insert(now);
+        let refresh = now >= *next;
+        if refresh { *next = now + std::time::Duration::from_secs(1); }
+        tx.wake_after(next.saturating_duration_since(now));
+        return refresh;
+    }
+    // Refresh once more at the deadline to replace the waiting labels.
+    let finished = s.connection_details.next_sample.take().is_some();
+    manager::poll_check(s, tx) || finished
 }
 #[cfg(feature = "desktop")]
 pub(crate) mod proof;
@@ -19,7 +32,9 @@ use crate::{
 #[derive(Default)]
 pub(super) struct View {
     pub open: bool,
-    copied: bool,
+    copy: crate::ui::controls::CopyState,
+    next_sample: Option<std::time::Instant>,
+    report_copy: crate::ui::controls::CopyState,
     from_settings: bool,
     server_origin: manager::ServerOrigin,
     device: Option<DeviceActions>,
@@ -70,18 +85,37 @@ fn status(s: &State) -> (&'static str, &'static str) {
         }
         Connection::Online(_) if servers::multiple(s) => ("Connected", "done"),
         Connection::Online(_) if !s.hq_expected() => ("Terminal only", "done"),
-        Connection::Online(_) if s.hq_error.is_some() => ("HQ recovering", "working"),
+        Connection::Online(_) if s.hq_error.is_some() => ("Retrying sync", "working"),
         Connection::Online(_)
             if s.hq_worker
                 .as_ref()
                 .and_then(collie::hq::Worker::last_read)
                 .is_none() =>
         {
-            ("Connecting to HQ", "working")
+            ("Starting sync", "working")
         }
         Connection::Online(_) => ("Connected", "done"),
         Connection::Offline(_) => ("Disconnected", "error"),
     }
+}
+
+/// HQ follows the primary server even while the terminal is on another host.
+pub(crate) fn hq_unavailable(key: &str, message: &str) -> El {
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(4.)
+        .child(crate::ui::controls::Feedback::Empty.row(message))
+        .child(row().child(hq_servers_button(key)))
+}
+
+pub(crate) fn hq_servers_button(key: &str) -> El {
+    crate::ui::chrome_button(key, "Servers", false, open)
+        .h(44.)
+        .label("Open Servers to check the primary Collie Server connection")
+        .child(label("›").color(color(theme::LINK)))
+        .gap(6.)
+        .border(1., color(theme::BORDER))
 }
 
 pub(crate) fn active_details(s: &mut State, tx: &mut Tx) {
@@ -135,6 +169,22 @@ pub(crate) fn close(s: &mut State) {
 }
 
 // Show the server and its status together wherever the text label will not fit.
+pub(crate) fn device_icon(style: servers::Style) -> El {
+    let ink = color(style.ink());
+    let line = |x, y, w, h| el().pin(Some(x), Some(y), None, None)
+        .size(w, h).radius(1.).fill(ink);
+    let frame = |x, y, w, h| el().pin(Some(x), Some(y), None, None)
+        .size(w, h).radius(1.5).border(1.2, ink);
+    let icon = el().size(14., 14.).shrink_by(0.).a11y_hidden();
+    match style.icon {
+        1 => icon.child(frame(2., 2., 10., 9.)).child(line(0., 11., 14., 1.5)),
+        2 => icon.child(frame(1., 1., 12., 5.)).child(line(3., 3., 2., 1.))
+            .child(frame(1., 8., 12., 5.)).child(line(3., 10., 2., 1.)),
+        _ => icon.child(frame(0., 1., 14., 9.)).child(line(6., 10., 2., 2.))
+            .child(line(4., 12., 6., 1.)),
+    }
+}
+
 fn server_icon(tone: &str) -> El {
     let ink = color(theme::MUTED);
     let rack = |top| {
@@ -164,31 +214,42 @@ fn server_icon(tone: &str) -> El {
         )
 }
 
+pub(crate) fn server_caption(summary: &servers::Summary) -> String {
+    if summary.online == summary.total && summary.warnings.is_empty() {
+        return format!("{} online", summary.online);
+    }
+    let suffix = if summary.warnings.is_empty() { "online" } else { "· warning" };
+    format!("{}/{} {suffix}", summary.online, summary.total)
+}
+
 pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
-    let counts = servers::counts(s);
-    let (state, tone, help) = if let Some((online, total)) = counts {
-        let tone = if online == total {
-            "done"
-        } else if online == 0 {
+    let summary = servers::summary(s);
+    let (state, tone, help) = if let Some(summary) = &summary {
+        let servers::Summary { online, total, warnings } = summary;
+        let tone = if *online == 0 {
             "error"
-        } else {
+        } else if online != total || !warnings.is_empty() {
             "working"
+        } else {
+            "done"
         };
-        (
-            format!("{online}/{total} online"),
-            tone,
-            format!("{online} of {total} servers online. Open Servers"),
-        )
+        let mut help = format!("{online} of {total} servers online.");
+        if !warnings.is_empty() {
+            help.push_str(&format!(" Warning on {}.", warnings.join(", ")));
+        }
+        help.push_str(" Open Servers");
+        (server_caption(summary), tone, help)
     } else {
         let (state, tone) = status(s);
         let help = hq_read_detail(s, &servers::active(s))
             .map_or_else(|| state.to_owned(), |detail| format!("{state} · {detail}"));
         (state.to_owned(), tone, help)
     };
+    let menu = summary.is_some() && tone == "done";
     let button = row()
         .key("connection-details")
         .role("button")
-        .label(format!("{state}. Open Servers"))
+        .label(if summary.is_some() { help.clone() } else { format!("{state}. Open Servers") })
         .help(help)
         .focusable(true)
         .h(32.0)
@@ -208,12 +269,13 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         .press_on_return()
         .focus_ring(1.0, -1.0, color(theme::LINK))
         .child(if icon_only {
-            if let Some((online, total)) = counts.filter(|(_, total)| *total < 10) {
+            if let Some(servers::Summary { online, total, warnings }) = summary.filter(|info| info.total < 10) {
+                let ink = if warnings.is_empty() { theme::MUTED } else { theme::WORKING };
                 col().items_center().gap(1.).child(server_icon(tone)).child(
                     text(format!("{online}/{total}"))
                         .key("connection-status-text")
                         .font(font(10., 550.))
-                        .color(color(theme::MUTED)),
+                        .color(color(ink)),
                 )
             } else {
                 server_icon(tone)
@@ -229,7 +291,7 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
                 .key("connection-status-text")
                 .min_w(0.0)
                 .truncate(),
-        )
+        ).children(menu.then(|| label("▾").a11y_hidden()))
     }
 }
 
@@ -264,6 +326,9 @@ pub(super) fn reconnect(s: &mut State, tx: &mut Tx) {
 
 fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
     let mut fields = vec![("Collie", crate::CLIENT_VERSION.into())];
+    if let Some(profile) = handoff_profile(s, server_id) {
+        fields.extend(crate::ssh::handoff::details(&profile));
+    }
     let current = server_id == servers::active(s);
     if servers::multiple(s) {
         if let Some(name) = servers::name(s, server_id) {
@@ -335,7 +400,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
             fields.push(("Catalog", format!("Retrying session list · {error}")));
         }
     }
-    if !server_id.is_empty() {
+    if !server_id.is_empty() || s.bundle.as_ref().is_some_and(|b| b.collie_ssh.is_some()) {
         if let Ok(config) = servers::config(s, server_id) {
             if config.host.is_empty() {
                 fields.push(("Rex socket", config.socket));
@@ -401,7 +466,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
         } else {
             "Terminal only".into()
         };
-        fields.push(("HQ", hq));
+        fields.push(("Collie Server", hq));
         if let Some(read) = hq_read_detail(s, server_id) {
             fields.push(("Attention", read));
         }
@@ -485,9 +550,10 @@ fn copy(s: &mut State, tx: &mut Tx) {
             .into_iter()
             .map(|(name, value)| format!("{name}: {value}")),
     );
-    tx.copy(summary.join("\n"));
-    s.connection_details.copied = true;
-    tx.announce("Connection details copied", rune::LiveRegion::Polite);
+    crate::ui::controls::CopyState::write(
+        s, tx, |s| &mut s.connection_details.copy,
+        summary.join("\n"), "Connection details copied",
+    );
 }
 
 // Keep About under the Android dialog so cancellation and failures leave a
@@ -511,10 +577,76 @@ pub(super) fn dialog(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         .then(|| manager::dialog(s, bounds, touch || s.compact_layout))
 }
 
+fn handoff_profile(s: &State, id: &str) -> Option<crate::ssh::SshProfile> {
+    s.connection_details.device.as_ref()?;
+    servers::config(s, id).ok()?.ssh_profile().ok()
+}
+
 fn diagnostics(s: &State, id: &str, width: f32) -> El {
     let narrow = width < 310.;
     let label_width = (width * 0.26).clamp(70., 115.);
     let mut facts = col().w_full().gap(11.);
+    if let Some(profile) = handoff_profile(s, id) {
+        use crate::ssh::handoff;
+        let recorded = !handoff::details(&profile).is_empty();
+        let running = handoff::running(&profile);
+        if recorded || servers::list(s).iter().any(|entry| entry.id == id && entry.connected) {
+            let title = if running { "Stop test" } else if recorded { "Clear test" } else { "Test handoffs" };
+            let target = profile.clone();
+            let control = crate::ui::primary_button("test-handoff", title, move |s, tx| {
+                if running {
+                    handoff::stop();
+                } else if recorded {
+                    handoff::clear();
+                } else {
+                    handoff::arm(&target);
+                    tx.wake_after(std::time::Duration::from_secs(1));
+                }
+                s.connection_details.report_copy = Default::default();
+                s.connection_details.next_sample = None;
+            }).h(44.).w_full();
+            let control = if recorded && !running {
+                control.fill(color(theme::PANEL)).border(1., color(theme::BORDER)).hover(color(theme::BORDER))
+            } else { control };
+            if running {
+                facts = facts.child(label("Switch Wi-Fi off and on. Wait for replies between switches. Stops after 5 minutes.")
+                    .key("handoff-help").w_full().wrap_anywhere());
+            } else if recorded {
+                let target = profile.clone();
+                let copy = &s.connection_details.report_copy;
+                let caption = if copy.copied() { "Timings copied" } else if copy.failed() { "Retry copy" } else { "Copy timings" };
+                facts = facts.child(crate::ui::primary_button("copy-handoff", caption, move |s, tx| {
+                    crate::ui::controls::CopyState::write(s, tx, |s| &mut s.connection_details.report_copy,
+                        handoff::export(&target), "Timings copied");
+                }).h(44.).w_full());
+                if servers::is_enabled(s, id) {
+                    let name = servers::name(s, id).unwrap_or("this server");
+                    let server = id.to_owned();
+                    let receipt = handoff::receipt(&profile);
+                    let caption = match receipt {
+                        Some("Saved to server") => "Saved to server",
+                        Some("Saving…") => "Saving…",
+                        Some(_) => "Retry save",
+                        None => "Save to server",
+                    };
+                    let help = match receipt {
+                        Some("Saved to server") => format!("Timing report saved on {name}."),
+                        Some("Saving…") => format!("Sending timings to {name}…"),
+                        Some(_) => "Save unconfirmed. Use Copy timings or retry with an updated Collie Server.".into(),
+                        None => format!("Save timings and network types on {name}. Replaces the previous report."),
+                    };
+                    facts = facts.child(crate::ui::primary_button("save-handoff", caption, move |s, tx| {
+                        if matches!(handoff::receipt(&profile), Some("Saving…" | "Saved to server")) { return; }
+                        handoff::save(&profile, s.hq_worker.clone(), server.clone());
+                        s.connection_details.next_sample = Some(std::time::Instant::now());
+                        tx.wake_after(std::time::Duration::from_secs(1));
+                    }).h(44.).w_full())
+                    .child(label(help).key("handoff-save-help").w_full().wrap_anywhere());
+                }
+            }
+            facts = facts.child(control);
+        }
+    }
     for (name, value) in fields(s, id) {
         let key = label(name);
         let value = text(value)
@@ -529,7 +661,7 @@ fn diagnostics(s: &State, id: &str, width: f32) -> El {
             row()
                 .gap(10.)
                 .items_start()
-                .child(key.w(label_width).truncate())
+                .child(key.w(label_width).wrap())
                 .child(value.grow(1.))
         };
         let field = if name == "Error" {

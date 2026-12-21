@@ -20,7 +20,7 @@ import fixture_login
 # interactive shell holding the terminal, as a real shell pane is.
 ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
 
-from hq_git import parse_numstat, parse_status
+from hq_git import parse_numstat, parse_status, read_worktree
 
 
 def retire(process):
@@ -166,6 +166,9 @@ def run(root, stack, binary, output):
     config = root / "init.lua"
     config.touch()
     socket = root / "rex.sock"
+    # Rex launches the editor from its server environment. Keep the fixture's
+    # login profile separate from the developer's, including inherited ZDOTDIR.
+    environment["ZDOTDIR"] = str(root / "login-profile")
     terminal_env = dict(environment, XDG_CONFIG_HOME=str(root / "terminal-config"),
                         XDG_DATA_HOME=str(root / "terminal-data"), XDG_STATE_HOME=str(root / "terminal-state"))
     if lazygit_case:
@@ -324,7 +327,9 @@ else:
         service["open_worktree_editor"] = delayed_editor
     host["main"]()
 """, str(host_script)]
-    service = subprocess.Popen([*service_command, "serve", "--port", "0"],
+    server = os.environ.get("COLLIE_TEST_SERVER")
+    startup = [server, "serve"] if server else [*service_command, "serve"]
+    service = subprocess.Popen([*startup, "--port", "0"],
                                stdout=subprocess.PIPE, env=env, text=True)
     stack.callback(retire, service)
     endpoint = "http://" + service.stdout.readline().split()[-1]
@@ -333,7 +338,17 @@ else:
     def read(target, authenticated=True, **options):
         headers = {"Authorization": "Bearer " + token_path.read_text().strip()} if authenticated else {}
         with urlopen(Request(f"{endpoint}/v1/worktree?{urlencode(dict(target, **options))}", headers=headers), timeout=12) as response:
-            return json.load(response)
+            value = json.load(response)
+        if server:
+            expected = read_worktree(
+                Path(value["directory"]) if value["directory"] else None, "git",
+                include_branches=options.get("branches") == 1,
+                include_checkouts=options.get("checkouts") == 1,
+                include_lines=options.get("lines") == 1,
+                find=options.get("find"), assess_close=options.get("assess_close") == 1,
+            )
+            assert value == expected, (options, value, expected)
+        return value
 
     def patch(target, selected, scope, **options):
         query = urlencode(dict(target, root=str(selected), scope=scope, **options))
@@ -428,6 +443,15 @@ else:
     assert assessed["close_assessment"] == {
         "locked": False, "base": "refs/remotes/origin/main", "merged": False,
     }
+    if server:
+        read(second, branches=1, checkouts=1, assess_close=1, lines=1)
+        read(main, find="old", lines=1)
+        try:
+            read(main, find="x" * 161)
+        except HTTPError as error:
+            assert error.code == 409 and "160 characters" in error.read().decode()
+        else:
+            raise AssertionError("Accepted an oversized file search")
     assert assessed["detached"] and "branches" not in assessed
     assert read(main, assess_close=1)["repository"]["total"] == 3
     assert read(plain)["repository"] is None
@@ -450,12 +474,17 @@ else:
     opening = dict(main, root=str(checkout), file="unstaged.txt", line=50, text="modified")
     link = checkout / "outside-link"
     link.symlink_to(spare / "unstaged.txt")
+    parent_link = checkout / "outside-folder"
+    parent_link.symlink_to(spare)
     try:
         for candidate, authenticated, code, reason in (
             (opening, False, 404, None),
             (dict(opening, text="original"), True, 409, "changed"),
             (dict(opening, file="../Spare checkout/unstaged.txt"), True, 409, "file in this checkout"),
             (dict(opening, file=link.name), True, 409, "regular file"),
+            (dict(opening, file="outside-folder/unstaged.txt"), True, 409, "regular file"),
+            (dict(opening, file=".git/config"), True, 409, "working-copy file"),
+            (dict(opening, line=True), True, 409, "current text line"),
             (dict(opening, **second), True, 409, "different checkout"),
         ):
             try:
@@ -467,6 +496,7 @@ else:
         assert not list(root.glob("editor-*.json"))
     finally:
         link.unlink()
+        parent_link.unlink()
     opened = post(editor_route, opening)
     assert opened["session"] == main["session"] and opened["block"] != main["block"]
     receipt = root / f"editor-{opened['block']}.json"
@@ -480,6 +510,28 @@ else:
                    input=json.dumps({"session_id": opened["session"], "block_id": opened["block"]}),
                    text=True, check=True, stdout=subprocess.DEVNULL)
     print("PASS Git opens a verified current worktree line in a new editor tab and refuses stale or escaped lines")
+    if server and not binary:
+        (fixture_bin / "lazygit").symlink_to(editor)
+        route = "/v1/worktree/lazygit"
+        for target, auth, code in ((second, False, 404), (plain, True, 409)):
+            try:
+                post(route, target, auth)
+            except HTTPError as error:
+                assert error.code == code, error
+            else:
+                raise AssertionError("An invalid request opened lazygit")
+        split = post(route, second)
+        assert split["session"] == second["session"] and split["block"] != second["block"]
+        receipt = root / f"editor-{split['block']}.json"
+        deadline = time.monotonic() + 6
+        while not receipt.is_file():
+            assert time.monotonic() < deadline, "lazygit did not start in the new split"
+            time.sleep(.03)
+        assert json.loads(receipt.read_text()) == {"argv": [], "cwd": str(linked)}
+        subprocess.run([rex, "--server", str(socket), "api", "call", "block.close", "-"],
+                       input=json.dumps({"session_id": split["session"], "block_id": split["block"]}),
+                       text=True, check=True, stdout=subprocess.DEVNULL)
+        print("PASS lazygit opens a split in the selected worktree and rejects unrelated folders")
     if editor_provider:
         assert editor_provider in ("claude", "codex")
         subprocess.run([sys.executable, str(host_script), f"{editor_provider}-hook"], check=True, text=True,

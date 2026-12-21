@@ -21,7 +21,7 @@ import tempfile
 from threading import Event, Thread
 import time
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -276,6 +276,9 @@ elif (len(sys.argv) == 4 and sys.argv[1] == "pr" and sys.argv[3] == "--no-update
         print("TUICR_ACK: " + line.strip(), flush=True)
     time.sleep(120)
 elif len(sys.argv) == 3 and sys.argv[2].startswith("--revisions="):
+    if os.environ.get("COLLIE_TEST_REVIEW_LAUNCH"):
+        (root / f"range-{os.environ['REX_BLOCK']}").write_text(sys.argv[2])
+        os.execv("/bin/cat", ["/bin/cat"])
     real = os.environ["REVIEW_REAL_TUICR"]
     os.execv(real, [real, *sys.argv[1:]])
 else:
@@ -310,7 +313,8 @@ if pending_companion or (provider == "codex" and pr == "sample/alpha#7"):
         if text == "register fixture hooks":
             break
 subprocess.run(
-    [sys.executable, os.environ["REVIEW_HQ"], f"{provider}-hook"],
+    ([os.environ["REVIEW_NATIVE"]] if os.environ.get("REVIEW_NATIVE") else
+     [sys.executable, os.environ["REVIEW_HQ"]]) + [f"{provider}-hook"],
     input=json.dumps(hook), text=True, check=True,
 )
 if pending_companion:
@@ -321,7 +325,9 @@ if pending_companion:
     )
 number = pr.rsplit("#", 1)[-1] or "manual"
 path = fixture / f"launched-{provider}-{number}.json"
-path.write_text(json.dumps({"argv":sys.argv[1:], "review":pr, "cwd":os.getcwd()}))
+receipt = json.dumps({"argv":sys.argv[1:], "review":pr, "cwd":os.getcwd()})
+path.write_text(receipt)
+(fixture / f"launch-{os.environ['REX_BLOCK']}.json").write_text(receipt)
 print(f"{provider.upper()}_REVIEW_LAUNCH", flush=True)
 for line in sys.stdin:
     print("REVIEW_AGENT_INPUT: " + line.strip(), flush=True)
@@ -657,7 +663,7 @@ def register_local_reviews(root, work, registry, env):
         },
     }))
     subprocess.run([registry, "add", "--manifest", str(manifest)], env=env, check=True)
-    if os.environ.get("COLLIE_TEST_PINNED_PATCH"):
+    if os.environ.get("COLLIE_TEST_PINNED_PATCH") or os.environ.get("COLLIE_TEST_REVIEW_LAUNCH"):
         evidence = root / "tuicr-fixture-evidence.txt"
         evidence.write_text("Opened the pinned range in a disposable review fixture.\n")
         session = f"{work.name}@fixture-feature/commits/{head[:7]}..{head[:7]}"
@@ -872,6 +878,11 @@ def run(root, binary, artifacts, stack):
                REVIEW_FIXTURE=str(root), REVIEW_REAL_TUICR=real_tuicr, REVIEW_HQ=host[1],
                CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"),
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
+    server = os.environ.get("COLLIE_TEST_SERVER")
+    env.pop("REVIEW_NATIVE", None)
+    if server:
+        env.update(REVIEW_NATIVE=server, MISE_DATA_DIR=str(root / "mise"))
+    env["ZDOTDIR"] = str(root / "login-profile")
     fixture_login.keep_path(env, Path(root) / "login-profile")
     env.pop("REX_SESSION", None)
     env.pop("REX_BLOCK", None)
@@ -933,17 +944,6 @@ if os.environ.get('COLLIE_TEST_REVIEW_STORAGE'):
     def connect(*args, **kwargs):
         return real_connect(*args, factory=FaultedWrite, **kwargs)
     sqlite3.connect = connect
-original = hq_review.Review.overview
-def held_overview(self, key, *, refresh=False):
-    folder = Path(os.environ['REVIEW_FIXTURE'])
-    hold = folder / 'hold-overview'
-    if key == 'sample/beta#3' and hold.is_file():
-        (folder / 'held-overview-started').touch()
-        until = time.monotonic() + 6
-        while hold.is_file() and time.monotonic() < until:
-            time.sleep(.03)
-    return original(self, key, refresh=refresh)
-hq_review.Review.overview = held_overview
 def hold_local_review(read):
     def read_held(self, slug, *args):
         entry = read(self, slug, *args)
@@ -966,16 +966,19 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     service = None
     url = None
 
-    def restart_service():
+    def restart_service(legacy=False):
         nonlocal service, url
         if service is not None:
             stop(service)
         port = url.rsplit(":", 1)[1] if url else "0"
-        service = subprocess.Popen(command + ["serve", "--port", port], stdout=subprocess.PIPE,
+        native = server and not legacy
+        start = [server, "serve"] if native else command + ["serve"]
+        service = subprocess.Popen(start + ["--port", port], stdout=subprocess.PIPE,
                                    text=True, env=env)
         stack.callback(lambda process: stop(process) if process.poll() is None else None, service)
         line = service.stdout.readline()
-        assert line.startswith("HQ listening"), line
+        assert line.startswith("Collie Server listening" if native else "HQ listening"), line
+        print("Review fixture started", "Collie Server" if native else "Python HQ", flush=True)
         url = "http://" + line.split()[-1]
 
     restart_service()
@@ -997,6 +1000,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             return error.read().decode()
         raise AssertionError(f"Expected {code} from {route}")
 
+    if os.environ.get("COLLIE_TEST_REVIEW_LAUNCH"):
+        verify_review_terminals(root, request, expect_error, restart_service, rpc, canonical)
+        verify_review_task_reuse(root, request, expect_error, restart_service, rpc, canonical, fork)
+        verify_review_intents(root, request, expect_error, canonical)
+        return
     if bot_gate_proof:
         proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
                          COLLIE_HQ_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="bot-gate")
@@ -1799,6 +1807,20 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     soak = int(proof_env.get("COLLIE_REVIEW_SOAK_SECONDS", "0"))
     compact = os.environ.get("COLLIE_TEST_REVIEW_COMPACT")
     profile = ["--profile", "compact-review-fixture"] if compact else []
+    from fixture_http import relay
+
+    def hold_overview(request):
+        url = urlsplit(request.path)
+        hold = root / "hold-overview"
+        if (url.path.startswith("/v1/review/pull") and unquote(url.query) == "sample/beta#3"
+                and hold.is_file()):
+            (root / "held-overview-started").touch()
+            until = time.monotonic() + 6
+            while hold.is_file() and time.monotonic() < until:
+                time.sleep(.03)
+        return False
+
+    proof_env = dict(proof_env, COLLIE_HQ_URL=relay(url, stack, hold_overview))
     subprocess.run([str(binary), *profile, "--proof", str(artifacts)], env=proof_env,
                    check=True, timeout=85 + soak)
     if fullscreen or compact or os.environ.get("COLLIE_TEST_REVIEW_READING"):
@@ -1907,7 +1929,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     verify_review_intents(root, request, expect_error, canonical)
     verify_pending_launch(root, binary, artifacts, proof_env, request, expect_error, restart_service, rpc, canonical)
     verify_queue_mutations(root, request, expect_error)
-    check_schedule(root, host, env, stack, ["sample/alpha"])
+    check_schedule(root, [server] if server else host, env, stack, ["sample/alpha"])
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE"):
         verify_large_queue(root, settings, binary, artifacts, proof_env)
 
@@ -2396,9 +2418,127 @@ def verify_overview_refresh_order(root, request):
     print("PASS a slower earlier overview cannot replace a newer forced refresh in the HQ cache")
 
 
+def verify_saved_comments(root, scope, request, expect_error):
+    from hq_review import tuicr_comments
+    from urllib.parse import urlencode
+
+    url = "/v1/review/agent-comments?" + urlencode(scope)
+    patch_url = url.replace("/agent-comments?", "/agent-patch?")
+    expect_error(404, patch_url, auth=False)
+    assert "changed" in expect_error(409, patch_url.replace(scope["head"], "f" * 40))
+    patch = request(patch_url)
+    assert b"+    42" in patch
+    path = root / "git/src/a small b test.rs"
+    saved = path.read_bytes()
+    try:
+        path.write_bytes(b"independent working copy")
+        assert request(patch_url) == patch
+    finally:
+        path.write_bytes(saved)
+    assert "exceeds" in expect_error(409, "/v1/review/diff?sample/alpha%238")
+    expect_error(404, url, auth=False)
+    assert "changed" in expect_error(409, url.replace(scope["head"], "f" * 40))
+    session = (root / "pinned-tuicr-session").read_text()
+    comments = root / "pinned-tuicr-comments.json"
+    raw = json.loads(comments.read_text())
+    original = comments.read_bytes()
+    try:
+        for data in (raw, {"comments": [
+                *raw, raw[1], None, {"id": "invisible", "content": "\u202e"},
+                dict(raw[0], id="bad-path", path="../other", author="A\x00B", comment_type="invalid"),
+                dict(raw[0], id="unicode", content="A" * 4095 + "🚀", end_line=True),
+                *[{"id": str(i), "content": "ok"} for i in range(85)]]}):
+            comments.write_text(json.dumps(data))
+            assert request(url) == {"session": session, **tuicr_comments(data)}
+    finally:
+        comments.write_bytes(original)
+
+    manifest = root / "review-manifest.json"
+    original = manifest.read_bytes()
+    current = json.loads(original)
+    base, head = scope["base"], scope["head"]
+    git = ["git", "-C", str(root / "git"), "-c", "user.name=Review Fixture",
+           "-c", "user.email=fixture@example.invalid"]
+    sibling = subprocess.check_output(
+        git + ["commit-tree", f"{head}^{{tree}}", "-p", base, "-m", "Unrelated review"], text=True).strip()
+    try:
+        for first, last in ((sibling, head), (head, sibling)):
+            current["review"]["session_slug"] = f"git@fixture-feature/commits/{first}..{last}"
+            manifest.write_text(json.dumps(current))
+            assert "another commit range" in expect_error(409, url)
+    finally:
+        manifest.write_bytes(original)
+    print("PASS saved comments match the host limits and reject a sibling in either endpoint order")
+
+
+def verify_review_terminals(root, request, expect_error, restart, rpc, canonical):
+    route = "/v1/review/tuicr"
+    pinned, restore = route + "-pinned", route + "-restore"
+    saved = {"slug": "gh:sample/alpha/pr/1"}
+    db_path = root / "hq/attention.sqlite3"
+
+    def blocks():
+        return {(space["session_id"], pane["block_id"])
+                for space in rpc("session.list", {})["sessions"]
+                for pane in rpc("session.list_blocks", {"session_id": space["session_id"]})["blocks"] or []}
+
+    expect_error(404, route, saved, auth=False)
+    assert "Choose one" in expect_error(409, route, dict(saved, pr="sample/alpha#1"))
+    assert "no longer" in expect_error(409, route, {"slug": "gh:sample/alpha/pr/42"})
+    with sqlite3.connect(db_path) as db:
+        db.execute("""CREATE TRIGGER fail_review BEFORE INSERT ON review_terminals
+                      BEGIN SELECT RAISE(ABORT, 'fixture rejected review'); END""")
+    before = blocks()
+    try:
+        assert "could not save" in expect_error(409, route, saved)
+        eventually(lambda: blocks() == before)
+    finally:
+        with sqlite3.connect(db_path) as db:
+            db.execute("DROP TRIGGER fail_review")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(lambda _: request(route, saved), range(2))
+    assert first == second
+    assert blocks() == before | {(first["session"], first["block"])}
+    assert request(route, {"pr": "Sample/Alpha#1"}) == first
+    assert "no longer linked" in expect_error(409, route, {"pr": "sample/alpha#1", "agent": first})
+    pull = request(route, {"pr": "Sample/Alpha#2"})
+    receipt = root / "tuicr-cwd-2"
+    eventually(lambda: receipt.is_file() and Path(receipt.read_text()).resolve() == canonical.resolve())
+    assert pull != first
+    print("PASS Review rolls back only the new block on storage failure and shares saved and direct PR terminals")
+
+    feed = eventually(lambda: request("/v1/review")["agent_reviews"])
+    entry = next(item for item in feed if item["title"] == "Review the pinned commits")
+    scope = dict(entry["pinned_range"], slug=entry["slug"])
+    verify_saved_comments(root, scope, request, expect_error)
+    expect_error(404, pinned, scope, auth=False)
+    assert "changed" in expect_error(409, pinned, dict(scope, head="a" * 40))
+    result = request(pinned, scope)
+    assert result["range"] == entry["pinned_range"]
+    target = {key: result[key] for key in ("session", "block")}
+    receipt = root / f"range-{target['block']}"
+    eventually(lambda: receipt.is_file() and receipt.read_text() ==
+               f"--revisions={scope['base']}...{scope['head']}")
+    assert request(route, {"slug": entry["slug"]}) == target
+    legacy = next(item for item in feed if item["title"] == "Review local fixture changes")
+    older = request(route, {"slug": legacy["slug"]})
+    assert older != target and request(route, {"slug": legacy["slug"]}) == older
+    previous = dict(scope, expected=target)
+    assert request(restore, previous) == result
+    restart(legacy=True)
+    assert request(restore, previous) == result
+    restart()
+    assert request(restore, previous) == result
+    assert request(route, saved) == first
+    assert "closed or changed" in expect_error(409, restore, dict(previous, expected=first))
+    rpc("block.close", {"session_id": target["session"], "block_id": target["block"]})
+    assert "closed or changed" in expect_error(409, restore, previous)
+    assert request(pinned, scope)["block"] != target["block"]
+    print("PASS pinned and legacy reviews verify immutable ranges, restore across rollback and reject stale blocks")
+
+
 def verify_review_intents(root, request, expect_error, canonical):
     for provider in ("claude", "codex"):
-        record = root / f"launched-{provider}-13.json"
         for intent, wording in (("walkthrough", "Walk me through"),
                                 ("quick", "consequential correctness risks"),
                                 ("detailed", "in depth"),
@@ -2408,6 +2548,9 @@ def verify_review_intents(root, request, expect_error, canonical):
                                     "review": "sample/alpha#13", "review_depth": intent,
                                     "prompt": marker})
 
+            # Reuse fixtures may still be registering another review of PR 13.
+            record = root / f"launch-{target['block']}.json"
+
             def get_launch():
                 try:
                     data = json.loads(record.read_text())
@@ -2415,7 +2558,10 @@ def verify_review_intents(root, request, expect_error, canonical):
                 except (FileNotFoundError, json.JSONDecodeError):
                     return None
 
-            launched = eventually(get_launch)
+            try:
+                launched = eventually(get_launch)
+            except AssertionError as error:
+                raise AssertionError((marker, target, record.read_text() if record.exists() else "no receipt")) from error
             assert Path(launched["cwd"]).resolve() == canonical.resolve() and launched["review"] == "sample/alpha#13"
             prompt = launched["argv"][-1]
             if provider == "claude" and intent in ("quick", "detailed"):
@@ -2448,8 +2594,30 @@ def verify_review_task_reuse(root, request, expect_error, restart_service, rpc, 
     assert pending == duplicate, "Concurrent launches made two Codex terminals for the same review"
     receipt = dict(pending, key="sample/alpha#7", provider="codex")
     eventually(lambda: receipt in request("/v1/attention")["review_launches"])
+    if os.environ.get("COLLIE_TEST_REVIEW_LAUNCH"):
+        route = "/v1/review/tuicr"
+        diff = request(route, {"pr": receipt["key"], "agent": pending})
+        assert request(route, {"pr": receipt["key"], "agent": pending}) == diff
+        assert "no longer linked" in expect_error(409, route, {"pr": "sample/alpha#1", "agent": pending})
     restart_service()
     assert target(launch()) == pending, "An HQ restart duplicated a review waiting for hook trust"
+
+    if os.environ.get("COLLIE_TEST_REVIEW_LAUNCH") and os.environ.get("COLLIE_TEST_SERVER"):
+        custom = "Review ‘café’ 🚀, including the fallback."
+        original = target(launch(prompt=custom))
+        restart_service(legacy=True)
+        assert target(launch(prompt=custom)) == original
+        assert target(launch()) == pending
+        previous = target(launch(prompt="legacy request"))
+        restart_service()
+        assert target(launch(prompt="legacy request")) == previous
+        assert target(launch()) == pending
+        assert launch(prompt=custom)["reused"]
+        explicit = target(launch(session=pending["session"]))
+        assert explicit["session"] == pending["session"] and explicit != pending
+        assert target(launch(session=pending["session"])) == explicit
+        assert target(launch()) == pending
+        print("PASS pending reviews retain their exact signatures across upgrade and rollback")
 
     quick_claude = target(launch(provider="claude"))
     detailed_claude = target(launch(provider="claude", review_depth="detailed"))
@@ -3155,7 +3323,7 @@ def verify_queue_mutations(root, request, expect_error):
 
 
 if __name__ == "__main__":
-    binary = Path(sys.argv[1]).resolve()
+    binary = None if os.environ.get("COLLIE_TEST_REVIEW_LAUNCH") else Path(sys.argv[1]).resolve()
     output = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/review")
     with ExitStack() as stack:
         temp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-review-")))

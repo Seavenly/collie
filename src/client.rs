@@ -75,6 +75,8 @@ pub struct State {
     focused_input: Option<(u64, u64)>,
     hq_worker: Option<hq::Worker>,
     bundle: Option<bundle::Bundle>,
+    #[cfg(not(target_os = "android"))]
+    bundle_error: Option<String>,
     servers: servers::Manager,
     bundle_tunnel: Option<bundle::Tunnel>,
     ssh_error: Option<String>,
@@ -128,6 +130,7 @@ pub struct State {
     notification_needs_you: bool,
     blocked_alert_channel: Option<&'static str>,
     notification_search: Option<rune::TextEdit>,
+    expanded_notifications: std::collections::HashSet<String>,
     notification_return_focus: Option<String>,
     notification_activation: Option<(String, Instant)>,
     relative_age_minute: Option<u64>,
@@ -329,6 +332,18 @@ impl Default for LaunchDraft {
 }
 
 impl LaunchDraft {
+    fn prompt_error(&self) -> Option<String> {
+        if self.shell {
+            return None;
+        }
+        let over = self.prompt.text.len().saturating_sub(8 * 1024);
+        if over > 0 {
+            let unit = if over == 1 { "byte" } else { "bytes" };
+            return Some(format!("{over} {unit} over the 8 KiB limit"));
+        }
+        self.prompt.text.contains('\0').then(|| "Remove null characters".into())
+    }
+
     fn show_error(&mut self, error: impl Into<String>, tx: &mut Tx) {
         self.error = Some(error.into());
         command_ui::launch::reveal_error(tx);
@@ -734,7 +749,7 @@ impl State {
                 return;
             }
             if owner.is_some() {
-                self.notice = "Wait for HQ to reconnect before closing this conversation.".into();
+                self.notice = "Wait for Collie Server to reconnect before closing this conversation.".into();
                 return;
             }
         }
@@ -809,7 +824,7 @@ impl State {
                 }
                 Ok(Err(error)) => Some(error),
                 Err(TryRecvError::Closed) => {
-                    Some("HQ stopped responding to the terminal close.".into())
+                    Some("Collie Server stopped responding to the terminal close.".into())
                 }
                 Err(TryRecvError::Empty) => return true,
             };
@@ -1185,6 +1200,10 @@ impl State {
         if self.launch.pending {
             return;
         }
+        if let Some(reason) = command_ui::launch::unavailable(self) {
+            tx.announce(reason, rune::LiveRegion::Polite);
+            return;
+        }
         let split_anchor = if let Some(split) = &self.launch.split {
             if split.epoch != self.snapshot.connection_epoch
                 || self.snapshot.selected.as_ref() != Some(&split.anchor)
@@ -1219,9 +1238,8 @@ impl State {
         } else {
             self.launch.session.clone()
         };
-        if self.launch.prompt.text.len() > 8192 || self.launch.prompt.text.contains('\0') {
-            self.launch
-                .show_error("The first message must be at most 8 KiB.", tx);
+        if self.launch.prompt_error().is_some() {
+            command_ui::launch::reveal_error(tx);
             return;
         }
         let cwd = self.launch.cwd.text.trim().to_owned();
@@ -1264,10 +1282,6 @@ impl State {
     }
 
     fn submit_shell_launch(&mut self, split_anchor: Option<Target>, tx: &mut Tx) {
-        if self.launch.server != servers::active(self) {
-            self.launch.show_error("Select the destination server before opening a terminal.", tx);
-            return;
-        }
         let cwd = self.launch.cwd.text.trim();
         if !cwd.is_empty() && (!cwd.starts_with('/') || cwd.contains('\0')) {
             self.launch
@@ -1283,10 +1297,7 @@ impl State {
             _ => ShellPlace::NewSpace(self.launch.workspace_label(cwd)),
         };
         let directory = self.exact_shell_directory((!cwd.is_empty()).then(|| cwd.to_owned()));
-        if !matches!(self.snapshot.connection, Connection::Online(_)) {
-            self.launch
-                .show_error("Connect to Rex before starting a terminal.", tx);
-        } else if self.pending_shell.is_some() {
+        if self.pending_shell.is_some() {
             self.launch.show_error(
                 "Rex is already opening a terminal. Try again in a moment.",
                 tx,
@@ -1609,6 +1620,7 @@ impl State {
     fn set_notification_center_open(&mut self, open: bool) {
         self.show_notifications = open;
         self.notification_search = None;
+        self.expanded_notifications.clear();
         #[cfg(collie_webview)]
         local_html::sync_cover(self);
     }
@@ -1664,6 +1676,8 @@ fn init() -> State {
         focused_input: None,
         hq_worker: None,
         bundle,
+        #[cfg(not(target_os = "android"))]
+        bundle_error: (!notice.is_empty()).then(|| notice.clone()),
         servers: Default::default(),
         bundle_tunnel: None,
         ssh_error: None,
@@ -1713,6 +1727,7 @@ fn init() -> State {
         notification_needs_you: false,
         blocked_alert_channel: None,
         notification_search: None,
+        expanded_notifications: Default::default(),
         notification_return_focus: None,
         notification_activation: None,
         relative_age_minute: None,
@@ -1821,6 +1836,7 @@ fn setup_desktop_connection(s: &mut State, waker: Waker) {
         match bundle::Tunnel::new(bundle, waker.clone(), use_bundle_hq) {
             Ok(Some(tunnel)) => {
                 if tunnel.direct_ssh() {
+                    s.snapshot.connection = Connection::Connecting;
                     s.ssh_error = Some("Opening the SSH connection…".into());
                 }
                 s.bundle_tunnel = Some(tunnel);
@@ -1899,7 +1915,7 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
     let Some(tunnel) = &mut s.bundle_tunnel else {
         return false;
     };
-    let home = s.worker.as_ref().and_then(|w| w.server_statuses().into_iter().find(|m| m.id.is_empty()));
+    let home = s.worker.as_ref().and_then(|w| w.server_status(""));
     let rex_online = home.as_ref().is_some_and(|m| matches!(m.connection, Connection::Online(_)));
     let Some(update) = tunnel.poll(rex_online, tx) else {
         return false;
@@ -1934,7 +1950,7 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
         bundle::Update::Unavailable(message) => {
             if direct {
                 s.ssh_error = Some(message.clone());
-                if s.worker.is_none() {
+                if s.worker.as_ref().is_none_or(|w| !w.has_servers()) {
                     s.snapshot.connection = Connection::Offline(message.clone());
                 }
             }
@@ -2154,7 +2170,15 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let mut reorder = false;
     if let Some(update) = s.worker.as_ref().and_then(|w| w.next_update(s.revision)) {
         s.revision = update.revision;
-        let snapshot = update.snapshot;
+        let mut snapshot = update.snapshot;
+        // OpenSSH creates the first Rex endpoint asynchronously. Until then
+        // the empty pool has no connection state of its own to report.
+        if matches!(snapshot.connection, Connection::Offline(_))
+            && s.bundle_tunnel.as_ref().is_some_and(|t| t.direct_ssh())
+            && s.worker.as_ref().is_some_and(|w| !w.has_servers())
+        {
+            snapshot.connection = s.snapshot.connection.clone();
+        }
         let hidden_output = update.only_terminal_output
             && s.command_terminal_hidden()
             && s.selecting.is_none()
@@ -2178,6 +2202,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= terminal::search::poll(s);
     changed |= terminal::composer::poll(s, tx);
     changed |= poll_bundle_tunnel(s, tx);
+    #[cfg(not(target_os = "android"))]
+    { changed |= connection_ui::poll_check(s, tx); }
     changed |= servers::poll(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
         match update {
@@ -2368,6 +2394,13 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 #[cfg(feature = "desktop")]
 pub fn run_desktop() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|argument| argument == "--public-setup") {
+        if let Err(error) = bundle::package_profile() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.first().is_some_and(|argument| argument == "--version") {
         println!("collie {}", env!("CARGO_PKG_VERSION"));
         return;

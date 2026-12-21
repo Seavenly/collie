@@ -116,12 +116,29 @@ def verify_clipboard_images(root, binary, rpc, origin, token, proof_env, gate):
     unrelated.write_text("Leave this alone.")
     os.utime(unrelated, (expired, expired))
 
+    previous = directory / f"rune-image-{uuid4().hex}.png"
+    previous.write_bytes(png)
+    os.utime(previous, (expired, expired))
+    link = directory / f"rune-image-{uuid4().hex}.png"
+    link.symlink_to(unrelated)
+    upload(targets["first"], png[:16] + b"\xff" * 8 + png[24:], status=409)
+    directory.chmod(0o755)
+    try:
+        upload(targets["first"], png, status=409)
+    finally:
+        directory.chmod(0o700)
+    reserved = directory / f"collie-image-{uuid4().hex}.png"
+    with reserved.open("wb") as file:
+        file.truncate(64 * 1024 * 1024)
+    upload(targets["first"], png, status=409)
+    reserved.unlink()
     output = Path("artifacts/clipboard-proof").resolve()
     output.mkdir(parents=True, exist_ok=True)
     scenario = json.dumps(dict(targets, image=str(fixture), gate=str(gate), directory=str(directory)))
     subprocess.run([str(binary), "--proof", str(output)],
                    env=dict(proof_env, COLLIE_CLIPBOARD_IMAGE_PROOF=scenario),
                    check=True, timeout=35)
+    assert not previous.exists() and link.is_symlink()
     assert not staged.exists() and unrelated.read_text() == "Leave this alone."
     assert all(path.read_bytes() == png for path in directory.glob("collie-image-*.png"))
     print("PASS HQ accepts clipboard PNGs only for live Rex terminals, verifies authorization and prunes its expired files")
@@ -215,14 +232,15 @@ def verify_attention_migration(root):
 def verify_archived_fork_return(root, host=None):
     """Returning from a discarded /fork can omit SessionStart on the parent."""
     root.mkdir(parents=True)
-    host = host or Path(__file__).with_name("hq-host.py").resolve()
+    runner = ([os.environ["COLLIE_TEST_SERVER"]] if not host and os.environ.get("COLLIE_TEST_SERVER")
+              else [sys.executable, str(host or Path(__file__).with_name("hq-host.py").resolve())])
     env = dict(os.environ, HOME=str(root), CODEX_HOME=str(root), COLLIE_HQ_STATE=str(root),
                RUNE_REX_HQ_STATE=str(root), REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     parent, fork = str(uuid4()), str(uuid4())
 
     def emit(session, event, turn):
         payload = dict(hook_event_name=event, session_id=session, cwd=str(root), turn_id=turn)
-        subprocess.run([sys.executable, str(host), "codex-hook"], env=env, cwd=root,
+        subprocess.run(runner + ["codex-hook"], env=env, cwd=root,
                        input=json.dumps(payload), text=True, check=True, stdout=subprocess.DEVNULL)
 
     def current():
@@ -262,6 +280,7 @@ def verify_early_question_ownership(root):
     from hq_notifications import alerts
 
     host = [sys.executable, str(Path(__file__).with_name("hq-host.py").resolve())]
+    native = [os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER") else host
     for index, (first, second, outcome) in enumerate((
         ("claude", "codex", "different"), ("codex", "claude", "different"),
         ("claude", "claude", "different"), ("codex", "codex", "different"),
@@ -278,7 +297,7 @@ def verify_early_question_ownership(root):
 
         def hook(provider, event, conversation, **parts):
             payload = dict(hook_event_name=event, session_id=conversation, cwd=str(folder), **parts)
-            subprocess.run(host + [f"{provider}-hook"], env=env, cwd=folder,
+            subprocess.run(native + [f"{provider}-hook"], env=env, cwd=folder,
                            input=json.dumps(payload), text=True, check=True, stdout=subprocess.DEVNULL)
 
         command = dict(turn_id=str(uuid4()), tool_name="Bash", tool_input={"command": "true"})
@@ -315,6 +334,7 @@ def run(root, binary, stack):
     python = sys.executable
     repo = Path(__file__).resolve().parent
     host = [python, str(fixture_host(repo, root))]
+    native = [os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER") else host
     socket = root / "rex.sock"
     fake_bin = root / "bin"
     fake_bin.mkdir()
@@ -327,8 +347,13 @@ def run(root, binary, stack):
     login_marker = root / "login-profile-bin"
     (shell_config / ".zprofile").write_text(f'export PATH="{login_marker}:$PATH"\n')
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               COLLIE_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
+               XDG_STATE_HOME=str(root / "state"), COLLIE_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
                ZDOTDIR=str(shell_config), CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
+    if os.environ.get("COLLIE_TEST_AGENT_LAUNCH"):
+        (root / "hq").mkdir(exist_ok=True)
+        alias = root / "state alias"
+        alias.symlink_to(root / "hq")
+        env["COLLIE_HQ_STATE"] = str(alias)
     # HQ prefers mise shims over PATH. Never launch a real provider in this fixture.
     env["MISE_DATA_DIR"] = str(root / "mise")
     for provider in ("claude", "codex"):
@@ -337,6 +362,20 @@ def run(root, binary, stack):
 import json, os, pathlib, shlex, subprocess, sys, time, tomllib, uuid
 provider = pathlib.Path(sys.argv[0]).name
 config = os.environ["CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"]
+if sys.argv[1:] == ["--fixture-unidentified"]:
+    print("HQ_UNKNOWN_FIXTURE", flush=True)
+    time.sleep(120)
+    raise SystemExit(0)
+if sys.argv[1:] == ["--fixture-exiting"]:
+    print("HQ_EXIT_FIXTURE", flush=True)
+    time.sleep(.35)
+    raise SystemExit(0)
+if os.environ.get("COLLIE_FAKE_SETTLING"):
+    import signal
+    def finish(*_):
+        clean = {k: v for k, v in os.environ.items() if k not in ("REX_BLOCK", "REX_SESSION")}
+        os.execve(sys.argv[0], [sys.argv[0], "--fixture-exiting"], clean)
+    signal.signal(signal.SIGTERM, finish)
 if provider == "claude" and sys.argv[1:] == ["agents", "--json"]:
     print("[]")
     raise SystemExit(0)
@@ -344,6 +383,7 @@ result = pathlib.Path(os.environ["HQ_PROOF_DIR"]) / f"{provider}-{os.getpid()}.j
 pending = result.with_suffix(".pending")
 pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
                                "launch":os.environ.get("COLLIE_HQ_LAUNCH"),
+                               "parent":os.readlink(f"/proc/{os.getppid()}/exe") if sys.platform == "linux" else None,
                                "path":os.environ.get("PATH", "")}))
 if sys.argv[1] not in ("--resume", "resume"):
     if provider == "claude":
@@ -438,27 +478,20 @@ namespace["launch_agent"] = held_launch
 module["main"]()
 """, host[1]]
     elif clipboard_gate is not None:
-        env["HQ_TEST_CLIPBOARD_GATE"] = str(clipboard_gate)
-        env["PYTHONPATH"] = str(repo)
-        service_command = [host[0], "-c", """
-import os, runpy, sys, time
+        # Delay the live-process check on either host without changing the server.
+        wrapper = fake_bin / "rex"
+        wrapper.write_text(f"""#!{python}
+import os, sys, time
 from pathlib import Path
-
-sys.argv.pop(0)
-module = runpy.run_path(sys.argv[0])
-handler = module["Handler"]
-save = handler.save_clipboard_image
-gate = Path(os.environ["HQ_TEST_CLIPBOARD_GATE"])
-def gated_upload(self):
-    if gate.is_file() and not gate.with_suffix(".release").is_file():
-        gate.with_suffix(".ready").touch()
-        until = time.monotonic() + 6
-        while not gate.with_suffix(".release").is_file() and time.monotonic() < until:
-            time.sleep(.02)
-    return save(self)
-handler.save_clipboard_image = gated_upload
-module["main"]()
-""", host[1]]
+gate = Path({str(clipboard_gate)!r})
+if "com.superlogical.terminal.process" in sys.argv and gate.is_file():
+    gate.with_suffix(".ready").touch()
+    until = time.monotonic() + 4
+    while not gate.with_suffix(".release").is_file() and time.monotonic() < until:
+        time.sleep(.02)
+os.execv({str(rex)!r}, [{str(rex)!r}, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o700)
     elif resume_gate is not None:
         env["HQ_TEST_RESUME_GATE"] = str(resume_gate)
         env["PYTHONPATH"] = str(repo)
@@ -545,7 +578,13 @@ def without_split(self):
 handler.do_POST = without_split
 module["main"]()
 """, host[1]]
-    service = subprocess.Popen(service_command + ["serve", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
+    if server := os.environ.get("COLLIE_TEST_SERVER"):
+        if service_command is not host:
+            raise ValueError("The selected proof injects a Python handler and requires the legacy service.")
+        command = [server, "serve", "--port", "0"]
+    else:
+        command = service_command + ["serve", "--port", "0"]
+    service = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env)
     stack.callback(stop, service)
     url = "http://" + service.stdout.readline().split()[-1]
     token_file = root / "hq" / "token"
@@ -554,6 +593,43 @@ module["main"]()
                      COLLIE_HQ_TOKEN_FILE=str(token_file), XDG_CONFIG_HOME=str(root / "proof-config"))
     if sys.platform == "darwin":
         proof_env["HOME"] = str(root / "proof-home")
+    if os.environ.get("COLLIE_TEST_AGENT_LAUNCH"):
+        def launch(data, status=200, auth=True):
+            request = Request(url + "/v1/agents", data=json.dumps(data).encode(),
+                              headers={"Authorization": f"Bearer {token}" if auth else "Bearer invalid",
+                                       "Content-Type": "application/json"})
+            try:
+                with urlopen(request, timeout=10) as reply:
+                    assert reply.status == status
+                    return json.load(reply)
+            except HTTPError as error:
+                assert error.code == status, (error.code, error.read())
+                return None
+
+        prompt = "--first line: $fixture\nSecond line ‘literal’"
+        data = dict(provider="claude", cwd=str(work_dir), title="", prompt=prompt, workspace_label="Review desk")
+        launch(data, 404, auth=False)
+        for invalid in (dict(cwd="relative"), dict(title="x"*129), dict(prompt="é"*4097),
+                        dict(provider="unknown"), dict(session="session:" + str(uuid4())), dict(reuse_review=True),
+                        dict(review_depth="quick"), dict(review="invalid")):
+            launch(dict(data, **invalid), 409)
+        assert not list(root.glob("claude-*.json")) and not list(root.glob("codex-*.json"))
+        first = launch(data)
+        second = launch(dict(data, session=first["session"], provider="codex", title="My agent"))
+        assert first["session"] == second["session"] and first["block"] != second["block"]
+        for provider in ("claude", "codex"):
+            path = eventually(lambda: next(root.glob(f"{provider}-*.json"), None))
+            record = json.loads(path.read_text())
+            assert record["argv"][-2:] == ["--", prompt] and same_dir(record["cwd"], work_dir)
+        assert not list((root / "hq/launch-prompts").iterdir())
+        with urlopen(Request(url + "/v1/attention?scope=live", headers={"Authorization": f"Bearer {token}"}),
+                     timeout=10) as response:
+            agents = json.load(response)["agents"]
+        assert {row["block"] for row in agents} == {first["block"], second["block"]}, agents
+        assert not any(row["outdated"] for row in agents), agents
+        assert {row["title"] for row in agents} == {"Claude · with spaces", "My agent"}, agents
+        print("PASS new space and new window receive exact drafts once and register current hooks")
+        return
     if launch_gate is not None:
         subprocess.run([str(binary), "--proof", "artifacts/launch-pending"], check=True, timeout=45,
                        env=dict(proof_env, COLLIE_LAUNCH_PROOF_CWD=str(work_dir)))
@@ -712,10 +788,10 @@ module["main"]()
         hook_env = dict(env, REX_SESSION=address["session"], REX_BLOCK=address["block"])
         hook = {"hook_event_name":"SessionStart", "source":"startup", "session_id":agent_id,
                 "cwd":str(work_dir), "session_title":f"Archive {provider}"}
-        subprocess.run(host + [f"{provider}-hook"], input=json.dumps(hook), text=True,
+        subprocess.run(native + [f"{provider}-hook"], input=json.dumps(hook), text=True,
                        stdout=subprocess.DEVNULL, env=hook_env, check=True)
         subprocess.run(host + ["wait","--seconds","600",f"{provider} wait"], env=hook_env, check=True)
-        subprocess.run(host + ["link-pr", f"fixture/{provider}#1"], env=hook_env, check=True)
+        subprocess.run(native + ["link-pr", f"fixture/{provider}#1"], env=hook_env, check=True)
         fixture[provider] = (agent_id, address)
 
     def request(path, post=False, payload=None):
@@ -738,7 +814,7 @@ module["main"]()
             payload = dict(hook_event_name=event, session_id=conversation, turn_id=turn)
             if child:
                 payload.update(agent_id=child, agent_type="worker")
-            subprocess.run(host + ["codex-hook"], env=hook_env, input=json.dumps(payload), text=True,
+            subprocess.run(native + ["codex-hook"], env=hook_env, input=json.dumps(payload), text=True,
                            stdout=subprocess.DEVNULL, check=True)
 
         delegated_event("UserPromptSubmit", "root")
@@ -955,7 +1031,7 @@ module["main"]()
                            prompt="private activity fixture prompt")
             if provider == "codex":
                 payload["turn_id"] = turn
-            subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+            subprocess.run(native + [f"{provider}-hook"], input=json.dumps(payload), text=True,
                            check=True, env=hook_env, stdout=subprocess.DEVNULL)
 
         def phase(expected):
@@ -1061,7 +1137,7 @@ Should I start a canary after review?
         hook_env = dict(env, REX_SESSION=addr["session"], REX_BLOCK=addr["block"])
         def emit(event, turn, **fields):
             payload = dict(fields, hook_event_name=event, session_id=session_id, turn_id=turn)
-            result = subprocess.check_output(host + ["codex-hook"], input=json.dumps(payload),
+            result = subprocess.check_output(native + ["codex-hook"], input=json.dumps(payload),
                                              text=True, env=hook_env)
             assert json.loads(result) == {}
         def prompts():
@@ -1175,7 +1251,7 @@ Should I start a canary after review?
             payload = {"hook_event_name": "PreToolUse", "session_id": conversation, "turn_id": "choices",
                        "tool_name": tool, "tool_use_id": "rollout-options",
                        "tool_input": {"questions": prompts, "answers": {"private": "fixture private answer"}}}
-            subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+            subprocess.run(native + [f"{provider}-hook"], input=json.dumps(payload), text=True,
                            stdout=subprocess.DEVNULL, env=hook_env, check=True)
             selected = next(q for q in attention()["questions"] if q["body"] == f"{first}\n{second}")
             assert selected["block"] == address["block"] and "fixture private answer" not in json.dumps(selected)
@@ -1210,7 +1286,7 @@ Should I start a canary after review?
         def emit(event, arguments):
             payload = {"hook_event_name":event, "session_id":conversation,
                        "tool_name":"Bash", "tool_input":arguments}
-            subprocess.run(host + ["claude-hook"], input=json.dumps(payload), text=True,
+            subprocess.run(native + ["claude-hook"], input=json.dumps(payload), text=True,
                            stdout=subprocess.DEVNULL, env=hook_env, check=True)
 
         def active():
@@ -1267,21 +1343,21 @@ Should I start a canary after review?
     standings = {}
     for provider, (_, address) in fixture.items():
         hook_env = dict(env, REX_SESSION=address["session"], REX_BLOCK=address["block"])
-        initial = host + ["update-task", f"Initial {provider} update."]
+        initial = native + ["update-task", f"Initial {provider} update."]
         subprocess.run(initial, env=hook_env, check=True)
         assert agent(provider, archived=False)["standing"]["summary"] == initial[-1]
-        subprocess.run(host + ["update-task", "--clear"], env=hook_env, check=True)
+        subprocess.run(native + ["update-task", "--clear"], env=hook_env, check=True)
         assert agent(provider, archived=False)["standing"] is None
         summary = f"{provider.title()} rollout checks passed.\nReady for review."
         decision = "Keep the API compatible through the café release"
-        subprocess.run(host + ["update-task", summary, "--decision", decision], env=hook_env, check=True)
+        subprocess.run(native + ["update-task", summary, "--decision", decision], env=hook_env, check=True)
         standings[provider] = observed = agent(provider, archived=False)["standing"]
         assert observed == {"summary": summary, "decisions": [decision], "updated": observed["updated"]}
         assert 0 <= time.time() - observed["updated"] < 5
-        invalid = subprocess.run(host + ["update-task", "   "], env=hook_env, capture_output=True)
+        invalid = subprocess.run(native + ["update-task", "   "], env=hook_env, capture_output=True)
         assert invalid.returncode and agent(provider, archived=False)["standing"] == observed
     unrelated = dict(env, REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
-    assert subprocess.run(host + ["update-task", "Cannot update another task"], env=unrelated,
+    assert subprocess.run(native + ["update-task", "Cannot update another task"], env=unrelated,
                           capture_output=True).returncode
     if binary:
         known = ",".join(agent(provider, archived=False)["id"] for provider in fixture)
@@ -1343,7 +1419,7 @@ Should I start a canary after review?
         else:
             request(path, post=True, payload={"name":name})
         hook_env = dict(env, REX_SESSION=addr["session"], REX_BLOCK=addr["block"])
-        subprocess.run(host + [f"{provider}-hook"], env=hook_env, text=True, check=True, stdout=subprocess.DEVNULL,
+        subprocess.run(native + [f"{provider}-hook"], env=hook_env, text=True, check=True, stdout=subprocess.DEVNULL,
                        input=json.dumps({"hook_event_name":"SessionStart", "session_id":conversation,
                                          "source":"resume", "cwd":str(work_dir), "session_title":"New provider title"}))
         assert agent(provider, archived=False)["title"] == name
@@ -1358,7 +1434,7 @@ Should I start a canary after review?
         hook_env = dict(env, REX_SESSION=current["session"], REX_BLOCK=current["block"])
         payload = {"hook_event_name":"PermissionRequest", "session_id":agent_id, "tool_name":"Bash",
                    "tool_input":{"command":"fixture no-op"}, "turn_id":"closing", "tool_use_id":"closing"}
-        subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+        subprocess.run(native + [f"{provider}-hook"], input=json.dumps(payload), text=True,
                        stdout=subprocess.DEVNULL, env=hook_env, check=True)
         assert any(question["kind"] == "approval" and question["block"] == current["block"]
                    for question in attention()["questions"])
@@ -1394,7 +1470,8 @@ Should I start a canary after review?
             marker = root / f"{provider}-previous-process"
             arguments = ["--resume" if provider == "claude" else "resume", agent_id]
             with marker.open("w") as stream:
-                finishing = subprocess.Popen([fake_bin / provider, *arguments], env=hook_env, cwd=work_dir,
+                finishing = subprocess.Popen([fake_bin / provider, *arguments], cwd=work_dir,
+                                             env=dict(hook_env, COLLIE_FAKE_SETTLING="1" if server else ""),
                                              stdout=stream, stderr=subprocess.STDOUT)
             try:
                 eventually(lambda: "HQ_RESUME_FIXTURE" in marker.read_text(), seconds=5)
@@ -1408,6 +1485,8 @@ Should I start a canary after review?
                             raise AssertionError("Resume opened another terminal before its old process exited")
                     finally:
                         stop(finishing)
+                    if server:
+                        assert "HQ_EXIT_FIXTURE" in marker.read_text()
                     replies = [first.result(timeout=8)]
             finally:
                 if finishing.poll() is None:
@@ -1447,6 +1526,8 @@ Should I start a canary after review?
         capture = eventually(lambda: set(root.glob(f"{provider}-*.json")) - before)
         assert len(capture) == 1
         record = json.loads(next(iter(capture)).read_text())
+        if server and sys.platform == "linux":
+            assert Path(record["parent"]).resolve() == Path(server).resolve(), record["parent"]
         flags = ["--resume", agent_id] if provider == "claude" else ["resume", agent_id]
         assert record["argv"][:2] == flags and same_dir(record["cwd"], work_dir)
         config_key = "CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"
@@ -1494,7 +1575,7 @@ Should I start a canary after review?
         hook_env = dict(env, REX_SESSION=address["session"], REX_BLOCK=address["block"])
         payload = {"hook_event_name":"SessionStart", "source":"startup", "session_id":conversation,
                    "cwd":str(worktree), "session_title":title}
-        subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+        subprocess.run(native + [f"{provider}-hook"], input=json.dumps(payload), text=True,
                        stdout=subprocess.DEVNULL, env=hook_env, check=True)
         rpc("block.close", {"session_id":address["session"], "block_id":address["block"]})
         archived = eventually(lambda: next((row for row in attention()["agents"]
@@ -1565,7 +1646,7 @@ Should I start a canary after review?
         hook_env = dict(env, REX_SESSION=session, REX_BLOCK=block)
         payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": str(uuid4()),
                    "cwd": str(main), "session_title": title}
-        subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+        subprocess.run(native + [f"{provider}-hook"], input=json.dumps(payload), text=True,
                        stdout=subprocess.DEVNULL, env=hook_env, check=True)
         agent = eventually(lambda: next((row for row in attention()["agents"] if row["title"] == title), None))
         def observed_position():
@@ -1603,7 +1684,7 @@ Should I start a canary after review?
         conversation = str(uuid4())
         payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": conversation,
                    "cwd": str(main), "session_title": title}
-        subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+        subprocess.run(native + [f"{provider}-hook"], input=json.dumps(payload), text=True,
                        stdout=subprocess.DEVNULL, env=dict(env, REX_SESSION=session, REX_BLOCK=block), check=True)
         agent = eventually(lambda: next((row for row in attention()["agents"] if row["title"] == title), None))
         # A session HQ didn't start, or started before its hooks changed, carries no current stamp.
@@ -1621,7 +1702,27 @@ Should I start a canary after review?
         assert request(recovery) == {"status": "missing"}
         transcript.write_text(json.dumps(header) + "\n")
         assert request(recovery) == {"status": "verified"}
+        if provider == "claude":
+            other = Path(env["CODEX_HOME"]) / "sessions/2026/11/24" / f"rollout-test-{conversation}.jsonl"
+            other_header = {"type": "session_meta", "payload": {"id": conversation, "cwd": "/other"}}
+            conflict = transcript.parent.parent / "conflict" / transcript.name
+        else:
+            other = Path(env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / f"{conversation}.jsonl"
+            other_header = {"type": "user", "sessionId": conversation, "cwd": "/other"}
+            conflict = transcript.with_name(f"rollout-copy-{conversation}.jsonl")
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text(json.dumps(other_header) + "\n")
+        assert request(recovery) == {"status": "verified"}
+        conflict.parent.mkdir(parents=True, exist_ok=True)
+        conflict.write_text(transcript.read_text().replace(str(main), "/different"))
+        assert request(recovery) == {"status": "unknown"}
+        conflict.unlink()
         transcript.unlink()
+        assert request(recovery) == {"status": "missing"}
+        transcript.symlink_to(other)
+        assert request(recovery) == {"status": "unknown"}
+        transcript.unlink()
+        other.unlink()
         eventually(lambda: attention() and sqlite3.connect(root / "hq" / "attention.sqlite3").execute(
             "SELECT window_position FROM agent_sessions WHERE id = ?", (agent["id"],)).fetchone()[0] == 1)
         rpc("block.close", {**address, "block_id": block})
@@ -1648,15 +1749,44 @@ Should I start a canary after review?
         assert next(row for row in attention()["agents"] if row["id"] == agent["id"])["outdated"]
 
         before = set(root.glob(f"{provider}-*.json"))
+        with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
+            db.execute("""INSERT INTO questions (id, session, block, event_key, body, created, kind, agent)
+                          VALUES ('pending-restart', ?, ?, 'pending', 'Allow?', 1, 'approval', ?)""",
+                       (first["session"], first["block"], agent["id"]))
+        try:
+            request(f"/v1/agents/{agent['id']}/restart", post=True)
+        except HTTPError as error:
+            assert error.code == 409 and "asking" in json.load(error)["message"]
+        else:
+            raise AssertionError(f"{provider} restarted with a pending approval")
+        os.kill(old_pid, 0)
+        with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
+            db.execute("DELETE FROM questions WHERE id = 'pending-restart'")
+        if server and sys.platform == "linux":
+            outside = subprocess.Popen([fake_bin / provider, "--fixture-unidentified"],
+                                       env=env, cwd=work_dir, stdout=subprocess.PIPE, text=True)
+            try:
+                assert outside.stdout.readline().strip() == "HQ_UNKNOWN_FIXTURE"
+                try:
+                    request(f"/v1/agents/{agent['id']}/restart", post=True)
+                except HTTPError as error:
+                    assert error.code == 409 and "could not be identified" in json.load(error)["message"]
+                else:
+                    raise AssertionError(f"{provider} restarted while another process was unidentified")
+                os.kill(old_pid, 0)
+            finally:
+                stop(outside)
         if provider == "claude":
             restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
         else:
             # From another terminal, as an agent restarting the user's other sessions would.
             restarted = json.loads(subprocess.check_output(
-                host + ["restart", "--conversation", conversation], env=env, text=True))
+                native + ["restart", "--conversation", conversation], env=env, text=True))
         assert restarted["session"] == session and restarted["block"] != first["block"], restarted
         record = json.loads(next(iter(eventually(lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
         assert record["argv"][1] == conversation and record["launch"], record
+        if server and sys.platform == "linux":
+            assert Path(record["parent"]).resolve() == Path(server).resolve()
         if Path(pwd.getpwuid(os.getuid()).pw_shell).name == "zsh":
             assert str(login_marker) in record["path"].split(":"), (
                 f"{provider} started without the user's login PATH: {record['path']}")
@@ -1667,7 +1797,7 @@ Should I start a canary after review?
         else:
             raise AssertionError(f"{provider}'s old process outlived its restart")
         # The provider reports its resume as it starts, as Claude and Codex do.
-        subprocess.run(host + [f"{provider}-hook"], text=True, stdout=subprocess.DEVNULL, check=True,
+        subprocess.run(native + [f"{provider}-hook"], text=True, stdout=subprocess.DEVNULL, check=True,
                        input=json.dumps(dict(payload, source="resume")),
                        env=dict(env, REX_SESSION=restarted["session"], REX_BLOCK=restarted["block"],
                                 COLLIE_HQ_LAUNCH=record["launch"]))
@@ -1705,8 +1835,12 @@ Should I start a canary after review?
         hook_env = dict(env, REX_SESSION=session, REX_BLOCK=block)
         first, second = str(uuid4()), str(uuid4())
 
+        native_commands = {"ask", "decided", "fyi", "pins", "answer", "publish-report",
+                           "wait", "wait-pr", "show-wait", "clear-wait"}
+
         def cli(*args, payload=None):
-            return subprocess.check_output(host + list(args), env=hook_env, cwd=work_dir, text=True,
+            command = native if args[0] in native_commands else host
+            return subprocess.check_output(command + list(args), env=hook_env, cwd=work_dir, text=True,
                                            input=json.dumps(payload) if payload else None).strip()
 
         def hook(conversation, event, **attrs):
@@ -1729,7 +1863,7 @@ Should I start a canary after review?
             return {pin["id"]: pin for pin in json.loads(cli("pins", "--json", *options))}
 
         def refuse_answer(identifier, expected):
-            result = subprocess.run(host + ["answer", identifier, "--answer", "Wrong target"],
+            result = subprocess.run(native + ["answer", identifier, "--answer", "Wrong target"],
                                     env=hook_env, cwd=work_dir, text=True, capture_output=True)
             assert result.returncode != 0 and expected in result.stderr
 
@@ -1910,7 +2044,7 @@ Should I start a canary after review?
                            "source":"startup", "turn_id":"fixture-turn"}
                 hooks = ("SessionStart", "UserPromptSubmit") if index < 50 else ("SessionStart",)
                 for event in hooks:
-                    subprocess.run(host + [f"{provider}-hook"], env=hook_env, text=True,
+                    subprocess.run(native + [f"{provider}-hook"], env=hook_env, text=True,
                                    input=json.dumps(dict(payload, hook_event_name=event)),
                                    stdout=subprocess.DEVNULL, check=True)
                 if index >= 50:

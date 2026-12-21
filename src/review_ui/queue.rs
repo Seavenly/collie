@@ -1,5 +1,6 @@
 mod entry;
 
+use crate::ui::ActionAvailability;
 use super::{Filter, ReviewState, Selection, chip, subhead};
 use crate::{
     State, theme,
@@ -1014,7 +1015,7 @@ fn empty_message(r: &ReviewState, search: &Search) -> Option<&'static str> {
         return None;
     }
     if r.feed_error.is_some() {
-        return Some("Couldn’t load reviews from Collie HQ.");
+        return Some("Couldn’t load reviews from Collie Server.");
     }
     if !r.feed_received || r.feed.errors_for(source).next().is_some() {
         return None;
@@ -1026,7 +1027,7 @@ fn empty_message(r: &ReviewState, search: &Search) -> Option<&'static str> {
             Filter::Agents => "No agent reviews yet.",
             Filter::Saved => "No saved reviews yet.",
             _ if r.feed.repositories.is_empty() => {
-                "Add repositories to review.json on the Collie HQ host."
+                "Add repositories to review.json on the host running Collie Server."
             }
             _ => "No open pull requests in this scope.",
         }
@@ -1122,9 +1123,13 @@ fn search_button_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     move_focus(s, event, tx, false)
 }
 
+fn reset_query(s: &mut State, tx: &mut Tx) {
+    s.review.query = TextEdit::new("");
+    tx.scroll_to_y("review-list", 0.0);
+}
+
 fn search_input(r: &ReviewState, touch: bool) -> El {
-    form_field(&r.query)
-        .h(crate::ui::controls::target_size(touch, 30.0))
+    let input = form_field(&r.query)
         .w_full()
         .min_w(0.0)
         .key(SEARCH)
@@ -1147,7 +1152,14 @@ fn search_input(r: &ReviewState, touch: bool) -> El {
                 return true;
             }
             move_focus(s, event, tx, true)
+        });
+    let clear = (!r.query.text.is_empty()).then(|| {
+        crate::ui::controls::clear_search("review-search-clear", SEARCH, touch, |s, tx| {
+            reset_query(s, tx);
+            s.review.query_open = true;
         })
+    });
+    crate::ui::controls::search_field(input, clear, crate::ui::controls::target_size(touch, 30.), touch)
 }
 
 pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bool) -> El {
@@ -1204,25 +1216,40 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
     } else {
         col()
     };
+    // Keep a full row for results above a landscape keyboard.
+    let inline_open = inline_filter && queue_width >= 560.;
+    let mut open = pull_reference(&r.query.text).map(|key| {
+        let full = format!("Open {key}");
+        let caption = if inline_open || key.len() as f32 * 8. + 80. > queue_width {
+            format!("Open #{}", key.rsplit('#').next().unwrap_or_default())
+        } else {
+            full.clone()
+        };
+        chip("review-open-reference", &caption, false, |s, tx| {
+            open_reference(s, tx);
+        })
+        .h(crate::ui::controls::target_size(touch, 32.))
+        .press_on_return()
+        .label(&full)
+        .help(full)
+        .disable_action_if(r.worker.is_none())
+    });
+    let fields = header_fields
+        .key("review-queue-header-fields")
+        .gap(6.)
+        .child(controls)
+        .children(filtering.then(|| {
+            let field = search_input(r, touch);
+            if inline_filter { field.w(0.).grow(1.) } else { field }
+        }))
+        .children(if inline_open { open.take() } else { None });
     let mut header = col()
         .key("review-queue-header")
         .px(if compact { 10.0 } else { 12.0 })
         .py(8.0)
         .gap(6.0)
-        .child(header_fields.key("review-queue-header-fields").gap(6.0).child(controls).children(filtering.then(|| {
-            let field = search_input(r, touch);
-            if inline_filter { field.w(0.0).grow(1.0) } else { field }
-        })))
-        .children(pull_reference(&r.query.text).map(|key| {
-            row().key("review-queue-reference").w_full().child(chip(
-                "review-open-reference",
-                &format!("Open {key}"),
-                false,
-                |s, tx| {
-                    open_reference(s, tx);
-                },
-            ))
-        }));
+        .child(fields)
+        .children(open.map(|button| row().key("review-queue-reference").w_full().child(button)));
     if matches!(r.filter, Filter::All | Filter::Team) {
         let mut options = row().key("review-queue-author-options").min_w(0.0).flex_wrap().gap(6.0).items_center();
         if let Some(author) = &r.author_filter {
@@ -1233,6 +1260,8 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
                     true,
                     |s, tx| set_author(s, None, tx),
                 )
+                .h(action_size)
+                .min_w(0.)
                 .label(format!("Clear @{author} filter"))
                 .help_when_truncated(author),
             );
@@ -1254,12 +1283,20 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
     {
         Some(crate::ui::controls::Feedback::Error
             .row("Couldn’t load GitHub reviews. Use Refresh to retry."))
-    } else if !r.feed_received && pull_reference(&r.query.text).is_none() {
+    } else if !r.feed_received && (r.worker.is_none() || pull_reference(&r.query.text).is_none()) {
         use crate::ui::controls::Feedback;
         Some(if r.worker.is_some() {
             Feedback::Loading.row("Loading reviews…").key("review-queue-loading")
         } else {
-            Feedback::Empty.row("Connect to Collie HQ to see reviews.").key("review-queue-offline")
+            let message = "Connect to Collie Server to see reviews.";
+            let key = "review-queue-servers";
+            if short_landscape && queue_width >= 360. {
+                row().w_full().gap(8.).items_center()
+                    .child(Feedback::Empty.row(message).w(0.).grow(1.))
+                    .child(crate::connection_ui::hq_servers_button(key))
+            } else {
+                crate::connection_ui::hq_unavailable(key, message)
+            }.key("review-queue-offline")
         })
     } else {
         None
@@ -1295,6 +1332,12 @@ fn open_reference(s: &mut State, tx: &mut Tx) -> bool {
     let Some(key) = pull_reference(&s.review.query.text) else {
         return false;
     };
+    // Consume Enter without losing the link or selecting a cached row
+    // when there is no worker to request the overview.
+    if s.review.worker.is_none() {
+        tx.announce("Connect to Collie Server to open this pull request.", rune::LiveRegion::Polite);
+        return true;
+    }
     s.review.query = TextEdit::new("");
     s.review.query_open = false;
     crate::ui::Drawer::dismiss_sidebar(s);
@@ -1405,9 +1448,8 @@ fn clear_filter(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !s.review.query.text.is_empty() {
-        s.review.query = TextEdit::new("");
+        reset_query(s, tx);
         s.review.query_open = false;
-        tx.scroll_to_y("review-list", 0.0);
         true
     } else if s.review.author_filter.is_some() {
         set_author(s, None, tx);
@@ -1575,7 +1617,7 @@ fn feed_status(r: &ReviewState) -> Option<(String, theme::Role)> {
             .then(|| ("Checking…".into(), theme::MUTED));
     }
     Some(if r.feed_error.is_some() {
-        ("HQ delayed".into(), theme::BLOCKED)
+        ("Server delay".into(), theme::BLOCKED)
     } else if r.github_feed_delayed() {
         ("GitHub delayed".into(), theme::BLOCKED)
     } else if r.feed.refreshing_for(FeedSource::GitHub) {
@@ -1621,10 +1663,14 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) ->
     let status = feed_status(r);
     let icon_only = narrow || (compact && (touch || status.is_none()));
     let min_width = crate::ui::controls::target_size(touch, 25.0);
+    let description = status.as_ref().map_or_else(
+        || "Refresh review queue".to_owned(),
+        |(status, _)| format!("Refresh review queue. {status}"),
+    );
     let mut control = row()
         .key("review-refresh")
         .role("button")
-        .label("Refresh review queue")
+        .label(&description)
         .shortcut_hint("g from a review row")
         .focusable(true)
         .press_on_return()
@@ -1633,8 +1679,8 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) ->
         .min_w(min_width)
         .shrink()
         .h(crate::ui::controls::target_size(touch, 24.0))
-        .px(6.0)
-        .gap(6.0)
+        .px(if compact { 3.0 } else { 6.0 })
+        .gap(if compact { 3.0 } else { 6.0 })
         .items_center()
         .radius(4.0)
         .hover(color(theme::BORDER))
@@ -1647,17 +1693,16 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) ->
         control.justify_end()
     };
     if icon_only {
-        if let Some((status, tone)) = &status {
-            let label = format!("Refresh review queue. {status}");
+        if let Some((_, tone)) = &status {
             let help = if *tone == theme::BLOCKED {
                 format!(
-                    "{label}\n{}",
+                    "{description}\n{}",
                     r.github_feed_errors().collect::<Vec<_>>().join("\n")
                 )
             } else {
-                label.clone()
+                description
             };
-            control = control.label(label).help(help);
+            control = control.help(help);
         }
     } else {
         let label = status.as_ref().map_or_else(
@@ -1668,9 +1713,9 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) ->
     }
     if r.worker.is_none() {
         control = control
-            .disabled(true)
+            .disable_action_if(true)
             .label("Refresh unavailable while disconnected")
-            .help("Connect to Collie HQ to refresh reviews.");
+            .help("Connect to Collie Server to refresh reviews.");
     }
     control.child(
         text("↻")
@@ -1783,14 +1828,14 @@ mod tests {
         review.feed_error = Some("Connection refused".into());
         assert_eq!(
             message(&review).as_deref(),
-            Some("Couldn’t load reviews from Collie HQ.")
+            Some("Couldn’t load reviews from Collie Server.")
         );
 
         review.feed_error = None;
         review.feed_received = true;
         assert_eq!(
             message(&review).as_deref(),
-            Some("Add repositories to review.json on the Collie HQ host.")
+            Some("Add repositories to review.json on the host running Collie Server.")
         );
 
         review.filter = Filter::Agents;

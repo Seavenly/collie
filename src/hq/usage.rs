@@ -99,7 +99,7 @@ impl Worker {
                         .call()
                         .context("Could not load usage from this Rex host.")?;
                     if response.status() == 404 {
-                        bail!("Update Collie HQ on this host to see account usage.");
+                        bail!("Update Collie Server on this host to see account usage.");
                     }
                     decode(response, 256 * 1024)
                 };

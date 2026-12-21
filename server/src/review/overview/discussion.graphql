@@ -1,0 +1,21 @@
+query CollieReviewDiscussion($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      author { login }
+      commits(last: 10) { nodes { commit { committedDate author { user { login } } } } }
+      feedbackComments: comments(last: 25) { nodes { author { login } createdAt } }
+      feedbackReviews: reviews(last: 25) { nodes { author { login } submittedAt } }
+      reviewThreads(last: 25) {
+        pageInfo { hasPreviousPage }
+        nodes {
+          id path line originalLine diffSide isResolved isOutdated
+          comments(first: 1) { totalCount nodes { id author { login __typename } createdAt bodyText body url diffHunk } }
+          recent: comments(last: 5) { nodes { id author { login __typename } createdAt bodyText body url } }
+        }
+      }
+      comments(last: 6) { nodes { author { login __typename } bodyText createdAt url } }
+      reviews(last: 6) { nodes { author { login __typename } bodyText submittedAt state url } }
+    }
+  }
+}

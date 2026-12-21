@@ -77,17 +77,7 @@ pub(super) fn run(
 }
 
 pub(super) fn agents(rt: &mut Runtime<State>) -> Result<()> {
-    let mut rows: Vec<_> = rt
-        .elements()
-        .into_iter()
-        .filter(|node| node.path.contains("/command-agents-scroll/") && node.visible[3] > 10.0)
-        .filter_map(|node| {
-            node.key
-                .filter(|key| key.starts_with("block/"))
-                .map(|key| (key, node.rect[1]))
-        })
-        .collect();
-    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let rows = agent_rows(rt);
     let [(first, _), (second, _), ..] = rows.as_slice() else {
         anyhow::bail!("Two visible agent rows are needed to verify keyboard reordering");
     };
@@ -96,14 +86,14 @@ pub(super) fn agents(rt: &mut Runtime<State>) -> Result<()> {
     rt.update(|_, tx| tx.focus(second, true));
     step(rt);
     rt.key(shift_arrow(Key::Up));
-    step(rt);
+    for _ in 0..40 { step(rt); }
     ensure!(
         positions(rt).is_some_and(|((_, first), (_, second))| second < first)
             && rt.state.snapshot.selected == live,
         "Shift-Up did not reorder the exact agent without switching terminals"
     );
     rt.key(shift_arrow(Key::Down));
-    step(rt);
+    for _ in 0..40 { step(rt); }
     ensure!(
         positions(rt).is_some_and(|((_, first), (_, second))| first < second)
             && rt.state.snapshot.selected == live,
@@ -359,5 +349,112 @@ pub(super) fn pins(rt: &mut Runtime<State>, dir: &Path, compact: bool) -> Result
             "Agents and its space"
         }
     );
+    Ok(())
+}
+
+pub(super) fn drag_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use rune::TouchPhase;
+    let live = rt.state.snapshot.selected.clone();
+    let saved = rt.state.snapshot.sessions.clone();
+    rt.update(|s, _| {
+        let session = &mut std::sync::Arc::make_mut(&mut s.snapshot.sessions)[0];
+        session.blocks[0].statuses[0].state = "done".into();
+        for i in 0..3 {
+            let mut block = session.blocks[0].clone();
+            block.block_id = format!("block:extra{i}");
+            block.label = format!("Agent {i}");
+            session.blocks.push(block);
+        }
+    });
+    for _ in 0..40 {
+        step(rt);
+    }
+    for touch in [true, false] {
+        let rows = agent_rows(rt);
+        ensure!(rows.len() == 5, "Expected five visible agents");
+        let (from, to) = if touch {
+            (&rows[0].0, &rows[4].0)
+        } else {
+            (&rows[4].0, &rows[0].0)
+        };
+        let (x, y) = rt.find(from).context("source")?;
+        let end = rt.find(to).context("target")?.1;
+        if touch {
+            rt.touch(7, TouchPhase::Started, x, y, 4.);
+            for _ in 0..42 {
+                step(rt);
+            }
+            rt.touch(7, TouchPhase::Moved, x, end, 4.75);
+        } else {
+            rt.pointer_down(x, y);
+            rt.pointer_move(x, end);
+        }
+        for _ in 0..5 {
+            step(rt);
+        }
+        ensure!(rt.is_app_dragging(), "No lift for touch={touch}");
+        ensure!(
+            rt.presented("agent-drop-edge").is_some(),
+            "No insertion cue for touch={touch}"
+        );
+        screenshot(rt, &dir.join(format!("drag-agent-{touch}.png")))?;
+        if touch {
+            rt.touch(7, TouchPhase::Ended, x, end, 4.9);
+        } else {
+            rt.pointer_up(x, end);
+        }
+        let mut animated = false;
+        for _ in 0..45 {
+            step(rt);
+            let top = rt.presented(from).context("Moving agent")?.0[1];
+            animated |= top > y.min(end) + 2. && top < y.max(end) - 30.;
+        }
+        let after = rt.find(from).context("Moved row")?.1;
+        ensure!(
+            (after - end).abs() < 18. && rt.state.snapshot.selected == live,
+            "Drop did not reorder the agent: touch={touch} {y} -> {after}, expected {end}"
+        );
+        ensure!(animated, "Agent jumped instead of sliding on touch={touch}");
+    }
+    let rows = agent_rows(rt);
+    let source = &rows[1].0;
+    let (x, y) = rt.find(source).context("Cancel source")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, rows[4].1 + 5.);
+    step(rt);
+    rt.key(Key::Escape.into());
+    rt.pointer_up(x, rows[4].1 + 5.);
+    for _ in 0..30 {
+        step(rt);
+    }
+    ensure!(
+        agent_rows(rt) == rows && rt.presented("agent-drop-edge").is_none(),
+        "Escape should cancel the drag without changing order"
+    );
+    rt.update(|_, tx| tx.focus(source, true));
+    step(rt);
+    rt.key(shift_arrow(Key::Up));
+    let mut slide = false;
+    for _ in 0..40 {
+        step(rt);
+        let top = rt.presented(source).context("Keyboard swap")?.0[1];
+        slide |= top > rows[0].1 + 1. && top < rows[1].1 - 1.;
+    }
+    ensure!(
+        slide && agent_rows(rt)[0].0 == *source,
+        "Keyboard swap should slide"
+    );
+    rt.set_system_reduced_motion(true);
+    rt.key(shift_arrow(Key::Down));
+    step(rt);
+    ensure!(
+        agent_rows(rt) == rows,
+        "Reduced motion should restore the order immediately"
+    );
+    rt.set_system_reduced_motion(false);
+    rt.update(|s, _| s.snapshot.sessions = saved);
+    for _ in 0..40 {
+        step(rt);
+    }
     Ok(())
 }

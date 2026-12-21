@@ -1,10 +1,10 @@
 //! Manual measurements of the Android app's byte counters. Nothing is written
 //! to preferences or sent to a server. A mark survives closing the dialog.
 use crate::{
-    State,
-    ui::{chrome_button, label},
+    State, theme,
+    ui::{chrome_button, color, label, type_scale},
 };
-use rune::{El, col, row};
+use rune::{El, col, el, row};
 
 #[derive(Clone, Copy)]
 struct Sample {
@@ -68,7 +68,7 @@ impl Meter {
         #[cfg(all(target_os = "android", collie_webview))]
         {
             let reading = crate::android_host::network_sample().map(|(bytes, at)| {
-                let (ssh, networks) = crate::android_ssh::traffic::totals();
+                let (ssh, networks) = crate::ssh::traffic::totals();
                 Sample {
                     bytes,
                     at,
@@ -130,7 +130,7 @@ impl Meter {
         Some(format!("{} in {time}", amount(delta)))
     }
 
-    fn breakdown(&self) -> Option<El> {
+    fn breakdown(&self, narrow: bool) -> Option<El> {
         let now = self.latest?;
         let start = self.mark.map_or([0; 3], |sample| sample.ssh);
         let networks = self.mark.map_or([0; 3], |sample| sample.networks);
@@ -139,23 +139,47 @@ impl Meter {
         } else {
             "since app launch"
         };
-        let counts = |labels: [&str; 3], values: [u64; 3], baseline: [u64; 3]| {
-            let mut columns = row().w_full().gap(4.0);
-            for ((title, value), before) in labels.into_iter().zip(values).zip(baseline) {
-                let count = amount(value.checked_sub(before)?);
-                columns = columns.child(
+        let counts = |labels: [&str; 3], values: [u64; 3], baseline: [u64; 3], tone| {
+            let deltas = differences(values, baseline)?;
+            let total: u128 = deltas.iter().map(|&value| u128::from(value)).sum();
+            let mut columns = if narrow { col() } else { row() }.w_full().gap(6.0);
+            for (title, bytes) in labels.into_iter().zip(deltas) {
+                let count = amount(bytes);
+                let fraction = bytes as f32 / total.max(1) as f32;
+                let bar = el()
+                    .w_full()
+                    .h(3.)
+                    .radius(1.5)
+                    .a11y_hidden()
+                    .fill(color(theme::BORDER))
+                    .child(
+                        el().key(format!("traffic-share-{title}"))
+                            .w_frac(fraction)
+                            .h(3.)
+                            .radius(1.5)
+                            .fill(color(tone)),
+                    );
+                let name = label(title).font(type_scale::metadata());
+                let value = label(count)
+                    .font(type_scale::result_title())
+                    .color(color(theme::TEXT));
+                let entry = if narrow {
+                    col().w_full().child(
+                        row()
+                            .items_center()
+                            .gap(4.)
+                            .child(name.grow(1.))
+                            .child(value.min_w(0.).wrap()),
+                    )
+                } else {
                     col()
-                        .w(0.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(label(title).wrap())
-                        .child(
-                            label(count)
-                                .color(crate::ui::color(crate::theme::TEXT))
-                                .wrap(),
-                        ),
-                );
+                        .w(0.)
+                        .grow(1.)
+                        .min_w(0.)
+                        .child(name.wrap_anywhere())
+                        .child(value.wrap_anywhere())
+                };
+                columns = columns.child(entry.gap(3.).child(bar));
             }
             Some(columns)
         };
@@ -164,15 +188,15 @@ impl Meter {
                 .key("data-ssh")
                 .w_full()
                 .gap(6.0)
-                .child(label(format!("SSH · {period}")).wrap())
-                .child(counts(["Rex", "HQ", "Updates"], now.ssh, start)?)
-                .child(counts(["Metered", "Unmetered", "Unknown"], now.networks, networks)?
+                .child(label(format!("SSH · {period}")).color(color(theme::TEXT)).wrap())
+                .child(counts(["Rex", "Collie", "Updates"], now.ssh, start, theme::IRIS)?)
+                .child(counts(["Metered", "Unmetered", "Unknown"], now.networks, networks, theme::LINK)?
                     .key("data-networks")
                     .help("Unknown includes background traffic while Android is not reporting the network type.")),
         )
     }
 
-    pub(super) fn view(&self) -> Option<El> {
+    pub(super) fn view(&self, narrow: bool) -> Option<El> {
         if self.latest.is_none() && self.mark.is_none() {
             return None;
         }
@@ -194,7 +218,7 @@ impl Meter {
                 .w_full()
                 .gap(4.0)
                 .child(crate::ui::divider())
-                .children(self.breakdown())
+                .children(self.breakdown(narrow))
                 .child(crate::ui::divider())
                 .child(label(summary).key("data-summary").wrap())
                 .child(
@@ -247,7 +271,17 @@ fn actions(measuring: bool) -> El {
         )
 }
 
-fn amount(bytes: u64) -> String {
+// Service totals and network totals describe the same traffic. Compare each
+// value only against its own group, never against the device-lifetime counter.
+fn differences(values: [u64; 3], start: [u64; 3]) -> Option<[u64; 3]> {
+    Some([
+        values[0].checked_sub(start[0])?,
+        values[1].checked_sub(start[1])?,
+        values[2].checked_sub(start[2])?,
+    ])
+}
+
+pub(crate) fn amount(bytes: u64) -> String {
     let (divisor, unit) = match bytes {
         0..1000 => return format!("{bytes} B"),
         1000..1_000_000 => (1_000.0, "KB"),
@@ -274,6 +308,13 @@ pub(crate) fn fixture(s: &mut State, bytes: u64, at: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measure_group_from_mark_or_reject_any_reset() {
+        assert_eq!(differences([10, 30, 90], [10, 10, 20]), Some([0, 20, 70]));
+        assert_eq!(differences([0; 3], [0; 3]), Some([0; 3]));
+        assert_eq!(differences([10, 9, 90], [10, 10, 20]), None);
+    }
 
     #[test]
     fn averages_use_the_whole_sample_and_ignore_short_bursts_and_resets() {

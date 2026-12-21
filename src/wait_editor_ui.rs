@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use collie::hq::PrCondition;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
@@ -100,7 +101,7 @@ pub(super) fn chip(
                 theme::BORDER
             }),
         )
-        .disabled(s.wait_pending.is_some())
+        .disable_action_if(s.wait_pending.is_some())
 }
 
 fn chips(children: impl IntoIterator<Item = El>, touch: bool) -> El {
@@ -166,7 +167,7 @@ fn methods(s: &State, touch: bool) -> El {
             .px(6.0)
             .role("radio")
             .checked(current)
-            .disabled(s.wait_pending.is_some()),
+            .disable_action_if(s.wait_pending.is_some()),
         );
     }
     modes
@@ -462,7 +463,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             chrome_button("wait-cancel", "Cancel", false, cancel)
                 .press_on_return()
                 .h(secondary_height)
-                .disabled(s.wait_pending.is_some()),
+                .disable_action_if(s.wait_pending.is_some()),
         )
         .child(with_availability(
             primary_button(

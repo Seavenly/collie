@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::{collections::HashMap, rc::Rc};
 
 use collie::{
@@ -381,8 +382,8 @@ fn copy_request(s: &mut State, tx: &mut Tx, id: &str) {
     let Some(question) = questions(s).into_iter().find(|question| question.id == id) else {
         return;
     };
-    tx.copy(crate::ui::question_details::clipboard_text(question));
-    navigation::set_confirmation(s, "Request copied", "Request copied", tx);
+    let value = crate::ui::question_details::clipboard_text(question);
+    navigation::copy_with_feedback(s, value, "Request copied", "Request copied", tx);
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx, id: &str) -> bool {
@@ -545,7 +546,7 @@ fn question_card(
         .help_when_truncated(&question.body)
         .font(font(12.0, 500.0))
         .color(color(theme::TEXT))
-        .wrap();
+        .wrap_anywhere();
     let mut actions = row()
         .gap(if touch { 6.0 } else { 2.0 })
         .min_w(0.0)
@@ -1119,7 +1120,7 @@ pub(super) fn scope_buttons(s: &State, compact: bool, touch: bool) -> El {
                 .h(target_size(touch, 24.0))
                 .min_w(target_size(touch, 0.0))
                 .px(6.0)
-                .disabled(current && s.snapshot.selected.is_none()),
+                .disable_action_if(current && s.snapshot.selected.is_none()),
         );
     }
     buttons

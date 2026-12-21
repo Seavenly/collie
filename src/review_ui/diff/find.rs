@@ -400,6 +400,11 @@ impl ReviewState {
     }
 }
 
+// Reserve a readable query alongside scope, result count and three touch targets.
+pub(super) fn stacked(r: &ReviewState) -> bool {
+    r.patch_width() < 500.
+}
+
 pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
     let focused = r.hunk_focus.is_some();
     let linked = r.scoped_report_files().is_some();
@@ -426,6 +431,7 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
     let button_height = crate::ui::controls::target_size(touch, 28.0);
     let input = form_field(&r.finder.edit)
         .key(FIND)
+        .role("searchbox")
         .h(crate::ui::controls::target_size(touch, 34.0))
         .label(scope)
         .placeholder(scope, color(theme::MUTED))
@@ -458,6 +464,19 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
             }
             true
         });
+    let clear = (touch && !r.finder.edit.text.is_empty()).then(|| {
+        crate::ui::controls::clear_search("diff-find-clear", FIND, touch, |s, tx| {
+            s.review.finder.edit.clear();
+            s.review.find_in_diff(false, tx);
+        })
+        .tab_index(-1)
+    });
+    let input = crate::ui::controls::search_field(
+        input,
+        clear,
+        crate::ui::controls::target_size(touch, 34.),
+        touch,
+    );
     let scope_button = (!focused).then(|| {
         let (current, other, short) = if r.finder.all_files {
             (files, "This file", if linked { "Linked" } else { "All" })
@@ -491,7 +510,25 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
             "{status} · Return searches or visits the next match"
         ))
         .truncate();
-    let close = chrome_button("diff-find-close", "×", false, |s, tx| {
+    let status = if touch && !r.finder.current(r) {
+        if r.finder.edit.text.trim().is_empty() {
+            rune::el()
+        } else {
+            chrome_button("diff-find-submit", "Find", false, |s, tx| {
+                s.review.find_in_diff(false, tx);
+                tx.focus(FIND, false);
+            })
+            .label("Find in patch")
+            .preserve_focus_on_press(true)
+            .h(button_height)
+            .fill(color(theme::SELECTED))
+        }
+    } else if touch {
+        row().key("diff-find-count").center().child(status.shrink().min_w(0.))
+    } else {
+        status
+    };
+    let close = chrome_button("diff-find-close", if touch { "Done" } else { "×" }, false, |s, tx| {
         s.review.close_find(tx, true);
     })
     .label("Close patch search")
@@ -499,17 +536,29 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
     .shortcut_hint("Escape")
     .px(0.0)
     .size(button_height, button_height);
+    let available = !touch || (!r.finder.edit.text.trim().is_empty()
+        && (!r.finder.current(r) || !r.finder.matches.is_empty()));
     let matches = row()
+        .key("diff-find-navigation")
         .gap(if touch { 0.0 } else { 3.0 })
-        .child(match_button(true, button_height))
-        .child(match_button(false, button_height));
+        .children([true, false].map(|previous| {
+            crate::ui::with_availability(match_button(previous, button_height), available)
+        }));
     // A fold and the pane rail can leave just 200 points for the whole search bar.
     // Keep the editor and all actions reachable without horizontal scrolling.
-    let panel = if touch {
+    let panel = if touch && stacked(r) {
         rune::col()
-            .child(row().w_full().items_center().child(input).child(close))
             .child(
                 row()
+                    .key("diff-find-entry")
+                    .w_full()
+                    .items_center()
+                    .child(input)
+                    .child(close),
+            )
+            .child(
+                row()
+                    .key("diff-find-results")
                     .w_full()
                     .items_center()
                     .gap(4.0)
@@ -521,14 +570,15 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
         row()
             .items_center()
             .gap(3.0)
-            .py(5.0)
+            .py(if touch { 0. } else { 5. })
             .child(input)
             .children(scope_button)
-            .child(status.w(68.0))
+            .child(status.w(if touch { 84. } else { 68. }))
             .child(matches)
             .child(close)
     };
     panel
+        .key("diff-find-panel")
         .w_full()
         .px(4.0)
         .fill(color(theme::CHROME))

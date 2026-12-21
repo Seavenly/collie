@@ -1,4 +1,5 @@
 //! The Today queue, including its inline update history and recent actions.
+use crate::ui::ActionAvailability;
 use collie::today::{self, Decision, EditorSource, Item, SourceKind};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
@@ -218,7 +219,7 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
             .h(target_size(touch, 22.0))
             .press_on_return()
             .help("Read this line in its original inbox context")
-            .disabled(s.today.worker.is_none())
+            .disable_action_if(s.today.worker.is_none())
         });
         let mut actions = row()
             .key(format!("{key}/actions"))
@@ -331,7 +332,7 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
                 )
                 .press_on_return()
                 .h(action_height)
-                .disabled(s.hq_worker.is_none()),
+                .disable_action_if(s.hq_worker.is_none()),
             );
         }
         let source = if !compact && (metadata.is_some() || source_line.is_some()) {
@@ -357,7 +358,7 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
         card = card.child(
             details
                 .children((!disclose || open).then_some(actions))
-                .children(update_history(s, item, &key, touch).map(|history| history.key(format!("{key}/history"))))
+                .children(update_history(s, item, &key, touch, stacked).map(|history| history.key(format!("{key}/history"))))
                 .children(source)
                 .children(refs(s, &key, &item.refs, touch).map(|links| links.key(format!("{key}/references")))),
         );
@@ -365,9 +366,10 @@ fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
     card
 }
 
-fn update_history(s: &State, item: &today::Item, key: &str, touch: bool) -> Option<El> {
+fn update_history(s: &State, item: &today::Item, key: &str, touch: bool, stacked: bool) -> Option<El> {
     let updates = &item.updates;
-    let latest = updates.iter().max_by(|a, b| a.date.cmp(&b.date))?;
+    let (latest_index, latest) = updates.iter().enumerate()
+        .max_by(|(_, a), (_, b)| a.date.cmp(&b.date))?;
     let id = item.id.clone();
     let open = s.today.updates_open.as_ref() == Some(&id);
     let toggle = format!("{key}/update-history");
@@ -378,24 +380,52 @@ fn update_history(s: &State, item: &today::Item, key: &str, touch: bool) -> Opti
     } else {
         format!("{} updates", updates.len())
     };
-    let control = chrome_button(&toggle, &title, false, move |s, tx| {
+    let toggle_updates = move |s: &mut State, tx: &mut Tx| {
         if s.today.selected.as_ref() == Some(&id) {
             s.today.updates_open = (!open).then(|| id.clone());
             let control = format!("triage/{id}/update-history");
             tx.focus_when_shown(&control, tx.by_keys());
             tx.scroll_into_view_in(SCROLL, &control);
+            if touch && !open {
+                // Keep the update the user tapped visible even in out-of-order notes.
+                let history = format!("triage/{id}/updates");
+                tx.scroll_into_view_in(&history, format!("{history}/{latest_index}"));
+            }
         }
-    })
-    .press_on_return()
-    .expanded(open)
-    .controls(format!("{key}/updates"))
-    .help(if open {
-        "Show the latest update"
-    } else {
-        "Show the full update history"
-    })
-    .h(target_size(touch, 24.0))
-    .px(6.0);
+    };
+    if stacked && !open {
+        // Keep the entire preview tappable and leave both lines for the text.
+        let body = update_body(latest);
+        let preview = crate::ui::controls::list_item(col(), false, theme::CHROME)
+            .key(&toggle)
+            .w_full()
+            .min_h(44.)
+            .py(5.)
+            .gap(3.)
+            .role("button")
+            .label(format!("{title}. Latest update, {}. {body}", latest.date))
+            .expanded(false)
+            .controls(format!("{key}/updates"))
+            .press_on_return()
+            .on_press_tx(crate::journal::press("triage-update-history", toggle_updates))
+            .child(row().w_full().items_center()
+                .child(update_date(latest))
+                .child(el().grow(1.))
+                .child(label(format!("{title} ▸")).color(color(theme::LINK))))
+            .child(copy(body).key(format!("{key}/update-preview")).wrap_anywhere().max_lines(2));
+        return Some(col().w_full().child(preview));
+    }
+    let control = chrome_button(&toggle, &title, false, toggle_updates)
+        .press_on_return()
+        .expanded(open)
+        .controls(format!("{key}/updates"))
+        .help(if open {
+            "Show the latest update"
+        } else {
+            "Show the full update history"
+        })
+        .h(target_size(touch, 24.0))
+        .px(6.0);
     let summary = if open {
         row().w_full().child(el().grow(1.0))
     } else {
@@ -406,17 +436,24 @@ fn update_history(s: &State, item: &today::Item, key: &str, touch: bool) -> Opti
             .w_full()
             .gap(3.0)
             .child(summary.items_start().child(control))
-            .children(open.then(|| item_updates(key, updates))),
+            .children(open.then(|| item_updates(key, updates, stacked))),
     )
 }
 
+fn update_date(update: &today::NoteUpdate) -> El {
+    label(&update.date)
+        .font(font(10.5, 500.).mono())
+        .w(70.)
+        .truncate()
+}
+
+fn update_body(update: &today::NoteUpdate) -> &str {
+    if update.text.is_empty() { "(no text)" } else { &update.text }
+}
+
 fn update_row(update: &today::NoteUpdate, preview: Option<String>) -> El {
-    let body = if update.text.is_empty() {
-        "(no text)"
-    } else {
-        &update.text
-    };
-    let content = copy(body).grow(1.0).min_w(0.0);
+    let body = update_body(update);
+    let content = copy(body).wrap_anywhere().grow(1.0).min_w(0.0);
     let content = if let Some(key) = preview {
         content.key(key).max_lines(2).help_when_truncated(body)
     } else {
@@ -425,27 +462,32 @@ fn update_row(update: &today::NoteUpdate, preview: Option<String>) -> El {
     row()
         .w_full()
         .gap(8.0)
-        .child(
-            label(&update.date)
-                .font(font(10.5, 500.0).mono())
-                .w(70.0)
-                .truncate(),
-        )
+        .child(update_date(update))
         .child(content)
 }
 
-fn item_updates(key: &str, updates: &[today::NoteUpdate]) -> El {
+fn item_updates(key: &str, updates: &[today::NoteUpdate], stacked: bool) -> El {
     let key = format!("{key}/updates");
     let details = col()
         .w_full()
         .gap(5.0)
-        .children(updates.iter().map(|update| update_row(update, None)));
+        .children(updates.iter().enumerate().map(|(index, update)| {
+            let entry = if stacked {
+                col().w_full().gap(2.)
+                    .child(update_date(update))
+                    .child(copy(update_body(update)).wrap_anywhere())
+            } else {
+                update_row(update, None)
+            };
+            entry.key(format!("{key}/{index}"))
+        }));
     col()
         .key(&key)
         .label("Inbox update history")
         .w_full()
         .min_h(0.0)
         .max_h(120.0)
+        .scroll_edge_fade(7.)
         .focusable(true)
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -794,7 +836,7 @@ fn recent_actions(history: &[today::HistoryEntry], touch: bool) -> El {
     content
 }
 
-pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show_hints: bool) -> El {
+pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show_hints: bool, single_reading: bool) -> El {
     let compact = width <= if touch { 440.0 } else { 410.0 };
     let mut header = row()
         .w_full()
@@ -906,14 +948,22 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
         }
     } else if s.today.pending {
         content = content.child(crate::ui::controls::Feedback::Loading.row("Reading the inbox…").key("today-triage-loading"));
-    } else if s.today.snapshot.is_none() {
+    } else {
         use crate::ui::controls::Feedback;
         let status = if s.today.worker.is_none() {
-            Feedback::Empty.row("Connect to Collie HQ to read your inbox.")
+            if single_reading || s.today.engineering.open || s.today.source.is_some() || !s.today.hq_unavailable() {
+                crate::connection_ui::hq_unavailable("today-triage-servers", "Connect to Collie Server to read your inbox.")
+            } else {
+                Feedback::Empty.row("Your inbox will appear when Collie Server connects.")
+            }
         } else if let Some(error) = &s.today.error {
             Feedback::Error.row(error)
         } else {
-            Feedback::Empty.row("No inbox available.")
+            if s.today.snapshot.as_ref().is_some_and(|snapshot| !snapshot.configured) {
+                Feedback::Empty.row("Set notes_root in collie/today.json on the Rex host to enable inbox triage.")
+            } else {
+                Feedback::Empty.row("No inbox available.")
+            }
         };
         content = content.child(status.key("today-triage-unavailable"));
     }

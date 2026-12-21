@@ -18,6 +18,7 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     private var serviceRequested = false
 
     private var feeds = JSONObject()
+    private var delivery = "" to false
     private val push = ColliePush(activity, emit) { ready ->
         if (CollieNotificationDelivery.isOwner(this)) {
             emit(JSONObject().put("push", ready).toString())
@@ -67,6 +68,11 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     private fun syncBackgroundConnection() {
         val shouldRun = CollieNotificationDelivery.serviceDemand(this, available, enabled, permission()) ?: return
         push.sync(feeds, shouldRun)
+        val next = (if (shouldRun) push.delivery(feeds) else "") to (shouldRun && push.canRetry)
+        if (next != delivery) {
+            delivery = next
+            emit(JSONObject().put("delivery", delivery.first).put("retryPush", delivery.second).toString())
+        }
         val service = Intent(activity, CollieAlertService::class.java)
         if (!shouldRun || push.ready) {
             if (serviceRequested || CollieAlertService.running) activity.stopService(service)
@@ -131,6 +137,10 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         val command = JSONObject(raw)
         when (command.optString("op")) {
             "pushResult" -> push.result(command)
+            "retryPush" -> {
+                push.retry()
+                syncBackgroundConnection()
+            }
             "request" -> request()
             "status" -> status()
             "channelSettings" -> openSettings(if (permission()) blockedChannel() else null)

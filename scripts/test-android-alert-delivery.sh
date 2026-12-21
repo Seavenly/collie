@@ -16,28 +16,38 @@ fun main() {
     check(blocked("collie-attention", "collie-completions") == "collie-completions")
     check(blocked("unrelated") == null)
     val state = CollieAlertDeliveryState()
+    // Firebase uses the same display policy on a worker thread, including
+    // cold delivery before the first Activity or live SSH registration.
+    fun pushBanner(): Boolean {
+        val decision = java.util.concurrent.FutureTask { state.allowsBanner() }
+        Thread(decision).start()
+        return decision.get()
+    }
+    check(pushBanner())
     fun home(generation: Long, scope: String) = mapOf("" to CollieAlertDeliveryState.Feed(generation, scope))
     val activity = Any()
     state.attach(activity)
     state.resume(activity)
+    check(!pushBanner()) // Completions and requests share the same gate.
     check(state.configure(1, home(1, "first"), true) == true)
     check(!state.canPost(serviceRunning = true))
-    check(state.canPost(serviceRunning = true, completion = true))
 
     var posts = 0
     var removals = 0
     val queued = {
         if (state.isCurrent(1, "attention") && state.canPost(serviceRunning = true)) posts++
     }
+    queued()
+    check(posts == 0)
     state.pause(activity)
+    check(pushBanner() && state.canPost(serviceRunning = false))
     state.detach(activity)
     queued()
     check(posts == 1)
     if (state.isCurrent(1, "attention")) removals++
     check(removals == 1)
+    check(state.canPost(serviceRunning = true))
     check(!state.canPost(serviceRunning = false))
-    check(state.canPost(serviceRunning = true, completion = true))
-    check(!state.canPost(serviceRunning = false, completion = true))
 
     val replacement = Any()
     state.attach(replacement)
@@ -51,6 +61,7 @@ fun main() {
     check(state.serviceDemand(replacement, true, false, true) == false)
     state.resume(replacement)
     state.detach(activity)
+    check(!pushBanner())
     check(!state.canPost(serviceRunning = true))
     check(state.configure(2, home(2, "first"), true) == true) // Recreation keeps delivered alerts.
     val firstTurn = "done-first-1"
@@ -62,6 +73,7 @@ fun main() {
     check(state.removeTag(firstTurn) == null)
     check(state.removeTag(secondTurn) == CollieAlertDeliveryState.LATEST_COMPLETION)
     state.pause(replacement)
+    check(pushBanner())
     check(state.configure(3, home(3, "second"), true) == true) // A new endpoint clears old alerts.
     check(state.configure(2, home(2, "first"), true) == false)
     queued()

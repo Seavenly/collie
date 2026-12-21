@@ -1,3 +1,4 @@
+use crate::ui::ActionAvailability;
 use std::rc::Rc;
 
 use rune::{El, Key, Tx, col, el, row, text};
@@ -61,7 +62,7 @@ impl Item {
             .h(row_height)
             .px(7.0)
             .gap(6.0)
-            .disabled(self.disabled);
+            .disable_action_if(self.disabled);
         if let Some(help) = self.help {
             button = button.help(help);
         }

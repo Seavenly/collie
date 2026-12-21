@@ -79,7 +79,7 @@ impl State {
         let Some(worker) = &self.hq_worker else {
             navigation::set_feedback(
                 self,
-                "Reconnect HQ before restarting the session.".into(),
+                "Reconnect Collie Server before restarting the session.".into(),
                 tx,
             );
             return;
@@ -120,7 +120,7 @@ impl State {
         let Some(worker) = &self.hq_worker else {
             navigation::set_feedback(
                 self,
-                "Reconnect HQ before resuming the conversation.".into(),
+                "Reconnect Collie Server before resuming the conversation.".into(),
                 tx,
             );
             return false;
@@ -167,7 +167,7 @@ impl State {
                 Err(TryRecvError::Closed) => {
                     navigation::set_feedback(
                         self,
-                        "HQ disconnected while resuming the conversation.".into(),
+                        "Collie Server disconnected while resuming the conversation.".into(),
                         tx,
                     );
                     return true;

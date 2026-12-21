@@ -121,7 +121,7 @@ pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Targe
         return None;
     }
     let worker = s.hq_worker.as_ref()?;
-    if !worker.has_server(owner) || worker.error_for(owner).is_some() {
+    if !s.attention_loaded || !worker.has_server(owner) || worker.error_for(owner).is_some() {
         return None;
     }
     let target = &s
@@ -222,6 +222,16 @@ impl Binding {
     }
 
     pub(super) fn keeps_loaded(&self, s: &State, loaded: &Source, next: &Source) -> bool {
+        // An attention reset is not a revocation. Retain the already displayed
+        // page only for this selection. Live actions still require current().
+        if matches!(next, Source::Offline)
+            && matches!(loaded, Source::Published { .. })
+            && !s.attention_loaded
+            && s.snapshot.selected.as_ref() == Some(&self.target)
+            && published(s, &self.target).is_none_or(|report| report.id == self.id)
+        {
+            return self.matches_displayed_terminal(s);
+        }
         matches!(loaded, Source::Published { .. })
             && (loaded == next || matches!(next, Source::Offline))
             && self.matches_surface_owner(s)
@@ -651,7 +661,7 @@ impl PatchLinkError {
     pub(super) fn message(self) -> &'static str {
         match self {
             Self::TaskChanged => "Open this report from its Rex task to see the change.",
-            Self::Disconnected => "Review links are available when Rex and HQ reconnect.",
+            Self::Disconnected => "Review links are available when Rex and Collie Server reconnect.",
             Self::InvalidLocation => "This report link has an invalid patch location.",
             Self::UnlinkedPull => "Link this pull request to the report’s task first.",
         }

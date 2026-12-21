@@ -1,5 +1,6 @@
 //! The last rendered grid is a visual aid during an outage. Only a fresh
 //! frame can be used for input, links, selection or cursor positioning.
+use crate::ui::ActionAvailability;
 use super::{CellSize, palette};
 use crate::{
     State, connection_ui, theme,
@@ -52,6 +53,7 @@ pub(super) fn view(
     cells: CellSize,
     size: u8,
     offline: Option<&TerminalFrame>,
+    layout: &super::ViewLayout,
 ) -> El {
     let preview_failed = matches!(s.snapshot.connection, Connection::Online(_))
         && s.snapshot.terminal_error.is_some();
@@ -80,11 +82,7 @@ pub(super) fn view(
     } else {
         (fit("Connecting…", "Connecting to Rex…"), Feedback::Loading)
     };
-    let height = if s.compact_layout || cfg!(target_os = "android") {
-        44.
-    } else {
-        32.
-    };
+    let height = crate::ui::controls::target_size(layout.touch, 32.);
     let padding = if narrow { 7. } else { 12. };
     let mut actions = row().gap(8.).items_center();
     if preview_failed {
@@ -110,8 +108,7 @@ pub(super) fn view(
             button("terminal-retry", "Retry now", move |s, tx| {
                 connection_ui::retry_active(s, &id, tx);
             })
-            .disabled(!waiting)
-            .opacity(if waiting { 1. } else { 0.5 })
+            .disable_action_if(!waiting)
             .press_on_return()
             .focus_ring(1., 0., color(theme::LINK))
             .px(padding)
@@ -152,6 +149,22 @@ pub(super) fn view(
     } else {
         notice = notice.grow(1.);
     }
+    // Keep both actions stationary as the worker alternates between attempts.
+    // Raw SSH errors stay in Connection details.
+    let server = crate::servers::multiple(s)
+        .then(|| crate::servers::name(s, &crate::servers::active(s)))
+        .flatten();
+    let hint = if let Some(name) = server {
+        name
+    } else if !connection_ui::active_enabled(s) {
+        "Connect again in Servers."
+    } else if preview_failed {
+        "Your server is still connected."
+    } else if matches!(s.snapshot.connection, Connection::Offline(_)) {
+        "Check the connection in Servers."
+    } else {
+        "View connection details in Servers."
+    };
     surface.clip_rounded(0.).child(
         notice
             .child(
@@ -171,6 +184,9 @@ pub(super) fn view(
                             .wrap(),
                     ),
             )
+            .children((layout.show_hint() && offline.is_none() && !narrow).then(|| {
+                crate::ui::label(hint).key("terminal-recovery-hint").min_w(0.).truncate()
+            }))
             .child(
                 actions.child(
                     if preview_failed {

@@ -1,5 +1,30 @@
 #!/usr/bin/env python3
 """Store agent attention and serve selected reports from the Rex machine."""
+import os
+from pathlib import Path
+import sys
+
+
+def installed_release(script):
+    return script.name in ("collie-hq", "collie-hq-worker") and script.parent.parent == (
+        Path.home() / ".local/lib/collie-server/releases").resolve()
+
+
+# Already running agents may invoke this stable path with an explicit Python
+# interpreter. Dispatch to the matching release before importing the worker.
+# A command fallback uses exec, so the PID survives the round trip. Child
+# agents receive their own PID and can use native commands independently.
+if __name__ == "__main__":
+    _fallback = os.environ.pop("COLLIE_PRIVATE_COMMAND_PID", None) == str(os.getpid())
+    _hook_worker = os.environ.pop("COLLIE_PRIVATE_HOOK_WORKER", None) == "1"
+    _script = Path(__file__).resolve()
+    _serving = sys.argv[1:2] == ["serve"]
+    if installed_release(_script) and (_serving or (not _fallback and not _hook_worker)):
+        _native = _script.with_name("collie-server")
+        if _serving or _native.is_file():
+            os.environ["COLLIE_PRIVATE_COMMAND_PID"] = str(os.getpid())
+            os.execv(_native, [str(_native), *sys.argv[1:]])
+
 import argparse
 import fcntl
 import gzip
@@ -8,9 +33,7 @@ import hmac
 import json
 import logging
 import mimetypes
-import os
 import pwd
-from pathlib import Path
 import re
 import secrets
 import shlex
@@ -18,7 +41,6 @@ import shutil
 import sqlite3
 import stat
 import subprocess
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -29,8 +51,17 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
 # Collie was called Rune Rex. Honour settings under the old names, before the
-# HQ modules below read the environment.
+# HQ modules below read the environment. Use the same workspace precedence
+# as the installer and native hooks, even when a shell exports an empty path.
+for _name in ("COLLIE_HQ_STATE", "RUNE_HQ_STATE", "RUNE_REX_HQ_STATE"):
+    if os.environ.get(_name):
+        os.environ["COLLIE_HQ_STATE"] = os.environ[_name]
+        break
+else:
+    os.environ.pop("COLLIE_HQ_STATE", None)
 for _name in [name for name in os.environ if name.startswith(("RUNE_REX_", "RUNE_HQ_"))]:
+    if _name in ("RUNE_HQ_STATE", "RUNE_REX_HQ_STATE"):
+        continue
     os.environ.setdefault(
         _name.replace("RUNE_REX_", "COLLIE_", 1) if _name.startswith("RUNE_REX_")
         else _name.replace("RUNE_HQ_", "COLLIE_HQ_", 1),
@@ -244,7 +275,7 @@ def initialize_db(connection):
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
             existing = {row["name"] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
-            for name in agent_columns.keys() - existing:
+            for name in sorted(agent_columns.keys() - existing):
                 connection.execute(f"ALTER TABLE agent_sessions ADD COLUMN {name} {agent_columns[name]}")
             if "last_archived_at" not in existing:
                 connection.execute("""
@@ -770,8 +801,29 @@ def session_hook(provider):
     return {"matcher": "startup|resume|clear|fork", "hooks": [{"type": "command", "command": command}]}
 
 
+# A development binary lives outside the installed release hierarchy. Keep
+# its worker and its launch-stamp checks on the same hook as the Rust CLI.
+_NATIVE_EXE = os.environ.pop("COLLIE_PRIVATE_NATIVE_EXE", None)
+
+
 def hook_command(provider):
-    return shlex.join([sys.executable or executable("python3"), str(Path(__file__).resolve()), f"{provider}-hook"])
+    source = Path(__file__).resolve()
+    interpreter = sys.executable or executable("python3")
+    action = f"{provider}-hook"
+    if not installed_release(source):
+        if _NATIVE_EXE:
+            return shlex.join([_NATIVE_EXE, action])
+        return shlex.join([interpreter, str(source), action])
+    # A running agent keeps its launch command across upgrades and rollback.
+    # Pick the active installation before consuming stdin. Never replay an
+    # event on a nonzero exit. Positional arguments keep paths out of shell code.
+    home = Path.home() / ".local"
+    return shlex.join([
+        "/bin/sh", "-c",
+        'if [ -x "$1" ]; then exec "$1" "$4"; fi; exec "$2" "$3" "$4"',
+        "collie-hook", str(home / "lib/collie-server/current/collie-server"),
+        interpreter, str(home / "bin/collie-hq"), action,
+    ])
 
 
 def codex_hooks():
@@ -972,6 +1024,9 @@ def register_agent(db, provider, payload, background_viewer=False):
     """, (*address, provider, agent_id)).fetchall()
     for old_agent in outgoing:
         hq_cleanup.require_idle(db, old_agent["id"])
+    # Reject a cleanup conflict before removing a marker outside SQLite.
+    hq_cleanup.require_available_worktree(db, checkout)
+    for old_agent in outgoing:
         record_agent_archive(workspace(), db, old_agent["id"], address)
     if former and former["archived_at"] is None:
         old_address = (former["session"], former["block"])
@@ -1734,8 +1789,16 @@ def login_command(program):
 
 
 def open_agent_terminal(root, session, title, cwd, arguments, workspace_label=None, *, position=None, split=None):
-    program = [sys.executable or executable("python3"), str(Path(__file__).resolve()), *arguments,
-               "--state", str(root.resolve())]
+    script = Path(__file__).resolve()
+    native = script.with_name("collie-server") if installed_release(script) else _NATIVE_EXE
+    if native and arguments[0] == "launch-interactive":
+        program = [str(native)]
+    else:
+        program = [sys.executable or executable("python3"), str(script)]
+        if _NATIVE_EXE:
+            # Keep development launches on the invoking binary's hook commands.
+            program = ["/usr/bin/env", f"COLLIE_PRIVATE_NATIVE_EXE={_NATIVE_EXE}", *program]
+    program.extend([*arguments, "--state", str(root.resolve())])
     if split is not None:
         return open_split_terminal(split, title, cwd, program)
     return open_terminal(session, title, cwd, program, workspace_label, position=position)
@@ -2813,6 +2876,35 @@ def claim_conversation(root, ticket):
                              None if background else provider)
 
 
+def agent_runtime(rows, inventory, archive=False):
+    """Only facts from outside SQLite, keyed by the exact live conversation."""
+    running_claude = [
+        row for row in rows if row["provider"] == "claude" and row["archived_at"] is None
+    ]
+    jobs = (
+        inventory.current(viewer=any(row["background_viewer"] for row in running_claude))
+        if running_claude else ()
+    )
+    # Only live processes can have outdated hooks. An archive may have
+    # many pages and no live processes at all.
+    stamps = {} if archive else {provider: launch_stamp(provider) for provider in ("claude", "codex")}
+    runtime = {}
+    for entry in rows:
+        extra = {}
+        if entry["archived_at"] is None and entry["checkout_root"] is None:
+            extra["checkout_root"] = hq_git.legacy_checkout_root(entry["cwd"])
+        if jobs and entry["provider"] == "claude" and entry["archived_at"] is None:
+            try:
+                job = hq_conversations.background(jobs, entry["conversation"])
+            except ValueError:
+                job = None
+            if job and job.state and (entry["background_viewer"] or job.directory == Path(entry["cwd"])):
+                extra["background_phase"] = job.state
+        if extra:
+            runtime[entry["id"]] = dict(extra, conversation=entry["conversation"], cwd=entry["cwd"])
+    return {"stamps": stamps, "agents": runtime}
+
+
 def agent_attention(db, inventory, now, *, live=False, archive=False, before=None, stable=False):
     age_limit = hq_archive.cutoff(now)
     params = [now - 30]
@@ -2888,16 +2980,8 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
             rows = [row for row in rows if row["page_key"] >= next_page]
         else:
             next_page = rows[-1]["page_key"]
-    running_claude = [
-        row for row in rows if row["provider"] == "claude" and row["archived_at"] is None
-    ]
-    jobs = (
-        inventory.current(viewer=any(row["background_viewer"] for row in running_claude))
-        if running_claude else ()
-    )
-    # Only live processes can have outdated hooks. An archive may have
-    # many pages and no live processes at all.
-    stamps = {} if archive else {provider: launch_stamp(provider) for provider in ("claude", "codex")}
+    runtime = agent_runtime(rows, inventory, archive)
+    stamps = runtime["stamps"]
     agents = []
     for row in rows:
         archived = hq_archive.archived_at(row["archived_at"])
@@ -2911,22 +2995,15 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                      delegation=json.loads(row["delegation"]) if row["delegation"] else None,
                      recent_notes=json.loads(row["recent_notes"]),
                      closed_requests=json.loads(row["closed_requests"]))
-        conversation = entry.pop("conversation")
+        entry.pop("conversation")
         if not stable:
             entry.pop("page_key")
         # Launched before HQ's hooks last changed: a restart picks up the current ones.
         stamp = entry.pop("launch_stamp")
         entry["outdated"] = (archived is None and not entry["background_viewer"]
                              and stamp != stamps.get(entry["provider"]))
-        if entry["archived_at"] is None and entry["checkout_root"] is None:
-            entry["checkout_root"] = hq_git.legacy_checkout_root(entry["cwd"])
-        if jobs and entry["provider"] == "claude" and entry["archived_at"] is None:
-            try:
-                job = hq_conversations.background(jobs, conversation)
-            except ValueError:
-                job = None
-            if job and job.state and (entry["background_viewer"] or job.directory == Path(entry["cwd"])):
-                entry["background_phase"] = job.state
+        extra = runtime["agents"].get(entry["id"], {})
+        entry.update((key, extra[key]) for key in ("checkout_root", "background_phase") if key in extra)
         agents.append(entry)
     return agents, next_page
 
@@ -3292,7 +3369,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json(value, status=status)
             return
-        elif path == "/v1/today/engineering":
+        elif path == "/v1/today/engineering" and hasattr(self.server, "engineering"):
             try:
                 # Every action returns the updated reading page. Keep long
                 # Unicode editions inside the native reader's decoded limit.
@@ -3737,24 +3814,52 @@ class Handler(BaseHTTPRequestHandler):
             with candidate.open("rb") as file:
                 content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
                 page = os.fstat(file.fileno())
-                headers = (("ETag", f'"{hq_reports.file_revision(page)}"'),) if content_type == "text/html" else ()
-                self.respond(content_type, page.st_size, headers=headers,
-                             report_page=candidate.name if content_type == "text/html" else None)
+                # Validate only after ownership, path and live file checks. The
+                # revision identifies the document, regardless of wire encoding.
+                tag = f'"{hq_reports.file_revision(page)}"'
+                headers = (("ETag", tag), ("Vary", "Accept-Encoding"))
+                if any(part.strip().removeprefix("W/") in (tag, "*")
+                       for value in self.headers.get_all("If-None-Match", [])
+                       for part in value.split(",")):
+                    self.send_response(304)
+                    for key, value in headers:
+                        self.send_header(key, value)
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                document = candidate.name if content_type == "text/html" else None
+                if (1024 <= page.st_size <= 16 * 1024 * 1024
+                        and (content_type.startswith("text/") or content_type in
+                             ("application/json", "application/javascript", "image/svg+xml"))
+                        and any(item.strip().lower() == "gzip"
+                                for value in self.headers.get_all("Accept-Encoding", [])
+                                for item in value.split(","))):
+                    encoded = gzip.compress(file.read(page.st_size), compresslevel=4, mtime=0)
+                    if len(encoded) < page.st_size:
+                        self.respond(content_type, len(encoded), report_page=document,
+                                     headers=(("ETag", "W/" + tag), ("Vary", "Accept-Encoding"),
+                                              ("Content-Encoding", "gzip")))
+                        self.wfile.write(encoded)
+                        return
+                    file.seek(0)
+                self.respond(content_type, page.st_size, headers=headers, report_page=document)
                 shutil.copyfileobj(file, self.wfile)
         except (FileNotFoundError, ValueError, PermissionError, RuntimeError):
             self.send_error(404)
 
 
-class Server(ThreadingHTTPServer):
+class ConnectionErrors:
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
+class Server(ConnectionErrors, ThreadingHTTPServer):
     def service_actions(self):
         try:
             self.clipboard_images.sweep()
         except (OSError, ValueError) as error:
             logging.debug("Could not prune clipboard images: %s", error)
-
-    def handle_error(self, request, client_address):
-        if not isinstance(sys.exc_info()[1], ConnectionError):
-            super().handle_error(request, client_address)
 
 
 def serve(root, port):

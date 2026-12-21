@@ -1,5 +1,6 @@
 //! The server directory is part of the same modal as connection diagnostics.
 //! IDs, never row indices, identify a server as its status changes underneath.
+use crate::ui::ActionAvailability;
 use super::{close, form};
 use crate::{
     State,
@@ -54,7 +55,7 @@ fn navigate(s: &mut State, page: Page, focus: &str, tx: &mut Tx) {
     view.page = page;
     view.form = None;
     view.error = None;
-    view.copied = false;
+    view.copy = Default::default();
     tx.focus_when_shown(focus, tx.by_keys());
 }
 
@@ -146,7 +147,13 @@ fn edit(s: &mut State, id: Option<&str>, tx: &mut Tx) {
         "server-name"
     };
     navigate(s, Page::Edit(id.map(str::to_owned)), focus, tx);
-    s.connection_details.form = Some(Box::new(form::Form::new(cfg)));
+    #[cfg(not(target_os = "android"))]
+    if id.is_none() && let Err(e) = servers::prepare_device_key(s) {
+        error(s, e, tx);
+    }
+    let mut editor = form::Form::new(cfg);
+    editor.style = servers::style(s, id);
+    s.connection_details.form = Some(Box::new(editor));
 }
 
 pub(super) fn save(s: &mut State, tx: &mut Tx) {
@@ -157,19 +164,17 @@ pub(super) fn save(s: &mut State, tx: &mut Tx) {
     let Some(form) = &s.connection_details.form else {
         return;
     };
-    let config = form.values(s.connection_details.device.is_some());
-    #[cfg(target_os = "android")]
-    if !s.demo && (id.is_none() || form.automatic()) {
+    let embedded = form.embedded || s.connection_details.device.is_some();
+    let config = form.values(embedded);
+    if !s.demo && embedded && (id.is_none() || form.automatic() || !config.hq_token.is_empty()) {
         if form.checking() {
             return;
         }
-        if !form.automatic()
-            && let Err(e) = config.validate()
-        {
+        if let Err(e) = config.validate_check(form.automatic()) {
             error(s, e, tx);
             return;
         }
-        match crate::android_connection::check_server(s, &config) {
+        match servers::check_server(s, &config) {
             Ok(reply) => {
                 s.connection_details.error = None;
                 s.connection_details.form.as_mut().unwrap().pending = Some((config, reply));
@@ -179,10 +184,9 @@ pub(super) fn save(s: &mut State, tx: &mut Tx) {
         }
         return;
     }
-    finish_save(s, tx, id, config);
+    finish_save(s, tx, id, config, None);
 }
 
-#[cfg(target_os = "android")]
 pub(super) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
     let Page::Edit(id) = &s.connection_details.page else {
         return false;
@@ -213,17 +217,25 @@ pub(super) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
     match result {
         Err(e) => error(s, e, tx),
         Ok(verified) => {
-            if let Some((_forward, token)) = verified {
+            let checked = verified.map(|(forward, token)| {
                 config.hq_token = token;
-            }
-            finish_save(s, tx, id, config);
+                forward
+            });
+            finish_save(s, tx, id, config, checked);
         }
     }
     true
 }
 
-fn finish_save(s: &mut State, tx: &mut Tx, id: Option<String>, config: servers::Config) {
-    match servers::save(s, id.as_deref(), config) {
+fn finish_save(
+    s: &mut State,
+    tx: &mut Tx,
+    id: Option<String>,
+    config: servers::Config,
+    checked: Option<crate::ssh::HqForward>,
+) {
+    let Some(editor) = &s.connection_details.form else { return };
+    match servers::save_checked(s, id.as_deref(), config, editor.style, checked) {
         Err(e) => error(s, e, tx),
         Ok(()) => {
             tx.announce("Server saved", rune::LiveRegion::Polite);
@@ -257,7 +269,8 @@ fn title(value: &str) -> El {
         .font(font(14., 600.))
         .color(color(theme::TEXT))
         .min_w(0.)
-        .truncate()
+        .w_full()
+        .wrap_anywhere()
 }
 
 pub(super) fn warning(message: &str) -> El {
@@ -271,27 +284,31 @@ pub(super) fn warning(message: &str) -> El {
         .fill(color(theme::ERROR_PANEL))
 }
 
-fn server_row(server: &Server, narrow: bool, touch: bool, subtitle: &str) -> El {
+fn server_row(s: &State, server: &Server, narrow: bool, touch: bool, subtitle: &str) -> El {
     let (_, tone) = status(server);
     let id = server.id.clone();
     let name = &server.name;
     let mut description = format!("{name}. {subtitle}. {}", server.address);
-    let mut caption = col()
+    let caption = col()
         .min_w(0.)
         .grow(1.)
         .gap(3.)
-        .child(title(name))
-        .child(label(subtitle).truncate().min_w(0.));
-    if let Some(reason) = &server.error {
+        .child(if servers::multiple(s) {
+            let style = servers::style(s, Some(&server.id));
+            row().w_full().gap(6.).items_center().child(super::device_icon(style))
+                .child(title(name).color(color(style.ink())).shrink())
+        } else { title(name) })
+        .child(label(subtitle).w_full().wrap_anywhere());
+    let notice = server.error.as_ref().map(|reason| {
         description.push_str(&format!(". {reason}"));
         let mut preview: String = reason.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some((end, _)) = preview.char_indices().nth(140) {
             preview.truncate(end);
             preview.push('…');
         }
-        caption = caption.child(warning(&preview).key(format!("server-warning/{id}")));
-    }
-    let open = row()
+        warning(&preview).key(format!("server-warning/{id}"))
+    });
+    let open = col()
         .key(format!("server-settings/{id}"))
         .role("button")
         .label(description)
@@ -301,16 +318,23 @@ fn server_row(server: &Server, narrow: bool, touch: bool, subtitle: &str) -> El 
         .focus_ring(1., -1., color(theme::LINK))
         .hover(color(theme::BORDER))
         .radius(5.)
-        .items_center()
+        .justify_center()
         .min_h(if touch { 56. } else { 50. })
         .min_w(0.)
         .grow(1.)
         .px(if narrow { 5. } else { 10. })
         .py(6.)
-        .gap(7.)
-        .child(dot(tone))
-        .child(caption)
-        .child(label("›"));
+        .gap(5.)
+        .child(
+            row()
+                .w_full()
+                .gap(7.)
+                .items_center()
+                .child(dot(tone))
+                .child(caption)
+                .child(label("›")),
+        )
+        .children(notice);
     row()
         .key(format!("server-card/{}", server.id))
         .w_full()
@@ -320,7 +344,7 @@ fn server_row(server: &Server, narrow: bool, touch: bool, subtitle: &str) -> El 
         .child(open)
 }
 
-fn directory(servers: &[Server], narrow: bool, touch: bool) -> El {
+fn directory(s: &State, servers: &[Server], narrow: bool, touch: bool) -> El {
     let mut body = col().key("server-directory").w_full().gap(7.);
     for server in servers {
         let (state, _) = status(server);
@@ -329,7 +353,7 @@ fn directory(servers: &[Server], narrow: bool, touch: bool) -> El {
         } else {
             state.to_owned()
         };
-        body = body.child(server_row(server, narrow, touch, &subtitle));
+        body = body.child(server_row(s, server, narrow, touch, &subtitle));
     }
     if let Some(server) = servers.iter().find(|item| item.primary && item.hq) {
         let source = if server.enabled {
@@ -368,13 +392,13 @@ fn about(s: &State, source: Option<&Server>, narrow: bool, touch: bool) -> El {
             let subtitle = format!("Rex · {}", status(server).0);
             body = body
                 .child(label("Update server"))
-                .child(server_row(server, narrow, touch, &subtitle));
+                .child(server_row(s, server, narrow, touch, &subtitle));
         }
     }
     body
 }
 
-fn actions(s: &State, server: &Server, height: f32) -> El {
+fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
     let (state, tone) = status(server);
     let id = server.id.clone();
     let toggle = chrome_button(
@@ -393,6 +417,7 @@ fn actions(s: &State, server: &Server, height: f32) -> El {
         .key("server-actions")
         .w_full()
         .gap(6.)
+        .children(show_name.then(|| title(&server.name).key("server-full-name")))
         .child(
             row()
                 .items_center()
@@ -429,6 +454,15 @@ fn actions(s: &State, server: &Server, height: f32) -> El {
             .justify_start()
             .px(5.)
     };
+    if server.enabled && (!server.connected || server.error.is_some()) {
+        body = body.child(action("server-retry", "Retry now", |s, id, tx| {
+            if let Err(err) = servers::retry(s, id) {
+                error(s, err, tx);
+            } else {
+                s.connection_details.error = None;
+            }
+        }));
+    }
     body = body.child(link("server-diagnostics", "Connection details", details));
     if server.enabled && servers::multiple(s) {
         body = body.child(action(
@@ -445,22 +479,9 @@ fn actions(s: &State, server: &Server, height: f32) -> El {
             },
         ));
     }
-    if server.enabled && (!server.connected || server.error.is_some()) {
-        body = body.child(action("server-retry", "Retry now", |s, id, tx| {
-            if let Err(err) = servers::retry(s, id) {
-                error(s, err, tx);
-            } else {
-                s.connection_details.error = None;
-            }
-        }));
-    }
     body = body.child(link(
         "server-edit",
-        if server.id.is_empty() {
-            "Rename"
-        } else {
-            "Edit server"
-        },
+        "Edit server",
         |s, id, tx| edit(s, Some(id), tx),
     ));
     if server.id.is_empty()
@@ -477,7 +498,7 @@ fn actions(s: &State, server: &Server, height: f32) -> El {
     body = body.child(divider());
     if !server.hq {
         body = body.child(
-            label("Terminal only. Add HQ to use this server for Today and Review.")
+            label("Terminal only. Connect Collie Server to use Today and Review.")
                 .w_full()
                 .wrap_anywhere(),
         );
@@ -523,6 +544,11 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let narrow = width < 285.;
     let short = height < 270.;
     let control = if touch { 44. } else { 34. };
+    let dialog_width = (width - if narrow { 8. } else { 24. }).clamp(0., 470.);
+    let header_pad = if dialog_width < 160. { 0. } else if narrow { 3. } else { 8. };
+    let header_gap = if dialog_width < 160. { 2. } else { 5. };
+    let back_label = if narrow { "‹" } else { "Back" };
+    let close_label = if narrow { "×" } else { "Close" };
     let pad = if narrow || short { 6. } else { 14. };
     let servers = servers::list(s);
     let find = |id: &str| servers.iter().find(|item| item.id == id);
@@ -545,7 +571,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let (heading, body, actions) = match &view.page {
         Page::List => (
             "Servers",
-            directory(&servers, narrow, touch).children(crate::rex_ui::active_previews(s,touch)),
+            directory(s, &servers, narrow, touch).children(crate::rex_ui::active_previews(s, touch, width < 350.)),
             Some(footer(
                 chrome_button("server-settings-home", "Settings", false, home).h(control),
                 primary_button(
@@ -558,21 +584,29 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         ),
         Page::Server(id) => find(id)
             .map_or(("Server", warning("Server removed"), None), |server| {
-                (server.name.as_str(), actions(s, server, control), None)
+                // Keep the full identity visible beside the connection controls
+                // when Back and Close leave too little space in the title bar.
+                let button_width = |caption| {
+                    (rune::text::advance(caption, type_scale::control()).ceil() + 16.).max(44.)
+                };
+                let reserved = 2. * (header_pad + header_gap)
+                    + button_width(back_label) + button_width(close_label);
+                let show_name = rune::text::advance(&server.name, type_scale::heading())
+                    > dialog_width - reserved;
+                let title = if show_name { "Server" } else { &server.name };
+                (title, actions(s, server, control, show_name), None)
             }),
         Page::Edit(id) => {
             let rename = id.as_deref() == Some("");
             let checking = view.form.as_deref().is_some_and(form::Form::checking);
-            let heading = if rename {
-                "Rename"
-            } else if id.is_some() {
+            let heading = if id.is_some() {
                 "Edit server"
             } else {
                 "Add server"
             };
             (
                 heading,
-                form::body(s, rename, touch),
+                form::body(s, rename, touch, width < 370.),
                 Some(footer(
                     cancel(),
                     primary_button(
@@ -580,7 +614,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                         if checking { "Checking…" } else { "Save" },
                         save,
                     )
-                    .disabled(checking),
+                    .disable_action_if(checking),
                 )),
             )
         }
@@ -623,7 +657,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             let enabled = servers::is_enabled(s, id);
             let copy = chrome_button(
                 "connection-copy",
-                if view.copied {
+                if view.copy.copied() {
                     "Copied"
                 } else if narrow {
                     "Copy"
@@ -633,7 +667,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                 false,
                 super::copy,
             )
-            .label(if view.copied {
+            .label(if view.copy.copied() {
                 "Connection details copied"
             } else {
                 "Copy details"
@@ -658,7 +692,11 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             (
                 "Details",
                 super::diagnostics(s, id, width),
-                Some(footer(copy, retry)),
+                Some(col().w_full()
+                    .children(view.copy.failed().then(|| {
+                        warning("Copy failed. Try again.").key("connection-copy-error")
+                    }))
+                    .child(footer(copy, retry))),
             )
         }
     };
@@ -666,14 +704,14 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         .key("server-header")
         .w_full()
         .items_center()
-        .px(if narrow { 3. } else { 8. })
-        .gap(5.)
+        .px(header_pad)
+        .gap(header_gap)
         .h(if touch || !short { 44. } else { 34. })
         .children(
             matches!(view.page, Page::Server(_) | Page::Details(_) | Page::About).then(|| {
                 chrome_button(
                     "server-back",
-                    if narrow { "‹" } else { "Back" },
+                    back_label,
                     false,
                     back,
                 )
@@ -683,7 +721,8 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             }),
         )
         .child(
-            text(heading)
+            text(if narrow && matches!(view.page, Page::About) { "About" } else { heading })
+                .key("server-heading")
                 .font(type_scale::heading())
                 .color(color(theme::TEXT))
                 .min_w(0.)
@@ -694,7 +733,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         .child(
             chrome_button(
                 "connection-close",
-                if narrow { "×" } else { "Close" },
+                close_label,
                 false,
                 |s, _| close(s),
             )
@@ -705,7 +744,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     form_overlay("connection-overlay", bounds).child(
         controls::dialog("connection-dialog", heading, theme::PANEL)
             .modal_tx(true, back)
-            .w((width - if narrow { 8. } else { 24. }).clamp(0., 470.))
+            .w(dialog_width)
             .max_h(
                 (height - if short { 8. } else { 24. }).clamp(0., if touch { 830. } else { 660. }),
             )
@@ -719,6 +758,14 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                     .shrink()
                     .scroll(ScrollSpec {
                         stick_bottom: false,
+                    })
+                    .on_layout_tx(move |s: &mut State, _, tx| {
+                        if touch && matches!(s.connection_details.page, Page::Edit(_))
+                            && let Some(field) = tx.focused().filter(|key| key.starts_with("server-"))
+                        {
+                            tx.scroll_center_unless_visible_in_instant("server-form-scroll", format!("field/{field}"));
+                        }
+                        tx.live_only();
                     })
                     .scroll_edge_fade(5.)
                     .child(

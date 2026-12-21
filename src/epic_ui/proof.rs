@@ -1291,7 +1291,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt
                 .elements()
                 .iter()
-                .any(|node| node.text.as_deref() == Some("HQ is reconnecting")),
+                .any(|node| node.text.as_deref() == Some("Collie Server is reconnecting")),
         "The local review shortcut left Epic during a reconnect",
     );
     rt.state.review.worker = hq;

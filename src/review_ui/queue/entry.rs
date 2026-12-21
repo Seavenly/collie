@@ -401,7 +401,9 @@ impl Entry {
                             )
                             .children(age_label(true)),
                     )
-                    .children(gate.map(|name| row().child(badge(name, 185.0)))),
+                    .children(
+                        gate.map(|name| row().key("review-gate-row").child(badge(name, 185.0))),
+                    ),
             )
     }
 

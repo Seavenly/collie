@@ -79,12 +79,16 @@ def migrate_history(db):
     """)
 
 
-def remember_assignment(db, agent, checkout):
+def require_available_worktree(db, checkout):
     if checkout.root and db.execute("""
         SELECT 1 FROM task_cleanups c, json_each(c.record, '$.protected_worktrees') root
         WHERE c.completed IS NULL AND root.value = ? LIMIT 1
     """, (checkout.root,)).fetchone():
         raise ValueError("This worktree is finishing cleanup. Start the task again after it completes.")
+
+
+def remember_assignment(db, agent, checkout):
+    require_available_worktree(db, checkout)
     if checkout.worktree_stamp:
         db.execute("""
             INSERT INTO task_worktree_assignments (stamp, agent, branch) VALUES (?, ?, ?)
