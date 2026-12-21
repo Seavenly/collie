@@ -43,6 +43,27 @@ pub(super) fn active(s: &State, now: u64) -> Option<El> {
         .agents
         .iter()
         .find(|agent| &agent.target == target && agent.archived_at.is_none())?;
+    if s.attention.decision_inbox {
+        use crate::ui::chrome_button;
+        let count = crate::decisions::ready(s);
+        return Some(
+            row()
+                .w_full()
+                .gap(4.)
+                .child(chrome_button(
+                    ACTIVE,
+                    "Catch up",
+                    false,
+                    crate::catch_up::open,
+                ))
+                .child(chrome_button(
+                    "activity-inbox",
+                    &format!("Decisions  {count}"),
+                    count > 0,
+                    crate::decisions::open,
+                )),
+        );
+    }
     let standing = agent.standing.as_ref()?;
     let title = if standing.source == StandingSource::Reply {
         "Last reply"
@@ -219,6 +240,9 @@ fn entry(agent: &Agent, now: u64, asks: usize, number: Option<usize>) -> El {
 }
 
 pub(super) fn entries(s: &State) -> Vec<(usize, &Agent)> {
+    if s.attention.decision_inbox {
+        return Vec::new();
+    }
     let live: HashSet<_> = s
         .snapshot
         .sessions

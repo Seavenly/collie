@@ -59,7 +59,17 @@ fn hook(provider: &str) -> Result<()> {
         Outcome::Handoff => {
             let response = serde_json::json!({"hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": include_str!("terminal/hooks/handoff.txt").trim()
+                "additionalContext": if collie_server::terminal::hooks::briefs::explicit_only() {
+                    concat!(include_str!("terminal/hooks/handoff.txt"),include_str!("terminal/hooks/inbox.txt")).trim()
+                } else {include_str!("terminal/hooks/handoff.txt").trim()}
+            }});
+            println!("{response}");
+            return Ok(());
+        }
+        Outcome::Pending(items) => {
+            let response = serde_json::json!({"hookSpecificOutput":{
+                "hookEventName":"UserPromptSubmit",
+                "additionalContext":format!("Collie decisions here: {items}. Read each with collie-hq decision ID. For state answered, read and acknowledge with collie-hq decision ID --revision N --ack. For follow_up, use --revision N --reply TEXT. If the user clearly answered in this chat, record --revision N --answer TEXT. A clarification is not an answer. Never resolve unrelated questions.")
             }});
             println!("{response}");
             return Ok(());

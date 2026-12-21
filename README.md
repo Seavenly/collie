@@ -985,8 +985,10 @@ the current session snapshot and costs no model tokens.
 
 The dialog shows a published handoff, a newer turn brief when available,
 or a last-reply excerpt. It includes recent notes and explicit questions
-or approvals, excluding questions inferred from prose. Answer in the
-original session. The update times refer to when the text was written.
+or approvals, excluding questions inferred from prose. **Command-Shift-U**
+on Mac also opens it directly. When you return to a session, the dialog
+highlights changes since you left it in this window. Visit times stay in
+memory. Open a linked PR or related live session directly from the dialog.
 
 To try agent-written handoffs on a Rex host, add `"agent_handoffs": true`
 to its `turn-briefs.json` (see below). This option is independent of the
@@ -995,6 +997,48 @@ start or resume, Collie asks the primary agent to use `collie-hq update-task`
 at meaningful milestones. Each call replaces the prior summary and its
 decisions. Existing conversations can publish immediately with the same
 command. Remove the flag to stop adding the instruction to new sessions.
+
+### Decision inbox
+
+Choose **Decision inbox** from the palette, press **Command-Shift-I** on
+Mac or use the optional **Ctrl-A** then **Shift-D** prefix. The inbox spans
+connected hosts. Blocking decisions come first. **J** and **K** switch
+requests outside the editor. **All** shows the full queue. Select an option to draft an editable answer
+or write your own. **Ask follow-up** keeps the decision open. **Send answer**
+queues the answer for acknowledgement. Drafts stay in this window and belong
+to the exact request revision. Native prompts always open in their terminal.
+**Dismiss** closes an explicit decision without recording an answer.
+
+On each Rex host, set `"decision_inbox": true` in
+`~/.config/collie/turn-briefs.json`. This enables agent handoffs, replaces
+the sidebar summaries with shortcuts, and skips both inference from replies
+and the background brief writer. No extra model runs on opening or switching.
+Start or resume Claude or Codex to load the instructions. The primary agent
+publishes only genuine decisions. It handles the dialogue in the existing
+conversation, without injecting keystrokes or forking a session.
+
+```sh
+collie-hq ask --decision --key alert-window --blocking \
+  --context 'Retries last a day. Two hours gives us time to intervene.' \
+  --option 'A=Alert after two hours' --option 'B=Wait a day' --recommend A \
+  'When should we alert on continuous failures?'
+collie-hq decision ID --wait 600
+```
+
+The agent reads the returned state and revision. If closed, stop. For
+`follow_up`, use `collie-hq decision ID --revision N --reply TEXT --wait 600`.
+For `answered`, read the answer and run `collie-hq decision ID --revision N --ack`.
+When the user answers in chat, use `--answer TEXT` instead. The prompt hook
+reminds the agent of pending IDs. Only a deliberate acknowledgement or chat
+answer records the choice. Use `--withdraw` or `--supersede` for obsolete
+questions. Revision conflicts require a fresh read. An idle agent cannot
+be awakened by a stored response. If the wait expires, the next user prompt
+reminds it to check the inbox.
+
+Use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` to link
+a prerequisite on the same host and `collie-hq depends-on SESSION_ID --remove`
+when cleared. Both directions are visible in Catch up. Shared PRs indicate
+related sessions without implying a dependency.
 
 ### Turn briefs
 

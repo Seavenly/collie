@@ -417,6 +417,10 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             super::worktrees::open_lazygit(s, tx);
             "lazygit_split"
         }
+        b'D' => {
+            crate::decisions::open(s, tx);
+            "decisions"
+        }
         b'u' if terminal == Terminal::Main && !s.today.open => {
             crate::catch_up::open(s, tx);
             "catch_up"
@@ -600,6 +604,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         .map(|(key, action)| (key.to_owned(), action))
         .collect();
     go.extend(pick(&[
+        (true, "Shift-D", "Decision inbox"),
         (main && command_view, "U", "Catch up on this session"),
         (main, "H J K L", "Move between panes"),
         (terminal == Terminal::Anywhere, "← →", "Move between panes"),

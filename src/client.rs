@@ -5,6 +5,7 @@ mod archive_retention_ui;
 mod rex_ui;
 mod bundle;
 mod catch_up;
+mod decisions;
 mod command_ui;
 mod connection_ui;
 mod epic_ui;
@@ -107,6 +108,9 @@ pub struct State {
     rex_details: Option<rex_ui::Dialog>,
     kept_previews: Vec<rex_ui::Preview>,
     archive_retention: Option<archive_retention_ui::Dialog>,
+    decision_drafts: decisions::Drafts,
+    visits: catch_up::Visits,
+    decisions: Option<decisions::Dialog>,
     catch_up: Option<catch_up::Dialog>,
     usage: Option<usage_ui::Dialog>,
     archive_undo: Option<notifications::ArchiveUndo>,
@@ -1706,6 +1710,9 @@ fn init() -> State {
         rex_cache: None,
         rex_details: None,
         kept_previews: Vec::new(),
+        decision_drafts: Default::default(),
+        visits: Default::default(),
+        decisions: None,
         catch_up: None,
         usage: None,
         archive_undo: None,
@@ -2249,6 +2256,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= rex_ui::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
+    catch_up::observe(s);
+    changed |= decisions::poll(s, tx);
     changed |= usage_ui::poll(s, tx);
     #[cfg(collie_webview)]
     {
@@ -2499,6 +2508,10 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.key == rune::Key::Escape && s.retry_send.is_some() {
         terminal::composer::retry::keep(s, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.decisions.is_some() {
+        decisions::close(s, tx);
         return true;
     }
     if event.key == rune::Key::Escape && s.catch_up.is_some() {

@@ -2,7 +2,7 @@
 //! Session registration, retirement and tool writes share the immediate lock.
 mod activity;
 mod approvals;
-pub(crate) mod briefs;
+pub mod briefs;
 mod completion;
 mod delegation;
 mod links;
@@ -96,6 +96,7 @@ pub enum Outcome {
     Legacy,
     Handled,
     Handoff,
+    Pending(String),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -212,9 +213,24 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                 hook.apply(raw)?;
             }
         }
+        let pending =
+            if event == "UserPromptSubmit" && payload["agent_id"].is_null() && hook.eligible()? {
+                if let Some(agent) = hook.agent.as_deref() {
+                    super::decisions::pending(&tx, agent)?
+                } else {
+                    vec![]
+                }
+            } else {
+                vec![]
+            };
         tx.commit()?;
-        if start && payload["agent_id"].is_null() && payload["source"] != "fork"
-            && briefs::agent_handoffs()
+        if !pending.is_empty() {
+            return Ok(Outcome::Pending(pending.join(", ")));
+        }
+        if start
+            && payload["agent_id"].is_null()
+            && payload["source"] != "fork"
+            && (briefs::agent_handoffs() || briefs::explicit_only())
         {
             return Ok(Outcome::Handoff);
         }

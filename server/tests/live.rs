@@ -486,6 +486,17 @@ async fn registration_tracks_worktree_ownership_and_cleanup() -> Result<()> {
 }
 
 #[tokio::test]
+async fn decision_inbox_round_trip() -> Result<()> {
+    let root = support::tempdir()?;
+    let status = isolated("python3", root.path())
+        .args(["tests/decisions.py", env!("CARGO_BIN_EXE_collie-server")])
+        .status()
+        .await?;
+    ensure!(status.success(), "Decision lifecycle failed");
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_handoffs_match_offline_without_python_on_path() -> Result<()> {
     let root = support::tempdir()?;
     let status = isolated("python3", root.path())

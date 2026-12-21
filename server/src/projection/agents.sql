@@ -21,6 +21,11 @@ SELECT a.rowid AS page_key, a.id, a.provider, a.session, a.block, a.title, a.cwd
     CASE
     -- What the agent published itself, unless a turn brief is newer; then the
     -- brief, unless the last reply is newer than it (its own brief is coming).
+    WHEN s.agent IS NOT NULL AND r.updated > s.updated
+         AND (b.agent IS NULL OR r.updated > b.written) THEN json_object(
+        'summary', r.summary, 'decisions', json_array(), 'updated', r.updated, 'source', 'reply',
+        'handoff', json_object('summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated)
+    )
     WHEN s.agent IS NOT NULL AND (b.agent IS NULL OR s.updated >= b.written) THEN json_object(
         'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
     )

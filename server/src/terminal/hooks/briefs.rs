@@ -13,6 +13,10 @@ use std::{
     time::Duration,
 };
 
+pub fn explicit_only() -> bool {
+    writer::configuration().is_ok_and(|c| c["decision_inbox"] == true)
+}
+
 pub(super) fn agent_handoffs() -> bool {
     writer::configuration().is_ok_and(|config| config["agent_handoffs"] == true)
 }
@@ -195,7 +199,9 @@ impl Job {
             if crate::terminal::active_agent(&tx, &address[0], &address[1])?.as_ref()
                 == Some(&self.agent)
             {
-                self.enrich(&tx, address, brief)?;
+                if !explicit_only() {
+                    self.enrich(&tx, address, brief)?;
+                }
             }
         }
         tx.commit()?;

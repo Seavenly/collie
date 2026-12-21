@@ -1,0 +1,597 @@
+//! One inbox across hosts. Keep drafts bound to the exact question revision.
+use crate::{
+    State, theme,
+    ui::{
+        chrome_button, color, controls, divider, font, form_overlay, primary_button, terminal_for,
+    },
+};
+use collie::hq::Question;
+use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+const CLOSE: &str = "decision-close";
+const FIELD: &str = "decision-field";
+pub(super) type Drafts = std::collections::HashMap<(String, String, u64), TextEdit>;
+fn identity(q: &Question) -> Option<(String, String, u64)> {
+    Some((q.id.clone(), q.agent.clone()?, q.decision()?.revision))
+}
+fn remember(s: &mut State, d: Dialog) -> Option<String> {
+    if !d.saved
+        && d.posting.is_none()
+        && !d.draft.text.is_empty()
+        && let Some(q) = d.item.as_ref()
+        && s.attention.questions.contains(q)
+        && let Some(id) = identity(q)
+    {
+        s.decision_drafts.insert(id, d.draft);
+    }
+    d.focus
+}
+type Receipt = oneshot::Receiver<Result<(), String>>;
+pub(super) struct Dialog {
+    list: bool,
+    item: Option<Question>,
+    focus: Option<String>,
+    draft: TextEdit,
+    posting: Option<Receipt>,
+    saved: bool,
+    error: Option<String>,
+    dismiss: bool,
+}
+
+fn waiting(q: &Question) -> bool {
+    q.decision().is_some_and(|d| d.state != "open")
+}
+fn queue(s: &State) -> Vec<&Question> {
+    let mut items: Vec<_> = s
+        .attention
+        .questions
+        .iter()
+        .filter(|q| q.kind != "reply")
+        .collect();
+    items.sort_by_key(|q| {
+        (
+            waiting(q),
+            !q.decision().is_some_and(|d| d.blocking),
+            q.created,
+            &q.id,
+        )
+    });
+    items
+}
+pub(crate) fn ready(s: &State) -> usize {
+    s.attention
+        .questions
+        .iter()
+        .filter(|q| q.kind != "reply" && !waiting(q))
+        .count()
+}
+fn show(s: &mut State, tx: &mut Tx, item: Option<Question>) {
+    let focus = match s.decisions.take() {
+        Some(d) => remember(s, d),
+        None => tx.focused().map(str::to_owned),
+    };
+    let draft = item
+        .as_ref()
+        .and_then(identity)
+        .and_then(|id| s.decision_drafts.remove(&id))
+        .unwrap_or_else(|| TextEdit::new(""));
+    s.decisions = Some(Dialog {
+        list: false,
+        item,
+        focus,
+        draft,
+        posting: None,
+        saved: false,
+        error: None,
+        dismiss: false,
+    });
+    tx.focus_when_shown(CLOSE, tx.by_keys());
+}
+pub(crate) fn open(s: &mut State, tx: &mut Tx) {
+    show(s, tx, queue(s).first().copied().cloned());
+}
+pub(crate) fn select(s: &mut State, tx: &mut Tx, id: &str) -> bool {
+    let Some(q) = s
+        .attention
+        .questions
+        .iter()
+        .find(|q| q.id == id && q.decision().is_some())
+        .cloned()
+    else {
+        return false;
+    };
+    show(s, tx, Some(q));
+    true
+}
+pub(super) fn close(s: &mut State, tx: &mut Tx) {
+    if let Some(d) = s.decisions.take() {
+        tx.focus_when_shown(
+            remember(s, d).as_deref().unwrap_or("terminal"),
+            tx.by_keys(),
+        );
+    }
+}
+fn cycle(s: &mut State, tx: &mut Tx, forward: bool) {
+    let items = queue(s);
+    let Some(i) = items
+        .iter()
+        .position(|q| Some(*q) == s.decisions.as_ref().and_then(|d| d.item.as_ref()))
+    else {
+        return open(s, tx);
+    };
+    let n = items.len();
+    show(
+        s,
+        tx,
+        Some(items[(i + if forward { 1 } else { n - 1 }) % n].clone()),
+    );
+}
+fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
+    let Some(d) = &mut s.decisions else { return };
+    let Some(q) = d.item.as_ref() else { return };
+    if d.posting.is_some() || d.saved || !s.attention.questions.contains(q) {
+        return;
+    }
+    if action == "dismiss" && !d.dismiss {
+        d.dismiss = true;
+        return;
+    }
+    let body = d.draft.text.trim().to_string();
+    if action != "dismiss" && body.is_empty() {
+        d.error = Some("Choose an option or write a message first.".into());
+        return;
+    }
+    let Some(worker) = &s.hq_worker else {
+        d.error = Some("Server unavailable.".into());
+        return;
+    };
+    match worker.respond(q, action, body) {
+        Ok(rx) => {
+            d.posting = Some(rx);
+            d.error = None;
+            tx.wake_after(Duration::from_millis(100));
+        }
+        Err(e) => d.error = Some(e.to_string()),
+    }
+}
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.decision_drafts.is_empty() {
+        s.decision_drafts.retain(|(id, agent, rev), _| {
+            s.attention.questions.iter().any(|q| {
+                &q.id == id
+                    && q.agent.as_ref() == Some(agent)
+                    && q.decision().is_some_and(|v| v.revision == *rev)
+            })
+        });
+    }
+    let Some(d) = &mut s.decisions else {
+        return false;
+    };
+    if d.list && s.attention.questions.iter().any(|q| q.kind != "reply") {
+        return false;
+    }
+    if d.list {
+        open(s, tx);
+        return true;
+    }
+    let mut changed = false;
+    if let Some(rx) = &mut d.posting {
+        match rx.try_recv() {
+            Err(oneshot::error::TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(100));
+                return false;
+            }
+            Ok(Ok(())) => d.saved = true,
+            Ok(Err(e)) => d.error = Some(e),
+            Err(_) => {
+                d.error = Some("Delivery uncertain. Check the session before retrying.".into())
+            }
+        }
+        d.posting = None;
+        changed = true;
+    }
+    let current = d
+        .item
+        .as_ref()
+        .and_then(|old| s.attention.questions.iter().find(|q| q.id == old.id));
+    if current != d.item.as_ref()
+        || (current.is_none() && s.attention.questions.iter().any(|q| q.kind != "reply"))
+    {
+        if !d.saved && !d.draft.text.is_empty() {
+            return changed;
+        }
+        let updated = current.cloned();
+        if let Some(q) = updated.filter(|q| !waiting(q) || ready(s) == 0) {
+            show(s, tx, Some(q))
+        } else {
+            open(s, tx)
+        }
+        return true;
+    }
+    changed
+}
+fn jump(s: &mut State, tx: &mut Tx) {
+    let Some(q) = s.decisions.as_ref().and_then(|d| d.item.clone()) else {
+        return;
+    };
+    if !s.attention.questions.contains(&q) || terminal_for(s, &q.target).is_none() {
+        return;
+    }
+    close(s, tx);
+    crate::command_ui::navigation::command(s, tx);
+    s.open_terminal(&q.target, tx);
+    if s.snapshot.selected.as_ref() == Some(&q.target) {
+        s.hide_report();
+        tx.focus_when_shown("terminal", true);
+    }
+}
+fn paragraph(value: &str) -> El {
+    text(value)
+        .font(font(15., 400.))
+        .color(color(theme::TEXT))
+        .wrap()
+}
+fn caption(value: &str) -> El {
+    text(value)
+        .font(font(13., 550.))
+        .color(color(theme::LINK))
+        .wrap()
+}
+fn origin(s: &State, q: &Question) -> String {
+    let owner = s
+        .attention
+        .agents
+        .iter()
+        .find(|a| Some(&a.id) == q.agent.as_ref() && a.target == q.target);
+    let title = owner.map_or_else(
+        || q.target.session.clone(),
+        |a| format!("{} · {}", a.provider.name(), a.title),
+    );
+    let status = match q.decision() {
+        None if q.kind == "approval" => "Approval in terminal",
+        None => "In terminal",
+        Some(v) if v.state == "answered" => "Answer saved · awaiting acknowledgement",
+        Some(v) if v.state == "follow_up" => "Follow-up saved · awaiting reply",
+        Some(v) if v.blocking => "Blocking",
+        _ => "Open",
+    };
+    format!("{title}   /   {status}")
+}
+
+pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
+    let d = s.decisions.as_ref()?;
+    let items = queue(s);
+    let pos = items.iter().position(|q| Some(*q) == d.item.as_ref());
+    let busy = d.posting.is_some() || d.saved;
+    let mut head = row()
+        .w_full()
+        .items_center()
+        .gap(6.)
+        .padding(10.)
+        .shrink_by(0.)
+        .child(
+            text(if bounds[2] < 540. {
+                "Decisions".to_owned()
+            } else {
+                format!("Decisions · {} ready", ready(s))
+            })
+            .font(font(16., 650.))
+            .color(color(theme::TEXT))
+            .grow(1.)
+            .min_w(0.)
+            .truncate(),
+        );
+    if !d.list && items.len() > 1 {
+        head = head.child(
+            chrome_button("decision-list", "All", false, |s, tx| {
+                if let Some(d) = &mut s.decisions {
+                    d.list = true;
+                    tx.focus_when_shown(CLOSE, true);
+                }
+            })
+            .disabled(busy),
+        );
+    }
+    if let Some(i) = pos.filter(|_| bounds[2] > 375. && !d.list && items.len() > 1) {
+        head = head
+            .child(
+                chrome_button("decision-prev", "Prev", false, |s, tx| cycle(s, tx, false))
+                    .disabled(busy),
+            )
+            .child(paragraph(&format!("{} / {}", i + 1, items.len())))
+            .child(
+                chrome_button("decision-next", "Next", false, |s, tx| cycle(s, tx, true))
+                    .disabled(busy),
+            );
+    }
+    head = head.child(chrome_button(CLOSE, "Close", false, close).h(if touch { 44. } else { 30. }));
+    let mut body = col().w_full().gap(12.).padding(18.).shrink_by(0.);
+    let mut foot = col().w_full().gap(8.).padding(12.).shrink_by(0.);
+    let mut buttons = row()
+        .w_full()
+        .items_center()
+        .gap(if bounds[2] < 375. { 1. } else { 6. });
+    let small = bounds[2] < 540.;
+    let mut key = "decision-empty".to_owned();
+    if s.hq_error.is_some() {
+        body = body
+            .child(controls::Feedback::Warning.row("Updates delayed. Check the server connection."))
+    }
+    if d.list && !items.is_empty() {
+        key = "decision-index".to_owned();
+        for q in items {
+            let id = q.id.clone();
+            body = body.child(
+                col()
+                    .w_full()
+                    .gap(6.)
+                    .key(format!("item-{id}"))
+                    .child(
+                        row()
+                            .w_full()
+                            .items_center()
+                            .gap(8.)
+                            .child(caption(&origin(s, q)).grow(1.).min_w(0.))
+                            .child(chrome_button(
+                                &format!("choose-{id}"),
+                                "View",
+                                true,
+                                move |s, tx| {
+                                    let item =
+                                        s.attention.questions.iter().find(|q| q.id == id).cloned();
+                                    if item.is_some() {
+                                        show(s, tx, item);
+                                    }
+                                },
+                            )),
+                    )
+                    .child(paragraph(&q.body))
+                    .child(divider()),
+            );
+        }
+    } else if let Some(q) = &d.item {
+        key = format!(
+            "decision-content-{}-{}",
+            q.id,
+            q.decision().map_or(0, |v| v.revision)
+        );
+        body = body.child(caption(&origin(s, q))).child(
+            text(&q.body)
+                .font(font(20., 650.))
+                .color(color(theme::TEXT))
+                .wrap(),
+        );
+        let editable = q.decision().is_some() && !waiting(q) && pos.is_some() && !busy;
+        if let Some(thread) = q.decision()
+            && !thread.messages.is_empty()
+        {
+            let last = thread.messages.len() - 1;
+            let first = if thread.messages[last].role == "agent" {
+                last.saturating_sub(1)
+            } else {
+                last
+            };
+            for (i, msg) in thread.messages[first..].iter().enumerate() {
+                body = body.child(
+                    col()
+                        .key(format!("latest-{i}"))
+                        .w_full()
+                        .gap(4.)
+                        .child(caption(if msg.role == "user" { "You" } else { "Agent" }))
+                        .child(paragraph(&msg.text)),
+                );
+            }
+            body = body.child(divider()).child(caption("Original context"));
+        }
+        if let Some(info) = &q.details {
+            if !info.context.is_empty() {
+                body = body.child(paragraph(&info.context));
+            }
+            for (i, group) in info.groups.iter().enumerate() {
+                if !group.heading.is_empty() {
+                    body = body.child(caption(&group.heading));
+                }
+                for (j, opt) in group.options.iter().enumerate() {
+                    let answer = format!("{} - {}", opt.label, opt.text);
+                    let label = opt.label.clone();
+                    let mut choice = row().w_full().gap(10.).items_center();
+                    if editable {
+                        choice = choice.child(
+                            chrome_button(
+                                &format!("decision-option-{i}-{j}"),
+                                &label,
+                                d.draft.text == answer,
+                                move |s, tx| {
+                                    if let Some(d) = &mut s.decisions {
+                                        d.draft = TextEdit::new(&answer);
+                                        d.dismiss = false;
+                                        d.error = None;
+                                        tx.focus_when_shown(FIELD, true);
+                                    }
+                                },
+                            )
+                            .h(36.)
+                            .min_w(40.)
+                            .fill(color(theme::FIELD)),
+                        );
+                    } else {
+                        choice = choice.child(caption(&label))
+                    }
+                    let mut desc = col().grow(1.).min_w(0.).gap(3.);
+                    if opt.recommended {
+                        desc = desc.child(caption("Recommended"))
+                    }
+                    body = body
+                        .child(divider())
+                        .child(choice.child(desc.child(paragraph(&opt.text))));
+                }
+            }
+            if let Some(rec) = &info.recommendation {
+                body = body.child(caption(rec))
+            }
+        }
+        if let Some(thread) = q.decision() {
+            let recent = if thread.messages.last().is_some_and(|m| m.role == "agent") {
+                2
+            } else {
+                1
+            };
+            for msg in thread
+                .messages
+                .iter()
+                .take(thread.messages.len().saturating_sub(recent))
+            {
+                body = body
+                    .child(divider())
+                    .child(caption(if msg.role == "user" {
+                        "Earlier · You"
+                    } else {
+                        "Earlier · Agent"
+                    }))
+                    .child(paragraph(&msg.text));
+            }
+        }
+        if pos.is_none() {
+            body = body
+                .child(
+                    caption("This request changed or closed. Your draft was not sent.")
+                        .key("stale"),
+                )
+                .child(paragraph(&d.draft.text).key("unsent"));
+            buttons = buttons.child(primary_button("decision-refresh", "Return to inbox", open));
+        } else {
+            if terminal_for(s, &q.target).is_some() {
+                buttons = buttons.child(chrome_button(
+                    "decision-jump",
+                    if small { "Session" } else { "Open session" },
+                    false,
+                    jump,
+                ));
+            }
+            if editable {
+                foot = foot.child(
+                    text_input(&d.draft, font(15., 400.))
+                        .key(FIELD)
+                        .label("Answer or follow-up")
+                        .w_full()
+                        .h(if bounds[3] < 500. { 46. } else { 68. })
+                        .padding(9.)
+                        .radius(5.)
+                        .fill(color(theme::FIELD))
+                        .color(color(theme::TEXT))
+                        .on_edit(|s: &mut State| &mut s.decisions.as_mut().unwrap().draft),
+                );
+                buttons = buttons
+                    .child(chrome_button(
+                        "decision-dismiss",
+                        if d.dismiss {
+                            if small {
+                                "Confirm"
+                            } else {
+                                "Confirm dismissal"
+                            }
+                        } else {
+                            "Dismiss"
+                        },
+                        false,
+                        |s, tx| send(s, tx, "dismiss"),
+                    ))
+                    .child(rune::el().grow(1.))
+                    .child(chrome_button(
+                        "decision-ask",
+                        if small { "Ask" } else { "Ask follow-up" },
+                        false,
+                        |s, tx| send(s, tx, "ask"),
+                    ))
+                    .child(primary_button(
+                        "decision-send",
+                        if small { "Answer" } else { "Send answer" },
+                        |s, tx| send(s, tx, "send"),
+                    ));
+            } else if busy {
+                foot = foot.child(caption(if d.saved {
+                    "Saved. Refreshing…"
+                } else {
+                    "Saving…"
+                }))
+            } else if waiting(q) {
+                body = body.child(caption(
+                    "If the agent stopped waiting, resume the session to pick up your message.",
+                ))
+            } else {
+                body = body.child(caption("Respond in the original terminal."))
+            }
+        }
+    } else {
+        body = body.child(paragraph(if !s.attention_loaded {
+            "Loading requests…"
+        } else {
+            "No open questions or approvals."
+        }));
+    }
+    if let Some(err) = &d.error {
+        foot = foot.child(controls::Feedback::Warning.row(err))
+    }
+    let content_key = key.clone();
+    let panel = controls::dialog("decision-dialog", "Decision inbox", theme::CHROME)
+        .modal_tx(true, close)
+        .on_key(move |s: &mut State, event, tx| {
+            if tx.focused() == Some(FIELD) {
+                return false;
+            }
+            if !s.decisions.as_ref().is_some_and(|d| d.list)
+                && let rune::Key::Text(k) = &event.key
+                && !event.mods.cmd
+                && !event.mods.ctrl
+                && !event.mods.alt
+                && !busy
+            {
+                if matches!(k.as_str(), "j" | "k") {
+                    cycle(s, tx, k == "j");
+                    return true;
+                }
+                if let Some(d) = &mut s.decisions
+                    && let Some(q) = d
+                        .item
+                        .as_ref()
+                        .filter(|q| q.decision().is_some() && !waiting(q))
+                    && let Some(option) = q
+                        .details
+                        .iter()
+                        .flat_map(|i| &i.groups)
+                        .flat_map(|g| &g.options)
+                        .find(|o| o.label.eq_ignore_ascii_case(k))
+                {
+                    d.draft = TextEdit::new(&format!("{} - {}", option.label, option.text));
+                    tx.focus_when_shown(FIELD, true);
+                    return true;
+                }
+            }
+            controls::scroll_key(&key, event, tx)
+        })
+        .w_full()
+        .max_w(710.)
+        .max_h((bounds[3] - 24.).max(64.))
+        .child(head)
+        .child(divider())
+        .child(
+            col()
+                .key(content_key)
+                .w_full()
+                .min_h(0.)
+                .shrink()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body),
+        )
+        .child(divider())
+        .child(foot.child(buttons));
+    Some(
+        form_overlay("decision-overlay", bounds)
+            .padding(12.)
+            .child(panel),
+    )
+}
