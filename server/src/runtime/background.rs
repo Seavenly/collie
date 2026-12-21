@@ -104,12 +104,11 @@ fn fresh(state: &CachedJobs) -> Arc<Jobs> {
 pub(crate) async fn list(config: &Path) -> Result<Vec<Value>> {
     let home = host::home()?;
     let mut cmd = Command::new(host::executable("claude").context("Missing Claude")?);
-    cmd.current_dir(home)
-        .env(
-            "CLAUDE_CONFIG_DIR",
-            config.canonicalize().unwrap_or_else(|_| config.to_owned()),
-        )
-        .args(["agents", "--json"]);
+    cmd.current_dir(home).env_remove("CLAUDE_CONFIG_DIR");
+    if let Some(config) = host::provider_config("CLAUDE_CONFIG_DIR", config)? {
+        cmd.env("CLAUDE_CONFIG_DIR", config.canonicalize().unwrap_or(config));
+    }
+    cmd.args(["agents", "--json"]);
     let bytes = provider::output(cmd, 512 * 1024, 2, false).await?;
     Ok(serde_json::from_slice(&bytes)?)
 }

@@ -29,6 +29,22 @@ pub fn home() -> Result<PathBuf> {
     variable("HOME").context("Missing home directory")
 }
 
+/// The directory to name in `key` for a provider started with `config`, or
+/// None when `config` is the provider's default directory. Claude Code reads
+/// its global settings, including user-scoped MCP servers, from ~/.claude.json
+/// only while CLAUDE_CONFIG_DIR is unset, so callers remove the variable when
+/// this returns None.
+pub fn provider_config(key: &str, config: &Path) -> Result<Option<PathBuf>> {
+    let name = if key == "CLAUDE_CONFIG_DIR" {
+        ".claude"
+    } else {
+        ".codex"
+    };
+    let default = home()?.join(name);
+    let resolve = |p: &Path| p.canonicalize().or_else(|_| std::path::absolute(p));
+    Ok((resolve(config)? != resolve(&default)?).then(|| config.to_owned()))
+}
+
 pub fn create(path: &Path) -> Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)?;
     Ok(())

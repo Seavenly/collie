@@ -108,8 +108,12 @@ pub(super) fn program(
     let mut command = Command::new(
         host::executable(provider).context("Provider is unavailable on the Rex host.")?,
     );
+    let key = config_key(provider);
+    command.env_remove(key);
+    if let Some(config) = host::provider_config(key, config)? {
+        command.env(key, config);
+    }
     command
-        .env(config_key(provider), config)
         .env("COLLIE_HQ_STATE", root)
         .env_remove("COLLIE_PRIVATE_COMMAND_PID")
         .env_remove("COLLIE_HQ_LAUNCH");

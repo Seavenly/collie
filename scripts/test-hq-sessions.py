@@ -1723,11 +1723,11 @@ Should I start a canary after review?
         transcript.write_text(json.dumps(header) + "\n")
         assert request(recovery) == {"status": "verified"}
         if provider == "claude":
-            other = Path(env["CODEX_HOME"]) / "sessions/2026/11/24" / f"rollout-test-{conversation}.jsonl"
+            other = provider_dir(env, "codex") / "sessions/2026/11/24" / f"rollout-test-{conversation}.jsonl"
             other_header = {"type": "session_meta", "payload": {"id": conversation, "cwd": "/other"}}
             conflict = transcript.parent.parent / "conflict" / transcript.name
         else:
-            other = Path(env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / f"{conversation}.jsonl"
+            other = provider_dir(env, "claude") / "projects" / "fixture" / f"{conversation}.jsonl"
             other_header = {"type": "user", "sessionId": conversation, "cwd": "/other"}
             conflict = transcript.with_name(f"rollout-copy-{conversation}.jsonl")
         other.parent.mkdir(parents=True, exist_ok=True)
