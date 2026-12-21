@@ -1364,7 +1364,9 @@ with no prompt or approval open, since those end with the process, as do any
 background commands the agent still runs. From another terminal,
 `collie-hq restart --conversation ID` does the same.
 
-Choose **Archive task…** from the tracked terminal's **Actions** menu and confirm to close it. The
+In **Sessions**, right-click or hold a tracked agent and choose **Archive
+session…**. You can also choose **Archive task…** from the tracked terminal's
+**Actions** menu. Confirm the conversation name to close it. The
 current HQ service verifies the conversation before closing its Rex pane
 and preserves any other panes in the tab. **Undo** becomes available after
 HQ records the archive. You can also

@@ -46,7 +46,11 @@ fn capture(s: &State, focus: Surface) -> Option<RoutedTerminal> {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &Tx) -> bool {
-    let focused = focused_surface(s, tx);
+    let focused = if s.terminal_touch_selection.is_some() {
+        None
+    } else {
+        focused_surface(s, tx)
+    };
     let changed = s.terminal_ime.focused != focused;
     s.terminal_ime.focused = focused;
     let cancel = s.terminal_ime.marked.as_ref().is_some_and(|marked| {

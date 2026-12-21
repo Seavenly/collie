@@ -1366,6 +1366,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                     }
                 }),
         )
+        .children(crate::terminal::selection::touch_actions_overlay(s))
         .children(crate::command_ui::terminal_tools::popover(s, touch_controls, folded, content_bounds))
         .children(crate::command_ui::sidebar::menu(s, touch_controls))
         .children(crate::command_ui::inspector::panel_options(s, touch_controls))
@@ -2515,8 +2516,8 @@ pub(crate) fn compact_composer(
     // Reserve the same input row before and after inline shortcuts open.
     let input_height = if tight { 46.0 } else if inline_keys { 48.0 } else { 50.0 };
     let preview = review.then_some(terminal::ReviewTerminal::Agent);
-    if let Some(bar) = terminal::selection::touch_bar(s, preview) {
-        return bar;
+    if let Some(anchor) = terminal::selection::selection_anchor(s, preview) {
+        return anchor;
     }
 
     let drafts = if review {

@@ -1,4 +1,3 @@
-use crate::ui::ActionAvailability;
 use std::time::Instant;
 
 use collie::{
@@ -21,11 +20,24 @@ pub(crate) struct CopyRequest {
     touch: bool,
 }
 
-pub(crate) struct TouchSelection(RoutedTerminal);
+pub(crate) struct TouchSelection {
+    visit: RoutedTerminal,
+    grid: rune::Live<[f32; 4]>,
+    drag: Option<TouchDrag>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TouchDrag {
+    Grid,
+    Actions,
+}
 
 impl TouchSelection {
     fn current(&self, s: &State) -> bool {
-        let terminal = &self.0;
+        Self::visible(&self.visit, s)
+    }
+
+    fn visible(terminal: &RoutedTerminal, s: &State) -> bool {
         let surface = terminal.preview().map_or(Surface::Command, Surface::Review);
         (s.compact_layout || cfg!(target_os = "android"))
             && visible_target(s, surface) == Some(terminal.target())
@@ -72,8 +84,12 @@ pub(super) fn copy_screen(s: &mut State, screen: &RoutedTerminal, tx: &mut Tx) {
 }
 
 pub(super) fn begin_touch(s: &mut State, terminal: RoutedTerminal, tx: &mut Tx) {
-    let touch = TouchSelection(terminal);
-    if !touch.current(s) || touch.0.frame(s).is_none() {
+    let touch = TouchSelection {
+        visit: terminal,
+        grid: rune::Live::new([0.; 4]),
+        drag: None,
+    };
+    if !touch.current(s) || touch.visit.frame(s).is_none() {
         return;
     }
     cancel_touch(s, tx, false);
@@ -83,17 +99,17 @@ pub(super) fn begin_touch(s: &mut State, terminal: RoutedTerminal, tx: &mut Tx) 
     tx.announce("Drag to select terminal text", rune::LiveRegion::Polite);
     s.send(
         touch
-            .0
+            .visit
             .selection(SelectionAction::Pointer(SelectionEvent::Cancel)),
     );
-    tx.focus(touch.0.focus(), false);
+    tx.blur();
     s.terminal_touch_selection = Some(touch);
 }
 
 pub(super) fn touch_active(s: &State, terminal: &RoutedTerminal) -> bool {
     s.terminal_touch_selection
         .as_ref()
-        .is_some_and(|touch| &touch.0 == terminal && touch.current(s))
+        .is_some_and(|touch| &touch.visit == terminal && touch.current(s))
 }
 
 pub(super) fn touch_drag(
@@ -107,7 +123,12 @@ pub(super) fn touch_drag(
     if !touch_active(s, terminal) {
         return false;
     }
-    let repaint = !s.notice.is_empty();
+    // Hide the actions from the start of a new drag until release, even if
+    // the worker has not yet replaced the previous selection in its frame.
+    if let Some(touch) = &mut s.terminal_touch_selection {
+        touch.drag = (event.phase != Phase::Up).then_some(TouchDrag::Grid);
+    }
+    let repaint = event.phase != Phase::Move || !s.notice.is_empty();
     if s.send(terminal.selection(SelectionAction::Pointer(pointer(
         event, tx, cells, first_row,
     )))) && !repaint
@@ -117,14 +138,17 @@ pub(super) fn touch_drag(
     true
 }
 
-fn cancel_touch(s: &mut State, tx: &mut Tx, restore_focus: bool) -> bool {
-    let Some(TouchSelection(terminal)) = s.terminal_touch_selection.take() else {
+fn cancel_touch(s: &mut State, tx: &mut Tx, clear_focus: bool) -> bool {
+    let Some(TouchSelection {
+        visit: terminal, ..
+    }) = s.terminal_touch_selection.take()
+    else {
         return false;
     };
     if terminal.current(s) {
         s.send(terminal.selection(SelectionAction::Pointer(SelectionEvent::Cancel)));
-        if restore_focus {
-            tx.focus_when_shown(terminal.focus(), false);
+        if clear_focus {
+            tx.blur();
         }
     }
     true
@@ -163,57 +187,159 @@ fn copy_touch(s: &mut State, tx: &mut Tx) {
     else {
         return;
     };
-    let terminal = touch.0.clone();
+    let terminal = touch.visit.clone();
     if copy(s, terminal) {
         cancel_touch(s, tx, true);
     }
 }
 
-pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
+// Keep an anchor in place of the composer without reserving an input row.
+pub(crate) fn selection_anchor(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
     let touch = s.terminal_touch_selection.as_ref()?;
-    if touch.0.preview() != preview || !touch.current(s) {
+    (touch.visit.preview() == preview && touch.current(s))
+        .then(|| rune::el().key("terminal-touch-selection").w_full().h(1.0))
+}
+
+const RANGE: &str = "terminal-touch-range";
+
+// Mount the anchor inside the scrolling grid so it follows panning and zoom.
+pub(super) fn grid_anchors(
+    s: &State,
+    frame: &super::TerminalFrame,
+    cells: CellSize,
+    window: std::ops::Range<usize>,
+) -> Option<El> {
+    let touch = s.terminal_touch_selection.as_ref()?;
+    let mut rows = frame
+        .rows
+        .get(window.clone())?
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| Some((index, row.selected.as_ref()?)));
+    let range = rows.next().map(|(first, span)| {
+        let last = rows.next_back().map_or(first, |(index, _)| index);
+        rune::el()
+            .key(RANGE)
+            .absolute(
+                f32::from(*span.start()) * cells.width,
+                first as f32 * cells.height,
+            )
+            .size(
+                span.len() as f32 * cells.width,
+                (last - first + 1) as f32 * cells.height,
+            )
+    });
+    Some(
+        rune::el()
+            .absolute(0., 0.)
+            .size(
+                f32::from(frame.columns) * cells.width,
+                window.len() as f32 * cells.height,
+            )
+            .children(range)
+            .child(
+                rune::el()
+                    .absolute(0., -(window.start as f32) * cells.height)
+                    .size(cells.width, cells.height)
+                    .drawn_rect_into(&touch.grid),
+            ),
+    )
+}
+
+// A deliberate tap activates the button. A swipe starting on it instead
+// selects from the cell underneath, using the grid's drawn origin and zoom.
+fn drag_through(s: &mut State, event: &mut Drag, tx: &mut Tx) {
+    let Some(touch) = s
+        .terminal_touch_selection
+        .as_ref()
+        .filter(|touch| event.touch() && touch.current(s))
+    else {
+        return;
+    };
+    if event.phase == Phase::Down {
+        event.set_data_rect(touch.grid.get());
+        return;
+    }
+    let [left, top, width, height] = event.data_rect();
+    if width <= 0. || height <= 0. {
+        return;
+    }
+    let visit = touch.visit.clone();
+    let cells = CellSize { width, height };
+    let [x, y] = event.window_point();
+    let mut drag = *event;
+    drag.x = x - left;
+    drag.y = y - top;
+    if touch.drag != Some(TouchDrag::Actions) {
+        if event.phase != Phase::Move || event.dx.hypot(event.dy) < 8. {
+            return;
+        }
+        let mut press = drag;
+        press.phase = Phase::Down;
+        press.x -= event.dx;
+        press.y -= event.dy;
+        touch_drag(s, &visit, &press, tx, cells, 0);
+    }
+    touch_drag(s, &visit, &drag, tx, cells, 0);
+    if event.phase == Phase::Move
+        && let Some(touch) = &mut s.terminal_touch_selection
+    {
+        touch.drag = Some(TouchDrag::Actions);
+    }
+}
+
+pub(crate) fn touch_actions_overlay(s: &State) -> Option<El> {
+    use crate::{theme, ui};
+    let touch = s.terminal_touch_selection.as_ref()?;
+    if touch.drag == Some(TouchDrag::Grid) || !touch.current(s) || s.compact_drawer.is_some() {
         return None;
     }
-    let rows = touch.0.frame(s)?.rows.iter().filter(|row| row.selected.is_some()).count();
-    let hint = match rows {
-        0 => "Drag to select text".to_owned(),
-        1 => "Text selected".to_owned(),
-        n => format!("{n} rows selected"),
+    // Keep the pressed control mounted until Up so Rune retains its pointer.
+    let forwarding = touch.drag == Some(TouchDrag::Actions);
+    let selected = touch
+        .visit
+        .frame(s)?
+        .rows
+        .iter()
+        .any(|row| row.selected.is_some());
+    let (anchor, action) = if selected {
+        (
+            RANGE,
+            ui::primary_button("terminal-touch-copy", "Copy", copy_touch)
+                .label("Copy terminal selection")
+                .h(44.0)
+                .w(76.0),
+        )
+    } else {
+        (
+            "terminal-touch-selection",
+            ui::label("Drag to select text")
+                .key("terminal-selection-status")
+                .role("status")
+                .px(8.0),
+        )
     };
-    use crate::{theme, ui};
     Some(
         row()
-            .key("terminal-touch-selection")
-            .w_full()
-            .h(if preview == Some(ReviewTerminal::Tuicr) {
-                44.0
-            } else {
-                50.0
-            })
-            .px(6.0)
-            .gap(4.0)
+            .key("terminal-selection-actions")
             .items_center()
+            .padding(3.0)
+            .gap(4.0)
+            .radius(8.0)
             .fill(ui::color(theme::CHROME))
+            .border(1., ui::color(theme::BORDER))
+            .opacity(if forwarding { 0.0 } else { 1.0 })
+            .child(action.on_drag(drag_through))
             .child(
-                ui::label(&hint)
-                    .key("terminal-selection-status")
-                    .role("status")
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .child(
-                ui::chrome_button("terminal-touch-cancel", "Cancel", false, |s, tx| {
+                ui::chrome_button("terminal-touch-cancel", "×", false, |s, tx| {
                     cancel_touch(s, tx, true);
                 })
-                .h(44.0),
+                .label("Cancel text selection")
+                .size(44.0, 44.0)
+                .on_drag(drag_through),
             )
-            .child(
-                ui::primary_button("terminal-touch-copy", "Copy", copy_touch)
-                    .label("Copy terminal selection")
-                    .disable_action_if(rows == 0)
-                    .h(44.0),
-            ),
+            .anchored(anchor, rune::Side::Top, rune::Align::Center, 12.0)
+            .anchored_in("workspace-inset"),
     )
 }
 
@@ -443,7 +569,14 @@ fn mouse_input(action: &str, (x, y): (u16, u16), ctrl: bool) -> TerminalInput {
 
 fn pointer(event: &Drag, tx: &Tx, cells: CellSize, first_row: usize) -> SelectionEvent {
     let pointer = || SelectionPointer {
-        x: event.x,
+        // The first cell sits against Android's back-gesture edge. Let a
+        // finger start slightly inside the next cell and still catch column
+        // one. Preserve precise adjustments, mouse and rectangular drags.
+        x: if event.touch() && event.phase == Phase::Down && event.x < 1.5 * cells.width {
+            0.0
+        } else {
+            event.x
+        },
         y: event.y + first_row as f32 * cells.height,
         cell_width: cells.width,
         cell_height: cells.height,
@@ -487,7 +620,8 @@ pub(crate) fn poll_copy(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     if !copy.visit.current(s)
-        || (copy.visit.preview().is_some() && tx.focused() != Some(copy.visit.focus()))
+        || (copy.touch && !TouchSelection::visible(&copy.visit, s))
+        || (!copy.touch && copy.visit.preview().is_some() && tx.focused() != Some(copy.visit.focus()))
     {
         return false;
     }

@@ -234,6 +234,13 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
             }
         }
     }
+    let archive_owner = s.active_terminal_agent(target)
+        .filter(|agent| !agent.background_viewer)
+        .map(|agent| agent.id.clone());
+    if archive_owner.is_some() {
+        menu = menu.separator().item(PopupItem::new("archive-task", "Archive session…")
+            .enabled(super::tabs::actions::space_online(s, &target.session)));
+    }
     let target = target.clone();
     let anchor = if s.compact_layout {
         rune::PopupAnchor::from(format!("block/{}", target.block))
@@ -245,6 +252,13 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
             return;
         }
         match item {
+            Some("archive-task") if super::tabs::actions::space_online(s, &target.session)
+                && s.active_terminal_agent(&target).is_some_and(|agent| {
+                    !agent.background_viewer && archive_owner.as_ref() == Some(&agent.id)
+                }) =>
+            {
+                s.ask_terminal_close(target, tx);
+            }
             Some("rename-task") => super::rename::task(s, &target, tx),
             Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
             Some("return-task-wait") if s.hq_worker.is_some() => {

@@ -35,6 +35,10 @@ that edge, tap Close, or tap the dimmed area to dismiss it. Spaces and Agents
 can be collapsed independently.
 Hold a Space, agent task, or terminal tab for its contextual actions. Agent tasks
 offer Rename and Pin, plus wait actions when Collie Server is connected.
+In **Sessions**, hold a tracked agent and choose **Archive session…**.
+Check the conversation name before confirming. You can archive another
+conversation without switching to it. Plain shells and background viewers
+do not offer this action.
 To capture a scroll problem, open **Terminal actions > Record scroll trace**
 and reproduce it within 15 seconds. Then choose **Attach scroll trace** and
 press **Enter** after Rex pastes the path. The trace records touch timing,
@@ -50,9 +54,12 @@ the grid for everyone viewing that terminal. Find it under **Terminal actions**
 when **Report** is in the toolbar.
 Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
 normal typing. To copy part of the output, choose **Select text** from
-**Terminal actions** or hold the terminal to open its menu. Drag across
-the text, then tap **Copy**. **Cancel**, Escape, or Android Back returns
-to terminal input. To copy without dragging, choose **Copy terminal screen**.
+**Terminal actions** or hold the terminal to open its menu. Selection hides
+the keyboard and preserves your draft. Drag across the text and lift your
+finger to show **Copy** near the highlight. Drag again to replace the
+selection, even if you start on **Copy**. To include the first character,
+start in the first cell or the left half of the second. Tap **Copy** to
+finish, or use **×**, Escape, or Android Back to cancel. To copy without dragging, choose **Copy terminal screen**.
 It copies the current Rex grid, joins soft wraps and leaves out surrounding
 scrollback. The same command is available in Review's terminal menu.
 Choose **Find output** in **Terminal actions** to search scrollback. The

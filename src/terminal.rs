@@ -390,6 +390,7 @@ pub(super) fn view(s: &State, layout: ViewLayout) -> El {
                                 .h_full()
                                 .live_offset(&s.touch_scroll.offset)
                                 .child(content)
+                                .children(selecting.then(|| selection::grid_anchors(s, frame, cells, 0..frame.rows.len())).flatten())
                                 .children(edge(before, true))
                                 .children(edge(after, false))
                                 .children(caret_overlay)
@@ -1011,6 +1012,7 @@ fn preview_window(
             });
             content = if selecting {
                 content.touch_drags_at_once()
+                    .children(selection::grid_anchors(s, frame, cells, window.clone()))
             } else {
                 content.touch_drag_axis(false)
             };

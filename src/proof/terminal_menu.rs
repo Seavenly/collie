@@ -284,20 +284,56 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     step(rt);
     ensure!(rt.find("terminal-touch-selection").is_some());
     let end = grid[0] + 12.8 * cell;
+    // A late focus callback from a closing menu must not turn the terminal
+    // into a software keyboard destination while selection owns touch input.
+    rt.update(|_, tx| tx.focus("terminal", false));
+    step(rt);
+    super::terminal_ime::preedit(rt, "unwanted composition");
+    ensure!(rt.find("terminal-ime-preedit").is_none());
+    // Start just inside the second cell, away from Android's edge gesture.
+    let edge = grid[0] + 1.35 * cell;
+    rt.touch(22, rune::TouchPhase::Started, edge, y, 1.8);
+    rt.touch(22, rune::TouchPhase::Moved, end, y, 1.85);
+    step(rt);
+    ensure!(rt.find("terminal-touch-copy").is_none(), "Copy should hide while dragging");
+    rt.touch(22, rune::TouchPhase::Ended, end, y, 1.9);
+    wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| {
+        frame.rows[0].selected.as_ref().is_some_and(|span| *span.start() == 0)
+    })).context("Touch selection should include the first column")?;
+    ensure!(rt.find("terminal-touch-copy").is_some());
+    // Intentionally put Copy over another line, then start a fresh selection
+    // on the button. Moving the finger must not activate Copy or exit.
+    let lower = y + 4. * crate::terminal::CELL_H;
+    rt.touch(23, rune::TouchPhase::Started, x, lower, 1.91);
+    rt.touch(23, rune::TouchPhase::Moved, end, lower, 1.92);
+    rt.touch(23, rune::TouchPhase::Ended, end, lower, 1.93);
+    wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|f| f.rows[4].selected.is_some()))?;
+    let (cx, cy) = rt.find("terminal-touch-copy").context("Copy over the grid")?;
+    let covered = ((cy - grid[1]) / crate::terminal::CELL_H).floor() as usize;
+    ensure!((1..4).contains(&covered));
+    rt.touch(24, rune::TouchPhase::Started, cx, cy, 1.94);
+    rt.touch(24, rune::TouchPhase::Moved, cx + 55., cy, 1.95);
+    step(rt);
+    wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|f| f.rows[covered].selected.is_some()))
+        .context("Drag should reach the cells before release")?;
+    rt.touch(24, rune::TouchPhase::Moved, cx + 73., cy, 1.96);
+    step(rt);
+    rt.touch(24, rune::TouchPhase::Ended, cx + 73., cy, 1.97);
+    step(rt);
+    ensure!(rt.find("terminal-touch-copy").is_some(), "Copy must return after a drag through the button");
+    ensure!(rt.state.terminal_touch_selection.is_some());
+    // Replace that selection with a precise substring without leaving the mode.
     rt.touch(7, rune::TouchPhase::Started, x, y, 2.0);
     rt.touch(7, rune::TouchPhase::Moved, end, y, 2.05);
     rt.touch(7, rune::TouchPhase::Ended, end, y, 2.1);
-    wait(rt, |s| {
-        s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()))
-    })?;
+    wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|f| f.rows[0].selected.is_some()))?;
     screenshot(rt, &dir.join("terminal-touch-selection.png"))?;
     let tree = rt.accessibility_json();
     let copy = super::accessibility_node(&tree, "terminal-touch-copy").context("Copy selection")?;
     ensure!(copy["name"] == "Copy terminal selection", "Accessible Copy action: {copy}");
     let (x_copy, y_copy) = rt.find("terminal-touch-copy").context("Copy action")?;
+    ensure!((y_copy - y).abs() > 32. && (y_copy - y).abs() < 100.,
+        "Copy must float near but clear of the selection, got {y_copy} for {y}");
     rt.touch(8, rune::TouchPhase::Started, x_copy, y_copy, 3.0);
     rt.touch(8, rune::TouchPhase::Ended, x_copy, y_copy, 3.05);
     wait(rt, |_| {

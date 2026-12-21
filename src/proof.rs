@@ -1646,12 +1646,37 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     capture_still(&mut rt, "agent-context-menu.png")?;
     android_back(&mut rt);
     ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions) && rt.state.popup_menu.is_none());
+    // A long press must act on the chosen row without navigating away.
+    rt.update(|s, _| {
+        s.attention.agents.push(serde_json::from_value(serde_json::json!({
+            "id":"sidebar-review", "provider":"codex", "title":"Review the changes",
+            "session":"session:demo", "block":"block:review", "starting":false
+        })).unwrap());
+    });
+    for _ in 0..20 { step(&mut rt); }
+    let (x, y) = rt.find("block/block:review").context("Other session")?;
+    rt.touch(3, rune::TouchPhase::Started, x, y, 1.76);
+    for _ in 0..44 { step(&mut rt); }
+    rt.touch(3, rune::TouchPhase::Ended, x, y, 2.51);
+    step(&mut rt);
+    capture_still(&mut rt, "sidebar-archive-menu.png")?;
+    tap(&mut rt, "context-menu-item-archive-task")?;
+    visible_controls(&rt, &["confirm-close", "cancel-close"])?;
+    let confirm = rt.state.confirm_close.as_ref().context("Archive confirmation")?;
+    ensure!(confirm.target.block == "block:review" && confirm.owner.is_some()
+        && rt.state.snapshot.selected == state && state.as_ref() != Some(&confirm.target));
+    capture_still(&mut rt, "sidebar-archive-confirm.png")?;
+    tap(&mut rt, "cancel-close")?;
+    ensure!(rt.state.confirm_close.is_none() && rt.state.snapshot.selected == state
+        && rt.state.compact_drawer == Some(ui::Drawer::Sessions));
+    rt.update(|s, _| s.attention.agents.retain(|a| a.id != "sidebar-review"));
+    for _ in 0..20 { step(&mut rt); }
     tap_sidebar_option(&mut rt, "group-agents")?;
     for i in 0..2 {
         for _ in 0..20 { step(&mut rt); }
         let (x, y) = rt.find("block/block:demo").context("Grouped agent")?;
         let above = y < rt.find("block/block:review").context("Other agent")?.1;
-        let t = 1.8 + i as f64;
+        let t = 2.6 + i as f64;
         rt.touch(2, rune::TouchPhase::Started, x, y, t);
         for _ in 0..44 { step(&mut rt); }
         rt.touch(2, rune::TouchPhase::Ended, x, y, t + 0.75);

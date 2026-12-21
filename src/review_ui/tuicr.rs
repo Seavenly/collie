@@ -209,7 +209,7 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
     });
     let touch = s.compact_layout || cfg!(target_os = "android");
     let controls = terminal::search::bar(s, Some(terminal::ReviewTerminal::Tuicr), touch.then_some(48.0))
-        .or_else(|| terminal::selection::touch_bar(s, Some(terminal::ReviewTerminal::Tuicr)))
+        .or_else(|| terminal::selection::selection_anchor(s, Some(terminal::ReviewTerminal::Tuicr)))
         .or_else(|| {
             if !touch {
                 return None;
