@@ -281,11 +281,21 @@ pub struct Standing {
     pub updated: u64,
     #[serde(default)]
     pub source: StandingSource,
+    #[serde(default)]
+    pub handoff: Option<Handoff>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Handoff {
+    pub summary: String,
+    pub decisions: Vec<String>,
+    pub updated: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StandingSource {
+    Brief,
     Reply,
     #[default]
     #[serde(other)]

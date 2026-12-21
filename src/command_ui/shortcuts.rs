@@ -219,6 +219,7 @@ fn prefix(s: &State) -> Vec<Shortcut> {
             rows.push(binding("Review a local branch in tuicr", "B"));
         }
         if !s.today.open {
+            rows.push(binding("Catch up on this session", "U"));
             rows.push(binding("Toggle Spaces and Agents", "Ctrl-B"));
         }
         if s.hq_worker.is_some() && super::split::has_controls(s) {

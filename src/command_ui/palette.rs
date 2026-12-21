@@ -296,6 +296,16 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "Codex Claude quota limit reset",
         crate::usage_ui::open,
     ));
+    if terminal_commands && !s.today.open && !s.review.open && !s.epic.open
+        && !s.show_notifications && visit.terminal.is_some()
+    {
+        commands.push(command(
+            "catch-up",
+            "Catch up on this session",
+            "summary handoff recap decisions",
+            crate::catch_up::open,
+        ));
+    }
     if !s.show_notifications && crate::notifications::available(s) {
         commands.push(command(
             "notifications",

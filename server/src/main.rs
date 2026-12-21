@@ -54,11 +54,23 @@ fn hook(provider: &str) -> Result<()> {
     // A successful tool result can follow an arbitrarily long build log.
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes)?;
-    if collie_server::terminal::hooks::record(provider, &bytes)? {
-        if provider == "codex" {
-            println!("{{}}");
+    use collie_server::terminal::hooks::Outcome;
+    match collie_server::terminal::hooks::record(provider, &bytes)? {
+        Outcome::Handoff => {
+            let response = serde_json::json!({"hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": include_str!("terminal/hooks/handoff.txt").trim()
+            }});
+            println!("{response}");
+            return Ok(());
         }
-        return Ok(());
+        Outcome::Handled => {
+            if provider == "codex" {
+                println!("{{}}");
+            }
+            return Ok(());
+        }
+        Outcome::Legacy => {}
     }
     let mut child = compatibility_script()?
         .arg(format!("{provider}-hook"))

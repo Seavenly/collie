@@ -28,7 +28,7 @@ fn read(path: &Path) -> Result<Value> {
     Ok(serde_json::from_reader(file.take(LIMIT + 1))?)
 }
 
-pub(super) fn settings() -> Result<Option<Settings>> {
+pub(super) fn configuration() -> Result<Value> {
     let config = host::variable("XDG_CONFIG_HOME").unwrap_or(host::home()?.join(".config"));
     let folder = if config.join("collie").exists() {
         "collie"
@@ -37,9 +37,13 @@ pub(super) fn settings() -> Result<Option<Settings>> {
     };
     let path = config.join(folder).join("turn-briefs.json");
     if !path.try_exists()? {
-        return Ok(None);
+        return Ok(Value::Null);
     }
-    parse_settings(&read(&path)?)
+    read(&path)
+}
+
+pub(super) fn settings() -> Result<Option<Settings>> {
+    parse_settings(&configuration()?)
 }
 fn parse_settings(value: &Value) -> Result<Option<Settings>> {
     if value["enabled"] != true {

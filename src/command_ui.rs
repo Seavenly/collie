@@ -2296,6 +2296,7 @@ fn workspace_modal_open(s: &State) -> bool {
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
         || s.archive_retention.is_some()
+        || s.catch_up.is_some()
         || s.usage.is_some()
         || crate::review_ui::drafts::library_open(s)
         || crate::review_ui::drafts::commenting_over_report(s)
@@ -2311,6 +2312,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
         || s.archive_retention.is_some()
+        || s.catch_up.is_some()
         || s.usage.is_some()
     {
         return false;

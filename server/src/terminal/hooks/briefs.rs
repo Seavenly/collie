@@ -13,6 +13,10 @@ use std::{
     time::Duration,
 };
 
+pub(super) fn agent_handoffs() -> bool {
+    writer::configuration().is_ok_and(|config| config["agent_handoffs"] == true)
+}
+
 pub(super) fn codex_enabled() -> bool {
     writer::settings()
         .ok()

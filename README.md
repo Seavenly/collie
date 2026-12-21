@@ -975,6 +975,27 @@ from provider dialogs and handwritten asks have their own lifecycle.
 short excerpt from the provider's latest completed reply. The host keeps at
 most 60 reply excerpts.
 
+### Catch up on demand
+
+In Command, choose **Catch up on this session** in the command palette
+(**Command-Shift-P** on Mac). With the optional Ctrl-A prefix enabled, press
+**Ctrl-A** then **U**. The dialog sits above the terminal. Use Page Up,
+Page Down, Home or End to scroll and Escape to return. Opening it reads
+the current session snapshot and costs no model tokens.
+
+The dialog shows a published handoff, a newer turn brief when available,
+or a last-reply excerpt. It includes recent notes and explicit questions
+or approvals, excluding questions inferred from prose. Answer in the
+original session. The update times refer to when the text was written.
+
+To try agent-written handoffs on a Rex host, add `"agent_handoffs": true`
+to its `turn-briefs.json` (see below). This option is independent of the
+background writer's `enabled` flag. On the next tracked Claude or Codex
+start or resume, Collie asks the primary agent to use `collie-hq update-task`
+at meaningful milestones. Each call replaces the prior summary and its
+decisions. Existing conversations can publish immediately with the same
+command. Remove the flag to stop adding the instruction to new sessions.
+
 ### Turn briefs
 
 With turn briefs on, a small model reads each enabled conversation's completed turn and
@@ -1485,6 +1506,9 @@ python3 scripts/check-offline.py
 
 # Deterministic UI fixture rendered by Rune, without a GPU.
 COLLIE_DEMO=1 ./target/debug/collie --proof artifacts
+
+# Catch up via the terminal prefix and command palette. Check focus and terminal geometry.
+COLLIE_DEMO=1 COLLIE_CATCH_UP_PROOF=1 ./target/debug/collie --proof artifacts
 
 # Today's whole-inbox view and Done, Dismiss and Drop, from a fake inbox fixture.
 COLLIE_DEMO=1 COLLIE_TODAY_INBOX_PROOF=1 ./target/debug/collie --proof artifacts

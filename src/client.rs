@@ -4,6 +4,7 @@ mod archive_resume_ui;
 mod archive_retention_ui;
 mod rex_ui;
 mod bundle;
+mod catch_up;
 mod command_ui;
 mod connection_ui;
 mod epic_ui;
@@ -106,6 +107,7 @@ pub struct State {
     rex_details: Option<rex_ui::Dialog>,
     kept_previews: Vec<rex_ui::Preview>,
     archive_retention: Option<archive_retention_ui::Dialog>,
+    catch_up: Option<catch_up::Dialog>,
     usage: Option<usage_ui::Dialog>,
     archive_undo: Option<notifications::ArchiveUndo>,
     close_focus: Option<CloseFocus>,
@@ -1704,6 +1706,7 @@ fn init() -> State {
         rex_cache: None,
         rex_details: None,
         kept_previews: Vec::new(),
+        catch_up: None,
         usage: None,
         archive_undo: None,
         close_focus: None,
@@ -2496,6 +2499,10 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.key == rune::Key::Escape && s.retry_send.is_some() {
         terminal::composer::retry::keep(s, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.catch_up.is_some() {
+        catch_up::close(s, tx);
         return true;
     }
     if event.key == rune::Key::Escape && s.usage.is_some() {

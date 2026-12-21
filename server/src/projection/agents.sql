@@ -24,10 +24,14 @@ SELECT a.rowid AS page_key, a.id, a.provider, a.session, a.block, a.title, a.cwd
     WHEN s.agent IS NOT NULL AND (b.agent IS NULL OR s.updated >= b.written) THEN json_object(
         'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
     )
-    WHEN b.agent IS NOT NULL AND (r.agent IS NULL OR b.written >= r.updated) THEN json_object(
+    WHEN b.agent IS NOT NULL AND (r.agent IS NULL OR b.written >= r.updated) THEN json_patch(json_object(
         'summary', b.standing, 'decisions', json(b.decisions), 'updated', b.written,
         'source', 'brief'
-    )
+    ), json_object(
+        'handoff', CASE WHEN s.agent IS NOT NULL THEN json_object(
+            'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
+        ) END
+    ))
     WHEN s.agent IS NOT NULL THEN json_object(
         'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
     )

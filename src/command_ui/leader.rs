@@ -417,6 +417,10 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             super::worktrees::open_lazygit(s, tx);
             "lazygit_split"
         }
+        b'u' if terminal == Terminal::Main && !s.today.open => {
+            crate::catch_up::open(s, tx);
+            "catch_up"
+        }
         b'c' if s.hq_worker.is_some() && terminal == Terminal::Main => {
             s.begin_launch(tx);
             "new_agent"
@@ -596,6 +600,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         .map(|(key, action)| (key.to_owned(), action))
         .collect();
     go.extend(pick(&[
+        (main && command_view, "U", "Catch up on this session"),
         (main, "H J K L", "Move between panes"),
         (terminal == Terminal::Anywhere, "← →", "Move between panes"),
         (true, "N / P", "Next or previous agent"),
