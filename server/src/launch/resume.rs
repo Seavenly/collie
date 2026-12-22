@@ -95,11 +95,31 @@ impl Agent {
         config: &Path,
         expected: Option<Option<&str>>,
     ) -> Result<Evidence> {
-        let jobs = if self.provider == "claude" {
-            wait(runtime::background::list(config)).unwrap_or_default()
+        self.inspect_for_restart(db, config, expected, None)
+    }
+
+    fn inspect_for_restart(
+        &self,
+        db: &Connection,
+        config: &Path,
+        expected: Option<Option<&str>>,
+        closing: Option<&std::collections::HashSet<i32>>,
+    ) -> Result<Evidence> {
+        let mut jobs = if self.provider == "claude" {
+            let list = wait(runtime::background::list(config));
+            if closing.is_some() {
+                list.context(
+                    "Could not check Claude for active work. Retry when Claude is available.",
+                )?
+            } else {
+                list.unwrap_or_default()
+            }
         } else {
             Vec::new()
         };
+        if let Some(pids) = closing {
+            restart::check_interactive(&mut jobs, &self.thread, pids)?;
+        }
         let job = background(&jobs, &self.thread)?;
         if let Some(expected) = expected {
             ensure!(

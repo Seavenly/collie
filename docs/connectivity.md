@@ -493,7 +493,11 @@ When the original space survives, Rex restores the saved window position.
 
 The restart endpoint and `restart --conversation ID` check for a working
 turn, unresolved approvals, provider prompts and active cleanup before
-closing. They refuse background viewers and self-restarts. A successful
+closing. They refuse background viewers and self-restarts. When Claude lists
+an interactive session, Collie requires a single idle match whose PID belongs
+to the terminal being restarted. Busy agents and background shells must
+finish first. Restarting restores the conversation and its saved links.
+It cannot restore running child processes. A successful
 close reserves the replacement and waits up to ten seconds for the old
 processes to exit. If launch fails, the task remains in Archive.
 

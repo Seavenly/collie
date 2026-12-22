@@ -95,6 +95,41 @@ fn running(row: &Agent) -> Result<HashSet<i32>> {
     ))
 }
 
+// Newer Claude versions also list interactive terminals in agents --json.
+// Only disregard the exact idle process this restart will close. Never
+// relax the independent ownership checks during archive resume or launch.
+pub(super) fn check_interactive(
+    jobs: &mut Vec<Value>,
+    thread: &str,
+    closing: &HashSet<i32>,
+) -> Result<()> {
+    let mut matches = jobs
+        .iter()
+        .enumerate()
+        .filter(|(_, j)| j["sessionId"] == thread);
+    let Some((index, job)) = matches.next() else {
+        return Ok(());
+    };
+    if job["kind"] != "interactive" {
+        return Ok(());
+    }
+    ensure!(
+        matches.next().is_none(),
+        "More than one Claude session owns this conversation."
+    );
+    let pid = job["pid"].as_i64().and_then(|v| i32::try_from(v).ok());
+    ensure!(
+        pid.is_some_and(|p| p > 1 && closing.contains(&p)),
+        "Claude is running in another terminal or its process could not be verified."
+    );
+    ensure!(
+        job["status"] == "idle",
+        "Claude has active work. Wait for its agents and shells to finish before restarting."
+    );
+    jobs.remove(index);
+    Ok(())
+}
+
 fn settle(mut running: HashSet<i32>) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -128,7 +163,8 @@ pub(super) fn restart(root: &Path, db: &mut Connection, id: &str) -> Result<Valu
     // Refuse to close the old terminal if we already know the replacement
     // would be unsafe. Launch and claim must still check for later changes.
     let config = super::config(&initial.provider)?;
-    match initial.inspect(db, &config, None)? {
+    let pids = running(&initial)?;
+    match initial.inspect_for_restart(db, &config, None, Some(&pids))? {
         super::Evidence::Live(address) => ensure!(
             address == initial.address,
             "This conversation is running in another Rex terminal."
@@ -136,7 +172,6 @@ pub(super) fn restart(root: &Path, db: &mut Connection, id: &str) -> Result<Valu
         super::Evidence::Viewer(_) => anyhow::bail!("Restart the background job in Claude."),
         super::Evidence::Resume => (),
     }
-    let pids = running(&initial)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let row = idle(&tx, id)?;
     ensure!(
@@ -174,6 +209,26 @@ pub(crate) fn cli(root: &Path, db: &mut Connection, conversation: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_only_accepts_its_own_idle_interactive_process() {
+        let closing = HashSet::from([42]);
+        let idle = json!({"sessionId":"s","kind":"interactive","pid":42,"status":"idle"});
+        let different = json!({"sessionId":"other","kind":"interactive","pid":77,"status":"busy"});
+        let mut rows = vec![idle.clone(), different.clone()];
+        check_interactive(&mut rows, "s", &closing).unwrap();
+        assert_eq!(rows, vec![different]);
+        for status in ["busy", "shell", "unknown"] {
+            let mut job = idle.clone();
+            job["status"] = status.into();
+            assert!(check_interactive(&mut vec![job], "s", &closing).is_err());
+        }
+        assert!(check_interactive(&mut vec![idle.clone()], "s", &HashSet::from([7])).is_err());
+        assert!(check_interactive(&mut vec![idle.clone(), idle], "s", &closing).is_err());
+        let mut jobs = vec![json!({"sessionId":"s","kind":"background"})];
+        check_interactive(&mut jobs, "s", &closing).unwrap();
+        assert_eq!(jobs.len(), 1);
+    }
 
     #[test]
     fn only_wait_for_roots_and_their_provider_descendants() {
