@@ -1,6 +1,6 @@
 # Measuring Collie connections
 
-Run these checks from `tools/collie` after bootstrapping the pinned toolchain.
+Run these checks from the Collie repository root after bootstrapping the pinned toolchain.
 All server endpoints in these checks are disposable and local. No phone, Mac
 credentials or running workspace is required.
 
@@ -213,7 +213,7 @@ disposable Rex sessions. Record the app and server versions, OS version,
 network transition, time to the first successful keystroke and time to fresh
 attention. Keep tokens, keys, user content and setup codes out of test logs.
 
-- On a Mac, install the release with the [preview installer](../README.md#collie-server-preview).
+- On a Mac, install the release with the [server installer](../README.md#install-collie-server).
   Verify launchd starts it at login. Connect with a pinned Collie SSH profile
   and an existing OpenSSH alias. Open a terminal, a forwarded web preview
   and Review. Sleep and wake the Mac, then confirm the same terminal accepts
@@ -246,7 +246,7 @@ configuration checks leave actual OS lifecycle and notification delivery open.
 
 ## Rust Collie Server migration
 
-From `tools/collie`, run the following isolated checks. The integration
+From the Collie repository root, run the following isolated checks. The integration
 fixtures use local Rex. The final check also needs Linux, sshd and
 ssh-keygen. It starts disposable services with private keys, a database
 and home directories. On a Linux host with other running agents, use the
@@ -280,7 +280,7 @@ python3 scripts/test-rex-launch.py --server-preflight "${CARGO_TARGET_DIR:-serve
 ### Packaged desktop connections
 
 Build both executables and exercise each package against disposable Rex,
-Collie Server and sshd processes. Run these commands from `tools/collie`.
+Collie Server and sshd processes. Run these commands from the Collie repository root.
 
 ```sh
 cargo build --locked --bin collie
@@ -308,7 +308,7 @@ and surfaced an untrusted host key before starting Rex. Linux substitutes
 the platform and signing commands during assembly. Verify signing, Finder
 launch and the real login environment separately on macOS.
 
-The development server is opt-in. Use a disposable state directory and a
+For a separate development server, use a disposable state directory and a
 free loopback port when trying it alongside a running installation.
 
 ```sh
@@ -332,8 +332,8 @@ original service so two sets of monitors never share the same database.
 local service before printing the setup code. When offline, the installer
 uses the upgrade lock to inspect existing commands and service files. A
 stopped service keeps its release and rollback history. A new host gets the
-Rust preview. Pairing stops on incomplete installs, conflicting services or
-custom state paths. Use the [installer](../README.md#collie-server-preview)
+Rust service. Pairing stops on incomplete installs, conflicting services or
+custom state paths. Use the [installer](../README.md#install-collie-server)
 for explicit upgrades. The `--install-hq` option remains available for Python.
 
 ### Workspace and command compatibility
@@ -522,7 +522,7 @@ A replay cannot claim another terminal. Older and newer binaries share
 the same ticket table and command syntax during an upgrade.
 
 To exercise the process checks on Linux with real Rex and disposable
-providers, run the following from `tools/collie` with Bubblewrap installed.
+providers, run the following from the Collie repository root with Bubblewrap installed.
 The PID namespace isolates the fixtures from unrelated provider processes.
 Use an absolute path for the server binary.
 
@@ -934,7 +934,7 @@ permissions and tapping through an alert to the [device checks](../android/PUSH.
    and reject stale notifications after replacement. Run
    `scripts/test-android-host.sh` for simulated transitions and JNI checks.
 
-Run the lifecycle checks from `tools/collie` with the release server built.
+Run the lifecycle checks from the Collie repository root with the release server built.
 The first command simulates screen and permission changes on a local socket.
 The second uses the real server, command-line question and answer, and
 Android notification tracking code with disposable state and an empty PATH.
@@ -1081,7 +1081,7 @@ with the normal HTTP intervals set to fifteen seconds.
 
 ### Host read benchmark
 
-Build the release server and run the comparison from `tools/collie`.
+Build the release server and run the comparison from the Collie repository root.
 
 ```sh
 cargo build --manifest-path server/Cargo.toml --release --locked

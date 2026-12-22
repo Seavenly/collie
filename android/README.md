@@ -392,7 +392,7 @@ With Python HQ, older servers or a failed upload, use **Copy timings**.
 **Clear test** clears the phone’s in-memory result. It leaves the saved
 file in place. One recording is kept at a time.
 
-From `tools/collie` on the SSH host, run `python3 scripts/read-handoffs.py`
+From the Collie repository root on the SSH host, run `python3 scripts/read-handoffs.py`
 to print the newest saved timeline, or append a report path. It lists gaps
 of at least 1.5 seconds alongside the signals. Multiple signals can refer
 to the same switch. A missing interactive sample can also mean the selected
@@ -446,12 +446,13 @@ python3 scripts/collie-setup.py --install-server
 
 The helper checks the local attention endpoint and leaves a healthy
 installation running. On a fresh Linux systemd or macOS launchd host,
-`--install-server` builds the [Rust preview](../README.md#collie-server-preview)
+`--install-server` builds [Rust Collie Server](../README.md#install-collie-server)
 with Cargo. On an existing host it starts the selected service and preserves
 its version. To switch a Python host to Rust, follow the upgrade instructions
-in the preview guide. Use `--install-hq` for a fresh Python installation.
-Without either flag, the helper asks before installing Python in a terminal
-and exits with instructions when unattended. An occupied port with failed
+in the installation guide. Use `--install-hq` for a fresh Python installation.
+Without either flag, the helper asks before starting a stopped service or
+installing Rust on a new host. Enter declines. Unattended setup exits with
+instructions if the service is offline. An occupied port with failed
 authentication stops setup. Use a trusted checkout and run as the
 Rex user, without sudo.
 
@@ -1470,7 +1471,7 @@ Sessions switch. Physical-device acceptance for the ARM64 APK is pending.
 For a new version intended for the phone, use the VM with the
 [Android toolchain](#build) configured. Increment both `versionName` and
 `versionCode` in `android/AndroidManifest.xml`. Android offers an update
-only when the feed code exceeds the installed code. From `tools/collie` run
+only when the feed code exceeds the installed code. From the Collie repository root run
 
 ```sh
 ./scripts/build-android.sh --publish
@@ -1599,7 +1600,7 @@ The notification silhouette lives separately in `android/res/drawable/collie_sta
 
 Use Rust 1.99.1, Zig 0.17, Android SDK platform 35, build-tools 35.0.0,
 Android NDK r28c, Java 21, Kotlin 2.0.21, Python 3.11 or newer, and pkg-config.
-Run these commands from `tools/collie`.
+Run these commands from the Collie repository root.
 
 ```sh
 ./scripts/bootstrap.sh

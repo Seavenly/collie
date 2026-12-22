@@ -5,3 +5,10 @@
 .DS_Store
 
 __pycache__/
+/dist/
+*.keystore
+*.jks
+*.p12
+*.apk
+google-services.json
+.env

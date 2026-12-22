@@ -1,17 +1,17 @@
 # Collie migration handoff
 
-Snapshot from 20 December 2026. Start in `tools/collie`. Read the repository
+Updated 22 December 2026. Start in the Seavenly/collie checkout. Read the repository
 guidance and [connectivity checks](connectivity.md#checks-before-retiring-compatibility-paths).
-Fetch `origin/feat/collie` in the dotfiles clone. For an isolated checkout,
+Fetch `origin/main` in the standalone Collie clone. For an isolated checkout,
 run the following from the repository root with an unused destination.
 
 ```sh
-git fetch origin feat/collie
-git worktree add --detach "$HOME/collie-verification-0255" FETCH_HEAD
-cd "$HOME/collie-verification-0255/tools/collie"
+git fetch origin main
+git worktree add --detach "$HOME/collie-verification-0256" FETCH_HEAD
+cd "$HOME/collie-verification-0256"
 ```
 
-Use the same commit on the Mac and mgmt. The earlier private handoff patch
+Record the commit tested on each host. The earlier private handoff patch
 was for the previous release. Skip it when using this branch. Keep unrelated
 edits and existing profiles intact.
 
@@ -20,7 +20,14 @@ edits and existing profiles intact.
 - The dev VM runs Rust Collie Server under the existing `collie-hq.service`
   user unit, listening on loopback port 8765. Its token, schema 11 workspace,
   push registry, earlier hook commands and rollback release were preserved.
-  Rex stayed running. Leave dev in place during Mac tests.
+  Rex stayed running.
+- Local Rust service operation on the work Mac was confirmed on 21 December.
+  The Mac updates resolve the installed executable through launchd symlinks
+  and avoid setting provider directory overrides for default profiles. Keep
+  explicit overrides for custom profiles. Linux [resume checks](../VERIFICATION.md)
+  passed with the Rust server at `91101904` for both Claude and Codex, including
+  when Rex used different profile directories. Local Mac operation does not exercise
+  remote SSH, sleep and wake, notification clicks or a live launchd rollback.
 - Rex carries terminal traffic independently. The shared embedded SSH client
   opens separate connections for Rex and Collie Server. Attention and workspace
   subscriptions use versioned WebSockets. HTTP handles actions, initial reads
@@ -34,13 +41,13 @@ edits and existing profiles intact.
   They cannot validate native signing, launchd, sleep or notification clicks.
   The mgmt host has not been inspected or switched by this handoff.
 
-## Mac client first
+## Remote Mac client checks
 
 A Mac connecting to dev needs only the client. Do not install a local workspace
 service for this test. Record the OS version, current app path, connection mode
 and profile location. Keep the existing bundle for rollback. With Command Line
 Tools and Rustup installed, set OLD_APP to the absolute existing app path.
-Choose an unused destination and run from tools/collie.
+Choose an unused destination and run from the repository root.
 
 ```sh
 TEST_APP="$HOME/Applications/Collie Migration Test.app"
@@ -68,39 +75,31 @@ key, and keep tokens outside the bundle. Never paste keys or tokens in logs.
 
 ## Second host rollout
 
-The mgmt upgrade can proceed independently of Mac testing. Use that host's
+The mgmt upgrade can proceed independently of remote client testing. Use that host's
 own Rex account and the same source snapshot. First identify the active unit,
-state directory and environment overrides, available space, Python 3.10+
-and Cargo toolchain. Verify the active database really is the one selected
+state directory and environment overrides, available space, Python 3.10+,
+CPU architecture and glibc version. Verify the active database really is the one selected
 by the installer. Check the Rex PID, working terminal, push setup and service
 health before making changes. Preserve that host's token and credentials.
 
-Follow [Collie Server preview](../README.md#collie-server-preview). Back up
+Follow [Install Collie Server](../README.md#install-collie-server). Back up
 the state, commands, service files and overrides privately. Use SQLite online
 backup for each live database, including push if present, and verify integrity.
 For an existing HQ installation require schema 11 before switching. If older,
 follow the documented legacy upgrade first. Stop on a newer schema, an
 unknown state location or a missing backup. Never copy dev state to mgmt.
 
-Build on the target and run these checks with STATE set to its verified path.
+Use the [prebuilt Linux package](../README.md#prebuilt-linux-servers)
+from dev if its architecture and runtime match. The installer tests run
+on the builder. Keep compilation off mgmt. On the target, after verifying
+the checksum and extracting the package, you can check the database
+separately before the approved install. From the extracted directory run
+`./collie-server check-upgrade "${STATE:?Set STATE first}/attention.sqlite3"`.
+This uses an in-memory copy. Allow enough free memory for the copy even
+when using a prebuilt binary. Confirm the original schema is 11 and that
+the installer resolves the same state directory. The installer repeats
+the check before switching and verifies authenticated attention afterward.
 
-```sh
-(
-  set -eu
-  test -f "${STATE:?Set STATE first}/attention.sqlite3"
-  export CARGO_TARGET_DIR="$PWD/server/target"
-  cargo build --locked --release --manifest-path server/Cargo.toml --bin collie-server
-  bin="$CARGO_TARGET_DIR/release/collie-server"
-  "$bin" check-upgrade "$STATE/attention.sqlite3"
-  python3 scripts/test-install-server.py "$bin"
-)
-```
-
-The check operates on an in-memory copy. Confirm the original schema is 11
-and that the installer resolves the same directory before activation.
-For an approved rollout run
-`python3 scripts/install-server.py --binary "$PWD/server/target/release/collie-server"`
-as the Rex user. The installer checks authenticated attention.
 Verify the running executable, unchanged Rex PID, existing terminal, agent
 hooks, workspace data and push routing to mgmt. No re-pairing is expected.
 If verification fails after activation, use

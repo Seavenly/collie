@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Build one committed Linux release for installation over a trusted SSH connection.
+set -euo pipefail
+umask 077
+if [[ $# -gt 1 || $(uname -s) != Linux ]]; then
+  echo "Usage on Linux: $0 [output-directory]" >&2
+  exit 2
+fi
+
+out=${1:-"$HOME/.cache/collie-build/releases"}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cd "$(dirname "$0")/.."
+commit=$(git rev-parse HEAD)
+host=$(rustc -vV | sed -n 's/^host: //p')
+name="collie-server-${commit:0:12}-$host"
+tmp=$(mktemp -d "$out/.build.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/source" "$tmp/$name"
+
+# Snapshot both sides of the launcher contract. Never copy a live install,
+# untracked helper modules, credentials or workspace files into the archive.
+git archive "$commit" -- server scripts/install-server.py scripts/collie_service.py \
+  scripts/collie-hq.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
+  scripts/test-install-server.py | tar -xf - -C "$tmp/source"
+
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/server/target"}
+unset CARGO_BUILD_TARGET
+binary=$(python3 -B - "$tmp/source/scripts" <<'PYTHON'
+import runpy
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+installer = runpy.run_path(str(Path(sys.argv[1]) / "install-server.py"))
+print(installer["build"]())
+PYTHON
+)
+install -m 700 "$binary" "$tmp/$name/collie-server"
+mv "$tmp/source/scripts" "$tmp/$name/"
+mkdir -p "$tmp/$name/server/src"
+cp "$tmp/source/server/src/schema.sql" "$tmp/$name/server/src/"
+printf '%s\n' "$commit" > "$tmp/$name/REVISION"
+
+# Exercise the exact payload, including disposable upgrade and rollback.
+(
+  cd "$tmp/$name"
+  env -i HOME="$HOME" PATH="/usr/bin:/bin:$PATH" python3 -B scripts/test-install-server.py ./collie-server >&2
+)
+tar -czf "$tmp/$name.tar.gz" -C "$tmp" "$name"
+mv "$tmp/$name.tar.gz" "$out/"
+sha256sum "$out/$name.tar.gz"

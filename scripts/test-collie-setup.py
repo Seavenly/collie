@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the remote setup command with disposable SSH and Rex fixtures."""
 import importlib.util
+import io
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -127,6 +128,25 @@ class Setup(unittest.TestCase):
             self.helper.ensure_hq(args)
             self.helper.ensure_hq(args)
             install.assert_called_once()
+
+    def test_interactive_pairing_offers_rust_and_defaults_to_no(self):
+        args = SimpleNamespace(skip_hq_check=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN,
+                               install_hq=False, install_server=False)
+        with (patch.object(self.helper, "hq_ready", side_effect=[False, False, True]),
+              patch.object(self.helper.socket, "create_connection", side_effect=ConnectionRefusedError),
+              patch.object(sys, "stdin", io.StringIO("\nyes\n")),
+              patch.object(sys.stdin, "isatty", return_value=True),
+              patch.object(sys, "stderr", io.StringIO()) as prompt,
+              patch.object(self.helper, "install_hq") as legacy,
+              patch.object(self.helper.subprocess, "run") as run):
+            with self.assertRaisesRegex(SystemExit, "--install-server"):
+                self.helper.ensure_hq(args)
+            run.assert_not_called()
+            self.helper.ensure_hq(args)
+            legacy.assert_not_called()
+            self.assertIn("Rust Collie Server", prompt.getvalue())
+            run.assert_called_once_with([sys.executable, SCRIPT.with_name("install-server.py"), "--pair"],
+                                        check=True, stdout=prompt)
 
     def test_rust_install_only_for_offline_service(self):
         args = SimpleNamespace(skip_hq_check=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN,

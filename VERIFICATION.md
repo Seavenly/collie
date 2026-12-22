@@ -63,6 +63,10 @@ sizes, with no physical hinge or vendor keyboard.
   another directory: Claude Code reads the user's MCP servers from
   `~/.claude.json` only while the variable is unset. A conversation in any
   other directory must resume with that directory named.
+  On Linux, all three combinations passed the Claude and Codex resume
+  checks with `COLLIE_TEST_SERVER` pointing to the Rust server built from
+  `91101904` in isolated process and network namespaces. The desktop debug
+  build repeated the existing Rune `on_key` warning during archive scrolling.
 
 ### Mobile data
 

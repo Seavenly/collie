@@ -7,10 +7,10 @@ sessions and processes on the server. Collie draws its interface with the
 
 Collie Server supplies agent tracking, alerts, reports, Today and Review.
 Rex handles terminals independently. The client calls the service
-**Collie Server** for both the Rust preview and compatible Python HQ
+**Collie Server** for both the Rust service and compatible Python HQ
 installations. Existing `collie-hq` commands, `COLLIE_HQ_*` settings and
 token paths still work. See [connectivity and migration](docs/connectivity.md)
-for the transport measurements, preview installation and rollback. See the
+for the transport measurements, installation and rollback. See the
 [desktop and second host handoff](docs/migration-handoff.md) for rollout status.
 
 Collie was called Rune Rex. Setups made under that name keep working:
@@ -63,7 +63,7 @@ The original connection stays available and can be disconnected.
   [Android setup](android/README.md#connect-another-server). New Android connections
   retrieve Collie Server credentials over verified SSH by default. On the Rex server, run
   `python3 scripts/collie-setup.py --install-server` to start the existing
-  service or install the [Rust preview](#collie-server-preview) on a new host.
+  service or install [Rust Collie Server](#install-collie-server) on a new host.
   The setup code contains no credentials. Use `--install-hq` for a new
   Python installation. For Phone alerts without an ongoing
   listener notification, [configure push on every HQ host](android/PUSH.md#add-push-to-another-rex-server).
@@ -107,7 +107,7 @@ itself instead, see [Run Rex on the same Mac](#run-rex-on-the-same-mac).
 
 ### Set up a second Mac
 
-From the dotfiles checkout, run `cd tools/collie`. Use the SSH host or
+From the Collie repository root, use the SSH host or
 alias you already use to reach your Rex server. The first SSH command
 lets you establish trust or unlock your key interactively. Finder launches
 use the noninteractive SSH configuration verified by the second command.
@@ -151,7 +151,7 @@ to verify registration. For Codex, review the hooks in `/hooks` first.
 ### Run Rex on the same Mac
 
 When Rex.app runs its server on the Mac, Collie connects to that server's
-local socket and HQ runs on the Mac as well, with no SSH. Start Rex.app
+local socket and Collie Server runs on the Mac as well, with no SSH. Start Rex.app
 first so the server is running, then confirm its socket:
 
 ```sh
@@ -159,20 +159,20 @@ REX_SOCKET="$HOME/Library/Application Support/rex/server.sock"
 test -S "$REX_SOCKET" && echo "Rex server is running"
 ```
 
-Install HQ from this directory. The script copies the HQ host code to
-`~/.local/bin` as `collie-hq`, links `~/.local/bin/rex` to the Rex CLI inside
-Rex.app, and loads a launchd agent, `local.collie.hq`, that starts HQ at
-login and restarts it if it fails. HQ needs Python 3.10 or newer. The script
-uses mise's `python3` shim when it exists. Otherwise it looks for Homebrew's
-Python. Set `COLLIE_HQ_PYTHON` to choose another interpreter. The installed
-`collie-hq` names that interpreter in its shebang, so running it from a shell
-whose first `python3` is older still works.
+Install [Rust Collie Server](#install-collie-server) from this directory.
+Back up an existing workspace first and check its schema as described below.
+Use Python 3.10 or newer for the installer and have Cargo on your PATH.
+The installer keeps an existing executable at `~/.local/bin/rex` or links
+the CLI inside Rex.app. Set `REX_CLI` if the CLI lives elsewhere.
 
 ```sh
-./scripts/install-hq-mac.sh
+python3 scripts/install-server.py
 ```
 
-HQ creates its token in `~/.local/state/collie-hq` on first start, so the
+The user LaunchAgent keeps the name `local.collie.hq`. On a fresh install
+it starts `~/.local/bin/collie-server serve` at login. Existing hooks can
+still use `collie-hq`. For the default state location, Collie Server creates
+its token in `~/.local/state/collie-hq` on first start, so the
 app reads it there and nothing is copied. Package the app against the local
 socket:
 
@@ -187,21 +187,21 @@ open -na "$COLLIE_APP"
 Without `--output`, the bundle is named after its version, such as
 `Collie 0.508.0.app`, so several versions can sit side by side.
 
-After updating this source tree, rerun `./scripts/install-hq-mac.sh` to load
-the new HQ code. Then quit Collie, rebuild the app with the same settings, and
-remove the old copy. Rex keeps your sessions while Collie is closed.
+For a server upgrade, rerun `python3 scripts/install-server.py` after the
+backup and schema checks. For a client upgrade, quit Collie and build to an
+unused destination with the existing settings. Keep the previous bundle
+until the connection check and Finder launch both succeed.
 
 ```sh
-mv "$COLLIE_APP" "$HOME/Applications/Collie previous.app"
-./scripts/package-mac.sh --from-app "$HOME/Applications/Collie previous.app" --output "$COLLIE_APP"
-rm -rf "$HOME/Applications/Collie previous.app"
-open -na "$COLLIE_APP"
+NEXT_APP="$HOME/Applications/Collie Next.app"
+./scripts/package-mac.sh --from-app "$COLLIE_APP" --output "$NEXT_APP" &&
+  "$NEXT_APP/Contents/MacOS/collie" --check-connection &&
+  open -na "$NEXT_APP"
 ```
 
-HQ logs to
-`~/Library/Logs/collie-hq.log`. To remove the agent, run
-`launchctl bootout "gui/$(id -u)/local.collie.hq"` and delete
-`~/Library/LaunchAgents/local.collie.hq.plist`.
+The default log is `~/Library/Logs/collie-hq.log`. To undo the most recent
+server installation, use the [rollback instructions](#install-collie-server).
+On a fresh install this unloads the agent and removes its managed files.
 
 Collie Server and legacy HQ use Linux procfs to detect live conversations.
 On macOS, [Archive resume](docs/connectivity.md#archive-resume-and-restart)
@@ -799,12 +799,14 @@ the matching HQ installed, **Refresh** requests a fresh reading. Claude
 limits come from the last status line update on that host. See
 [Android account limits](android/README.md#account-limits) for setup.
 
-## Collie Server preview
+<a id="collie-server-preview"></a>
+
+## Install Collie Server
 
 On a Linux systemd host or a Mac running Rex, run the installer under the
 same user as Rex. Back up the state directory including the token first.
 Existing databases must already use schema 11. For an older database, use
-the [HQ upgrade instructions](#agent-questions-waits-and-reports) first.
+the [HQ upgrade instructions](#upgrade-legacy-python-hq) first.
 Keep the service and shell state directory settings in sync if you use
 `COLLIE_HQ_STATE` or `XDG_STATE_HOME`.
 
@@ -812,14 +814,16 @@ Keep the service and shell state directory settings in sync if you use
 python3 scripts/install-server.py
 ```
 
-This builds the Rust server with Cargo. It installs matching Python 3.10+
-scripts for hook and command compatibility and rollback. Rust handles database
+This builds the Rust server with Cargo. Use Python 3.10+ for installation.
+The installer includes matching Python scripts for hook and command
+compatibility and rollback. Rust handles database
 upgrades directly. To test the Rust migration before changing a host, build
 the binary and run `collie-server check-upgrade /path/to/attention.sqlite3`.
 This reads the workspace into memory and leaves its schema and rows unchanged.
 The installer requires schema 11 so the previous release can resume. It runs
 the same check before stopping the existing service. Allow enough memory
 for an in-memory copy of the database.
+
 The running server needs no persistent Python process. To use
 a binary built from this checkout, pass
 `--binary /path/to/collie-server`. Rerun the installer for upgrades. It
@@ -845,15 +849,62 @@ For an interrupted switch or to undo the most recent file change, run
 `python3 scripts/install-server.py --rollback`. This restores the service and
 commands and leaves the database, token and newer agent activity in place.
 On a fresh installation rollback removes the service. The Linux tests use
-disposable processes. Real launchd and device checks remain pending. See
+disposable processes. The local Mac server and Android completion alerts have
+also been exercised on real devices. See
 [connectivity checks](docs/connectivity.md) for verification and migration coverage.
+
+### Prebuilt Linux servers
+
+For a low-memory VM, run `./scripts/package-server.sh` on a compatible
+Linux builder from the Collie directory. It packages the committed HEAD,
+runs the installer tests against the bundle, then prints the SHA-256 and
+archive path. The default output directory is `~/.cache/collie-build/releases`.
+The package includes the server, installer, systemd unit, matching hook
+helpers and installer tests. Keep the target's own state and credentials.
+
+Use the same CPU architecture and a builder with a compatible glibc.
+Check `uname -m` and `getconf GNU_LIBC_VERSION` on both hosts. For an older
+target, build in a matching Linux environment. The target needs Python
+3.10+ and user systemd. Cargo and a repository checkout are unnecessary.
+
+On the target as the Rex user, set `BUILDER` to the trusted SSH destination,
+`ARCHIVE` to the absolute path printed by the builder, and `SHA256` to
+the digest from that trusted build. After the backup and schema checks
+above, fetch and verify the package in a fresh directory.
+
+```sh
+(
+  set -eu
+  umask 077
+  mkdir -p "$HOME/.cache"
+  cd "$(mktemp -d "$HOME/.cache/collie-install.XXXXXXXX")"
+  scp "${BUILDER:?}:${ARCHIVE:?}" release.tar.gz
+  printf '%s  release.tar.gz\n' "${SHA256:?}" | sha256sum -c -
+  tar -xzf release.tar.gz
+  cd "$(basename "$ARCHIVE" .tar.gz)"
+  cat REVISION
+  python3 scripts/install-server.py --binary ./collie-server
+  echo "Keep this directory for rollback: $PWD"
+)
+```
+
+The installer runs its normal checks before switching the service. For
+rollback, run `python3 scripts/install-server.py --rollback` from the extracted
+directory. See the [second host checklist](docs/migration-handoff.md#second-host-rollout)
+for preflight and verification.
 
 ## Agent questions, waits, and reports
 
-Run the HQ service under the same account as Rex. On a Mac that runs its own
-Rex server, use `./scripts/install-hq-mac.sh` (see
-[Run Rex on the same Mac](#run-rex-on-the-same-mac)). On Linux with a systemd
-user manager, use the commands below. Before upgrading an existing HQ,
+For new installations and Rust upgrades, use [Install Collie Server](#install-collie-server).
+Run it under the same account as Rex. The commands below are for legacy Python
+hosts only. Running them on a Rust installation can overwrite the managed
+command aliases.
+
+### Upgrade legacy Python HQ
+
+On a Mac still using Python HQ, run `./scripts/install-hq-mac.sh`.
+On Linux with a systemd user manager, use the commands below. Before upgrading
+an existing HQ installation,
 you can run `python3 scripts/test-hq-schema.py --check-copy ~/.local/state/collie-hq/attention.sqlite3`
 to test the migration on an in-memory copy. This leaves the original database
 unchanged. Keep a separate backup before upgrading. If HQ reports a database
@@ -889,6 +940,8 @@ token where it was, so rebuild its app with
 
 After updating an existing installation, run `systemctl --user restart collie-hq`
 to load the new host code.
+
+### Agent service and credentials
 
 Rex preview.25 and 1.0.1 supply the block ID in new terminals. Update older
 HQ installations before upgrading Rex so agent hooks and report publishing
@@ -1597,7 +1650,7 @@ and [rex-attach](https://github.com/nivox/rex-attach) as a protocol reference.
 
 ## Transfer benchmarks
 
-Run from `tools/collie` on Linux with Rex on PATH and the desktop build
+Run from the Collie repository root on Linux with Rex on PATH and the desktop build
 prerequisites installed. These commands use disposable servers and synthetic
 data. The catalog benchmark also runs a typing and reconnect check.
 
@@ -1637,7 +1690,7 @@ measures radio traffic or real-world usage. See [Android data behavior](android/
 ## Repeatable client measurements
 
 Use the same build profile, host, viewport set and background load for comparisons.
-Run from `tools/collie` with a desktop binary. The device sampler requires
+Run from the Collie repository root with a desktop binary. The device sampler requires
 `adb` and an already running Collie app. Replace SERIAL with the test device ID.
 
 ```sh
@@ -1908,7 +1961,7 @@ collie-hq session 0f3c9a1e5b7d4c2a8e6f1b0d9c4a7e2f
 Claude or Codex conversation ID, and prints the session's conversation and
 transcript, folder, Rex terminal, pull requests, links, epic, wait, where it
 stands, open requests and recent notes (`--json` for the same as data).
-With the [Collie Server preview](#collie-server-preview), you can also use
+With the [Collie Server](#install-collie-server), you can also use
 `collie-server session` with the same arguments while the service is offline.
 If local transcripts disagree about the provider or original folder, the
 command omits their paths and still prints the rest of the session.
@@ -2359,7 +2412,7 @@ check its temporary output with `collie-hq check-brief --date DATE FILE`, then
 publish from that exact Rex terminal. Publication validates the whole document
 before replacing the day's JSON and sends an in-app notification linking to
 that day. The skill and any data sources it uses are configured locally.
-The Collie Server preview runs `brief-example`, `check-brief` and
+Collie Server runs `brief-example`, `check-brief` and
 `publish-brief` in Rust through either command name. Rust also schedules
 runs, opens standup terminals through Rex and starts Claude or Codex
 with the same hooks as an interactive agent launch.

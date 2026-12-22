@@ -45,7 +45,7 @@ def hq_ready(port, token_file):
 def install_hq():
     scripts = Path(__file__).resolve().parent
     if not (scripts / "hq-host.py").is_file():
-        sys.exit("Run --install-hq from a complete tools/collie/scripts checkout.")
+        sys.exit("Run --install-hq from a complete Collie checkout.")
     if sys.platform == "darwin":
         if (Path.home() / ".local/lib/collie-server/current").is_symlink():
             # Pairing can start an installed release without building or replacing it.
@@ -89,17 +89,17 @@ def ensure_hq(args):
         sys.exit("Start Collie Server with the custom settings and check its token file before pairing.")
     install = args.install_hq or args.install_server
     if not install and sys.stdin.isatty():
-        print("Collie Server is offline. Start the service or install Python HQ from this checkout? [y/N] ",
+        print("Collie Server is offline. Start the existing service or install Rust Collie Server on a new host? [y/N] ",
               file=sys.stderr, end="", flush=True)
         install = sys.stdin.readline().strip().lower() in ("y", "yes")
     if not install:
         sys.exit("Collie Server is offline. Run collie-setup.py --install-server for Rust or --install-hq for Python. Either starts an existing service.")
-    if args.install_server:
+    if args.install_hq:
+        install_hq()
+    else:
         # Only the setup code belongs on stdout, including during a build.
         subprocess.run([sys.executable, Path(__file__).with_name("install-server.py"), "--pair"],
                        check=True, stdout=sys.stderr)
-    else:
-        install_hq()
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:
         if hq_ready(args.hq_port, args.hq_token_file):

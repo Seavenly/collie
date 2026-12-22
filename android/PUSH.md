@@ -98,15 +98,15 @@ login or SSH key goes to Firebase.
 ## Add push to another Rex server
 
 Run this checklist on **each host** that supplies phone alerts. The sender
-runs in Collie HQ. The SSH pairing code and `collie-setup.py --install-hq`
-check access to HQ, but neither provisions Firebase nor tests push. A healthy
-HQ can still lack a sender. One such host keeps the phone on the shared
+runs in Collie Server. Pairing with `collie-setup.py --install-server` checks
+server access. Firebase setup and delivery checks are separate. A single
+host without a working sender keeps the phone on the shared
 foreground listener even when another host sends successfully.
 
 1. Use the **existing Android app's Firebase project**. Confirm the Firebase
    Cloud Messaging API is enabled. Give this host a dedicated service account
    with [FCM send permission](https://docs.cloud.google.com/iam/docs/roles-permissions/firebasecloudmessaging)
-   (`cloudmessaging.messages.create`). HQ compares the account's project ID
+   (`cloudmessaging.messages.create`). The server compares the account's project ID
    with the phone's project ID. No new Android app, APK, inbound port or
    Firebase CLI login on this host is required.
 2. The current sender reads a service account JSON key. Provision it through
@@ -115,35 +115,37 @@ foreground listener even when another host sends successfully.
    mode 600. Keep it out of the repository, setup codes, reports and chat.
    The Android build's `google-services.json` cannot authorize a sender.
    Follow [Google's key handling guidance](https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
-3. Check that the installed HQ and its sibling `hq_*.py` modules support
-   `/v1/push/register`. Upgrade them together using the
-   [host instructions](../README.md#agent-questions-waits-and-reports) if
-   needed. Allow outbound HTTPS to Google's OAuth and FCM endpoints.
-4. Configure **the HQ service** using the instructions below. Restart only HQ
-   when a brief interruption is acceptable. Leave Rex and its sessions running.
+3. Allow outbound HTTPS to Google's OAuth and FCM endpoints.
+   [Rust Collie Server](../README.md#install-collie-server) includes the sender.
+   For [legacy Python HQ](../README.md#upgrade-legacy-python-hq), upgrade the
+   host and its sibling `hq_*.py` modules together for `/v1/push/register`.
+4. Configure the workspace service below. Rust retains the existing service
+   names and credential setting. Restart only this service when a brief
+   interruption is acceptable. Leave Rex and its sessions running.
 
 ### Linux with the repository systemd user unit
 
-Run as the Rex user. Check `systemctl --user cat collie-hq.service` locally
-for an existing interpreter or overrides. Preserve local customizations.
-For the stock unit using `/usr/bin/python3`, install dependencies in a
-private directory using a matching Python with pip available.
+Run as the Rex user. Review `systemctl --user cat collie-hq.service` locally
+and preserve existing overrides. Use `systemctl --user edit collie-hq.service`
+to add the following setting.
+
+```ini
+[Service]
+Environment=COLLIE_FCM_CREDENTIALS=%h/.config/collie/firebase/sender.json
+```
+
+**Legacy Python HQ only.** If using a virtual environment, install
+`google-auth[requests]` and `cryptography` there. For the stock Python unit,
+install them in a private directory and add
+`Environment=PYTHONPATH=%h/.local/share/collie/hq-push/deps` under `[Service]`.
 
 ```sh
 deps="$HOME/.local/share/collie/hq-push/deps"
 /usr/bin/python3 -m pip install --target "$deps" 'google-auth[requests]' cryptography
 PYTHONPATH="$deps" /usr/bin/python3 -c 'from google.auth.transport.requests import AuthorizedSession; from cryptography.hazmat.primitives.ciphers.aead import AESGCM'
-systemctl --user edit collie-hq.service
 ```
 
-Add the following to the service override. If the service already uses a
-virtual environment, install the dependencies there and omit `PYTHONPATH`.
-
-```ini
-[Service]
-Environment=COLLIE_FCM_CREDENTIALS=%h/.config/collie/firebase/sender.json
-Environment=PYTHONPATH=%h/.local/share/collie/hq-push/deps
-```
+Restart the service and check the logs on either installation.
 
 ```sh
 systemctl --user daemon-reload
@@ -154,11 +156,14 @@ journalctl --user -u collie-hq --since '10 minutes ago' | grep -E 'Push unavaila
 
 ### macOS with the repository LaunchAgent
 
-Install `google-auth[requests]` and `cryptography` in the interpreter from
+**Legacy Python HQ only.** Install `google-auth[requests]` and
+`cryptography` in the interpreter from
 `ProgramArguments[0]` in `~/Library/LaunchAgents/local.collie.hq.plist`.
 For a dedicated virtual environment, set `COLLIE_HQ_PYTHON` to its absolute
-Python path when running `scripts/install-hq-mac.sh`. The installer rewrites
-the plist, so **reapply this service setting after reinstalling**.
+Python path when running `scripts/install-hq-mac.sh`. The legacy installer rewrites
+the plist, so reapply this setting after reinstalling.
+
+For both Rust and Python, set the credentials and reload the LaunchAgent.
 
 ```sh
 agent="$HOME/Library/LaunchAgents/local.collie.hq.plist"
@@ -171,9 +176,10 @@ grep -E 'Push unavailable|FCM' "$HOME/Library/Logs/collie-hq.log" | tail
 
 ### Verify the new server
 
-- HQ can stay online even if its log says `Push unavailable`. Check the
-  service's Python imports, key permissions and project. A quiet log before
-  the first event is inconclusive.
+- The server can stay online even if its log says `Push unavailable`. Check
+  the credentials path, key permissions and project. For legacy Python HQ,
+  also check the service's Python imports. A quiet log before the first
+  event is inconclusive.
 - With Phone alerts enabled, disconnect and reconnect the newly configured
   server in Collie to refresh registration. On clients that offer **Retry
   push**, use that after correcting a registration failure.
