@@ -893,6 +893,10 @@ def codex_hook(db, payload):
     # events must leave the root turn and its outstanding questions intact.
     if child is not None and event in ("SessionStart", "Stop", "Interrupt"):
         return
+    # Codex writes a session's title from a second thread with the session's hooks,
+    # and never saves that thread. Only a saved conversation can own the terminal.
+    if child is None and "transcript_path" in payload and payload["transcript_path"] is None:
+        return
     if event in ("SubagentStart", "SubagentStop") and child is None:
         return
     if event == "SessionStart":

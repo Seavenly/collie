@@ -106,6 +106,11 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
     };
     let event = payload["hook_event_name"].as_str().unwrap_or_default();
     let delegated = provider == "codex" && !payload["agent_id"].is_null();
+    // Codex writes a session's title from a second thread with the session's hooks,
+    // and never saves that thread. Only a saved conversation can own the terminal.
+    if provider == "codex" && !delegated && payload.get("transcript_path") == Some(&Value::Null) {
+        return Ok(Outcome::Handled);
+    }
     let start = event == "SessionStart";
     if start && payload["source"] == "compact" {
         return Ok(Outcome::Handled);
