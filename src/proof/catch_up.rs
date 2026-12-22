@@ -19,10 +19,17 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         })).unwrap()).collect();
     });
     step(rt);
+    let row_key = format!("block/{}", target.block);
+    let row_height = |rt: &Runtime<State>| {
+        rt.presented(&row_key).map(|(r, _)| r[3]).context("session row")
+    };
+    let normal_height = row_height(rt)?;
     rt.update(|s, _| s.attention.agents[0].deferred_restart=Some("token".into()));
     step(rt);
     let mark=format!("task-restart/{}",target.block);
-    expect_element(rt,&mark)?;
+    visible_controls(rt, &[&mark])?;
+    ensure!(row_height(rt)? == normal_height, "Queued restart changed row height");
+    ensure!(rt.presented(&mark).context("Restart icon")?.0[2] <= 18.0);
     screenshot(rt,&dir.join("restart.png"))?;
     tap(rt,"terminal-actions")?;
     expect_element(rt,"defer-restart")?;

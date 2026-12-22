@@ -1431,9 +1431,10 @@ background commands the agent still runs. From another terminal,
 `collie-hq restart --conversation ID` does the same.
 
 Choose **Restart when idle** in a tracked session’s Actions menu to queue
-a single restart on its host. The sidebar shows **Restart when idle** until
-it starts. Choose **Cancel queued restart** there to withdraw it. The CLI
-equivalents are `collie-hq restart --conversation ID --when-idle` and
+a single restart on its host. A circular arrow beside the session title marks
+the queued restart. Hover over it for details. Choose **Cancel queued restart**
+in the Actions menu to withdraw it. The CLI equivalents are
+`collie-hq restart --conversation ID --when-idle` and
 `collie-hq restart --conversation ID --cancel`.
 
 Collie Server checks the queue about every 12 seconds, even when the desktop

@@ -148,8 +148,7 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
 /// are one line.
 fn second_line(tab: &Tab<'_>) -> bool {
     tab.group.is_some()
-        && (tab.agent.is_some_and(|a| a.deferred_restart.is_some())
-            || tab.questions.latest_approval.is_some()
+        && (tab.questions.latest_approval.is_some()
             || subagent_line(tab)
             || (tab.questions.oldest.is_none() && signal(tab).is_some())
             || waiting_note(tab).is_some()
@@ -168,6 +167,13 @@ fn subagent_line(tab: &Tab<'_>) -> bool {
         && (tab.group == Some(Group::Working)
             || (tab.group == Some(Group::NeedsYou) && waiting_note(tab).is_none()))
 }
+
+// A static turn arrow distinguishes a scheduled restart from the activity spinner.
+static RESTART_ICON: rune::Icon = rune::Icon {
+    name: "collie-restart-queued",
+    view: 24.0,
+    body: r#"<path d="M20 9A8.5 8.5 0 1 0 20 15M20 3.5V9h-5.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 
 /// A chain link, drawn as Lucide's `link` (ISC license), for a wait on a link.
 static LINK_ICON: rune::Icon = rune::Icon {
@@ -775,14 +781,6 @@ pub(super) fn view(
         // It leaves out how long the task has been in its state, which took room and
         // said little. The second line, under the title, says what it is doing.
         let mut status = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).items_center();
-        if tab.agent.is_some_and(|a| a.deferred_restart.is_some()) {
-            status = status.child(text("Restart when idle")
-                .key(format!("task-restart/{}", tab.block.block_id))
-                .font(font(pt(10.5), 600.0))
-                .color(color(theme::LINK))
-                .help("Queued restart. Cancel from the session’s Actions menu.")
-                .shrink_by(0.));
-        }
         let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
         let waiting = waiting_note(tab);
         if let Some(question) = approval {
@@ -932,6 +930,14 @@ pub(super) fn view(
             .child(column(NUMBER_WIDTH, shortcut.map(number)).pr(NUMBER_GAP))
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
+            .children(tab.agent.filter(|a| a.deferred_restart.is_some()).map(|_| {
+                rune::icon(&RESTART_ICON, pt(14.0))
+                    .key(format!("task-restart/{}", tab.block.block_id))
+                    .color(color(theme::LINK))
+                    .shrink_by(0.0)
+                    .label("Restart queued")
+                    .help("Will restart when idle. Cancel from the session’s Actions menu.")
+            }))
             .children(pin_cue(s, tab, true, pt(10.5)))
             .children(question_cue(&target, tab, pt(10.5)))
             .children(pulls)
