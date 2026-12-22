@@ -1,6 +1,7 @@
 //! Headless integration harness using Rune's real layout/input and CPU renderer.
 //! This verifies the UI on GPU-less servers; the Mac acceptance run remains separate.
 mod branch_review;
+mod catch_up;
 mod clipboard_image;
 mod composer_motion;
 mod drawer_motion;
@@ -502,6 +503,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
     if demo {
+        if std::env::var_os("COLLIE_CATCH_UP_PROOF").is_some() {
+            return catch_up::run(&mut rt, dir);
+        }
         if std::env::var_os("COLLIE_ENGINEERING_PROOF").is_some() {
             return crate::today_ui::proof::engineering(&mut rt, dir);
         }

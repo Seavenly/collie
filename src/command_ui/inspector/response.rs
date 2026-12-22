@@ -14,7 +14,8 @@ use crate::{
 const EDITOR: &str = "attention-response";
 
 pub(super) fn eligible(s: &State, question: &Question) -> bool {
-    question.kind != "approval"
+    question.decision().is_none()
+        && question.kind != "approval"
         && request_agent(s, question).is_some()
         && ui::terminal_for(s, &question.target).is_some()
         && !s

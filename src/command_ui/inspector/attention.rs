@@ -262,7 +262,11 @@ pub(super) fn reveal(s: &mut State, tx: &mut Tx, id: &str) {
     let ring = tx.by_keys() || !(drawer || tx.touch_tap());
     // The new focus lands after layout. Set its cues on this frame as well
     // so the old item's footer cannot flash during the handoff.
-    s.command.inspector.activity_hint = if ring { HintFocus::Request } else { HintFocus::Hidden };
+    s.command.inspector.activity_hint = if ring {
+        HintFocus::Request
+    } else {
+        HintFocus::Hidden
+    };
     focus_row(tx, &card_key(id), ring);
 }
 
@@ -311,6 +315,9 @@ fn open_wait(s: &mut State, tx: &mut Tx, id: &str) {
 }
 
 fn open(s: &mut State, tx: &mut Tx, id: &str) {
+    if crate::decisions::select(s, tx, id) {
+        return;
+    }
     let drawer = s.compact_drawer == Some(crate::ui::Drawer::Details);
     open_request_terminal(s, tx, id);
     // A successful drawer jump already moved focus into the receiving terminal.
@@ -350,6 +357,9 @@ fn open_request_terminal(s: &mut State, tx: &mut Tx, id: &str) {
 }
 
 fn resolve(s: &mut State, tx: &mut Tx, id: &str) {
+    if crate::decisions::select(s, tx, id) {
+        return;
+    }
     let Some(worker) = &s.hq_worker else {
         return;
     };
@@ -697,12 +707,20 @@ fn question_card(
     }
     if expanded {
         let dismiss = id.clone();
-        let dismiss_label = if approval {
+        let dismiss_label = if question.decision().is_some() {
+            "Review decision"
+        } else if approval {
             "Dismiss approval alert"
         } else {
             "Resolve question"
         };
-        let dismiss_text = if approval { "Dismiss" } else { "Resolve" };
+        let dismiss_text = if question.decision().is_some() {
+            "Review decision"
+        } else if approval {
+            "Dismiss"
+        } else {
+            "Resolve"
+        };
         has_actions = true;
         actions = actions.child(with_availability(
             chrome_button(

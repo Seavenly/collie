@@ -23,6 +23,7 @@ pub enum Action {
     Dismiss(Option<String>),
     Clear(String),
     Resolve(String),
+    Decision(String),
     Seen(String),
     Rename(String),
     Link(String),
@@ -49,6 +50,7 @@ impl Action {
                 let id = (*id).to_owned();
                 Some(match (*resource, *action) {
                     ("notifications", "dismiss") => Self::Dismiss(Some(id)),
+                    ("questions", "respond") => Self::Decision(id),
                     ("questions", "resolve") => Self::Resolve(id),
                     ("waits", "clear") => Self::Clear(id),
                     ("agents", "seen") => Self::Seen(id),
@@ -166,7 +168,17 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
                 return Ok(conflict(message));
             }
         }
+        Action::Decision(id) => {
+            if let Err(error) = crate::terminal::decisions::submit(&db, &id, &data) {
+                return Ok(conflict(&error.to_string()));
+            }
+        }
         Action::Resolve(id) => {
+            if crate::terminal::decisions::interactive(&db, &id)? {
+                return Ok(conflict(
+                    "Use the decision inbox to respond to or dismiss this decision.",
+                ));
+            }
             if !questions::resolve(&db, &id, now)? {
                 return Ok(conflict(
                     "Resume this conversation before resolving its question.",

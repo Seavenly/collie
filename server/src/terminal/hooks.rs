@@ -2,7 +2,7 @@
 //! Session registration, retirement and tool writes share the immediate lock.
 mod activity;
 mod approvals;
-pub(crate) mod briefs;
+pub mod briefs;
 mod completion;
 mod delegation;
 mod links;
@@ -92,16 +92,23 @@ fn identity(raw: &Value) -> Option<String> {
     Some(Uuid::parse_str(raw.as_str()?).ok()?.to_string())
 }
 
+pub enum Outcome {
+    Legacy,
+    Handled,
+    Handoff,
+    Pending(String),
+}
+
 #[tokio::main(flavor = "current_thread")]
-pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
+pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
     let Ok(payload) = serde_json::from_slice::<Value>(raw) else {
-        return Ok(false);
+        return Ok(Outcome::Legacy);
     };
     let event = payload["hook_event_name"].as_str().unwrap_or_default();
     let delegated = provider == "codex" && !payload["agent_id"].is_null();
     let start = event == "SessionStart";
     if start && payload["source"] == "compact" {
-        return Ok(true);
+        return Ok(Outcome::Handled);
     }
     let lifecycle = start
         || matches!(event, "UserPromptSubmit" | "Stop")
@@ -111,7 +118,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
             ("codex", "Interrupt") | ("claude", "SessionEnd")
         );
     if delegated && matches!(event, "SessionStart" | "Stop" | "Interrupt") {
-        return Ok(true);
+        return Ok(Outcome::Handled);
     }
     if !lifecycle
         && !matches!(
@@ -121,14 +128,14 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
     {
         // Providers may add events to existing hook groups. The legacy
         // handlers also ignore events outside their supported lifecycle.
-        return Ok(true);
+        return Ok(Outcome::Handled);
     }
     let Some(conversation) = identity(&payload["session_id"]) else {
-        return Ok(false);
+        return Ok(Outcome::Legacy);
     };
     let tool = payload["tool_name"].as_str().unwrap_or_default();
     if !lifecycle && !payload["tool_name"].is_string() {
-        return Ok(true);
+        return Ok(Outcome::Handled);
     }
     let mut child = None;
     let mut turn = String::new();
@@ -136,17 +143,17 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
         if let Some(id) = payload["turn_id"].as_str().filter(|id| !id.is_empty()) {
             turn = digest(id);
         } else if event != "UserPromptSubmit" || delegated {
-            return Ok(true);
+            return Ok(Outcome::Handled);
         }
         if delegated {
             let Some(id) = identity(&payload["agent_id"]).filter(|c| c != &conversation) else {
-                return Ok(true);
+                return Ok(Outcome::Handled);
             };
             turn = digest(&format!("{id}:{turn}"));
             child = Some(id);
         }
         if event == "PostToolUseFailure" {
-            return Ok(true);
+            return Ok(Outcome::Handled);
         }
     }
     let root = host::state()?;
@@ -180,7 +187,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
             let eligible = hook.eligible()?;
             if provider == "codex" && !delegated && event == "UserPromptSubmit" {
                 if !eligible && (turn.is_empty() || !hook.returning_parent()?) {
-                    return Ok(true);
+                    return Ok(Outcome::Handled);
                 }
                 let implicit = !eligible || hook.agent.is_none();
                 if implicit && registration.is_none() {
@@ -196,7 +203,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
                         params![conversation, turn],
                     )? == 0
                 {
-                    return Ok(true);
+                    return Ok(Outcome::Handled);
                 }
                 if implicit {
                     hook.register(registration.as_ref().unwrap())?;
@@ -206,8 +213,28 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<bool> {
                 hook.apply(raw)?;
             }
         }
+        let pending =
+            if event == "UserPromptSubmit" && payload["agent_id"].is_null() && hook.eligible()? {
+                if let Some(agent) = hook.agent.as_deref() {
+                    super::decisions::pending(&tx, agent)?
+                } else {
+                    vec![]
+                }
+            } else {
+                vec![]
+            };
         tx.commit()?;
-        return Ok(true);
+        if !pending.is_empty() {
+            return Ok(Outcome::Pending(pending.join(", ")));
+        }
+        if start
+            && payload["agent_id"].is_null()
+            && payload["source"] != "fork"
+            && (briefs::agent_handoffs() || briefs::explicit_only())
+        {
+            return Ok(Outcome::Handoff);
+        }
+        return Ok(Outcome::Handled);
     }
 }
 

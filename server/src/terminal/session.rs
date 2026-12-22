@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn resolve(db: &Connection, reference: &str) -> Result<Value> {
+pub(super) fn resolve(db: &Connection, reference: &str) -> Result<Value> {
     let value = reference.trim().to_ascii_lowercase();
     let predicate = match value.len() {
         32 if value.bytes().all(|b| b.is_ascii_hexdigit()) => "id=?1",

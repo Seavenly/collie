@@ -138,6 +138,8 @@ fn shortcut(action: &'static str, keys: impl Into<String>) -> Shortcut {
 fn common(s: &State) -> Vec<Shortcut> {
     let mut rows = vec![
         shortcut("Open the Command palette", super::palette::KEYS),
+        shortcut("Decision inbox", format!("{PRIMARY}⇧I")),
+        shortcut("Catch up on this session", format!("{PRIMARY}⇧U")),
         shortcut(
             "Find tasks and archived conversations",
             format!("{PRIMARY}K"),
@@ -219,6 +221,8 @@ fn prefix(s: &State) -> Vec<Shortcut> {
             rows.push(binding("Review a local branch in tuicr", "B"));
         }
         if !s.today.open {
+            rows.push(binding("Decision inbox", "Shift-D"));
+            rows.push(binding("Catch up on this session", "U"));
             rows.push(binding("Toggle Spaces and Agents", "Ctrl-B"));
         }
         if s.hq_worker.is_some() && super::split::has_controls(s) {

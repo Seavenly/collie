@@ -1,6 +1,7 @@
 //! Commands invoked locally by agents, including while the service is offline.
 //! Unrecognized syntax falls back to Python. Once a
 //! command starts, errors are final so a side effect can never be replayed.
+pub(crate) mod decisions;
 mod dismissals;
 pub mod hooks;
 mod patch;
@@ -142,6 +143,16 @@ enum Action {
     },
     /// Record a question for this terminal
     Ask(Ask),
+    /// Read, wait for, reply to or settle one interactive decision
+    Decision(decisions::Decision),
+    /// Record or remove a dependency on another Collie session
+    DependsOn {
+        session: String,
+        #[arg(long)]
+        remove: bool,
+        #[arg(long, default_value = "")]
+        reason: String,
+    },
     /// Publish progress and decisions for the tracked task
     UpdateTask {
         summary: Option<String>,
@@ -215,6 +226,12 @@ struct Note {
 
 #[derive(Args)]
 struct Ask {
+    /// Send this question to the interactive decision inbox
+    #[arg(long)]
+    decision: bool,
+    /// Mark this decision as blocking further work
+    #[arg(long, requires = "decision")]
+    blocking: bool,
     #[command(flatten)]
     note: Note,
     /// Also post to the notification center
@@ -395,6 +412,12 @@ async fn execute(action: Action) -> Result<bool> {
     }
     let address = rex::terminal().await?;
     match action {
+        Action::Decision(args) => decisions::run(&mut db, address, args).await?,
+        Action::DependsOn {
+            session,
+            remove,
+            reason,
+        } => decisions::dependency(&mut db, address, &session, remove, &reason)?,
         Action::ShowWait => println!("{}", crate::waits::show(&db, address)?),
         Action::ReportDir => publish::report(&root, &mut db, address, None, false)?,
         Action::PublishReport { file, url } => {

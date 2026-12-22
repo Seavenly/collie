@@ -2296,6 +2296,8 @@ fn workspace_modal_open(s: &State) -> bool {
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
         || s.archive_retention.is_some()
+        || s.decisions.is_some()
+        || s.catch_up.is_some()
         || s.usage.is_some()
         || crate::review_ui::drafts::library_open(s)
         || crate::review_ui::drafts::commenting_over_report(s)
@@ -2311,6 +2313,8 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
         || s.archive_retention.is_some()
+        || s.decisions.is_some()
+        || s.catch_up.is_some()
         || s.usage.is_some()
     {
         return false;
@@ -2356,6 +2360,26 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     } else {
         !mods.logo
     };
+    if mods.cmd && mods.shift && !mods.alt && primary_modifiers && !workspace_dialog_open(s) {
+        if event.is_command('i') || tx.key_base() == Some('i') {
+            if !tx.key_repeat() {
+                crate::decisions::open(s, tx);
+            }
+            return true;
+        }
+        if (event.is_command('u') || tx.key_base() == Some('u'))
+            && !s.today.open
+            && !s.review.open
+            && !s.epic.open
+            && !s.show_notifications
+            && s.snapshot.selected.is_some()
+        {
+            if !tx.key_repeat() {
+                crate::catch_up::open(s, tx);
+            }
+            return true;
+        }
+    }
     let shifted_d = mods.cmd
         && mods.shift
         && !mods.alt

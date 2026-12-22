@@ -203,3 +203,40 @@ hq_review.save_feed_cache(Path.home() / 'review-feed.json', settings.feed_key(),
 
 with tempfile.TemporaryDirectory() as tmp:
     prompt_links(Path(tmp) / "test")
+
+
+def handoffs(home):
+    home.mkdir()
+    config = home / ".config/collie"
+    config.mkdir(parents=True)
+    settings = config / "turn-briefs.json"
+    env = dict(HOME=str(home), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(home),
+               REX_SESSION=SESSION, REX_BLOCK=BLOCK)
+    for provider, identity in [("codex", CODEX), ("claude", CLAUDE)]:
+        env["REX_BLOCK"] = f"block:{uuid4()}"
+
+        def run(*args, payload=None):
+            return subprocess.run([SERVER, *args], env=env, cwd=home, check=True, timeout=10,
+                                  text=True, input=json.dumps(payload), capture_output=True).stdout
+
+        event = dict(hook_event_name="SessionStart", source="startup", session_id=identity, cwd=str(home))
+        settings.write_text('{"agent_handoffs":true,"enabled":false}')
+        response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
+        assert response["hookEventName"] == "SessionStart"
+        assert "collie-hq update-task" in response["additionalContext"]
+        run("update-task", "Preserve the goal", "--decision", "Keep the worker disabled")
+        with sqlite3.connect(home / "attention.sqlite3") as db:
+            db.execute("""INSERT INTO turn_briefs SELECT agent,'reply',1,'Tests passed','[]','[]',
+                          updated+10,NULL FROM agent_standing WHERE agent IN
+                          (SELECT id FROM agent_sessions WHERE agent_id=?)""", (identity,))
+        standing = json.loads(run("session", identity, "--json"))["where_it_stands"]
+        assert standing["summary"] == "Tests passed"
+        assert standing["handoff"]["summary"] == "Preserve the goal"
+        assert standing["handoff"]["decisions"] == ["Keep the worker disabled"]
+        assert run(provider + "-hook", payload=dict(event, source="fork")) == ("{}\n" if provider == "codex" else "")
+        settings.write_text('{"agent_handoffs":false}')
+        assert run(provider + "-hook", payload=event) == ("{}\n" if provider == "codex" else "")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    handoffs(Path(tmp).resolve() / "handoffs")
