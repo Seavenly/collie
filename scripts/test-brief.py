@@ -103,6 +103,7 @@ def checks(root):
             list(pool.map(lambda _: due("2026-11-23", "07:30"), range(4)))
         assert len(launched) == 1 and "72-hour" in launched[0][0]["prompt"]
         assert launched[0][0]["provider"] == "codex" and launched[0][0]["cwd"] == str(notes)
+        assert launched[0][0]["title"] == "standup · Mon Nov 23", launched[0][0]["title"]
 
         # Test publication against a run started on the actual host day.
         moment = datetime.now()
