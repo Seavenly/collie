@@ -146,9 +146,15 @@ pub(super) fn page_epoch() -> u64 {
 }
 
 pub(super) fn page_revision() -> Option<String> {
-    let value = read_text::<26>(collie_html_page_revision)?;
+    page_tag(&read_text::<28>(collie_html_page_revision)?).map(str::to_owned)
+}
+
+/// The page revision a report's ETag names. Collie Server marks the tag weak when it
+/// compresses the page, which changes the bytes on the wire but not the revision.
+fn page_tag(value: &str) -> Option<&str> {
+    let value = value.strip_prefix("W/").unwrap_or(value);
     let tag = value.strip_prefix('"')?.strip_suffix('"')?;
-    (tag.len() == 24 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| tag.to_owned())
+    (tag.len() == 24 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(tag)
 }
 
 pub(super) fn take_review_link() -> Option<String> {
@@ -370,4 +376,19 @@ pub(super) fn find_status() -> FindStatus {
 
 pub(super) fn cancel_find() {
     unsafe { collie_html_cancel_find() };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_tag;
+
+    #[test]
+    fn a_compressed_report_page_keeps_its_revision() {
+        let tag = "59f8c40ade01a9caa012b350";
+        assert_eq!(page_tag(&format!("\"{tag}\"")), Some(tag));
+        assert_eq!(page_tag(&format!("W/\"{tag}\"")), Some(tag));
+        assert_eq!(page_tag(tag), None);
+        assert_eq!(page_tag(&format!("W/\"gzip-{tag}\"")), None);
+        assert_eq!(page_tag("W/\"59f8c40ade01a9caa012b35z\""), None);
+    }
 }

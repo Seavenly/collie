@@ -122,11 +122,15 @@ def prove(root, stack, binary):
     report_dir = Path(cli(first, "report-dir").stdout.strip())
     asset = report_dir / "data.json"
     asset.write_bytes(b'["' + b'content' * 12000 + b'"]')
+    plain_tag = get(location + asset.name)[1]["ETag"]
     req = Request(endpoint + location + asset.name, headers={"Accept-Encoding": "gzip"})
     with urlopen(req, timeout=6) as response:
         compressed = response.read()
         assert response.headers["Content-Encoding"] == "gzip"
         assert gzip.decompress(compressed) == asset.read_bytes() and len(compressed) < 1000
+        # A report comment records the page's tag as the revision it quotes, and the app
+        # marks it only on that revision, so compression only marks the same tag weak.
+        assert response.headers["ETag"] == "W/" + plain_tag, (response.headers["ETag"], plain_tag)
         req.add_header("If-None-Match", response.headers["ETag"])
     try:
         urlopen(req, timeout=6)
