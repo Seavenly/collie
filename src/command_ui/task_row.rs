@@ -168,6 +168,18 @@ fn subagent_line(tab: &Tab<'_>) -> bool {
             || (tab.group == Some(Group::NeedsYou) && waiting_note(tab).is_none()))
 }
 
+static WATCH_ICON: rune::Icon = rune::Icon {
+    name: "collie-watch-eye",
+    view: 24.0,
+    body: r#"<path d="M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/>"#,
+};
+
+static WAIT_ICON: rune::Icon = rune::Icon {
+    name: "collie-wait-hourglass",
+    view: 24.0,
+    body: r#"<path d="M5 3H19M5 21H19M6.5 3V6Q6.5 8 12 12Q17.5 16 17.5 18V21M17.5 3V6Q17.5 8 12 12Q6.5 16 6.5 18V21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M8 20L12 16L16 20Z" fill="currentColor"/>"#,
+};
+
 // A static turn arrow distinguishes a scheduled restart from the activity spinner.
 static RESTART_ICON: rune::Icon = rune::Icon {
     name: "collie-restart-queued",
@@ -836,30 +848,28 @@ pub(super) fn view(
             } else {
                 theme::secondary_text(current)
             };
-            // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
-            // in the Waiting on colour, quieter for a wait that ends at a time still ahead.
-            // A task with no wait of its own that watches something says so: "watching".
-            if !labelled
-                && matches!(tab.background, Some(Background::Shells { .. }))
+            let cue = if labelled {
+                let tint = if waiting.is_some_and(|wait| wait.until > 0) {
+                    theme::secondary_text(current)
+                } else {
+                    Group::Waiting.tone()
+                };
+                Some((&WAIT_ICON, "task-waiting-on", "Waiting on", tint))
+            } else if matches!(tab.background, Some(Background::Shells { .. }))
                 && tab.group == Some(Group::Waiting)
             {
+                Some((&WATCH_ICON, "task-watching-label", "Watching", Group::Waiting.tone()))
+            } else {
+                None
+            };
+            if let Some((icon, key, label, tint)) = cue {
                 status = status.child(
-                    text("watching")
-                        .key(format!("task-watching-label/{}", tab.block.block_id))
-                        .font(font(pt(10.5), 600.0))
-                        .color(color(Group::Waiting.tone())),
-                );
-            }
-            if labelled {
-                status = status.child(
-                    text("waiting on")
-                        .key(format!("task-waiting-on/{}", tab.block.block_id))
-                        .font(font(pt(10.5), 600.0))
-                        .color(color(if waiting.is_some_and(|wait| wait.until > 0) {
-                            theme::secondary_text(current)
-                        } else {
-                            Group::Waiting.tone()
-                        })),
+                    rune::icon(icon, pt(13.0))
+                        .key(format!("{key}/{target_id}"))
+                        .color(color(tint))
+                        .shrink_by(0.0)
+                        .label(label)
+                        .help(format!("{label} {line}")),
                 );
             }
             let note = text(&line)

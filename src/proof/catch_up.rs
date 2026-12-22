@@ -19,6 +19,38 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         })).unwrap()).collect();
     });
     step(rt);
+    let sessions = rt.state.snapshot.sessions.clone();
+    let questions = rt.state.attention.questions.clone();
+    let waits = rt.state.attention.waits.clone();
+    let other = sessions[0].blocks[1].block_id.clone();
+    rt.update(|s, _| {
+        let blocks = &mut Arc::make_mut(&mut s.snapshot.sessions)[0].blocks;
+        blocks[0].statuses = serde_json::from_value(json!([
+            {"app":"claude-code","kind":"shell","state":"working","msg":"PR #42 review activity"}
+        ])).unwrap();
+        blocks[1].statuses.clear();
+        s.attention.questions.clear();
+        s.attention.agents.push(serde_json::from_value(json!({
+            "id":"links","provider":"codex","title":"Attribution links",
+            "session":target.session,"block":other,"starting":false
+        })).unwrap());
+        s.attention.waits = vec![serde_json::from_value(json!({
+            "id":"deploy","session":target.session,"block":other,
+            "note":"Deployment approval","ready":false,"until":0
+        })).unwrap()];
+    });
+    step(rt);
+    let eye = format!("task-watching-label/{}", target.block);
+    let hourglass = format!("task-waiting-on/{other}");
+    visible_controls(rt, &[&eye, &hourglass])?;
+    screenshot(rt, &dir.join("wait-icons.png"))?;
+    rt.update(|s, _| {
+        s.snapshot.sessions = sessions;
+        s.attention.agents.truncate(1);
+        s.attention.questions = questions;
+        s.attention.waits = waits;
+    });
+    step(rt);
     let row_key = format!("block/{}", target.block);
     let row_height = |rt: &Runtime<State>| {
         rt.presented(&row_key).map(|(r, _)| r[3]).context("session row")

@@ -406,7 +406,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    reply appears under **Done** until you open the task or click its terminal.
    The time beside a tracked task shows how long it has been working or how
    long its newest reply has been unread. Idle tasks with confirmed open PRs
-   stay visible under **Waiting on**. The task row
+   stay visible under **Waiting on**. An eye beside a note means a background
+   shell is watching for changes. An hourglass marks an explicit wait.
+   Hover over either icon for the full description. The task row
    surfaces changes requested, failing checks or conflicts, and unread feedback
    ahead of routine PRs when several are linked. **Shift-R** on a focused agent
    opens its review with that same agent alongside the patch.
