@@ -920,14 +920,12 @@ pub(super) fn view(
                     .truncate(),
             );
         }
-        let direct_review = epic.is_none()
-            && tab.review_pr.is_some()
-            && tab.review_pr == tab.pulls.first
-            && tab.pulls.total == 1;
         let prioritize_request =
             narrow_approval || (approval.is_some() && tab.questions.oldest_question.is_some());
         // The selected agent lists its pull requests under it, so its row doesn't mark them.
-        let pulls = (!inline_pulls && !direct_review && !prioritize_request)
+        // A task reviewing a PR marks it too: its Review chip opens the review, and only the
+        // mark says how the PR stands.
+        let pulls = (!inline_pulls && !prioritize_request)
             .then(|| pull_cue(&target, tab))
             .flatten();
         let column =
