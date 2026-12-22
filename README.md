@@ -1,5 +1,8 @@
 # Collie
 
+See [private releases](docs/releases.md) for prebuilt downloads, local Mac
+signing, updates and rollback. Development now lives in Seavenly/collie.
+
 A native workspace for managing Rex terminals, responding to agents, and
 reading task reports. The interface and terminal grid run on the client. Rex keeps the
 sessions and processes on the server. Collie draws its interface with the
