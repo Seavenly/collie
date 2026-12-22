@@ -1235,9 +1235,9 @@ impl<'a> Catalog<'a> {
                 {
                     (Some(Group::Working), "")
                 } else if wait.is_some_and(|wait| wait.ready) {
-                    // A wait that came due says to return to the task. Once someone has and the
-                    // agent works again, that work is what the row shows (above); the note
-                    // comes back if the turn ends with the wait still set.
+                    // A wait that came due says to return to the task. Viewing the task
+                    // clears it, as viewing a new reply reads it; until then a turn that
+                    // ends with the wait still set brings the note back.
                     (Some(Group::Done), READY)
                 } else if let Some(wait) = wait {
                     let reason = if wait.watch_error.is_some() {

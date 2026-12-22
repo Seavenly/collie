@@ -1087,15 +1087,29 @@ impl State {
     }
 
     fn ack_agent_activity(&self, target: &Target) {
-        if self.snapshot.selected.as_ref() == Some(target)
-            && let Some(agent) = self.attention.agents.iter().find(|agent| {
-                &agent.target == target
-                    && agent.archived_at.is_none()
-                    && agent.phase == hq::AgentPhase::Done
-            })
-            && let Some(worker) = &self.hq_worker
-        {
+        let (true, Some(worker)) = (
+            self.snapshot.selected.as_ref() == Some(target),
+            &self.hq_worker,
+        ) else {
+            return;
+        };
+        if let Some(agent) = self.attention.agents.iter().find(|agent| {
+            &agent.target == target
+                && agent.archived_at.is_none()
+                && agent.phase == hq::AgentPhase::Done
+        }) {
             let _ = worker.agent_seen(&agent.id, agent.phase_revision);
+        }
+        // A wait that came due asks you to return to the task, and viewing it is that
+        // return, as viewing a new reply reads it. Saving a wait gives it a new ID, so
+        // a stale snapshot can't clear one parked again since.
+        if let Some(wait) = self
+            .attention
+            .waits
+            .iter()
+            .find(|wait| &wait.target == target && wait.ready && !wait.id.is_empty())
+        {
+            let _ = worker.clear_wait(&wait.id);
         }
     }
 

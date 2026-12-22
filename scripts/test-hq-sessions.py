@@ -1141,9 +1141,19 @@ Should I start a canary after review?
             emit("Stop", "third", last_assistant_message="A finished fixture reply is visible in Activity.\n\n"
                  "❓ Should the changes go to the fixture branch?")
             done = phase("done")
+            # A wait that has come due ends when the task is viewed, as its reply is read.
+            subprocess.run(host + ["wait", "--seconds", "1", "Fixture return"], env=hook_env, check=True)
+            def ready_waits():
+                return [w for w in attention()["waits"] if w["block"] == addr["block"] and w["ready"]]
+            deadline = time.monotonic() + 15
+            while not ready_waits():
+                assert time.monotonic() < deadline, "The fixture wait never came due"
+                time.sleep(0.2)
             subprocess.run([str(binary), "--proof", f"artifacts/agent-activity-{provider}"],
                            env=dict(proof_env, COLLIE_ACTIVITY_PROOF=done["id"]), check=True, timeout=40)
             phase("idle")
+            assert not [w for w in attention()["waits"] if w["block"] == addr["block"]], \
+                "Viewing the task kept the wait that came due"
             card, = reply_cards()
             request(f"/v1/questions/{card['id']}/resolve", post=True)
             subprocess.run(host + ["wait", "--seconds", "600", f"{provider} wait"], env=hook_env, check=True)
