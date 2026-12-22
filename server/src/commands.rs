@@ -24,6 +24,7 @@ pub enum Action {
     Clear(String),
     Resolve(String),
     Decision(String),
+    DeferredRestart(String),
     Seen(String),
     Rename(String),
     Link(String),
@@ -53,6 +54,7 @@ impl Action {
                     ("questions", "respond") => Self::Decision(id),
                     ("questions", "resolve") => Self::Resolve(id),
                     ("waits", "clear") => Self::Clear(id),
+                    ("agents", "deferred-restart") => Self::DeferredRestart(id),
                     ("agents", "seen") => Self::Seen(id),
                     ("agents", "links") => Self::Link(id),
                     ("agents", "pulls") => Self::Pull(id),
@@ -149,6 +151,12 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
         Action::Pull(id) => {
             if let Some(message) = links::pull(&db, &id, &data, false)? {
                 return Ok(conflict(message));
+            }
+        }
+        Action::DeferredRestart(id) => {
+            match crate::launch::resume::deferred::change(&db, &id, &data) {
+                Ok(value) => receipt = value,
+                Err(e) => return Ok(conflict(&e.to_string())),
             }
         }
         Action::Seen(id) => {

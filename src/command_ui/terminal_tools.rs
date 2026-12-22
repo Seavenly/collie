@@ -202,9 +202,9 @@ pub(super) fn wait_title(s: &State, target: &Target) -> &'static str {
     }
 }
 
-fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
+fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 5] {
     if terminal_for(s, target).is_none() {
-        return [None, None, None, None];
+        return [None, None, None, None, None];
     }
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let agent = s
@@ -292,7 +292,32 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
             s.hq_worker.is_some(),
         )
     });
-    [rename, reference, park, restart]
+    let deferred = s.active_terminal_agent(target)
+        .filter(|entry| !entry.background_viewer)
+        .map(|entry| {
+            let owner = entry.id.clone();
+            let target = target.clone();
+            let token = entry.deferred_restart.clone();
+            let (caption, help) = if token.is_some() {
+                ("Cancel queued restart", "Keep this conversation running")
+            } else {
+                ("Restart when idle", "Restart once the current turn, approvals and background work have finished")
+            };
+            with_availability(menu_item("defer-restart", caption, false, move |s, tx| {
+                if !task_is_current(s, &target, Some(&owner)) { return; }
+                let Some(entry) = s.active_terminal_agent(&target).filter(|a|a.deferred_restart==token) else {return};
+                let Some(worker)=&s.hq_worker else{return};
+                let result=worker.schedule_restart(entry);
+                reset(s);
+                let message=match result {
+                    Err(e)=>e.to_string(),
+                    Ok(()) if token.is_some()=>"Canceling queued restart…".into(),
+                    Ok(())=>"Requesting restart when idle…".into(),
+                };
+                super::navigation::set_feedback(s,message,tx);
+            }).help(help).h(height), s.hq_worker.is_some())
+        });
+    [rename, reference, park, restart, deferred]
 }
 
 pub(crate) fn open_report(s: &mut State, owner: &Target, tx: &mut Tx) {

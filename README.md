@@ -1430,6 +1430,20 @@ with no prompt or approval open, since those end with the process, as do any
 background commands the agent still runs. From another terminal,
 `collie-hq restart --conversation ID` does the same.
 
+Choose **Restart when idle** in a tracked session’s Actions menu to queue
+a single restart on its host. The sidebar shows **Restart when idle** until
+it starts. Choose **Cancel queued restart** there to withdraw it. The CLI
+equivalents are `collie-hq restart --conversation ID --when-idle` and
+`collie-hq restart --conversation ID --cancel`.
+
+Collie Server checks the queue about every 12 seconds, even when the desktop
+app is closed. It requires two consecutive idle observations, a recognizable
+empty prompt, and no pending approvals or open Collie decisions. An unknown
+prompt layout can keep a restart pending. A restart resumes the conversation
+with the installed harness version. It does not install upgrades or restore
+running processes. Archiving or moving the conversation to another pane
+clears the request.
+
 In **Sessions**, right-click or hold a tracked agent and choose **Archive
 session…**. You can also choose **Archive task…** from the tracked terminal's
 **Actions** menu. Confirm the conversation name to close it. The

@@ -193,6 +193,7 @@ pub fn attention(
         "ORDER BY a.archived_at DESC, a.rowid DESC"
     };
     let mut entries = rows(&db, &format!("{AGENTS} {selection}"), [now - 30])?;
+    crate::launch::resume::deferred::annotate(&db, &mut entries)?;
     let waits = waits::listed(&db, &time)?;
     let notifications = notifications::alerts(&db)?;
     let (key, archive) = if live {

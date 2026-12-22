@@ -37,6 +37,26 @@ with tempfile.TemporaryDirectory() as folder:
             assert "ask --decision" in start["hookSpecificOutput"]["additionalContext"]
             agent = db.execute("SELECT id FROM agent_sessions WHERE block=?", (env["REX_BLOCK"],)).fetchone()[0]
             agents.append((agent, env["REX_BLOCK"]))
+            def schedule(action, ticket=None):
+                body = dict(session=env["REX_SESSION"], block=env["REX_BLOCK"], action=action, token=ticket)
+                req = Request(f"http://{address}/v1/agents/{agent}/deferred-restart",
+                              data=json.dumps(body).encode(),
+                              headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
+                with urlopen(req, timeout=5) as response:
+                    return json.load(response)["queued"]
+
+            def queued():
+                req = Request(f"http://{address}/v1/attention?scope=live", headers={"Authorization":"Bearer "+token})
+                with urlopen(req, timeout=5) as response:
+                    return next(item for item in json.load(response)["agents"] if item["id"] == agent).get("deferred_restart")
+
+            assert schedule("queue")
+            ticket = queued()
+            assert ticket and not schedule("cancel", ticket) and not queued()
+            run("restart", "--conversation", event["session_id"], "--when-idle")
+            assert queued() != ticket and queued()
+            run("restart", "--conversation", event["session_id"], "--cancel")
+            assert not queued()
             ask = ("ask", "--decision", "--blocking", "--key", "alert", "--context", "Avoid outages",
                    "--option", "A=Early", "--option", "B=Late", "--recommend", "A", "When?")
             q = run(*ask)

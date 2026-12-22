@@ -226,6 +226,8 @@ pub struct Agent {
     #[serde(default)]
     pub outdated: bool,
     #[serde(default)]
+    pub deferred_restart: Option<String>,
+    #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,
     #[serde(default)]
@@ -554,6 +556,11 @@ enum Action {
         id: String,
         archived_at: u64,
         reply: oneshot::Sender<Result<Target, String>>,
+    },
+    ScheduleRestart {
+        id: String,
+        target: Target,
+        cancel: Option<String>,
     },
     Restart {
         id: String,
@@ -1033,6 +1040,15 @@ impl Worker {
         })
         .context("Could not request session resume")?;
         Ok(result)
+    }
+
+    pub fn schedule_restart(&self, agent: &Agent) -> Result<()> {
+        ensure!(token_valid(local(&agent.id), 32), "Invalid session ID");
+        self.submit(Action::ScheduleRestart {
+            id: agent.id.clone(),
+            target: agent.target.clone(),
+            cancel: agent.deferred_restart.clone(),
+        })
     }
 
     /// Starts a live session again in a new terminal where it was, with HQ's current hooks.
@@ -1697,6 +1713,17 @@ impl Client {
                     )
                     .map_err(|error| error.to_string());
                 let _ = reply.send(resumed.map(|target| servers::qualified_target(server, target)));
+                return Ok(None);
+            }
+            Action::ScheduleRestart { id, target, cancel } => {
+                self.post_json::<serde_json::Value>(
+                    &format!("/v1/agents/{id}/deferred-restart"),
+                    Some(serde_json::json!({
+                        "session": target.session, "block": target.block,
+                        "action": if cancel.is_some() { "cancel" } else { "queue" },
+                        "token": cancel,
+                    })),
+                )?;
                 return Ok(None);
             }
             Action::Restart { id, reply } => {

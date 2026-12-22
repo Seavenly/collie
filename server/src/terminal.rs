@@ -59,6 +59,12 @@ enum Action {
     Restart {
         #[arg(long)]
         conversation: String,
+        /// Queue one restart after two consecutive idle checks
+        #[arg(long, conflicts_with = "cancel")]
+        when_idle: bool,
+        /// Withdraw a queued restart
+        #[arg(long)]
+        cancel: bool,
     },
     /// Print a sample Today brief
     BriefExample {
@@ -356,7 +362,16 @@ async fn execute(action: Action) -> Result<bool> {
             println!("{}", path.display());
             return Ok(true);
         }
-        Action::Restart { conversation } => {
+        Action::Restart {
+            conversation,
+            when_idle,
+            cancel,
+        } => {
+            if when_idle || cancel {
+                let result = crate::launch::resume::deferred::cli(&mut db, &conversation, cancel)?;
+                println!("{result}");
+                return Ok(true);
+            }
             let target = tokio::task::spawn_blocking(move || {
                 crate::launch::resume::restart::cli(&root, &mut db, &conversation)
             })

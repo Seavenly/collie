@@ -585,7 +585,8 @@ impl Worker {
     pub(super) fn submit(&self, action: Action) -> Result<()> {
         use Action::*;
         let owner = match &action {
-            Decision { id, .. }
+            ScheduleRestart { id, .. }
+            | Decision { id, .. }
             | Resolve(id)
             | ClearWait { id, .. }
             | Resume { id, .. }
@@ -647,6 +648,10 @@ impl Action {
             | SetArchiveVisibility { id, .. }
             | RenameAgent { id, .. }
             | LinkReview { id, .. } => strip(id)?,
+            ScheduleRestart { id, target, .. } => {
+                strip(id)?;
+                *target = client.local_target(target)?;
+            }
             Decision { id, agent, .. } => {
                 strip(id)?;
                 strip(agent)?;

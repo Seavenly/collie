@@ -2,6 +2,7 @@
 //! terminal repeats the checks and consumes the exact claim under the same
 //! write lock used by SessionStart and cleanup.
 pub(crate) mod conversation;
+pub(crate) mod deferred;
 pub(super) mod location;
 #[cfg(target_os = "linux")]
 mod process;
@@ -95,7 +96,7 @@ impl Agent {
         config: &Path,
         expected: Option<Option<&str>>,
     ) -> Result<Evidence> {
-        self.inspect_for_restart(db, config, expected, None)
+        self.inspect_for_restart(db, config, expected, None, false)
     }
 
     fn inspect_for_restart(
@@ -104,6 +105,7 @@ impl Agent {
         config: &Path,
         expected: Option<Option<&str>>,
         closing: Option<&std::collections::HashSet<i32>>,
+        deferred: bool,
     ) -> Result<Evidence> {
         let mut jobs = if self.provider == "claude" {
             let list = wait(runtime::background::list(config));
@@ -118,6 +120,13 @@ impl Agent {
             Vec::new()
         };
         if let Some(pids) = closing {
+            if deferred && self.provider == "claude" {
+                ensure!(
+                    jobs.iter()
+                        .any(|j| j["kind"] == "interactive" && j["sessionId"] == self.thread),
+                    "Claude has not confirmed this conversation."
+                );
+            }
             restart::check_interactive(&mut jobs, &self.thread, pids)?;
         }
         let job = background(&jobs, &self.thread)?;
