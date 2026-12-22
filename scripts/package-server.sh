@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build one committed Linux release for installation over a trusted SSH connection.
+# Build one committed native server release with matching setup and rollback tools.
 set -euo pipefail
 umask 077
-if [[ $# -gt 1 || $(uname -s) != Linux ]]; then
-  echo "Usage on Linux: $0 [output-directory]" >&2
+if [[ $# -gt 1 || ! $(uname -s) =~ ^(Linux|Darwin)$ ]]; then
+  echo "Usage on Linux or macOS: $0 [output-directory]" >&2
   exit 2
 fi
 
@@ -45,8 +45,8 @@ printf '%s\n' "$commit" > "$tmp/$name/REVISION"
 # Exercise the exact payload, including disposable upgrade and rollback.
 (
   cd "$tmp/$name"
-  env -i HOME="$HOME" PATH="/usr/bin:/bin:$PATH" python3 -B scripts/test-install-server.py ./collie-server >&2
+  env -i HOME="$HOME" PATH="$PATH" python3 -B scripts/test-install-server.py ./collie-server >&2
 )
 tar -czf "$tmp/$name.tar.gz" -C "$tmp" "$name"
 mv "$tmp/$name.tar.gz" "$out/"
-sha256sum "$out/$name.tar.gz"
+shasum -a 256 "$out/$name.tar.gz"

@@ -1,0 +1,82 @@
+name: Build a private release draft
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        type: choice
+        description: Component
+        required: true
+        options: [server, desktop]
+      runner:
+        type: choice
+        description: Native build host
+        required: true
+        options: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check release tooling
+        run: |
+          rustup show active-toolchain
+          python3 scripts/test-release.py
+      - name: Package server
+        if: inputs.component == 'server'
+        run: |
+          cargo test --locked --workspace --manifest-path server/Cargo.toml
+          scripts/package-server.sh dist
+      - name: Package desktop client
+        if: inputs.component == 'desktop'
+        run: python3 scripts/package-desktop.py
+      - name: Record version and checksums
+        id: version
+        env:
+          COMPONENT: ${{ inputs.component }}
+        run: |
+          manifest=Cargo.toml
+          if [[ "$COMPONENT" == server ]]; then manifest=server/Cargo.toml; fi
+          version=$(awk -F '"' '/^version = "/ {print $2; exit}' "$manifest")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$COMPONENT-v$version-preview.$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          cd dist
+          shasum -a 256 collie-*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/collie-*.tar.gz
+            dist/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Create draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --title "$TAG" --notes "Native build of $GITHUB_SHA. Verify on the target before promotion." \
+            collie-*.tar.gz SHA256SUMS

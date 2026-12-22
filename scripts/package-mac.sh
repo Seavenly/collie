@@ -253,6 +253,9 @@ PY
 identity=${COLLIE_SIGN_IDENTITY:-Collie Local Signing}
 if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$identity\""; then
   codesign --force --sign "$identity" "$bundle"
+elif [[ "${COLLIE_REQUIRE_SIGN_IDENTITY:-}" == 1 ]]; then
+  echo "Missing signing identity $identity. Check your login Keychain before updating." >&2
+  exit 1
 else
   echo "No \"$identity\" signing identity, so signing ad hoc: macOS forgets Collie's" \
     "microphone access with each build. Run scripts/signing-identity-mac.sh once." >&2
