@@ -3,7 +3,7 @@
 use super::{Agent, launch, release, reserve, wait};
 use crate::{commands, host, provider, rex, terminal::hooks};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use rustix::process::{Pid, test_kill_process};
 use serde_json::{Value, json};
 use std::{
@@ -236,20 +236,6 @@ pub(super) fn attempt(
         release(db, &ticket)?;
     }
     result.map(Some)
-}
-
-pub(crate) fn cli(root: &Path, db: &mut Connection, conversation: &str) -> Result<Value> {
-    let id: String = db
-        .query_row(
-            "SELECT id FROM agent_sessions WHERE agent_id=? AND archived_at IS NULL",
-            [conversation],
-            |r| r.get(0),
-        )
-        .optional()?
-        .with_context(|| {
-            format!("No live Claude or Codex session runs conversation {conversation}.")
-        })?;
-    restart(root, db, &id)
 }
 
 #[cfg(test)]

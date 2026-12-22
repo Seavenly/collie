@@ -55,12 +55,12 @@ enum Action {
     ConversationTicket(crate::launch::resume::conversation::Ticket),
     #[command(hide = true)]
     ResumeTicket(crate::launch::resume::Ticket),
-    /// Restart the specified conversation with current hooks
+    /// Restart the conversation with current hooks after two consecutive idle checks
     Restart {
         #[arg(long)]
         conversation: String,
-        /// Queue one restart after two consecutive idle checks
-        #[arg(long, conflicts_with = "cancel")]
+        /// Retained for compatibility. Restarts always wait for idle.
+        #[arg(long, hide = true, conflicts_with = "cancel")]
         when_idle: bool,
         /// Withdraw a queued restart
         #[arg(long)]
@@ -364,19 +364,11 @@ async fn execute(action: Action) -> Result<bool> {
         }
         Action::Restart {
             conversation,
-            when_idle,
             cancel,
+            ..
         } => {
-            if when_idle || cancel {
-                let result = crate::launch::resume::deferred::cli(&mut db, &conversation, cancel)?;
-                println!("{result}");
-                return Ok(true);
-            }
-            let target = tokio::task::spawn_blocking(move || {
-                crate::launch::resume::restart::cli(&root, &mut db, &conversation)
-            })
-            .await??;
-            println!("{target}");
+            let result = crate::launch::resume::deferred::cli(&mut db, &conversation, cancel)?;
+            println!("{result}");
             return Ok(true);
         }
         Action::Session { reference, json } => {

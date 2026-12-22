@@ -590,7 +590,6 @@ impl Worker {
             | Resolve(id)
             | ClearWait { id, .. }
             | Resume { id, .. }
-            | Restart { id, .. }
             | Dismiss(Some(id))
             | AgentSeen(id, _)
             | SetArchiveVisibility { id, .. }
@@ -642,7 +641,6 @@ impl Action {
             Resolve(id)
             | ClearWait { id, .. }
             | Resume { id, .. }
-            | Restart { id, .. }
             | Dismiss(Some(id))
             | AgentSeen(id, _)
             | SetArchiveVisibility { id, .. }

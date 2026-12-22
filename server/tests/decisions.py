@@ -53,8 +53,13 @@ with tempfile.TemporaryDirectory() as folder:
             assert schedule("queue")
             ticket = queued()
             assert ticket and not schedule("cancel", ticket) and not queued()
-            run("restart", "--conversation", event["session_id"], "--when-idle")
-            assert queued() != ticket and queued()
+            restart = ("restart", "--conversation", event["session_id"])
+            assert json.loads(run(*restart)) == {"queued": True}
+            pending = queued()
+            assert pending and pending != ticket
+            run(*restart)
+            run(*restart, "--when-idle")
+            assert queued() == pending
             run("restart", "--conversation", event["session_id"], "--cancel")
             assert not queued()
             ask = ("ask", "--decision", "--blocking", "--key", "alert", "--context", "Avoid outages",

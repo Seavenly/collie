@@ -562,10 +562,6 @@ enum Action {
         target: Target,
         cancel: Option<String>,
     },
-    Restart {
-        id: String,
-        reply: oneshot::Sender<Result<Target, String>>,
-    },
     CloseTerminal {
         target: Target,
         agent: Option<String>,
@@ -904,7 +900,6 @@ impl Worker {
                     let replying = matches!(
                         action,
                         Action::Resume { .. }
-                            | Action::Restart { .. }
                             | Action::RenameAgent { .. }
                             | Action::CloseTerminal { .. }
                             | Action::OpenConversation { .. }
@@ -1049,18 +1044,6 @@ impl Worker {
             target: agent.target.clone(),
             cancel: agent.deferred_restart.clone(),
         })
-    }
-
-    /// Starts a live session again in a new terminal where it was, with HQ's current hooks.
-    pub fn restart(&self, id: &str) -> Result<oneshot::Receiver<Result<Target, String>>> {
-        ensure!(token_valid(local(id), 32), "Invalid session ID");
-        let (reply, result) = oneshot::channel();
-        self.submit(Action::Restart {
-            id: id.into(),
-            reply,
-        })
-        .context("Could not request the restart")?;
-        Ok(result)
     }
 
     pub fn close_terminal(
@@ -1724,19 +1707,6 @@ impl Client {
                         "token": cancel,
                     })),
                 )?;
-                return Ok(None);
-            }
-            Action::Restart { id, reply } => {
-                // HQ waits for the old process to exit before it resumes the conversation.
-                let restarted = self
-                    .post_json_with_timeout(
-                        &format!("/v1/agents/{id}/restart"),
-                        None,
-                        Duration::from_secs(30),
-                    )
-                    .map_err(|error| error.to_string());
-                let _ =
-                    reply.send(restarted.map(|target| servers::qualified_target(server, target)));
                 return Ok(None);
             }
             Action::CloseTerminal {

@@ -1427,17 +1427,14 @@ ones, such as the hook that links the PRs it opens. Its **Actions** menu then of
 to update**; other tracked sessions offer **Restart session**. A restart closes
 the terminal and resumes the same conversation in a new one at the same tab
 position, with the current hooks. The task keeps its PRs, epics, questions,
-notes, waits, links and pages. HQ restarts a session only between turns and
-with no prompt or approval open, since those end with the process, as do any
-background commands the agent still runs. From another terminal,
-`collie-hq restart --conversation ID` does the same.
+notes, waits, links and pages.
 
-Choose **Restart when idle** in a tracked session’s Actions menu to queue
-a single restart on its host. A circular arrow beside the session title marks
-the queued restart. Hover over it for details. Choose **Cancel queued restart**
-in the Actions menu to withdraw it. The CLI equivalents are
-`collie-hq restart --conversation ID --when-idle` and
-`collie-hq restart --conversation ID --cancel`.
+Both menu actions and `collie-hq restart --conversation ID` queue one restart
+on the session’s host. Repeating a request while it is pending keeps the
+same queue entry. The CLI returns `{"queued":true}` when accepted. Existing
+commands with `--when-idle` still work. A circular arrow beside the session
+title marks a queued restart. To withdraw it, choose **Cancel queued restart**
+in the Actions menu or run `collie-hq restart --conversation ID --cancel`.
 
 Collie Server checks the queue about every 12 seconds, even when the desktop
 app is closed. It requires two consecutive idle observations, a recognizable

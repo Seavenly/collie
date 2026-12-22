@@ -1806,12 +1806,14 @@ Should I start a canary after review?
                 os.kill(old_pid, 0)
             finally:
                 stop(outside)
-        if provider == "claude":
-            restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
-        else:
-            # From another terminal, as an agent restarting the user's other sessions would.
-            restarted = json.loads(subprocess.check_output(
-                native + ["restart", "--conversation", conversation], env=env, text=True))
+        if server:
+            # The CLI now queues. This fixture has no recognizable provider
+            # prompt, so verify queueing and cancellation before testing the legacy API.
+            restart = native + ["restart", "--conversation", conversation]
+            assert json.loads(subprocess.check_output(restart, env=env, text=True)) == {"queued": True}
+            os.kill(old_pid, 0)
+            assert json.loads(subprocess.check_output(restart + ["--cancel"], env=env, text=True)) == {"queued": False}
+        restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
         assert restarted["session"] == session and restarted["block"] != first["block"], restarted
         record = json.loads(next(iter(eventually(lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
         assert record["argv"][1] == conversation and record["launch"], record
