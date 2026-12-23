@@ -20,10 +20,17 @@ pub(super) struct Record {
     pub summary: Value,
     pub data: Arc<Value>,
 }
-type Cached = (String, Arc<Value>, usize);
+fn in_scope_count(data: &Value, key: &str) -> usize {
+    model::recorded(data)
+        .values()
+        .filter(|story| !model::follow_up(story, key))
+        .count()
+}
+
+type Cached = (String, Arc<Value>, Option<usize>);
 static CACHE: Mutex<VecDeque<Cached>> = Mutex::new(VecDeque::new());
 
-fn decode(raw: String) -> Result<(Arc<Value>, usize)> {
+fn decode(raw: String) -> Result<(Arc<Value>, Option<usize>)> {
     let cacheable = raw.len() <= 16384;
     if cacheable
         && let Some((_, value, count)) = CACHE
@@ -35,7 +42,10 @@ fn decode(raw: String) -> Result<(Arc<Value>, usize)> {
         return Ok((value.clone(), *count));
     }
     let value = Arc::new(serde_json::from_str::<Value>(&raw)?);
-    let count = model::recorded(&value).len();
+    let count = value["epic"]
+        .as_str()
+        .and_then(issue)
+        .map(|key| in_scope_count(&value, &key));
     if cacheable {
         let mut entries = CACHE.lock().unwrap();
         if entries.len() >= 384 {
@@ -95,6 +105,7 @@ pub(super) fn records(root: &Path, agents: &[Value]) -> BTreeMap<String, Record>
         else {
             continue;
         };
+        let total = total.unwrap_or_else(|| in_scope_count(&data, &key));
         let owner=holder(&data,agents).and_then(|id|agents.iter().find(|a|a["id"]==id))
             .map(|a|json!({"agent":a["id"],"session":a["session"],"block":a["block"],"title":a["title"],"provider":a["provider"]}));
         let updated = modified

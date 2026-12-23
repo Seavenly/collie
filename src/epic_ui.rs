@@ -452,7 +452,7 @@ impl State {
         let Some(story) = self.epic.model().and_then(|model| model.stories.get(key)) else {
             return false;
         };
-        if self.command.epic_hide_done() && story.status == Status::Done {
+        if self.command.epic_hide_done() && story.status == Status::Done && !story.follow_up {
             CommandView::toggle_epic_done(self);
         }
         if self.epic.selected.as_deref() != Some(key) {
@@ -748,6 +748,13 @@ impl EpicView {
         }
         self.selected = saved
             .filter(|key| contains(key))
+            .or_else(|| {
+                model
+                    .actions
+                    .first()
+                    .map(String::as_str)
+                    .filter(|key| contains(key))
+            })
             .or_else(|| visible.first()?.stories.first().copied())
             .map(str::to_owned);
         tx.scroll_to_instant(STORY_SCROLL, 0.0, 0.0);
@@ -838,6 +845,11 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         },
         Key::Text(text) => match text.as_str() {
+            "n" => |s, tx| {
+                if let Some(key) = s.epic.model().and_then(|m| m.actions.first()).cloned() {
+                    s.select_story(&key, tx);
+                }
+            },
             "g" => State::refresh_epic_evidence,
             "d" => State::toggle_epic_done,
             "i" => State::toggle_epic_story,
@@ -905,6 +917,7 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn graph_has_focus(key: &str) -> bool {
     key == FOCUS
         || key.starts_with("epic-story/")
+        || key.starts_with("epic-queue/")
         || matches!(
             key,
             PANELS
@@ -992,6 +1005,9 @@ fn graph_hints(s: &State, compact: bool) -> Option<El> {
     if let Some(story) = selected_story(s) {
         hints.push(("↑↓←→", if compact { "" } else { "Stories" }));
         if !compact {
+            if s.epic.model().is_some_and(|m| !m.actions.is_empty()) {
+                hints.push(("N", "Next action"));
+            }
             if selected_story_url(s).is_some() {
                 hints.push((
                     "↵",
@@ -1237,6 +1253,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
 }
 
 fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: bool) -> El {
+    let queue = (!short).then(|| graph::queue(s, model, touch)).flatten();
     let key_tone = crate::ui::heading_color(s, crate::journal::Panel::Graph);
     let mut header = col()
         .w_full()
@@ -1269,7 +1286,11 @@ fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: boo
         .child(graph::progress(
             model,
             (!touch || short).then(|| graph_actions(s, touch, true)),
+            queue.is_some(),
         ));
+    if let Some(queue) = queue {
+        header = header.child(queue).child(divider());
+    }
     if model.cycle {
         header = header.child(
             label("Some stories have circular dependencies")

@@ -14,6 +14,14 @@ fn keys(v: &Value) -> BTreeSet<String> {
     strings(v).filter_map(issue).collect()
 }
 
+pub(super) fn follow_up(story: &Value, epic: &str) -> bool {
+    story["state"] == "follow-up"
+        || story["epic"]
+            .as_str()
+            .and_then(issue)
+            .is_some_and(|parent| !epic.is_empty() && parent != epic)
+}
+
 pub(super) fn recorded(data: &Value) -> Rows {
     data["stories"]
         .as_object()
@@ -57,7 +65,19 @@ fn pr_words(p: &Value) -> (&'static str, bool) {
     }
 }
 
-fn status(story: &Value, waits: String) -> (&'static str, String, bool) {
+fn complete(story: &Value) -> bool {
+    // A reopened tracker issue takes precedence. Without tracker evidence a
+    // merge alone cannot establish that a human fulfilled a gate.
+    if !story["category"].is_null() {
+        return story["category"] == "done";
+    }
+    story["state"] == "done"
+        || (story["pr"]["state"] == "MERGED"
+            && !matches!(story["label"].as_str(), Some("human-only" | "human-gate"))
+            && story["state"] != "needs-human")
+}
+
+fn status(story: &Value, waits: String, action: Option<&str>) -> (&'static str, String, bool) {
     let pull = &story["pr"];
     let run = &story["run"];
     let review = &story["review"];
@@ -69,14 +89,31 @@ fn status(story: &Value, waits: String) -> (&'static str, String, bool) {
     let merged = pull["state"] == "MERGED";
     let number = &pull["number"];
     let tracker = story["tracker_status"].as_str().filter(|s| !s.is_empty());
-    if story["category"] == "done" || (merged && story["category"].is_null()) {
+    let gate = story["label"] == "human-gate";
+
+    let needs = story["needs"]
+        .as_str()
+        .filter(|s| !s.is_empty() && *s != "human-only");
+    if complete(story) {
         return (
             "done",
             if merged {
                 format!("Merged #{number}")
-            } else {
+            } else if story["category"] == "done" {
                 "Done in tracker".into()
+            } else {
+                "Done in epic run".into()
             },
+            false,
+        );
+    }
+    if merged && human && !waits.is_empty() {
+        return ("blocked", format!("Waits on {waits}"), false);
+    }
+    if merged && gate && (action.is_some() || needs.is_some() || tracker.is_none()) {
+        return (
+            "you",
+            action.or(needs).unwrap_or("Confirm the human gate").into(),
             false,
         );
     }
@@ -100,14 +137,6 @@ fn status(story: &Value, waits: String) -> (&'static str, String, bool) {
                 format!("#{number} · {words}")
             },
             problem,
-        );
-    }
-    let needs = story["needs"].as_str().filter(|s| !s.is_empty());
-    if human && (needs.is_some() || story["label"] == "human-only") {
-        return (
-            "you",
-            needs.unwrap_or("A person owns this story").into(),
-            false,
         );
     }
     if run["finished"] == false && !built && (!approved || state == "running") {
@@ -136,8 +165,29 @@ fn status(story: &Value, waits: String) -> (&'static str, String, bool) {
             failed,
         );
     }
+    if !waits.is_empty() && !approved && !built && review.is_null() && state != "running" {
+        return ("blocked", format!("Waits on {waits}"), false);
+    }
+    if waits.is_empty()
+        && (story["label"] == "human-only"
+            || state == "needs-human"
+            || (human && needs.is_some() && !built))
+    {
+        return (
+            "you",
+            action.or(needs).unwrap_or("Available now").into(),
+            false,
+        );
+    }
     if approved || built || !review.is_null() {
         let revising = review["status"] == "changes_requested";
+        if gate && waits.is_empty() && !revising {
+            return (
+                "you",
+                action.or(needs).unwrap_or("Confirm the human gate").into(),
+                false,
+            );
+        }
         let mut words = String::from(if revising {
             "Changes requested locally"
         } else if review["status"] == "approved" {
@@ -168,12 +218,6 @@ fn status(story: &Value, waits: String) -> (&'static str, String, bool) {
             false,
         );
     }
-    if human {
-        return ("you", "Needs a person".into(), false);
-    }
-    if !waits.is_empty() {
-        return ("blocked", format!("Waits on {waits}"), false);
-    }
     (
         "ready",
         if story["blockers"] == json!([]) {
@@ -194,6 +238,7 @@ pub(super) fn prefix<'a>(title: &'a str, key: &str) -> Option<&'a str> {
     .then_some(rest)
 }
 pub(super) struct Model {
+    pub epic: String,
     pub repo: Option<String>,
     pub raw: Rows,
     pub runs: Rows,
@@ -233,6 +278,7 @@ impl Model {
         let title = [
             label(&tracker["title"], 512),
             label(&raw["summary"], 512),
+            label(&raw["note"], 512),
             short.into(),
         ]
         .into_iter()
@@ -263,6 +309,27 @@ impl Model {
         let mut order = all(&self.raw, tracker)?;
         order.sort_by(|a, b| natural(a).cmp(&natural(b)));
         let mut stories = Rows::new();
+        let mut follow_ups = Vec::new();
+        order.retain(|key| {
+            let Some(raw) = self.raw.get(key).filter(|raw| follow_up(raw, &self.epic)) else {
+                return true;
+            };
+            let mut story = self.story(key, &BTreeSet::new());
+            let parent = raw["epic"].as_str().and_then(issue);
+            // Keep the established status vocabulary for clients predating the follow-up group.
+            story["status"] = status(&story, String::new(), None).0.into();
+            story["words"] = parent
+                .map_or_else(
+                    || "Outside this epic".to_owned(),
+                    |p| format!("Moved to {p}"),
+                )
+                .into();
+            story["follow_up"] = true.into();
+            story["blockers"] = json!([]);
+            stories.insert(key.clone(), story);
+            follow_ups.push(key.clone());
+            false
+        });
         let mut deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for key in &order {
             let raw = self.raw.get(key).unwrap_or(&Value::Null);
@@ -273,7 +340,9 @@ impl Model {
             entry.extend(keys(&raw["blockedBy"]));
             entry.extend(keys(&tracker[key]["blocked_by"]));
             for child in keys(&tracker[key]["blocks"]) {
-                if self.raw.contains_key(&child) || tracker.get(&child).is_some() {
+                if (self.raw.contains_key(&child) || tracker.get(&child).is_some())
+                    && !follow_ups.contains(&child)
+                {
                     deps.entry(child).or_default().insert(key.clone());
                 }
             }
@@ -289,12 +358,17 @@ impl Model {
             let blocked = ordered(deps.remove(key).unwrap_or_default());
             stories.get_mut(key).unwrap()["blockers"] = json!(blocked);
             for dependency in &blocked {
-                if let Some(parent) = stories.get_mut(dependency) {
+                if let Some(parent) = stories
+                    .get_mut(dependency)
+                    .filter(|v| v["follow_up"] != true)
+                {
                     parent["blocks"].as_array_mut().unwrap().push(json!(key));
                     let stacked = strings(&stories[key]["stacked_on"]).any(|d| d == dependency);
                     edges.push(json!({"source":dependency,"target":key,"stacked":stacked}));
                 } else {
-                    let row = &self.jira["outside"][dependency];
+                    let row = tracker
+                        .get(dependency)
+                        .unwrap_or(&self.jira["outside"][dependency]);
                     let title = label(&row["title"], 512);
                     outside.insert(dependency.clone(),json!({"key":dependency,"title":if title.is_empty(){dependency}else{&title},"status":label(&row["status"],512),"done":row["category"]=="done"}));
                 }
@@ -303,16 +377,24 @@ impl Model {
         }
         let mut depths: BTreeMap<String, usize> = BTreeMap::new();
         let mut waves: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        let mut done = Vec::new();
+        let mut actionable = BTreeSet::new();
         let mut cycle = false;
         let mut counts: BTreeMap<_, usize> = PRIORITY.map(|s| (s, 0)).into();
+        // Completed nodes break dependency chains, including historical cycles.
+        let completed = order
+            .iter()
+            .filter(|k| complete(&stories[*k]))
+            .collect::<BTreeSet<_>>();
         while depths.len() < order.len() {
             let mut ready = order
                 .iter()
                 .filter(|k| {
                     !depths.contains_key(*k)
-                        && graph[*k]
-                            .iter()
-                            .all(|d| depths.contains_key(d) || outside.contains_key(d))
+                        && (completed.contains(k)
+                            || graph[*k]
+                                .iter()
+                                .all(|d| depths.contains_key(d) || outside.contains_key(d)))
                 })
                 .collect::<Vec<_>>();
             if ready.is_empty() {
@@ -323,13 +405,12 @@ impl Model {
             }
             for key in ready {
                 let mut waits = vec![];
+                let mut stackable = true;
                 let mut depth = 0;
                 for dependency in &graph[key] {
-                    if let Some(level) = depths.get(dependency) {
-                        depth = depth.max(level + 1);
-                    }
                     let state = stories
                         .get(dependency)
+                        .filter(|v| v["follow_up"] != true)
                         .and_then(|s| s["status"].as_str())
                         .unwrap_or_else(|| {
                             if outside.get(dependency).is_some_and(|s| s["done"] == true) {
@@ -345,31 +426,212 @@ impl Model {
                         "jira" => "in progress",
                         s => s,
                     };
+                    stackable &= state == "built"
+                        && stories.get(dependency).is_some_and(|s| {
+                            s["label"] == "agent-auto"
+                                && s["approved"] == true
+                                && s["evidence_problem"] != true
+                        });
+                    if let Some(level) = depths.get(dependency) {
+                        depth = depth.max(level + 1);
+                    }
                     waits.push(format!("{dependency} ({words})"));
                 }
                 let story = stories.get_mut(key).unwrap();
-                let (state, words, problem) = status(story, waits.join(", "));
+                let unblocked = waits.is_empty();
+                let action = self
+                    .raw
+                    .get(key)
+                    .map(|v| label(&v["humanAction"], 1800))
+                    .filter(|v| !v.is_empty());
+                let (state, words, problem) = status(story, waits.join(", "), action.as_deref());
+                if state == "blocked"
+                    && stackable
+                    && matches!(story["label"].as_str(), Some("agent-auto" | "human-gate"))
+                {
+                    story["stackable"] = true.into();
+                }
+                if matches!(state, "ready" | "you" | "stuck")
+                    || problem
+                    || (state == "built" && unblocked)
+                {
+                    actionable.insert(key.clone());
+                }
                 story["status"] = state.into();
                 story["words"] = words.into();
                 story["evidence_problem"] = problem.into();
                 *counts.get_mut(state).unwrap() += 1;
                 depths.insert(key.clone(), depth);
-                waves.entry(depth).or_default().push(key.clone());
+                if state == "done" {
+                    done.push(key.clone());
+                } else {
+                    waves.entry(depth).or_default().push(key.clone());
+                }
             }
         }
-        let waves = waves
+        if !cycle {
+            annotate_paths(&waves, &mut stories);
+        }
+        let mut waves = waves
             .into_values()
             .map(|mut keys| {
-                keys.sort_by_key(|k| PRIORITY.iter().position(|s| stories[k]["status"] == *s));
+                // A cycle has no valid execution order. Keep the evidence visible by status.
+                if cycle {
+                    keys.sort_by_key(|k| PRIORITY.iter().position(|v| stories[k]["status"] == *v));
+                    return keys;
+                }
+                keys.sort_by_key(|k| {
+                    let s = &stories[k];
+                    (
+                        s["slack"] != 0,
+                        s["status"] == "blocked",
+                        s["label"] == "human-only",
+                        std::cmp::Reverse(s["unblocks"].as_u64().unwrap_or_default()),
+                        tracker[k]["rank"].as_u64().unwrap_or(u64::MAX),
+                        PRIORITY.iter().position(|v| s["status"] == *v),
+                    )
+                });
                 keys
             })
             .collect::<Vec<_>>();
+        let actions = waves
+            .iter()
+            .flatten()
+            .filter(|k| !cycle && actionable.contains(*k))
+            .cloned()
+            .collect::<Vec<_>>();
+        // Older clients use waves for navigation. Include the two unnumbered
+        // groups only after computing the remaining graph and queue.
+        if !done.is_empty() {
+            waves.insert(0, done);
+        }
+        if !follow_ups.is_empty() {
+            waves.push(follow_ups);
+        }
         let mut outside = outside.into_values().collect::<Vec<_>>();
         outside.sort_by(|a, b| {
             natural(a["key"].as_str().unwrap()).cmp(&natural(b["key"].as_str().unwrap()))
         });
         Ok(
-            json!({"stories":stories,"edges":edges,"outside":outside,"waves":waves,"counts":counts,"cycle":cycle}),
+            json!({"total":order.len(),"actions":actions,"stories":stories,"edges":edges,"outside":outside,"waves":waves,"counts":counts,"cycle":cycle}),
         )
+    }
+}
+
+// One unit per remaining dependency wave. Count each descendant once even
+// when parallel branches converge. This is structural slack, not elapsed time.
+fn annotate_paths(waves: &BTreeMap<usize, Vec<String>>, stories: &mut Rows) {
+    let Some((&last, _)) = waves.last_key_value() else {
+        return;
+    };
+    let mut paths = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
+    for (&depth, keys) in waves.iter().rev() {
+        for key in keys {
+            let mut descendants = BTreeSet::new();
+            let mut tail = 0;
+            for child in strings(&stories[key]["blocks"]) {
+                if let Some((length, downstream)) = paths.get(child) {
+                    tail = tail.max(length + 1);
+                    descendants.insert(child.to_owned());
+                    descendants.extend(downstream.iter().cloned());
+                }
+            }
+            let story = stories.get_mut(key).unwrap();
+            story["slack"] = (last - depth - tail).into();
+            story["unblocks"] = descendants.len().into();
+            paths.insert(key.clone(), (tail, descendants));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(stories: Value) -> Model {
+        Model {
+            epic: "DEMO-1".into(),
+            raw: recorded(&json!({"stories":stories})),
+            repo: None,
+            runs: Rows::new(),
+            pulls: Rows::new(),
+            reviews: Rows::new(),
+            jira: Value::Null,
+        }
+    }
+
+    #[test]
+    fn remaining_waves_count_shared_descendants_once() {
+        let model = fixture(json!({
+            "DEMO-2":{"state":"done"},
+            "DEMO-3":{"state":"needs-human","label":"human-only","needsHuman":"human-only"},
+            "DEMO-4":{"state":"built","label":"human-gate","humanAction":"Deploy and verify","blockedBy":["DEMO-2"]},
+            "DEMO-5":{"label":"human-gate","blockedBy":["DEMO-4"]},
+            "DEMO-6":{"label":"human-only","state":"needs-human","blockedBy":["DEMO-4"]},
+            "DEMO-7":{"blockedBy":["DEMO-5","DEMO-6"]},
+            "DEMO-8":{"state":"follow-up","label":"human-gate"},
+            "DEMO-9":{"epic":"DEMO-99"}
+        })).derive().unwrap();
+        assert_eq!(model["total"], 6);
+        assert_eq!(model["actions"], json!(["DEMO-4", "DEMO-3"]));
+        assert_eq!(model["counts"]["blocked"], 3);
+        assert_eq!(model["waves"][1], model["actions"]);
+        let s = &model["stories"];
+        assert_eq!(s["DEMO-4"]["words"], "Deploy and verify");
+        assert_eq!(s["DEMO-4"]["unblocks"], 3);
+        assert_eq!(s["DEMO-4"]["slack"], 0);
+        assert_eq!(s["DEMO-3"]["slack"], 2);
+        assert_eq!(s["DEMO-8"]["follow_up"], true);
+    }
+
+    #[test]
+    fn merged_gate_waits_for_confirmation_and_stack_is_conditional() {
+        let mut m = fixture(json!({
+            "DEMO-2":{"state":"built","label":"human-gate"},
+            "DEMO-3":{"label":"human-gate","blockedBy":["DEMO-2"]},
+            "DEMO-4":{"state":"built","label":"agent-auto","agentApproved":true},
+            "DEMO-5":{"label":"agent-auto","blockedBy":["DEMO-4"]}
+        }));
+        m.pulls
+            .insert("DEMO-2".into(), json!({"state":"MERGED","number":3}));
+        let result = m.derive().unwrap();
+        let s = &result["stories"];
+        assert_eq!(s["DEMO-2"]["status"], "you");
+        assert_eq!(s["DEMO-3"]["status"], "blocked");
+        assert_eq!(s["DEMO-5"]["stackable"], true);
+        m.jira = json!({"stories":{"DEMO-2":{"category":"done"}}});
+        assert_eq!(m.derive().unwrap()["stories"]["DEMO-3"]["status"], "ready");
+    }
+
+    #[test]
+    fn reopened_tracker_and_unknown_external_dependencies_are_not_satisfied() {
+        let mut m = fixture(json!({
+            "DEMO-2":{"state":"done"},
+            "DEMO-3":{"label":"human-only","blockedBy":["DEMO-2"]},
+            "DEMO-4":{"label":"human-gate","blockedBy":["OTHER-1"]},
+            "DEMO-5":{"state":"follow-up","epic":"DEMO-99"},
+            "DEMO-6":{"blockedBy":["DEMO-5"]}
+        }));
+        m.jira = json!({"stories":{"DEMO-2":{"category":"indeterminate"}}});
+        let result = m.derive().unwrap();
+        assert_eq!(result["counts"]["blocked"], 3);
+        assert_eq!(result["actions"], json!([]));
+        assert_eq!(result["total"], 4);
+    }
+
+    #[test]
+    fn rank_breaks_ties_and_cycles_suppress_scheduling() {
+        let mut m = fixture(json!({
+            "DEMO-2":{"blockedBy":["DEMO-3"]},
+            "DEMO-3":{"blockedBy":["DEMO-2"]},
+            "DEMO-4":{}
+        }));
+        let result = m.derive().unwrap();
+        assert_eq!(result["cycle"], true);
+        assert_eq!(result["actions"], json!([]));
+        assert!(result["stories"]["DEMO-4"]["slack"].is_null());
+        m.jira = json!({"stories":{"DEMO-3":{"category":"done"},"DEMO-4":{"rank":0},"DEMO-2":{"rank":1}}});
+        let result = m.derive().unwrap();
+        assert_eq!(result["cycle"], false);
+        assert_eq!(result["actions"], json!(["DEMO-4", "DEMO-2"]));
     }
 }

@@ -74,7 +74,9 @@ impl Cli {
         let mut result = Rows::new();
         for row in rows.as_array().context("Missing Jira rows")? {
             if let Some(id) = key(row) {
-                result.insert(id, row.clone());
+                let mut ranked = row.clone();
+                ranked["position"] = result.len().into();
+                result.insert(id, ranked);
             }
         }
         ensure!(result.len() <= 500, "Too many issues");

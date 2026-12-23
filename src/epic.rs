@@ -83,6 +83,8 @@ pub struct Model {
     pub entry: Entry,
     pub repo: Option<String>,
     pub stories: BTreeMap<String, Story>,
+    #[serde(default)]
+    pub actions: Vec<String>,
     pub waves: Vec<Vec<String>>,
     pub edges: Vec<Edge>,
     pub outside: Vec<Outside>,
@@ -112,6 +114,12 @@ pub struct Story {
     pub review_slug: Option<String>,
     pub review: Option<LocalReview>,
     pub needs: String,
+    #[serde(default)]
+    pub follow_up: bool,
+    #[serde(default)]
+    pub stackable: bool,
+    pub slack: Option<usize>,
+    pub unblocks: Option<usize>,
     pub tracked: bool,
 }
 

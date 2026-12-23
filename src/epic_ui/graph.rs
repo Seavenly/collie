@@ -78,10 +78,12 @@ impl Viewport {
 
 pub(super) struct Wave<'a> {
     number: usize,
+    heading: String,
     pub stories: Vec<&'a str>,
 }
 
 pub(super) fn waves(model: &Model, hide_done: bool) -> Vec<Wave<'_>> {
+    let mut number = 0;
     model
         .waves
         .iter()
@@ -91,11 +93,25 @@ pub(super) fn waves(model: &Model, hide_done: bool) -> Vec<Wave<'_>> {
                 .iter()
                 .filter_map(|key| {
                     let story = model.stories.get(key)?;
-                    (!hide_done || story.status != Status::Done).then_some(key.as_str())
+                    (story.follow_up || !hide_done || story.status != Status::Done)
+                        .then_some(key.as_str())
                 })
                 .collect::<Vec<_>>();
-            (!stories.is_empty()).then_some(Wave {
+            let first = model.stories.get(*stories.first()?)?;
+            let heading = if first.follow_up {
+                "Follow-ups".to_owned()
+            } else if stories
+                .iter()
+                .all(|key| model.stories[*key].status == Status::Done)
+            {
+                "Done".to_owned()
+            } else {
+                number += 1;
+                format!("Wave {number}")
+            };
+            Some(Wave {
                 number: index + 1,
+                heading,
                 stories,
             })
         })
@@ -134,12 +150,16 @@ pub(super) fn evidence_tone(story: &Story) -> Color {
     });
     color(match (problem, story.status) {
         (true, _) | (_, Status::Stuck) => theme::ERROR_TEXT,
-        (_, Status::You) => theme::ACCENT_TEXT,
+        (_, Status::You)
+            if story.label.as_deref() != Some("human-only") || story.slack == Some(0) =>
+        {
+            theme::ACCENT_TEXT
+        }
         _ => theme::PROSE,
     })
 }
 
-pub(super) fn progress(model: &Model, actions: Option<El>) -> El {
+pub(super) fn progress(model: &Model, actions: Option<El>, show_queue: bool) -> El {
     let count = |status| super::count(model, status);
     let total = model.entry.total;
     let done = count(Status::Done);
@@ -171,8 +191,8 @@ pub(super) fn progress(model: &Model, actions: Option<El>) -> El {
             .w_frac(done.min(total) as f32 / total as f32)
             .fill(color(theme::LINK))
     }));
-    let needs_you = count(Status::You);
-    let stuck = count(Status::Stuck);
+    let needs_you = if !show_queue { count(Status::You) } else { 0 };
+    let stuck = if !show_queue { count(Status::Stuck) } else { 0 };
     let summary_row = row()
         .key("epic-progress-summary")
         .grow(1.0)
@@ -254,12 +274,26 @@ fn mark(status: Status) -> &'static str {
 fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f32) -> El {
     let key = story.key.clone();
     let status = story.status;
-    let badge = match story.label.as_deref() {
-        Some("human-only") => Some("human"),
-        Some("human-gate") => Some("gate"),
-        _ => None,
+    let critical = story.slack == Some(0);
+    let available = !story.follow_up && status == Status::You && story.label.as_deref() == Some("human-only");
+    let badge = if critical {
+        Some("critical")
+    } else if story.follow_up || status == Status::You {
+        None
+    } else {
+        match story.label.as_deref() {
+            Some("human-only") => Some("human"),
+            Some("human-gate") => Some("gate"),
+            _ => None,
+        }
     };
-    let words = if status != Status::Done && status != Status::Pr {
+    let words = if available && matches!(story.needs.as_str(), "" | "human-only") {
+        impact(story).unwrap_or_else(|| story.words.clone())
+    } else if status == Status::You {
+        first_step(story).to_owned()
+    } else if story.stackable {
+        "Can build with stacking".into()
+    } else if status != Status::Done && status != Status::Pr {
         if let Some(pull) = &story.pr {
             format!("#{} · {}", pull.number, story.words)
         } else {
@@ -300,7 +334,7 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
             "{} · {} · {}",
             story.key,
             story.title,
-            status.label()
+            story_caption(story)
         ))
         .on_press_tx(crate::journal::press(
             "epic-story",
@@ -324,13 +358,23 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
                         .truncate(),
                 )
                 .child(
-                    text(mark(status))
-                        .font(crate::ui::type_scale::caption())
-                        .color(tone(status))
-                        .a11y_hidden(),
+                    text(if story.follow_up {
+                        "↗"
+                    } else if available {
+                        "○"
+                    } else {
+                        mark(status)
+                    })
+                    .font(crate::ui::type_scale::caption())
+                    .color(if available {
+                        color(theme::MUTED)
+                    } else {
+                        tone(status)
+                    })
+                    .a11y_hidden(),
                 )
                 .child(
-                    text(status.label().to_lowercase())
+                    text(story_caption(story).to_lowercase())
                         .font(font(10.0, 600.0))
                         .color(color(theme::PROSE))
                         .truncate(),
@@ -338,8 +382,13 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
                 .child(el().grow(1.0))
                 .children(badge.map(|badge| {
                     label(badge)
-                        .font(font(10.0, 500.0))
-                        .color(color(theme::PROSE))
+                        .font(font(10.0, 550.0))
+                        .color(color(if critical { theme::LINK } else { theme::PROSE }))
+                        .help(if critical {
+                            "On a longest remaining dependency chain"
+                        } else {
+                            badge
+                        })
                 })),
         )
         .child(
@@ -409,6 +458,11 @@ pub(super) fn view(
         ) else {
             continue;
         };
+        // Completed stories share one column. Historical links within it
+        // would run backwards through cards. They remain in Story details.
+        if from[0] == to[0] && model.stories[&edge.target].status == Status::Done {
+            continue;
+        }
         let a = [from[0] + width, from[1] + HEIGHT / 2.0];
         let b = [to[0], to[1] + HEIGHT / 2.0];
         if viewport.is_some_and(|viewport| !viewport.intersects(a, b)) {
@@ -420,6 +474,13 @@ pub(super) fn view(
             theme::ACCENT
         } else if edge.stacked {
             theme::DONE
+        } else if model.stories[&edge.source].slack == Some(0)
+            && model.stories[&edge.target].slack == Some(0)
+            && (b[0] - a[0] - gap).abs() < 1.0
+        {
+            theme::LINK
+        } else if b[0] - a[0] > gap + 1.0 {
+            theme::BORDER
         } else {
             theme::MUTED
         });
@@ -438,7 +499,7 @@ pub(super) fn view(
         let x = column_x(column);
         if viewport.is_none_or(|viewport| viewport.intersects([x, 8.0], [x + width, TITLES])) {
             content = content.child(
-                text(format!("Wave {} · {}", wave.number, wave.stories.len()))
+                text(format!("{} · {}", wave.heading, wave.stories.len()))
                     .key(format!("epic-wave/{}", wave.number))
                     .absolute(x, 8.0)
                     .font(font(10.0, 600.0).mono())
@@ -494,4 +555,196 @@ fn small_pan_reversals_keep_the_visible_graph_mounted() {
     assert!(!viewport.intersects([0., 0.], [192., 75.]));
     viewport.place([0., 0., 900., 750.]);
     assert!(viewport.intersects([2060., 1570.], [2060., 1570.]));
+}
+
+fn first_step(story: &Story) -> &str {
+    story
+        .words
+        .split([';', '\n'])
+        .find(|part| !part.trim().is_empty())
+        .unwrap_or(&story.words)
+        .trim()
+}
+
+pub(super) fn impact(story: &Story) -> Option<String> {
+    let mut message = match story.slack? {
+        0 => "Critical path".to_owned(),
+        1 => "1 wave of slack".to_owned(),
+        n => format!("{n} waves of slack"),
+    };
+    if let Some(n @ 1..) = story.unblocks {
+        message.push_str(&format!(" · Unblocks {n}"));
+    }
+    Some(message)
+}
+
+pub(super) fn story_caption(story: &Story) -> &'static str {
+    match (story.follow_up, story.status, story.label.as_deref()) {
+        (true, _, _) => "Follow-up",
+        (_, Status::You, Some("human-only")) => "Human task",
+        (_, Status::You, Some("human-gate")) => "Gate pending",
+        _ => story.status.label(),
+    }
+}
+
+fn next_action(story: &Story, width: f32, touch: bool) -> El {
+    let key = story.key.clone();
+    let detail = if story.status == Status::You && story.label.as_deref() != Some("human-only") {
+        first_step(story)
+    } else {
+        story.title.as_str()
+    };
+    row()
+        .key("epic-queue/next")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .h(crate::ui::controls::target_size(touch, 31.0))
+        .px(8.0)
+        .radius(4.0)
+        .role("button")
+        .label(format!("Next action · {key} · {detail}"))
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .hover(color(theme::CHROME))
+        .help(format!("{key} · {detail} (N)"))
+        .on_press_tx(crate::journal::press(
+            "epic-queue/next",
+            move |s: &mut State, tx| s.choose_story(&key, tx),
+        ))
+        .child(
+            text(if width >= 420.0 {
+                "Next action"
+            } else {
+                "Next"
+            })
+            .font(font(12.0, 600.0))
+            .color(color(theme::TEXT)),
+        )
+        .child(
+            text(&story.key)
+                .font(font(11.0, 600.0).mono())
+                .color(color(theme::LINK)),
+        )
+        .child(
+            text(detail)
+                .font(font(12.0, 500.0))
+                .color(color(theme::PROSE))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .children(
+            story
+                .unblocks
+                .filter(|&n| n > 0 && width >= 480.0)
+                .map(|n| label(format!("Unblocks {n}"))),
+        )
+}
+
+pub(super) fn queue(s: &State, model: &Model, touch: bool) -> Option<El> {
+    let next = model.actions.first().and_then(|key| model.stories.get(key));
+    if next.is_none()
+        && !model.stories.values().any(|story| {
+            story.follow_up
+                || story.stackable
+                || (story.slack.is_some() && story.status == Status::Blocked)
+        })
+    {
+        return None;
+    }
+    let mut by_group = HashMap::<_, Vec<_>>::new();
+    for key in model.waves.iter().flatten() {
+        let Some(story) = model.stories.get(key) else {
+            continue;
+        };
+        let group = match (story.status, story.label.as_deref()) {
+            _ if story.follow_up => "follow",
+            _ if story.stackable => "stack",
+            (Status::You, Some("human-gate")) => "gate",
+            (Status::You, Some("human-only")) => "human",
+            (Status::Ready, _) => "ready",
+            (Status::Blocked, _) => "blocked",
+            (Status::Stuck, _) => "stuck",
+            _ if model.actions.contains(key) => "other",
+            _ => continue,
+        };
+        by_group.entry(group).or_default().push(key);
+    }
+    let mut groups = row()
+        .w_full()
+        .items_center()
+        .scroll_x()
+        .scroll_edge_fade(12.0);
+    for (id, name, plural) in [
+        ("gate", "gate pending", "gates pending"),
+        ("human", "human task", "human tasks"),
+        ("ready", "ready", "ready"),
+        ("stack", "stackable", "stackable"),
+        ("stuck", "stuck", "stuck"),
+        ("other", "other action", "other actions"),
+        ("blocked", "blocked", "blocked"),
+        ("follow", "follow-up", "follow-ups"),
+    ] {
+        let Some(keys) = by_group.get(id) else {
+            continue;
+        };
+        let n = keys.len();
+        let index = keys
+            .iter()
+            .position(|k| Some(k.as_str()) == s.epic.selected.as_deref());
+        let key = keys[index.map_or(0, |i| (i + 1) % n)].clone();
+        let caption = format!("{n} {}", if n == 1 { name } else { plural });
+        groups = groups.child(
+            crate::ui::chrome_button(
+                &format!("epic-queue/{id}"),
+                &caption,
+                index.is_some(),
+                move |s, tx| s.choose_story(&key, tx),
+            )
+            .h(crate::ui::controls::target_size(touch, 24.0))
+            .help(format!("Show next · {caption}")),
+        );
+    }
+    Some(
+        col()
+            .w_full()
+            .px(4.0)
+            .pb(5.0)
+            .children(next.map(|story| next_action(story, s.epic.graph_width, touch)))
+            .child(groups),
+    )
+}
+
+#[test]
+fn history_and_follow_ups_do_not_shift_remaining_wave_numbers() {
+    use serde_json::json;
+    let story = |key, status, follow_up| {
+        json!({
+            "key":key, "title":key, "status":status, "follow_up":follow_up,
+            "tracker_status":"", "needs":"", "words":"", "tracked":true,
+            "blockers":[], "blocks":[], "stacked_on":[]
+        })
+    };
+    let model: Model = serde_json::from_value(json!({
+        "key":"RUN-1", "title":"Run", "updated":1, "total":3,
+        "waves":[["RUN-2"],["RUN-3"],["RUN-4"],["RUN-5"]],
+        "stories":{
+            "RUN-2":story("RUN-2","done",false),
+            "RUN-3":story("RUN-3","you",false),
+            "RUN-4":story("RUN-4","blocked",false),
+            "RUN-5":story("RUN-5","done",true)
+        },
+        "counts":{}, "edges":[], "outside":[], "cycle":false, "issues":[]
+    }))
+    .unwrap();
+    let headings = |hide| {
+        waves(&model, hide)
+            .into_iter()
+            .map(|w| w.heading)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(headings(true), ["Wave 1", "Wave 2", "Follow-ups"]);
+    assert_eq!(headings(false), ["Done", "Wave 1", "Wave 2", "Follow-ups"]);
 }

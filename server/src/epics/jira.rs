@@ -106,7 +106,9 @@ impl Jira {
                         names.insert(key, title.into());
                     }
                 } else {
-                    rows.insert(key, row);
+                    let mut extra = row;
+                    extra["position"] = Value::Null;
+                    rows.insert(key, extra);
                 }
             }
         }
@@ -117,6 +119,7 @@ impl Jira {
         let mut outside = Rows::new();
         for (id, row) in &rows {
             let mut story = facts(row);
+            story["rank"] = row["position"].clone();
             let mut blockers = vec![];
             let mut blocks = vec![];
             for link in row["fields"]["issuelinks"].as_array().into_iter().flatten() {

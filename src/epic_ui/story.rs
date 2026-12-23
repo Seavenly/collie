@@ -55,7 +55,12 @@ pub(super) fn view(
                 .min_w(0.0)
                 .wrap(),
         );
-    let mut evidence = format!("{} · {}", story.status.label(), story.words);
+    let gate = story.status == Status::You && story.label.as_deref() == Some("human-gate");
+    let mut evidence = if gate {
+        graph::story_caption(story).to_owned()
+    } else {
+        format!("{} · {}", graph::story_caption(story), story.words)
+    };
     if story.status == Status::Building
         && let Some(base) = story.stacked_on.first()
     {
@@ -75,6 +80,24 @@ pub(super) fn view(
                     .wrap(),
             ),
     );
+    if gate {
+        body = body.child(
+            text(&story.words)
+                .font(font(12.0, 450.0))
+                .color(color(theme::PROSE))
+                .wrap(),
+        );
+    }
+    if let Some(impact) = graph::impact(story) {
+        body = body.child(label(impact).color(color(theme::LINK))
+            .help("Slack estimates how many dependency waves this story can wait without extending the longest chain. Each story counts as one wave."));
+    }
+    if story.stackable {
+        body = body.child(field(
+            "Stacking",
+            "Can build on approved branches. Landing still waits for the dependencies below.",
+        ));
+    }
     if let Some(key) = &story.pr_key {
         body = body.child(pull_card(s, key, story.pr.as_ref(), &story.key, touch));
     }
@@ -144,7 +167,10 @@ pub(super) fn view(
             ),
         );
     }
-    if let Some(label) = &story.label {
+    if let Some(label) = &story.label
+        && !gate
+        && !story.follow_up
+    {
         body = body.child(field("Assignment", label));
     }
     body = body.children(dependencies(model, story, touch));
@@ -199,7 +225,11 @@ pub(super) fn view(
             );
         }
     }
-    if !story.needs.is_empty() && story.needs != story.words {
+    if story.status == Status::You
+        && !story.needs.is_empty()
+        && story.needs != "human-only"
+        && story.needs != story.words
+    {
         body = body.child(field("Needs you", &story.needs));
     }
     if !story.tracked {
@@ -357,7 +387,7 @@ fn dependencies(model: &Model, story: &Story, touch: bool) -> Option<El> {
                 "Blocks"
             };
             if let Some(target) = target {
-                let action = format!("{relation} {key} · {}", target.status.label());
+                let action = format!("{relation} {key} · {}", graph::story_caption(target));
                 let id = format!("epic-dependency/{relation}/{key}");
                 let key = key.clone();
                 items = items.child(

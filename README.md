@@ -2617,7 +2617,19 @@ reads `~/.agent-teams/runs/epic-*/epic.json` on the Rex host. Set
 directory. It includes runs touched in the last two weeks and older runs
 whose Claude or Codex conversation is still registered.
 
-The graph places stories in dependency waves, distinguishes stacked and
+Select **Next action** or press **N** in the graph to jump to the first
+recommended story. Select a count to cycle through its stories. A gate
+shows its next step in the graph and full instructions in Story. A stackable
+story can build on approved agent branches but still waits to land.
+
+Wave 1 starts with remaining work. **Critical** marks stories on a longest
+remaining chain. Slack estimates how many waves a story could wait without
+lengthening that chain, assuming equal duration and parallel work.
+**Unblocks** counts distinct downstream stories, including indirect ones.
+Completed stories and follow-ups sit outside the numbered waves. Press
+**D** to show or hide completed stories without changing wave numbers.
+
+The graph distinguishes stacked and
 waiting edges, and combines run plans, gate ledgers, reports, and available
 Review evidence. An active run with missing progress remains in Building,
 and an available completion report establishes that the run ended even if

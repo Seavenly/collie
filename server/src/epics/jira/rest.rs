@@ -119,7 +119,9 @@ impl Pages {
     fn append(&mut self, page: Value) -> Result<bool> {
         for row in page["issues"].as_array().context("Invalid issues")? {
             if let Some(id) = key(row) {
-                self.rows.insert(id, row.clone());
+                let mut ranked = row.clone();
+                ranked["position"] = self.rows.len().into();
+                self.rows.insert(id, ranked);
             }
         }
         ensure!(self.rows.len() <= 500, "Too many issues");

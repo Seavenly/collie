@@ -291,12 +291,13 @@ impl Workspace {
             if !title.is_empty() {
                 result["title"] = title.into();
             }
-            result["total"] = stories.len().into();
+
             result["issues"] = json!(issues);
             result["repo"] = json!(repo);
             result["sources_pending"] = pending.into();
             result["tracker_origin"] = json!(origin);
             let model = Model {
+                epic: key,
                 repo,
                 raw,
                 runs,
