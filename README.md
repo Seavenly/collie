@@ -1554,7 +1554,9 @@ live provider processes and reuses a verified Rex terminal for the same
 conversation. A resumed provider uses the same configuration directory HQ
 checked on the host. **Close viewer** closes Collie's
 terminal for an active Claude background job and keeps the job running.
-Resume it from Archive to reopen that same job. Command shows when the
+Resume it from Archive to reopen that same job. A detached Claude worker
+can inherit the originating terminal's Rex address. Collie ignores its
+session start so it cannot take ownership of that terminal. Command shows when the
 background job is working, idle, or needs input in Claude, including for a
 tracked Claude conversation moved to the background from its terminal. If Claude no
 longer lists the exact active job, Archive asks you to check Claude's agent view.

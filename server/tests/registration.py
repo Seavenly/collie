@@ -37,7 +37,7 @@ def compare(home, native, main, linked):
 
     def emit(provider, source="startup", path=linked, error=None, event="SessionStart", **parts):
         payload = dict(hook_event_name=event, source=source, cwd=str(path),
-                       session_id=CLAUDE if provider == "claude" else CODEX, **parts)
+                       session_id=parts.pop("session_id", CLAUDE if provider == "claude" else CODEX), **parts)
         result = subprocess.run([*program, f"{provider}-hook"], env=env, cwd=home, text=True,
                                 input=json.dumps(payload), capture_output=True, timeout=8)
         if error:
@@ -61,6 +61,13 @@ def compare(home, native, main, linked):
     snapshot = rows("SELECT title,main_checkout,checkout_root,checkout_identity,worktree_stamp,review_pr,launch_stamp FROM agent_sessions")
     assert snapshot[0][1:3] == (str(main), str(linked)), snapshot
     assert snapshot[0][-1] == "0123456789abcdef"
+    # Claude's background worker inherits the parent terminal and launch stamp.
+    # A fresh job and its spare must not replace the interactive conversation.
+    env["CLAUDE_CODE_SESSION_KIND"] = "bg"
+    for source in ("resume", "startup"):
+        emit("claude", source=source, session_id=str(uuid4()))
+    del env["CLAUDE_CODE_SESSION_KIND"]
+    assert rows("SELECT agent_id,archived_at FROM agent_sessions") == [(CLAUDE, None)]
     env["PATH"] = "/missing"
     emit("claude", path=linked / "subfolder")
     assert rows("SELECT title,main_checkout,checkout_root,checkout_identity,worktree_stamp,review_pr,launch_stamp FROM agent_sessions") == snapshot

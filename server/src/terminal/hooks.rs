@@ -111,6 +111,15 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
         return Ok(Outcome::Handled);
     }
     let start = event == "SessionStart";
+    // Claude's detached worker and its spare inherit the Rex address and
+    // launch stamp. Only the interactive process can register that pane.
+    // Explicit background viewers register through Import instead.
+    if start
+        && provider == "claude"
+        && std::env::var_os("CLAUDE_CODE_SESSION_KIND").is_some_and(|kind| kind == "bg")
+    {
+        return Ok(Outcome::Handled);
+    }
     let compact = start && payload["source"] == "compact";
     let primary = payload["agent_id"].is_null() && payload["source"] != "fork";
     let guidance = if start && primary {

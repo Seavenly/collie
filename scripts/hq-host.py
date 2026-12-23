@@ -727,7 +727,9 @@ def claude_hook(db):
     payload = json.load(sys.stdin)
     event = payload.get("hook_event_name")
     if event == "SessionStart":
-        register_agent(db, "claude", payload)
+        # Background workers inherit the interactive shell's Rex address.
+        if os.environ.get("CLAUDE_CODE_SESSION_KIND") != "bg":
+            register_agent(db, "claude", payload)
         return
     address = terminal_address()
     root = workspace()
