@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod inbox;
+pub(crate) use inbox::run as inbox;
+
 fn brief_ready(s: &State, format: Format) -> bool {
     s.today.open
         && !s.today.pending
@@ -3025,8 +3028,16 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     })
     .context("Undoing the older decision should select just that item")?;
     step(rt);
+    // Without inbox commits, D dismisses an inbox item for today.
+    let done = if peer.starts_with('i')
+        && rt.state.today.snapshot.as_ref().is_some_and(|s| s.inbox_revision.is_none())
+    {
+        "Dismiss"
+    } else {
+        "Done"
+    };
     ensure!(
-        focused(rt, &peer_key) && hint_caption(rt, "Done"),
+        focused(rt, &peer_key) && hint_caption(rt, done),
         "The older Undo button should focus the restored item while keeping the newer decision"
     );
     rt.repeat_key(Key::Text("u".into()).into());

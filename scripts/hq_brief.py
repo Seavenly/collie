@@ -78,6 +78,11 @@ def migrate(db):
         db.execute("ALTER TABLE brief_runs ADD COLUMN ingest INTEGER")
 
 
+def standup_title(day):
+    """"standup · Tue Dec 22", so today's terminal stands out from an earlier one left open."""
+    return f"standup · {day:%a %b} {day.day}"
+
+
 def run(db, scope, day):
     return db.execute("SELECT * FROM brief_runs WHERE scope = ? AND day = ?", (scope, day)).fetchone()
 
@@ -341,7 +346,7 @@ class Service:
                                    for row in self.rex("session.list", {})["sessions"]):
                 session = None
             target = self.launch_agent({
-                "provider": config.provider, "title": "standup", "cwd": str(config.root),
+                "provider": config.provider, "title": standup_title(now.date()), "cwd": str(config.root),
                 "session": session, "workspace_label": "notes", "prompt": prompt(config, day, identifier, ingest),
             })
         except (OSError, ValueError) as error:

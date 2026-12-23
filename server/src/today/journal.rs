@@ -145,21 +145,31 @@ impl Save<'_> {
             let keys = if keep {
                 &["brief"][..]
             } else {
-                &["items", "skim"][..]
+                &["items", "skim", "inbox"][..]
             };
             let item = keys
                 .iter()
                 .flat_map(|k| triage[*k].as_array().unwrap())
                 .find(|i| i["id"] == action["item"])
                 .context("That item is no longer in today's triage list.")?;
-            let (updated, edit) = if keep {
-                splice::keep(self.content, item, self.day)?
-            } else {
-                splice::complete(self.content, item, self.day)?
+            let reason = action["reason"].as_str().and_then(splice::reason);
+            let (updated, edit) = match kind {
+                "keep" => splice::keep(self.content, item, self.day)?,
+                "drop_git" => splice::close(
+                    self.content,
+                    item,
+                    self.day,
+                    splice::Close::Drop(reason.as_deref()),
+                )?,
+                _ => splice::complete(self.content, item, self.day)?,
+            };
+            let verb = match kind {
+                "keep" => "keep",
+                "drop_git" => "drop",
+                _ => "done",
             };
             let subject = format!(
-                "inbox: {} {}",
-                if keep { "keep" } else { "done" },
+                "inbox: {verb} {}",
                 inbox::line(item["title"].as_str().context(INVALID)?, 60)
             );
             (

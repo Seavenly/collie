@@ -173,6 +173,53 @@ for name in ("codex", "claude"):
         check(Path(tmp), name)
 
 
+def hidden_threads(root):
+    """Codex writes a session's title from a second thread it never saves. That thread
+    reports the same terminal but no transcript, and must not take the terminal over."""
+    address = dict(REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
+    real, hidden = str(uuid4()), str(uuid4())
+    transcript = root / "rollout.jsonl"
+    transcript.touch()
+
+    def run(native):
+        home = root / ("rust" if native else "python")
+        home.mkdir()
+        env = dict(HOME=str(home), PATH="/missing", COLLIE_HQ_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
+                   **address)
+        program = [SERVER] if native else [sys.executable, WORKER]
+        if not native:
+            with sqlite3.connect(home / "attention.sqlite3") as db:
+                db.executescript((Path(__file__).resolve().parents[1] / "src/schema.sql").read_text())
+
+        def emit(session, event, path, **extra):
+            payload = dict(hook_event_name=event, session_id=session, cwd=str(root), transcript_path=path,
+                           permission_mode="bypassPermissions", **extra)
+            subprocess.run([*program, "codex-hook"], env=env, input=json.dumps(payload), text=True,
+                           check=True, timeout=5, stdout=subprocess.DEVNULL)
+
+        emit(real, "SessionStart", str(transcript), source="startup")
+        emit(real, "UserPromptSubmit", str(transcript), turn_id="real-turn", prompt="Fix the build")
+        emit(hidden, "SessionStart", None, source="startup")
+        emit(hidden, "UserPromptSubmit", None, turn_id="title-turn",
+             prompt="Generate a concise, single-line task title")
+        emit(hidden, "Stop", None, turn_id="title-turn", last_assistant_message="Fix the build",
+             stop_hook_active=False)
+        db = sqlite3.connect(home / "attention.sqlite3")
+        owners = db.execute("SELECT agent_id, archived_at FROM agent_sessions").fetchall()
+        phase = db.execute("SELECT phase FROM agent_activity").fetchall()
+        db.close()
+        return owners, phase
+
+    for native in (True, False):
+        owners, phase = run(native)
+        assert owners == [(real, None)], ("native" if native else "python", owners)
+        assert phase == [("working",)], ("native" if native else "python", phase)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    hidden_threads(Path(tmp))
+
+
 def reply_parity(root, provider):
     session = str(uuid4())
     agent = uuid4().hex

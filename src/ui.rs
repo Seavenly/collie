@@ -281,7 +281,9 @@ pub(super) fn heading_color(s: &State, panel: crate::journal::Panel) -> Color {
 }
 
 pub(super) fn poll_age(s: &mut State, tx: &mut Tx) -> bool {
-    let shown = if s.usage.is_some() {
+    let shown = if s.catch_up.is_some() || s.decisions.is_some() {
+        true
+    } else if s.usage.is_some() {
         // Usage schedules its own tick at the next provider reset boundary.
         false
     } else if s.show_notifications {
@@ -733,6 +735,8 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
     push(crate::rex_ui::view(s, bounds, touch), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
+    push(crate::decisions::view(s, bounds, touch), DIM);
+    push(crate::catch_up::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
     push(crate::terminal::composer::retry::dialog(s, bounds, touch), DIM);
     layers

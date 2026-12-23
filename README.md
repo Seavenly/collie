@@ -410,7 +410,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    reply appears under **Done** until you open the task or click its terminal.
    The time beside a tracked task shows how long it has been working or how
    long its newest reply has been unread. Idle tasks with confirmed open PRs
-   stay visible under **Waiting on**. The task row
+   stay visible under **Waiting on**. An eye beside a note means a background
+   shell is watching for changes. An hourglass marks an explicit wait.
+   Hover over either icon for the full description. The task row
    surfaces changes requested, failing checks or conflicts, and unread feedback
    ahead of routine PRs when several are linked. **Shift-R** on a focused agent
    opens its review with that same agent alongside the patch.
@@ -1032,6 +1034,71 @@ from provider dialogs and handwritten asks have their own lifecycle.
 short excerpt from the provider's latest completed reply. The host keeps at
 most 60 reply excerpts.
 
+### Catch up on demand
+
+In Command, choose **Catch up on this session** in the command palette
+(**Command-Shift-P** on Mac). With the optional Ctrl-A prefix enabled, press
+**Ctrl-A** then **U**. The dialog sits above the terminal. Use Page Up,
+Page Down, Home or End to scroll and Escape to return. Opening it reads
+the current session snapshot and costs no model tokens.
+
+The dialog shows a published handoff, a newer turn brief when available,
+or a last-reply excerpt. It includes recent notes and explicit questions
+or approvals, excluding questions inferred from prose. **Command-Shift-U**
+on Mac also opens it directly. When you return to a session, the dialog
+highlights changes since you left it in this window. Visit times stay in
+memory. Open a linked PR or related live session directly from the dialog.
+
+To try agent-written handoffs on a Rex host, add `"agent_handoffs": true`
+to its `turn-briefs.json` (see below). This option is independent of the
+background writer's `enabled` flag. On the next tracked Claude or Codex
+start or resume, Collie asks the primary agent to use `collie-hq update-task`
+at meaningful milestones. Each call replaces the prior summary and its
+decisions. Existing conversations can publish immediately with the same
+command. Remove the flag to stop adding the instruction to new sessions.
+
+### Decision inbox
+
+Choose **Decision inbox** from the palette, press **Command-Shift-I** on
+Mac or use the optional **Ctrl-A** then **Shift-D** prefix. The inbox spans
+connected hosts. Blocking decisions come first. **J** and **K** switch
+requests outside the editor. **All** shows the full queue. Select an option to draft an editable answer
+or write your own. **Ask follow-up** keeps the decision open. **Send answer**
+queues the answer for acknowledgement. Drafts stay in this window and belong
+to the exact request revision. Native prompts always open in their terminal.
+**Dismiss** closes an explicit decision without recording an answer.
+
+On each Rex host, set `"decision_inbox": true` in
+`~/.config/collie/turn-briefs.json`. This enables agent handoffs, replaces
+the sidebar summaries with shortcuts, and skips both inference from replies
+and the background brief writer. No extra model runs on opening or switching.
+Start or resume Claude or Codex to load the instructions. The primary agent
+publishes only genuine decisions. It handles the dialogue in the existing
+conversation, without injecting keystrokes or forking a session.
+
+```sh
+collie-hq ask --decision --key alert-window --blocking \
+  --context 'Retries last a day. Two hours gives us time to intervene.' \
+  --option 'A=Alert after two hours' --option 'B=Wait a day' --recommend A \
+  'When should we alert on continuous failures?'
+collie-hq decision ID --wait 600
+```
+
+The agent reads the returned state and revision. If closed, stop. For
+`follow_up`, use `collie-hq decision ID --revision N --reply TEXT --wait 600`.
+For `answered`, read the answer and run `collie-hq decision ID --revision N --ack`.
+When the user answers in chat, use `--answer TEXT` instead. The prompt hook
+reminds the agent of pending IDs. Only a deliberate acknowledgement or chat
+answer records the choice. Use `--withdraw` or `--supersede` for obsolete
+questions. Revision conflicts require a fresh read. An idle agent cannot
+be awakened by a stored response. If the wait expires, the next user prompt
+reminds it to check the inbox.
+
+Use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` to link
+a prerequisite on the same host and `collie-hq depends-on SESSION_ID --remove`
+when cleared. Both directions are visible in Catch up. Shared PRs indicate
+related sessions without implying a dependency.
+
 ### Turn briefs
 
 With turn briefs on, a small model reads each enabled conversation's completed turn and
@@ -1339,7 +1406,8 @@ including while the desktop is closed. A ready task keeps saying what it
 waited for on its row, such as "Ready · Rollout sign-off". A PR wait HQ named
 itself reads "Ready to return", since the PR's mark on the row shows how it stands. If
 that PR merges or closes before you return, HQ clears the wait, since there's nothing
-left to return for; a wait for the merge itself stays ready. Use **Return to task** (or **Return now**
+left to return for; a wait for the merge itself stays ready. Viewing a ready task's
+terminal clears its wait, the same way viewing a new reply reads it. Use **Return to task** (or **Return now**
 before the timer ends) to clear the wait and reopen the same live terminal.
 **Edit wait** also offers **Clear wait** for the saved wait.
 Choose **Until cleared** when the task has no deadline. **At a time** also
@@ -1416,10 +1484,22 @@ ones, such as the hook that links the PRs it opens. Its **Actions** menu then of
 to update**; other tracked sessions offer **Restart session**. A restart closes
 the terminal and resumes the same conversation in a new one at the same tab
 position, with the current hooks. The task keeps its PRs, epics, questions,
-notes, waits, links and pages. HQ restarts a session only between turns and
-with no prompt or approval open, since those end with the process, as do any
-background commands the agent still runs. From another terminal,
-`collie-hq restart --conversation ID` does the same.
+notes, waits, links and pages.
+
+Both menu actions and `collie-hq restart --conversation ID` queue one restart
+on the session’s host. Repeating a request while it is pending keeps the
+same queue entry. The CLI returns `{"queued":true}` when accepted. Existing
+commands with `--when-idle` still work. A circular arrow beside the session
+title marks a queued restart. To withdraw it, choose **Cancel queued restart**
+in the Actions menu or run `collie-hq restart --conversation ID --cancel`.
+
+Collie Server checks the queue about every 12 seconds, even when the desktop
+app is closed. It requires two consecutive idle observations, a recognizable
+empty prompt, and no pending approvals or open Collie decisions. An unknown
+prompt layout can keep a restart pending. A restart resumes the conversation
+with the installed harness version. It does not install upgrades or restore
+running processes. Archiving or moving the conversation to another pane
+clears the request.
 
 In **Sessions**, right-click or hold a tracked agent and choose **Archive
 session…**. You can also choose **Archive task…** from the tracked terminal's
@@ -1542,6 +1622,12 @@ python3 scripts/check-offline.py
 
 # Deterministic UI fixture rendered by Rune, without a GPU.
 COLLIE_DEMO=1 ./target/debug/collie --proof artifacts
+
+# Catch up via the terminal prefix and command palette. Check focus and terminal geometry.
+COLLIE_DEMO=1 COLLIE_CATCH_UP_PROOF=1 ./target/debug/collie --proof artifacts
+
+# Today's whole-inbox view and Done, Dismiss and Drop, from a fake inbox fixture.
+COLLIE_DEMO=1 COLLIE_TODAY_INBOX_PROOF=1 ./target/debug/collie --proof artifacts
 
 # Real UI-to-Rex integration, using a local or SSH-forwarded socket.
 COLLIE_SOCKET=/absolute/path/server.sock ./target/debug/collie --proof artifacts
@@ -2468,26 +2554,41 @@ The host uses Neovim or Vim by default. Set `notes_editor` in `today.json`
 to an argument list for another editor. For example, use
 `["nvim", "+{line}", "--", "{file}"]`.
 
-In Triage, use arrows or `j` and `k` to select, `d` for **Done today**,
-`s` to snooze until tomorrow, **Shift-S** for next Monday, `u` to undo the
+In Triage, use arrows or `j` and `k` to select, `d` for the item's Done
+action, `s` to snooze until tomorrow, **Shift-S** for next Monday, `u` to undo the
 latest action, or `f` to toggle skim. The `t` and `w` snooze shortcuts also
-work. Press `r` or click the handled count for the last 20 actions
+work. With inbox commits, `x` or **Drop** marks an inbox item as won't do.
+Press `r` or click the handled count for the last 20 actions
 today, with individual undo available for ten minutes.
 The short Undo notification follows you when you switch workspaces.
+
+Choose the count of items left in the inbox at the end of the Triage
+heading, or **Inbox** when there is no count to show, or press `i` to see
+every open item in `wiki/inbox.md`, not only today's picks. Each row shows its
+tag and ranking reason, and whether it is in today's list, snoozed and until
+when, or dismissed today. Search titles,
+notes and sources with `/`, and filter by **All**, **Mine**, **Waiting** or
+**FYI**. A selected row has the same actions and links as in today's list.
+Press `i`, `Escape` or **Today** to return. Hosts from before the inbox view
+leave the count as plain text.
 
 Choose **Draft task…** or press **A** on an item to open an editable agent
 task in the configured notes directory. The first message includes the
 selected item. Choose Claude or Codex and start it when the draft is ready.
 
-HQ stores dispositions in its private database. **Done today** holds a slot
-until the host date rolls over. Snoozes last through the next local midnight
+HQ stores dispositions in its private database. Without inbox commits, an
+inbox item's Done action is **Dismiss for today**: it hides the item until the
+host date rolls over and leaves the line open in your notes. A brief item's
+**Done today** works the same way. Either holds its slot for the day.
+Snoozes last through the next local midnight
 or until the next Monday. Removing a line outside Collie can free its slot.
 
 Set `"inbox_git": true` in the host's `today.json` to enable inbox commits.
 Point `notes_root` at the root of a checkout on a Git branch, with a clean
 `wiki/inbox.md`.
-**Done & commit** moves an inbox entry into `## Done`. **Keep in inbox** or
-**Shift-K** adds the selected brief item under `## Open`. Both create a local
+**Done & commit** moves an inbox entry into `## Done`. **Drop** or `x` moves
+it there too, marked as dropped, for an item you won't do. **Keep in inbox** or
+**Shift-K** adds the selected brief item under `## Open`. Each creates a local
 commit for `wiki/inbox.md` using the checkout's Git identity and signing
 settings. Git hooks check the inbox change in a temporary worktree. A rejected
 check keeps the triage item available and shows the hook's reason. Undo creates
@@ -2496,6 +2597,15 @@ Git decisions stay with the notes repository and branch where you made them.
 After switching branches, refresh Today before committing from the new branch.
 The ordinary Done action on a brief item and both snooze actions stay in HQ.
 The recent actions list shows which decisions created Git commits.
+
+Each open inbox line ends with a block ID such as `^k3f9a2`, which Today uses
+as the item's identity, so rewording a line keeps its snooze and history.
+Agents edit the inbox with `collie-server inbox` (`add`, `update`, `done`,
+`drop`, `retag`, a batch `apply`, `list` and `validate --fix`), which keeps the
+format valid and never commits. Set the `triage` object in `today.json` to
+change how many items Today picks and when an item counts as new, waiting or
+stale. [docs/notes-inbox.md](docs/notes-inbox.md) specifies the format, the
+commands and the settings.
 
 
 ## Epic workspace

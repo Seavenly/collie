@@ -4,6 +4,8 @@ mod archive_resume_ui;
 mod archive_retention_ui;
 mod rex_ui;
 mod bundle;
+mod catch_up;
+mod decisions;
 mod command_ui;
 mod connection_ui;
 mod epic_ui;
@@ -106,6 +108,10 @@ pub struct State {
     rex_details: Option<rex_ui::Dialog>,
     kept_previews: Vec<rex_ui::Preview>,
     archive_retention: Option<archive_retention_ui::Dialog>,
+    decision_drafts: decisions::Drafts,
+    visits: catch_up::Visits,
+    decisions: Option<decisions::Dialog>,
+    catch_up: Option<catch_up::Dialog>,
     usage: Option<usage_ui::Dialog>,
     archive_undo: Option<notifications::ArchiveUndo>,
     close_focus: Option<CloseFocus>,
@@ -1087,15 +1093,29 @@ impl State {
     }
 
     fn ack_agent_activity(&self, target: &Target) {
-        if self.snapshot.selected.as_ref() == Some(target)
-            && let Some(agent) = self.attention.agents.iter().find(|agent| {
-                &agent.target == target
-                    && agent.archived_at.is_none()
-                    && agent.phase == hq::AgentPhase::Done
-            })
-            && let Some(worker) = &self.hq_worker
-        {
+        let (true, Some(worker)) = (
+            self.snapshot.selected.as_ref() == Some(target),
+            &self.hq_worker,
+        ) else {
+            return;
+        };
+        if let Some(agent) = self.attention.agents.iter().find(|agent| {
+            &agent.target == target
+                && agent.archived_at.is_none()
+                && agent.phase == hq::AgentPhase::Done
+        }) {
             let _ = worker.agent_seen(&agent.id, agent.phase_revision);
+        }
+        // A wait that came due asks you to return to the task, and viewing it is that
+        // return, as viewing a new reply reads it. Saving a wait gives it a new ID, so
+        // a stale snapshot can't clear one parked again since.
+        if let Some(wait) = self
+            .attention
+            .waits
+            .iter()
+            .find(|wait| &wait.target == target && wait.ready && !wait.id.is_empty())
+        {
+            let _ = worker.clear_wait(&wait.id);
         }
     }
 
@@ -1704,6 +1724,10 @@ fn init() -> State {
         rex_cache: None,
         rex_details: None,
         kept_previews: Vec::new(),
+        decision_drafts: Default::default(),
+        visits: Default::default(),
+        decisions: None,
+        catch_up: None,
         usage: None,
         archive_undo: None,
         close_focus: None,
@@ -2246,6 +2270,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= rex_ui::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
+    catch_up::observe(s);
+    changed |= decisions::poll(s, tx);
     changed |= usage_ui::poll(s, tx);
     #[cfg(collie_webview)]
     {
@@ -2496,6 +2522,14 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.key == rune::Key::Escape && s.retry_send.is_some() {
         terminal::composer::retry::keep(s, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.decisions.is_some() {
+        decisions::close(s, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.catch_up.is_some() {
+        catch_up::close(s, tx);
         return true;
     }
     if event.key == rune::Key::Escape && s.usage.is_some() {

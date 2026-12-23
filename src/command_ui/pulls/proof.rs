@@ -90,6 +90,70 @@ fn prove_sidebar_age_alignment(
     Ok(())
 }
 
+/// A task that reviews one PR marks it as any task marks its PRs: the row's Review chip
+/// opens the review, and only the mark says how the PR stands.
+fn prove_review_task_marks(rt: &mut Runtime<State>, dir: &Path, codex: &Target) -> Result<()> {
+    let agent = rt
+        .state
+        .attention
+        .agents
+        .iter()
+        .find(|agent| &agent.target == codex)
+        .context("Codex fixture agent")?;
+    let (id, saved_pr) = (agent.id.clone(), agent.review_pr.clone());
+    let links = rt.state.attention.review_links.clone();
+    rt.update(|s, _| {
+        s.attention
+            .review_links
+            .retain(|link| link.agent != id || link.key == CODEX);
+        if let Some(agent) = s.attention.agents.iter_mut().find(|agent| agent.id == id) {
+            agent.review_pr = Some(CODEX.to_owned());
+        }
+    });
+    // Let marks the row drew before the change finish leaving.
+    for _ in 0..30 {
+        step(rt);
+    }
+    ensure!(
+        rt.state
+            .attention
+            .agents
+            .iter()
+            .any(|agent| agent.id == id && agent.review_pr.as_deref() == Some(CODEX))
+            && rt
+                .state
+                .attention
+                .review_links
+                .iter()
+                .filter(|link| link.agent == id)
+                .count()
+                == 1,
+        "The fixture should make the Codex task a review of its one linked PR"
+    );
+    let mark = format!("task-pull-mark/{}/{CODEX}", codex.block);
+    let shown = visible_controls(
+        rt,
+        &[
+            &format!("task-review/{}", codex.block),
+            &format!("{mark}/news"),
+            &format!("{mark}/verdict"),
+        ],
+    );
+    if shown.is_ok() {
+        screenshot(rt, &dir.join("command-review-task-marks.png"))?;
+    }
+    rt.update(|s, _| {
+        s.attention.review_links = links;
+        if let Some(agent) = s.attention.agents.iter_mut().find(|agent| agent.id == id) {
+            agent.review_pr = saved_pr;
+        }
+    });
+    step(rt);
+    shown.context("A task reviewing one PR should mark it beside its Review chip")?;
+    println!("PASS a task reviewing one PR marks it as other tasks mark theirs");
+    Ok(())
+}
+
 fn prove_forced_refresh(rt: &mut Runtime<State>) -> Result<()> {
     let fixture =
         PathBuf::from(std::env::var_os("REVIEW_FIXTURE").context("GitHub fixture folder")?);
@@ -465,6 +529,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
             .context("Each background PR needs separate news and review marks")?;
     }
     screenshot(rt, &dir.join("command-background-pr-marks.png"))?;
+    prove_review_task_marks(rt, dir, &codex)?;
     let next = format!("block/{}", codex.block);
     let (_, y) = rt.find(&task).context("Active task row")?;
     let (_, within) = rt.find(&inline).context("First sidebar PR")?;

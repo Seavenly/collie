@@ -102,6 +102,10 @@ fn background_reads_preserve_alerts_explicit_requests_and_shutdown() {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Attention {
     #[serde(default)]
+    pub decision_inbox: bool,
+    #[serde(default)]
+    pub dependencies: Vec<Dependency>,
+    #[serde(default)]
     pub exact_terminal_close: bool,
     #[serde(default)]
     pub terminal_close_preflight: bool,
@@ -128,6 +132,14 @@ pub struct Attention {
     pub notifications: Vec<Notification>,
     #[serde(default)]
     pub today_counts: Option<TodayCounts>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Dependency {
+    pub owner: String,
+    pub prerequisite: String,
+    pub title: String,
+    pub reason: String,
 }
 
 impl Attention {
@@ -214,6 +226,8 @@ pub struct Agent {
     #[serde(default)]
     pub outdated: bool,
     #[serde(default)]
+    pub deferred_restart: Option<String>,
+    #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,
     #[serde(default)]
@@ -281,11 +295,21 @@ pub struct Standing {
     pub updated: u64,
     #[serde(default)]
     pub source: StandingSource,
+    #[serde(default)]
+    pub handoff: Option<Handoff>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Handoff {
+    pub summary: String,
+    pub decisions: Vec<String>,
+    pub updated: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StandingSource {
+    Brief,
     Reply,
     #[default]
     #[serde(other)]
@@ -361,7 +385,30 @@ pub struct Question {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Decision {
+    pub revision: u64,
+    pub state: String,
+    pub messages: Vec<DecisionMessage>,
+    pub blocking: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct DecisionMessage {
+    pub role: String,
+    pub text: String,
+    pub at: u64,
+}
+
+impl Question {
+    pub fn decision(&self) -> Option<&Decision> {
+        self.details.as_ref()?.decision.as_ref()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct QuestionDetails {
+    #[serde(default)]
+    pub decision: Option<Decision>,
     pub context: String,
     pub groups: Vec<QuestionOptions>,
     pub recommendation: Option<String>,
@@ -483,6 +530,14 @@ enum WaitBaseline {
 
 enum Action {
     Resolve(String),
+    Decision {
+        id: String,
+        agent: String,
+        revision: u64,
+        action: &'static str,
+        text: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     SaveWait {
         target: Target,
         agent: Option<String>,
@@ -502,9 +557,10 @@ enum Action {
         archived_at: u64,
         reply: oneshot::Sender<Result<Target, String>>,
     },
-    Restart {
+    ScheduleRestart {
         id: String,
-        reply: oneshot::Sender<Result<Target, String>>,
+        target: Target,
+        cancel: Option<String>,
     },
     CloseTerminal {
         target: Target,
@@ -844,13 +900,13 @@ impl Worker {
                     let replying = matches!(
                         action,
                         Action::Resume { .. }
-                            | Action::Restart { .. }
                             | Action::RenameAgent { .. }
                             | Action::CloseTerminal { .. }
                             | Action::OpenConversation { .. }
                             | Action::ReviewBranch { .. }
                             | Action::OpenLazygit { .. }
                             | Action::LinkReview { reply: Some(_), .. }
+                            | Action::Decision { .. }
                             | Action::TaskLink { .. }
                     );
                     let result = action_client.apply(action, &server);
@@ -981,16 +1037,13 @@ impl Worker {
         Ok(result)
     }
 
-    /// Starts a live session again in a new terminal where it was, with HQ's current hooks.
-    pub fn restart(&self, id: &str) -> Result<oneshot::Receiver<Result<Target, String>>> {
-        ensure!(token_valid(local(id), 32), "Invalid session ID");
-        let (reply, result) = oneshot::channel();
-        self.submit(Action::Restart {
-            id: id.into(),
-            reply,
+    pub fn schedule_restart(&self, agent: &Agent) -> Result<()> {
+        ensure!(token_valid(local(&agent.id), 32), "Invalid session ID");
+        self.submit(Action::ScheduleRestart {
+            id: agent.id.clone(),
+            target: agent.target.clone(),
+            cancel: agent.deferred_restart.clone(),
         })
-        .context("Could not request the restart")?;
-        Ok(result)
     }
 
     pub fn close_terminal(
@@ -1085,8 +1138,35 @@ impl Worker {
             .context("Could not request lazygit")
     }
 
+    pub fn respond(
+        &self,
+        q: &Question,
+        action: &'static str,
+        text: String,
+    ) -> Result<oneshot::Receiver<Result<(), String>>> {
+        ensure!(token_valid(local(&q.id), 32), "Invalid decision ID");
+        let agent = q.agent.clone().context("Missing conversation")?;
+        let revision = q
+            .decision()
+            .context("Use the originating terminal")?
+            .revision;
+        let (reply, rx) = oneshot::channel();
+        self.submit(Action::Decision {
+            id: q.id.clone(),
+            agent,
+            revision,
+            action,
+            text,
+            reply,
+        })?;
+        Ok(rx)
+    }
+
     pub fn resolve(&self, id: &str) -> Result<()> {
-        ensure!(token_valid(local(id), 32), "Invalid Collie Server question ID");
+        ensure!(
+            token_valid(local(id), 32),
+            "Invalid Collie Server question ID"
+        );
         self.submit(Action::Resolve(id.into()))
             .context("Could not send question resolution")
     }
@@ -1555,6 +1635,19 @@ impl Client {
 
     fn apply(&self, action: Action, server: &str) -> Result<Option<OpenedTarget>> {
         let (path, error) = match action {
+            Action::Decision {
+                id,
+                agent,
+                revision,
+                action,
+                text,
+                reply,
+            } => {
+                let result=self.post_json::<serde_json::Value>(&format!("/v1/questions/{id}/respond"),
+                    Some(serde_json::json!({"agent":agent,"revision":revision,"action":action,"text":text})));
+                let _ = reply.send(result.map(|_| ()).map_err(|e| e.to_string()));
+                return Ok(None);
+            }
             Action::Resolve(id) => (
                 format!("/v1/questions/{id}/resolve"),
                 "Could not resolve the Collie Server question",
@@ -1605,17 +1698,15 @@ impl Client {
                 let _ = reply.send(resumed.map(|target| servers::qualified_target(server, target)));
                 return Ok(None);
             }
-            Action::Restart { id, reply } => {
-                // HQ waits for the old process to exit before it resumes the conversation.
-                let restarted = self
-                    .post_json_with_timeout(
-                        &format!("/v1/agents/{id}/restart"),
-                        None,
-                        Duration::from_secs(30),
-                    )
-                    .map_err(|error| error.to_string());
-                let _ =
-                    reply.send(restarted.map(|target| servers::qualified_target(server, target)));
+            Action::ScheduleRestart { id, target, cancel } => {
+                self.post_json::<serde_json::Value>(
+                    &format!("/v1/agents/{id}/deferred-restart"),
+                    Some(serde_json::json!({
+                        "session": target.session, "block": target.block,
+                        "action": if cancel.is_some() { "cancel" } else { "queue" },
+                        "token": cancel,
+                    })),
+                )?;
                 return Ok(None);
             }
             Action::CloseTerminal {

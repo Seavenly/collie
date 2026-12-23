@@ -1,35 +1,42 @@
 //! Line-preserving inbox edits. Undo finds the current task by identity,
 //! retaining annotations added after completion and the original line ending.
+//! A block ID stays at the end of the line through every edit.
 use crate::notes::inbox::{self, Task};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{ops::Range, sync::LazyLock};
 
-static DONE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[ \t]\*\*Done \d{4}-\d{2}-\d{2}\.\*\*([ \t]*)$").unwrap());
+static CLOSED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[ \t]\*\*(?:Done \d{4}-\d{2}-\d{2}\.\*\*|Dropped \d{4}-\d{2}-\d{2}(?:\.\*\*|:\*\*[^*]*))([ \t]*)$")
+        .unwrap()
+});
 const MISSING: &str = "That item is no longer open.";
 const INVALID: &str = "Invalid inbox edit record.";
 
-struct Document {
-    lines: Vec<String>,
+pub(crate) struct Document {
+    pub lines: Vec<String>,
     ending: bool,
-    eol: &'static str,
+    pub eol: &'static str,
 }
-fn strip(raw: &str) -> &str {
+pub(crate) fn strip(raw: &str) -> &str {
     raw.trim_end_matches(['\r', '\n'])
 }
-fn eol(raw: &str) -> Option<&'static str> {
+pub(crate) fn eol(raw: &str) -> Option<&'static str> {
     ["\r\n", "\n", "\r"].into_iter().find(|s| raw.ends_with(s))
 }
-fn task(raw: &str) -> Option<Task> {
+/// The display-text identity of a line, ignoring its block ID.
+pub(crate) fn text_id(raw: &str) -> Option<String> {
+    task(&inbox::split_block(raw).0).map(|t| t.id)
+}
+pub(crate) fn task(raw: &str) -> Option<Task> {
     inbox::extract(
         strip(raw).trim_start().strip_prefix("- [ ]")?.trim_start(),
         0,
     )
 }
 impl Document {
-    fn new(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         let mut start = 0;
         let mut lines = Vec::new();
         for end in inbox::BREAK.find_iter(text) {
@@ -43,7 +50,7 @@ impl Document {
         let eol = lines.iter().find_map(|s| eol(s)).unwrap_or("\n");
         Self { lines, ending, eol }
     }
-    fn section(&self, name: &str) -> Result<Option<Range<usize>>> {
+    pub fn section(&self, name: &str) -> Result<Option<Range<usize>>> {
         let mut start = None;
         let mut end = None;
         for (index, raw) in self.lines.iter().enumerate() {
@@ -63,17 +70,17 @@ impl Document {
         }
         Ok(start.map(|i| i..end.unwrap_or(self.lines.len())))
     }
-    fn open(&self) -> Result<Range<usize>> {
+    pub fn open(&self) -> Result<Range<usize>> {
         self.section("Open")?
             .context("wiki/inbox.md needs one ## Open section.")
     }
-    fn items(&self) -> Result<Vec<(usize, Task)>> {
+    pub fn items(&self) -> Result<Vec<(usize, Task)>> {
         Ok(self
             .open()?
             .filter_map(|i| Some((i, task(&self.lines[i])?)))
             .collect())
     }
-    fn insert(&mut self, at: usize, mut raw: String) {
+    pub fn insert(&mut self, at: usize, mut raw: String) {
         if at > 0 && eol(&self.lines[at - 1]).is_none() {
             self.lines[at - 1].push_str(self.eol);
         }
@@ -82,7 +89,7 @@ impl Document {
         }
         self.lines.insert(at, raw);
     }
-    fn finish(self) -> String {
+    pub fn finish(self) -> String {
         let mut text = self.lines.concat();
         if !self.ending
             && let Some(ending) = eol(&text)
@@ -91,14 +98,58 @@ impl Document {
         }
         text
     }
-    fn first(&self, mut range: Range<usize>) -> usize {
+    pub fn first(&self, mut range: Range<usize>) -> usize {
         range
             .find(|i| !self.lines[*i].trim().is_empty())
             .unwrap_or(range.end)
     }
+    /// Every block ID anywhere in the file.
+    pub fn taken(&self) -> std::collections::HashSet<String> {
+        self.lines
+            .iter()
+            .flat_map(|l| inbox::blocks(l).into_iter().map(|(_, id)| id.to_owned()))
+            .collect()
+    }
 }
 
-pub(super) fn complete(content: &str, item: &Value, day: &str) -> Result<(String, Value)> {
+/// How a task leaves `## Open`.
+#[derive(Clone, Copy)]
+pub(crate) enum Close<'a> {
+    Done,
+    Drop(Option<&'a str>),
+}
+
+/// Rewrite an open line as closed, keeping its block ID last.
+pub(crate) fn closed(original: &str, day: &str, how: Close) -> String {
+    let (text, block) = inbox::split_block(strip(original));
+    let (mark, stamp) = match how {
+        Close::Done => ("- [x]", format!("**Done {day}.**")),
+        Close::Drop(None) => ("- [-]", format!("**Dropped {day}.**")),
+        Close::Drop(Some(reason)) => ("- [-]", format!("**Dropped {day}:** {reason}")),
+    };
+    let mut line = format!("{} {stamp}", text.trim_end().replacen("- [ ]", mark, 1));
+    if let Some(block) = block {
+        line.push_str(" ^");
+        line.push_str(&block.id);
+    }
+    line
+}
+
+/// A drop reason fit for one inbox line: plain text without emphasis or IDs.
+pub(crate) fn reason(raw: &str) -> Option<String> {
+    let mut text = inbox::line(&raw.replace('*', ""), 200);
+    for (range, _) in inbox::blocks(&text.clone()).into_iter().rev() {
+        text.replace_range(range, "");
+    }
+    let text = inbox::line(&text, 200);
+    (!text.is_empty()).then_some(text)
+}
+
+pub(crate) fn complete(content: &str, item: &Value, day: &str) -> Result<(String, Value)> {
+    close(content, item, day, Close::Done)
+}
+
+pub(crate) fn close(content: &str, item: &Value, day: &str, how: Close) -> Result<(String, Value)> {
     let mut doc = Document::new(content);
     let pos = item["line"]
         .as_u64()
@@ -111,10 +162,7 @@ pub(super) fn complete(content: &str, item: &Value, day: &str) -> Result<(String
     );
     let original = doc.lines.remove(pos);
     let previous = (pos > open.start).then(|| doc.lines[pos - 1].clone());
-    let done = format!(
-        "{} **Done {day}.**",
-        original.trim_end().replacen("- [ ]", "- [x]", 1)
-    );
+    let done = closed(&original, day, how);
     let mut created = None;
     if doc.section("Done")?.is_none() {
         let padding = doc.lines.last().is_some_and(|s| !s.trim().is_empty());
@@ -133,7 +181,7 @@ pub(super) fn complete(content: &str, item: &Value, day: &str) -> Result<(String
     ))
 }
 
-pub(super) fn reopen(content: &str, id: &str, edit: &Value) -> Result<String> {
+pub(crate) fn reopen(content: &str, id: &str, edit: &Value) -> Result<String> {
     let mut doc = Document::new(content);
     let done = doc
         .section("Done")?
@@ -144,15 +192,22 @@ pub(super) fn reopen(content: &str, id: &str, edit: &Value) -> Result<String> {
         let raw = &doc.lines[i];
         let line = strip(raw);
         let trimmed = line.trim_start();
-        if !trimmed.starts_with("- [x]") && !trimmed.starts_with("- [X]") {
+        if !["- [x]", "- [X]", "- [-]"]
+            .iter()
+            .any(|m| trimmed.starts_with(m))
+        {
             continue;
         }
-        let Some(stamp) = DONE.captures(line) else {
+        let (text, block) = inbox::split_block(line);
+        let Some(stamp) = CLOSED.captures(&text) else {
             continue;
         };
-        let mut reopened = format!("{}{}", &line[..stamp.get(0).unwrap().start()], &stamp[1]);
+        let mut reopened = format!("{}{}", &text[..stamp.get(0).unwrap().start()], &stamp[1]);
         let mark = line.len() - trimmed.len() + 3;
         reopened.replace_range(mark..mark + 1, " ");
+        if let Some(block) = block {
+            reopened = format!("{} ^{}", reopened.trim_end(), block.id);
+        }
         if let Some(parsed) = task(&reopened)
             && parsed.id == id
         {
@@ -229,6 +284,27 @@ fn link(r: &Value) -> Option<String> {
     (!label.is_empty()).then(|| format!(" [{label}]({url})"))
 }
 
+/// Where a new line with this tag goes: after its tag group, which is
+/// ordered #mine, #waiting, #fyi.
+pub(crate) fn slot(doc: &Document, items: &[(usize, Task)], tag: &str) -> Result<usize> {
+    let rank = |name: &str| match name {
+        "mine" => 0,
+        "waiting" => 1,
+        _ => 2,
+    };
+    Ok(
+        if let Some((i, _)) = items.iter().rev().find(|(_, t)| t.tag == tag) {
+            i + 1
+        } else if let Some((i, _)) = items.iter().find(|(_, t)| rank(&t.tag) > rank(tag)) {
+            *i
+        } else if let Some((i, _)) = items.last() {
+            i + 1
+        } else {
+            doc.first(doc.open()?)
+        },
+    )
+}
+
 pub(super) fn keep(content: &str, item: &Value, day: &str) -> Result<(String, Value)> {
     let mut doc = Document::new(content);
     let tag = item["tag"].as_str().context(INVALID)?;
@@ -250,26 +326,18 @@ pub(super) fn keep(content: &str, item: &Value, day: &str) -> Result<(String, Va
     {
         line.push_str(&s);
     }
-    let kept = task(&line).context("The brief item has no text to keep.")?;
+    let same = text_id(&line).context("The brief item has no text to keep.")?;
     let items = doc.items()?;
     ensure!(
-        !items.iter().any(|(_, t)| t.id == kept.id),
+        !items
+            .iter()
+            .any(|(i, _)| text_id(strip(&doc.lines[*i])).as_ref() == Some(&same)),
         "That item is already in the inbox."
     );
-    let rank = |name: &str| match name {
-        "mine" => 0,
-        "waiting" => 1,
-        _ => 2,
-    };
-    let at = if let Some((i, _)) = items.iter().rev().find(|(_, t)| t.tag == tag) {
-        i + 1
-    } else if let Some((i, _)) = items.iter().find(|(_, t)| rank(&t.tag) > rank(tag)) {
-        *i
-    } else if let Some((i, _)) = items.last() {
-        i + 1
-    } else {
-        doc.first(doc.open()?)
-    };
+    line.push_str(" ^");
+    line.push_str(&inbox::fresh_block(&doc.taken())?);
+    let kept = task(&line).context("The brief item has no text to keep.")?;
+    let at = slot(&doc, &items, tag)?;
     doc.insert(at, line.clone());
     Ok((doc.finish(), json!({"kept":kept.id,"line":line})))
 }
@@ -321,7 +389,14 @@ mod tests {
         let item = json!({"tag":"waiting","title":"Nudge security","source":"standup",
             "refs":[{"kind":"pr","value":"sample/alpha#5","label":"[PR]"}]});
         let (kept, edit) = keep(OPEN, &item, DAY)?;
-        assert!(kept.contains("[PR](https://github.com/sample/alpha/pull/5)\r\n- [ ] 2026-11-05"));
+        let line = edit["line"].as_str().unwrap();
+        assert!(
+            Regex::new(r"\[PR\]\(https://github.com/sample/alpha/pull/5\) \^[a-z0-9]{6}$")?
+                .is_match(line)
+        );
+        assert!(kept.contains(&format!("{line}\r\n- [ ] 2026-11-05")));
+        assert_eq!(edit["kept"], task(line).unwrap().id);
+        assert!(task(line).unwrap().block.is_some());
         assert!(keep(&kept, &item, DAY).is_err());
         assert!(unkeep(&kept.replace("Nudge", "Ping"), &edit).is_err());
         assert_eq!(unkeep(&kept, &edit)?, OPEN);

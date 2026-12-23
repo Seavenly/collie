@@ -1,6 +1,7 @@
 //! Headless integration harness using Rune's real layout/input and CPU renderer.
 //! This verifies the UI on GPU-less servers; the Mac acceptance run remains separate.
 mod branch_review;
+mod catch_up;
 mod clipboard_image;
 mod composer_motion;
 mod drawer_motion;
@@ -457,6 +458,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
     let adaptive_phone = std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some()
+        || std::env::var_os("COLLIE_TODAY_INBOX_PROOF").is_some()
         || [
             "COLLIE_EPIC_PROOF",
             "COLLIE_TODAY_PROOF",
@@ -534,8 +536,14 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             println!("PASS visible Settings, size controls and reset at 80%, 100%, 110% and 125%");
             return Ok(());
         }
+        if std::env::var_os("COLLIE_CATCH_UP_PROOF").is_some() {
+            return catch_up::run(&mut rt, dir);
+        }
         if std::env::var_os("COLLIE_ENGINEERING_PROOF").is_some() {
             return crate::today_ui::proof::engineering(&mut rt, dir);
+        }
+        if std::env::var_os("COLLIE_TODAY_INBOX_PROOF").is_some() {
+            return crate::today_ui::proof::inbox(&mut rt, dir);
         }
         if std::env::var_os("COLLIE_PERFORMANCE_PROOF").is_some() {
             return performance::run(&mut rt, dir, started);
@@ -6558,16 +6566,27 @@ fn prove_agent_activity(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Result
         .context("Missing completed task")?
         .target
         .clone();
+    // The fixture also parks a wait on the task that has already come due.
+    wait(rt, |s| {
+        s.attention
+            .waits
+            .iter()
+            .any(|wait| wait.target == target && wait.ready)
+    })
+    .context("The fixture's ready wait did not reach Command")?;
     screenshot(rt, &dir.join("new-reply.png"))?;
     ensure!(
-        agent(&rt.state, id).is_some_and(|agent| agent.phase == AgentPhase::Done),
-        "Passive layout dismissed an agent reply"
+        agent(&rt.state, id).is_some_and(|agent| agent.phase == AgentPhase::Done)
+            && rt.state.attention.waits.iter().any(|wait| wait.target == target),
+        "Passive layout dismissed an agent reply or its ready wait"
     );
     tap(rt, &format!("block/{}", target.block))?;
     wait(rt, |s| {
         s.snapshot.selected.as_ref() == Some(&target)
             && agent(s, id).is_some_and(|agent| agent.phase == AgentPhase::Idle)
-    })?;
+            && s.attention.waits.iter().all(|wait| wait.target != target)
+    })
+    .context("Viewing the task should read its reply and end its ready wait")?;
     ensure!(
         rt.find("agent-phase").is_none(),
         "The Activity inspector should leave the agent's status to its sidebar row"
@@ -6596,7 +6615,7 @@ fn prove_agent_activity(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Result
         "Activity did not show the open question from the selected reply"
     );
     screenshot(rt, &dir.join("acknowledged.png"))?;
-    println!("PASS: clicking an agent task acknowledges the completed reply");
+    println!("PASS: clicking an agent task acknowledges the completed reply and ends its ready wait");
     Ok(())
 }
 

@@ -94,6 +94,12 @@ fn details(ask: &Ask) -> Result<Option<String>> {
             .is_none_or(|k| labels.contains(k.as_str())),
         "Recommend one of the supplied option keys."
     );
+    if ask.decision {
+        ensure!(
+            !context.is_empty(),
+            "Explain why the decision matters with --context."
+        );
+    }
     if context.is_empty() && options.is_empty() {
         return Ok(None);
     }
@@ -102,7 +108,12 @@ fn details(ask: &Ask) -> Result<Option<String>> {
     } else {
         vec![json!({"heading":"","options":options})]
     };
-    Ok(Some(json!({"context":context,"groups":groups}).to_string()))
+    let mut details = json!({"context":context,"groups":groups});
+    if ask.decision {
+        details["decision"] =
+            json!({"revision":1,"state":"open","messages":[],"blocking":ask.blocking});
+    }
+    Ok(Some(details.to_string()))
 }
 
 fn focus(ask: &Ask) -> Result<Option<String>> {
@@ -134,6 +145,10 @@ fn focus(ask: &Ask) -> Result<Option<String>> {
 
 impl Pins<'_> {
     fn ask(&self, ask: Ask) -> Result<String> {
+        ensure!(
+            !ask.decision || self.agent.is_some(),
+            "Use a tracked conversation for decisions."
+        );
         let review = focus(&ask)?;
         let details = details(&ask)?;
         let Note { body, key } = ask.note;
@@ -166,6 +181,13 @@ impl Pins<'_> {
             Uuid::new_v4().simple().to_string()
         };
         let (id, inserted) = self.insert(&key, &body, "question", None)?;
+        if !inserted && ask.decision {
+            ensure!(self.db.prepare("SELECT 1 FROM questions q JOIN question_details d ON q.id=d.question
+                WHERE q.id=? AND q.body=? AND q.resolved IS NULL AND json_extract(d.value,'$.decision') IS NOT NULL
+                AND json_extract(d.value,'$.context')=json_extract(?3,'$.context') AND json_extract(d.value,'$.groups')=json_extract(?3,'$.groups')
+                AND json_extract(d.value,'$.decision.blocking')=json_extract(?3,'$.decision.blocking')")?.exists(params![id,body,details])?,
+                "Decision key already used. Check pins before asking again.");
+        }
         if inserted {
             if let Some(pr) = review {
                 self.db.execute(
@@ -364,6 +386,10 @@ impl Pins<'_> {
         ensure!(
             kind != "approval",
             "Respond to approval requests in the agent terminal."
+        );
+        ensure!(
+            !super::decisions::interactive(self.db, &id)?,
+            "Use collie-hq decision ID --revision N --answer TEXT for this decision."
         );
         let text = line(body, 500);
         if resolved.is_some() {

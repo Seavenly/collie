@@ -79,6 +79,11 @@ SYSTEM = "\n".join([
     " as asks even when they aren't phrased as questions: items under a heading such as"
     " \"Decisions for you\" or \"Open questions\", lines marked ❓, a recommendation that waits on"
     " the engineer's OK. Only what it actually asks or says it needs; none when it needs nothing."
+    " When a closing question only asks to go ahead with the agent's recommendations on decisions"
+    " it has just set out (\"Should I go ahead with all three recommendations?\"), return that one"
+    " ask instead of one per decision: the go-ahead question, a context that names each decision"
+    " and the choice recommended for it, and options to accept them all or answer a decision by its"
+    " label."
     " Word the question as the agent posed it, covering all its options, not leaning to one."
     " For each:",
     "  ref: the label the agent gave the question itself, exactly as written (\"Q2\", \"2\", \"B\"),"

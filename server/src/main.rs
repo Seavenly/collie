@@ -54,11 +54,33 @@ fn hook(provider: &str) -> Result<()> {
     // A successful tool result can follow an arbitrarily long build log.
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes)?;
-    if collie_server::terminal::hooks::record(provider, &bytes)? {
-        if provider == "codex" {
-            println!("{{}}");
+    use collie_server::terminal::hooks::Outcome;
+    match collie_server::terminal::hooks::record(provider, &bytes)? {
+        Outcome::Handoff => {
+            let response = serde_json::json!({"hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": if collie_server::terminal::hooks::briefs::explicit_only() {
+                    concat!(include_str!("terminal/hooks/handoff.txt"),include_str!("terminal/hooks/inbox.txt")).trim()
+                } else {include_str!("terminal/hooks/handoff.txt").trim()}
+            }});
+            println!("{response}");
+            return Ok(());
         }
-        return Ok(());
+        Outcome::Pending(items) => {
+            let response = serde_json::json!({"hookSpecificOutput":{
+                "hookEventName":"UserPromptSubmit",
+                "additionalContext":format!("Collie decisions here: {items}. Read each with collie-hq decision ID. For state answered, read and acknowledge with collie-hq decision ID --revision N --ack. For follow_up, use --revision N --reply TEXT. If the user clearly answered in this chat, record --revision N --answer TEXT. A clarification is not an answer. Never resolve unrelated questions.")
+            }});
+            println!("{response}");
+            return Ok(());
+        }
+        Outcome::Handled => {
+            if provider == "codex" {
+                println!("{{}}");
+            }
+            return Ok(());
+        }
+        Outcome::Legacy => {}
     }
     let mut child = compatibility_script()?
         .arg(format!("{provider}-hook"))

@@ -104,10 +104,16 @@ pub async fn session_exists(id: &str) -> Result<bool> {
     Ok(sessions.iter().any(|s| s["session_id"] == id))
 }
 
+/// "standup · Tue Dec 22", so today's terminal stands out from an earlier one left open.
+pub fn standup_title(day: jiff::civil::Date) -> String {
+    format!("standup · {}", day.strftime("%a %b %-d"))
+}
+
 pub async fn standup(
     root: &Path,
     provider: &str,
     cwd: &Path,
+    day: jiff::civil::Date,
     previous: Option<&str>,
     prompt: &str,
 ) -> Result<Value> {
@@ -123,7 +129,7 @@ pub async fn standup(
         review: None,
         provider: provider.into(),
         cwd: cwd.into(),
-        title: "standup".into(),
+        title: standup_title(day),
         prompt: prompt.into(),
         destination,
     }
@@ -260,5 +266,15 @@ impl Destination {
             resume::location::restore(&session, id, slot).await;
         }
         Ok(json!({"session":session,"block":rex::target("block",window["block_ids"][0].as_str())?}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_standup_terminal_is_named_for_its_day() {
+        let title = |y, m, d| super::standup_title(jiff::civil::date(y, m, d));
+        assert_eq!(title(2026, 12, 2), "standup · Wed Dec 2");
+        assert_eq!(title(2026, 11, 23), "standup · Mon Nov 23");
     }
 }

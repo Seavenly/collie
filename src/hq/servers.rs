@@ -461,6 +461,10 @@ impl Attention {
         for agent in &mut self.agents {
             agent.qualify(server);
         }
+        for dependency in &mut self.dependencies {
+            q(&mut dependency.owner);
+            q(&mut dependency.prerequisite);
+        }
         for question in &mut self.questions {
             q(&mut question.id);
             if let Some(id) = &mut question.agent {
@@ -513,6 +517,8 @@ impl Attention {
             self.exact_terminal_close = other.exact_terminal_close;
             self.terminal_close_preflight = other.terminal_close_preflight;
         }
+        self.dependencies.extend_from_slice(&other.dependencies);
+        self.decision_inbox |= other.decision_inbox;
         self.questions.extend_from_slice(&other.questions);
         self.waits.extend_from_slice(&other.waits);
         self.reports.extend_from_slice(&other.reports);
@@ -579,10 +585,11 @@ impl Worker {
     pub(super) fn submit(&self, action: Action) -> Result<()> {
         use Action::*;
         let owner = match &action {
-            Resolve(id)
+            ScheduleRestart { id, .. }
+            | Decision { id, .. }
+            | Resolve(id)
             | ClearWait { id, .. }
             | Resume { id, .. }
-            | Restart { id, .. }
             | Dismiss(Some(id))
             | AgentSeen(id, _)
             | SetArchiveVisibility { id, .. }
@@ -634,12 +641,19 @@ impl Action {
             Resolve(id)
             | ClearWait { id, .. }
             | Resume { id, .. }
-            | Restart { id, .. }
             | Dismiss(Some(id))
             | AgentSeen(id, _)
             | SetArchiveVisibility { id, .. }
             | RenameAgent { id, .. }
             | LinkReview { id, .. } => strip(id)?,
+            ScheduleRestart { id, target, .. } => {
+                strip(id)?;
+                *target = client.local_target(target)?;
+            }
+            Decision { id, agent, .. } => {
+                strip(id)?;
+                strip(agent)?;
+            }
             TaskLink { id, change, .. } => {
                 strip(id)?;
                 if let TaskLinkChange::Remove { link } = change {

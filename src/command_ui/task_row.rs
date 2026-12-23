@@ -168,6 +168,25 @@ fn subagent_line(tab: &Tab<'_>) -> bool {
             || (tab.group == Some(Group::NeedsYou) && waiting_note(tab).is_none()))
 }
 
+static WATCH_ICON: rune::Icon = rune::Icon {
+    name: "collie-watch-eye",
+    view: 24.0,
+    body: r#"<path d="M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/>"#,
+};
+
+static WAIT_ICON: rune::Icon = rune::Icon {
+    name: "collie-wait-hourglass",
+    view: 24.0,
+    body: r#"<path d="M5 3H19M5 21H19M6.5 3V6Q6.5 8 12 12Q17.5 16 17.5 18V21M17.5 3V6Q17.5 8 12 12Q6.5 16 6.5 18V21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M8 20L12 16L16 20Z" fill="currentColor"/>"#,
+};
+
+// A static turn arrow distinguishes a scheduled restart from the activity spinner.
+static RESTART_ICON: rune::Icon = rune::Icon {
+    name: "collie-restart-queued",
+    view: 24.0,
+    body: r#"<path d="M20 9A8.5 8.5 0 1 0 20 15M20 3.5V9h-5.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// A chain link, drawn as Lucide's `link` (ISC license), for a wait on a link.
 static LINK_ICON: rune::Icon = rune::Icon {
     name: "collie-wait-link",
@@ -415,6 +434,9 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
 fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&String>) -> String {
     let status = tab.status_label();
     let mut detail = format!("{}, {status}", tab.title());
+    if tab.agent.is_some_and(|a| a.deferred_restart.is_some()) {
+        detail.push_str(", will restart when idle");
+    }
     if let Some(provider) = tab.provider {
         detail.push_str(", ");
         detail.push_str(provider.name());
@@ -826,30 +848,28 @@ pub(super) fn view(
             } else {
                 theme::secondary_text(current)
             };
-            // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
-            // in the Waiting on colour, quieter for a wait that ends at a time still ahead.
-            // A task with no wait of its own that watches something says so: "watching".
-            if !labelled
-                && matches!(tab.background, Some(Background::Shells { .. }))
+            let cue = if labelled {
+                let tint = if waiting.is_some_and(|wait| wait.until > 0) {
+                    theme::secondary_text(current)
+                } else {
+                    Group::Waiting.tone()
+                };
+                Some((&WAIT_ICON, "task-waiting-on", "Waiting on", tint))
+            } else if matches!(tab.background, Some(Background::Shells { .. }))
                 && tab.group == Some(Group::Waiting)
             {
+                Some((&WATCH_ICON, "task-watching-label", "Watching", Group::Waiting.tone()))
+            } else {
+                None
+            };
+            if let Some((icon, key, label, tint)) = cue {
                 status = status.child(
-                    text("watching")
-                        .key(format!("task-watching-label/{}", tab.block.block_id))
-                        .font(font(pt(10.5), 600.0))
-                        .color(color(Group::Waiting.tone())),
-                );
-            }
-            if labelled {
-                status = status.child(
-                    text("waiting on")
-                        .key(format!("task-waiting-on/{}", tab.block.block_id))
-                        .font(font(pt(10.5), 600.0))
-                        .color(color(if waiting.is_some_and(|wait| wait.until > 0) {
-                            theme::secondary_text(current)
-                        } else {
-                            Group::Waiting.tone()
-                        })),
+                    rune::icon(icon, pt(13.0))
+                        .key(format!("{key}/{target_id}"))
+                        .color(color(tint))
+                        .shrink_by(0.0)
+                        .label(label)
+                        .help(format!("{label} {line}")),
                 );
             }
             let note = text(&line)
@@ -900,14 +920,12 @@ pub(super) fn view(
                     .truncate(),
             );
         }
-        let direct_review = epic.is_none()
-            && tab.review_pr.is_some()
-            && tab.review_pr == tab.pulls.first
-            && tab.pulls.total == 1;
         let prioritize_request =
             narrow_approval || (approval.is_some() && tab.questions.oldest_question.is_some());
         // The selected agent lists its pull requests under it, so its row doesn't mark them.
-        let pulls = (!inline_pulls && !direct_review && !prioritize_request)
+        // A task reviewing a PR marks it too: its Review chip opens the review, and only the
+        // mark says how the PR stands.
+        let pulls = (!inline_pulls && !prioritize_request)
             .then(|| pull_cue(&target, tab))
             .flatten();
         let column =
@@ -920,6 +938,14 @@ pub(super) fn view(
             .child(column(NUMBER_WIDTH, shortcut.map(number)).pr(NUMBER_GAP))
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
+            .children(tab.agent.filter(|a| a.deferred_restart.is_some()).map(|_| {
+                rune::icon(&RESTART_ICON, pt(14.0))
+                    .key(format!("task-restart/{}", tab.block.block_id))
+                    .color(color(theme::LINK))
+                    .shrink_by(0.0)
+                    .label("Restart queued")
+                    .help("Will restart when idle. Cancel from the session’s Actions menu.")
+            }))
             .children(pin_cue(s, tab, true, pt(10.5)))
             .children(question_cue(&target, tab, pt(10.5)))
             .children(pulls)

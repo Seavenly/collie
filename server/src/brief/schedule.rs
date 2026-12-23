@@ -139,6 +139,7 @@ fn request(root: &Path, config: &Producer, now: &Zoned, automatic: bool) -> Resu
         root,
         &config.provider,
         &config.root,
+        now.date(),
         previous.as_deref(),
         &prompt,
     ));

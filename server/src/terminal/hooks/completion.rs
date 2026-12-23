@@ -73,6 +73,9 @@ impl Hook<'_> {
             self.db.execute("DELETE FROM agent_last_reply WHERE agent IN
                 (SELECT agent FROM agent_last_reply ORDER BY updated DESC,rowid DESC LIMIT -1 OFFSET 60)",[])?;
         }
+        if super::briefs::explicit_only() {
+            return Ok(());
+        }
         self.brief(agent, text, revision, now)?;
         for ask in reply::asks(text) {
             let key = format!(

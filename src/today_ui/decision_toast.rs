@@ -54,8 +54,13 @@ pub(super) fn acknowledge(
         return;
     };
     let (caption, short_caption) = match decision.action {
+        // Without inbox commits, Done on an inbox item only hides it until midnight.
+        Decision::Done if decision.item.starts_with('i') => {
+            ("Dismissed for today".to_owned(), "Dismissed")
+        }
         Decision::Done => ("Done today".to_owned(), "Done"),
         Decision::DoneGit => ("Moved to Done and committed".to_owned(), "Committed"),
+        Decision::DropGit => ("Dropped and committed".to_owned(), "Dropped"),
         Decision::Keep => ("Kept in inbox and committed".to_owned(), "Kept"),
         Decision::Tomorrow => ("Snoozed until tomorrow".to_owned(), "Tomorrow"),
         Decision::Week => (
@@ -122,6 +127,7 @@ fn undo(s: &mut State, tx: &mut Tx) {
         date: s.today.day.clone(),
         scope: offer.scope.clone(),
         inbox_revision: offer.revision.clone(),
+        reason: None,
     };
     let keyboard = in_header(s) && tx.by_keys();
     if s.today.submit(choice) {

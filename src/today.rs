@@ -143,12 +143,41 @@ pub struct Triage {
     pub undo: Option<Undo>,
     #[serde(default)]
     pub history: Vec<HistoryEntry>,
+    /// Every open inbox item in file order. Hosts from before the full
+    /// inbox view omit it, which hides the view.
+    #[serde(default)]
+    pub inbox: Option<Vec<InboxEntry>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct InboxEntry {
+    #[serde(flatten)]
+    pub item: Item,
+    pub state: InboxState,
+    #[serde(default)]
+    pub snooze_until: Option<String>,
+}
+
+/// Where an open inbox item stands today.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum InboxState {
+    /// In one of today's triage slots.
+    Today,
+    /// Dismissed for today.
+    Handled,
+    Snoozed,
+    #[serde(other)]
+    Open,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub item: String,
     pub title: String,
+    /// The decision taken, such as `done_git` or `drop_git`. Older servers omit it.
+    #[serde(default)]
+    pub action: Option<String>,
     pub snooze_until: Option<String>,
     pub undo_token: Option<String>,
     pub commit: Option<String>,
@@ -215,6 +244,9 @@ pub enum Decision {
     Done,
     #[serde(rename = "done_git")]
     DoneGit,
+    /// Won't do: moves the inbox line to Done, marked dropped, with a commit.
+    #[serde(rename = "drop_git")]
+    DropGit,
     Keep,
     Tomorrow,
     Week,
@@ -230,6 +262,9 @@ pub struct Choice {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox_revision: Option<String>,
+    /// Why an item is dropped, up to 200 characters. Omitted when empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -804,5 +839,61 @@ impl Client {
             "Collie Server did not return the selected inbox line."
         );
         Ok(note)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triage(inbox: Option<serde_json::Value>) -> Triage {
+        let mut triage = serde_json::json!({
+            "items": [], "brief": [], "skim": [], "fyi": 0, "more": 0, "handled": 0,
+            "had_items": false, "issue": null, "undo": null,
+        });
+        if let Some(inbox) = inbox {
+            triage["inbox"] = inbox;
+        }
+        serde_json::from_value(triage).expect("triage")
+    }
+
+    #[test]
+    fn triage_reads_the_whole_inbox_and_older_hosts_omit_it() {
+        assert_eq!(triage(None).inbox, None);
+        let inbox = triage(Some(serde_json::json!([
+            {"id": "i1", "title": "Renew the staging certificate", "text": "", "tag": "mine",
+             "reason": "Due tomorrow", "source": "", "line": 4, "raised": null, "due": null,
+             "updates": [], "state": "snoozed", "snooze_until": "2026-12-28"},
+            {"id": "i2", "title": "Ask ops about DNS", "text": "", "tag": "waiting", "reason": "",
+             "source": "", "line": 5, "raised": null, "due": null, "state": "later"},
+        ])))
+        .inbox
+        .expect("inbox");
+        assert_eq!(inbox[0].item.title, "Renew the staging certificate");
+        assert_eq!(inbox[0].state, InboxState::Snoozed);
+        assert_eq!(inbox[0].snooze_until.as_deref(), Some("2026-12-28"));
+        // A standing this client does not know yet reads as open.
+        assert_eq!(inbox[1].state, InboxState::Open);
+        assert_eq!(inbox[1].snooze_until, None);
+    }
+
+    #[test]
+    fn a_drop_names_its_action_and_omits_an_empty_reason() {
+        let choice = |reason: Option<&str>| {
+            serde_json::to_value(Choice {
+                action: Decision::DropGit,
+                item: "i1".into(),
+                day: "2026-12-21".into(),
+                date: None,
+                scope: "scope".into(),
+                inbox_revision: Some("revision".into()),
+                reason: reason.map(str::to_owned),
+            })
+            .expect("choice")
+        };
+        let plain = choice(None);
+        assert_eq!(plain["action"], "drop_git");
+        assert!(plain.get("reason").is_none());
+        assert_eq!(choice(Some("Superseded"))["reason"], "Superseded");
     }
 }

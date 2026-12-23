@@ -248,37 +248,6 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
         )
         .h(height)
     });
-    let restart = s
-        .active_terminal_agent(target)
-        .filter(|entry| !entry.background_viewer)
-        .map(|entry| {
-            let target = target.clone();
-            let owner = entry.id.clone();
-            // An outdated session lacks hooks HQ added since it launched, such as the one
-            // that links the PRs it opens.
-            let (caption, help) = if entry.outdated {
-                (
-                    "Restart to update",
-                    "This session started before Collie's hooks changed. Restart it to pick them up, keeping its PRs, epics, questions and notes",
-                )
-            } else {
-                (
-                    "Restart session",
-                    "Start the agent again in a new terminal here, keeping its PRs, epics, questions and notes",
-                )
-            };
-            with_availability(
-                menu_item("restart-agent", caption, false, move |s, tx| {
-                    if task_is_current(s, &target, Some(&owner)) {
-                        reset(s);
-                        s.restart_agent(&owner, tx);
-                    }
-                })
-                .help(help)
-                .h(height),
-                s.hq_worker.is_some(),
-            )
-        });
     let park = (s.hq_expected() && online).then(|| {
         let caption = wait_title(s, target);
         let target = target.clone();
@@ -292,6 +261,43 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
             s.hq_worker.is_some(),
         )
     });
+    let restart = s
+        .active_terminal_agent(target)
+        .filter(|entry| !entry.background_viewer)
+        .map(|entry| {
+            let owner = entry.id.clone();
+            let target = target.clone();
+            let token = entry.deferred_restart.clone();
+            let (caption, help) = if token.is_some() {
+                ("Cancel queued restart", "Keep this conversation running")
+            } else if entry.outdated {
+                ("Restart to update", "Pick up Collie's latest hooks once the session is idle")
+            } else {
+                ("Restart session", "Resume this conversation once the current turn, approvals and background work have finished")
+            };
+            with_availability(
+                menu_item("restart-agent", caption, false, move |s, tx| {
+                    if !task_is_current(s, &target, Some(&owner)) {
+                        return;
+                    }
+                    let Some(entry) = s.active_terminal_agent(&target)
+                        .filter(|a| a.deferred_restart == token) else { return };
+                    let Some(worker) = &s.hq_worker else { return };
+                    let result = worker.schedule_restart(entry);
+                    reset(s);
+                    let message = match result {
+                        Err(e) => e.to_string(),
+                        Ok(()) if token.is_some() => "Canceling queued restart…".into(),
+                        Ok(()) => "Requesting restart when idle…".into(),
+                    };
+                    tx.announce(&message, rune::LiveRegion::Polite);
+                    super::navigation::set_feedback(s, message, tx);
+                })
+                .help(help)
+                .h(height),
+                s.hq_worker.is_some(),
+            )
+        });
     [rename, reference, park, restart]
 }
 

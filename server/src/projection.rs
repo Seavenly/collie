@@ -120,7 +120,26 @@ pub fn attention(
     database::check(&db)?;
     let time = Zoned::now();
     let now = time.timestamp().as_second();
+    let explicit = crate::terminal::hooks::briefs::explicit_only();
+    let dependencies = if db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='collie_dependencies'")?
+        .exists([])?
+    {
+        rows(
+            &db,
+            "SELECT d.owner,d.prerequisite,d.reason,b.title
+            FROM collie_dependencies d JOIN agent_sessions a ON a.id=d.owner
+            JOIN agent_sessions b ON b.id=d.prerequisite
+            WHERE a.archived_at IS NULL ORDER BY d.owner,d.prerequisite",
+            [],
+        )?
+    } else {
+        vec![]
+    };
     let mut questions = rows(&db, include_str!("projection/questions.sql"), [])?;
+    if explicit {
+        questions.retain(|q| q["kind"] != "reply");
+    }
     for item in &mut questions {
         decode(item, &["review", "details"])?;
     }
@@ -174,6 +193,7 @@ pub fn attention(
         "ORDER BY a.archived_at DESC, a.rowid DESC"
     };
     let mut entries = rows(&db, &format!("{AGENTS} {selection}"), [now - 30])?;
+    crate::launch::resume::deferred::annotate(&db, &mut entries)?;
     let waits = waits::listed(&db, &time)?;
     let notifications = notifications::alerts(&db)?;
     let (key, archive) = if live {
@@ -196,10 +216,17 @@ pub fn attention(
     let agents = agents(entries, now)?;
     reports.retain_mut(|item| files::report(root, item).is_some());
     pages.retain_mut(|item| files::page(item).is_some());
-    Ok(json!({
+    let mut snapshot = json!({
         "exact_terminal_close": true, "terminal_close_preflight": true,
         "questions":questions,"waits":waits,"notifications":notifications,"today_counts":counts,
         "reports":reports,"agents":agents,"review_links":review_links,"task_links":links,
         "task_pages":pages,"review_launches":launches,(key):archive,
-    }))
+    });
+    if !dependencies.is_empty() {
+        snapshot["dependencies"] = Value::Array(dependencies);
+    }
+    if explicit {
+        snapshot["decision_inbox"] = true.into();
+    }
+    Ok(snapshot)
 }

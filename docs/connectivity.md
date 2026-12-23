@@ -491,9 +491,18 @@ assignment before reusing a folder. If the worktree has been replaced, it
 tries the original main checkout and finally the user's home directory.
 When the original space survives, Rex restores the saved window position.
 
-The restart endpoint and `restart --conversation ID` check for a working
+The desktop Actions menu and `restart --conversation ID` queue a single
+restart. The server waits for two consecutive idle checks before closing
+the terminal. Use `--cancel` to withdraw the request. Older clients using
+the synchronous `/restart` endpoint still receive a target or an error.
+
+Both paths check for a working
 turn, unresolved approvals, provider prompts and active cleanup before
-closing. They refuse background viewers and self-restarts. A successful
+closing. Background viewers cannot restart. The synchronous command cannot restart its own terminal. When Claude lists
+an interactive session, Collie requires a single idle match whose PID belongs
+to the terminal being restarted. Busy agents and background shells must
+finish first. Restarting restores the conversation and its saved links.
+It cannot restore running child processes. A successful
 close reserves the replacement and waits up to ten seconds for the old
 processes to exit. If launch fails, the task remains in Archive.
 

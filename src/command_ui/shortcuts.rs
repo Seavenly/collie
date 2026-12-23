@@ -138,6 +138,8 @@ fn shortcut(action: &'static str, keys: impl Into<String>) -> Shortcut {
 fn common(s: &State) -> Vec<Shortcut> {
     let mut rows = vec![
         shortcut("Open the Command palette", super::palette::KEYS),
+        shortcut("Decision inbox", format!("{PRIMARY}⇧I")),
+        shortcut("Catch up on this session", format!("{PRIMARY}⇧U")),
         shortcut(
             "Find tasks and archived conversations",
             format!("{PRIMARY}K"),
@@ -219,6 +221,8 @@ fn prefix(s: &State) -> Vec<Shortcut> {
             rows.push(binding("Review a local branch in tuicr", "B"));
         }
         if !s.today.open {
+            rows.push(binding("Decision inbox", "Shift-D"));
+            rows.push(binding("Catch up on this session", "U"));
             rows.push(binding("Toggle Spaces and Agents", "Ctrl-B"));
         }
         if s.hq_worker.is_some() && super::split::has_controls(s) {
@@ -357,9 +361,15 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                     focus(),
                     shortcut("Move through inbox items", "↑ ↓ or J K"),
                     shortcut("Page through Triage", "Page Up · Page Down"),
-                    shortcut("Mark the item done today", "D"),
+                    shortcut(
+                        "Complete the item, or dismiss it until midnight without inbox commits",
+                        "D",
+                    ),
                     shortcut("Snooze the item until tomorrow", "S"),
                     shortcut("Snooze the item until next Monday", "Shift-S"),
+                    shortcut("Drop the inbox item as won't do, with a commit", "X"),
+                    shortcut("Switch between today's list and the whole inbox", "I"),
+                    shortcut("Search the inbox", "/"),
                     shortcut("Draft an agent task from the selected item", "A"),
                     shortcut("Read the selected item in its inbox context", "E"),
                     shortcut("Undo the last triage action", "U"),

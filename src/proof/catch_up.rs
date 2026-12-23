@@ -1,0 +1,299 @@
+use super::*;
+
+pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let target = rt.state.snapshot.selected.clone().context("demo target")?;
+    let now = ui::unix_time();
+    rt.update(|s, _| {
+        s.attention.agents = vec![serde_json::from_value(json!({
+            "id":"sync","provider":"claude","title":"VIP status synchronization",
+            "session":target.session,"block":target.block,"starting":false,
+            "standing":{"source":"brief","updated":now-120,
+                "summary":"Both reviews finished. The first change ships disabled. The second enables the worker in Test.",
+                "decisions":[],
+                "handoff":{"updated":now-2400,"summary":"Keep customer benefits current when VIP status changes. A failed lookup is retried, but a widespread outage could go unnoticed for a day. Decide how soon to alert before enabling the worker.",
+                    "decisions":["Keep retries separate from alerting so an outage can be reported while recovery continues."]}}
+        })).unwrap()];
+        s.attention.questions = ["question", "reply"].into_iter().map(|kind| serde_json::from_value(json!({
+            "id":kind,"kind":kind,"session":target.session,"block":target.block,"agent":"sync",
+            "body":if kind=="reply" {"Inferred suggestion"} else {"Should we alert within two hours if every lookup fails?"}
+        })).unwrap()).collect();
+    });
+    step(rt);
+    let sessions = rt.state.snapshot.sessions.clone();
+    let questions = rt.state.attention.questions.clone();
+    let waits = rt.state.attention.waits.clone();
+    let other = sessions[0].blocks[1].block_id.clone();
+    rt.update(|s, _| {
+        let blocks = &mut Arc::make_mut(&mut s.snapshot.sessions)[0].blocks;
+        blocks[0].statuses = serde_json::from_value(json!([
+            {"app":"claude-code","kind":"shell","state":"working","msg":"PR #42 review activity"}
+        ])).unwrap();
+        blocks[1].statuses.clear();
+        s.attention.questions.clear();
+        s.attention.agents.push(serde_json::from_value(json!({
+            "id":"links","provider":"codex","title":"Attribution links",
+            "session":target.session,"block":other,"starting":false
+        })).unwrap());
+        s.attention.waits = vec![serde_json::from_value(json!({
+            "id":"deploy","session":target.session,"block":other,
+            "note":"Deployment approval","ready":false,"until":0
+        })).unwrap()];
+    });
+    step(rt);
+    let eye = format!("task-watching-label/{}", target.block);
+    let hourglass = format!("task-waiting-on/{other}");
+    visible_controls(rt, &[&eye, &hourglass])?;
+    screenshot(rt, &dir.join("wait-icons.png"))?;
+    rt.update(|s, _| {
+        s.snapshot.sessions = sessions;
+        s.attention.agents.truncate(1);
+        s.attention.questions = questions;
+        s.attention.waits = waits;
+    });
+    step(rt);
+    let row_key = format!("block/{}", target.block);
+    let row_height = |rt: &Runtime<State>| {
+        rt.presented(&row_key).map(|(r, _)| r[3]).context("session row")
+    };
+    let normal_height = row_height(rt)?;
+    rt.update(|s, _| s.attention.agents[0].deferred_restart=Some("token".into()));
+    step(rt);
+    let mark=format!("task-restart/{}",target.block);
+    visible_controls(rt, &[&mark])?;
+    ensure!(row_height(rt)? == normal_height, "Queued restart changed row height");
+    ensure!(rt.presented(&mark).context("Restart icon")?.0[2] <= 18.0);
+    screenshot(rt,&dir.join("restart.png"))?;
+    tap(rt,"terminal-actions")?;
+    expect_element(rt,"restart-agent")?;
+    ensure!(rt.find("defer-restart").is_none());
+    screenshot(rt,&dir.join("restart-menu.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.update(|s, _| s.attention.agents[0].deferred_restart=None);
+    step(rt);
+    ensure!(rt.find(&mark).is_none());
+    tap(rt,"terminal-actions")?;
+    expect_element(rt,"restart-agent")?;
+    ensure!(rt.find("defer-restart").is_none());
+    screenshot(rt,&dir.join("restart-default.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    tap(rt, "show-shortcuts")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
+    tap(rt, "close-shortcuts")?;
+    tap(rt, "terminal")?;
+    let rect = |rt: &Runtime<State>| {
+        rt.presented("terminal-grid")
+            .map(|(r, _)| r)
+            .context("terminal grid")
+    };
+    let before = rect(rt)?;
+    rt.key(terminal_prefix_chord());
+    rt.key(Key::Text("u".into()).into());
+    step(rt);
+    ensure!(rt.find("catch-up-summary").is_some(), "No catch-up summary");
+    ensure!(rect(rt)? == before, "Opening catch-up resized the terminal");
+    ensure!(focused(rt, "catch-up-close"), "Close must have focus");
+    ensure!(
+        !rt.elements()
+            .iter()
+            .any(|item| item.text.as_deref() == Some("Inferred suggestion"))
+    );
+    screenshot(rt, &dir.join("catch-up.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rect(rt)? == before && focused(rt, "terminal") && rt.state.catch_up.is_none(),
+        "Terminal did not recover focus"
+    );
+    laptop_scale(rt, true);
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("catch up on this session");
+    step(rt);
+    tap(rt, "palette-command/catch-up")?;
+    expect_element(rt, "catch-up-summary")?;
+    screenshot(rt, &dir.join("catch-up-laptop.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.update(|s,_|{
+        s.attention.decision_inbox=true;
+        s.attention.questions.retain(|q|q.kind!="reply");
+        s.attention.agents[0].standing.as_mut().unwrap().source=collie::hq::StandingSource::Reply;
+        s.attention.agents.push(serde_json::from_value(json!({
+            "id":"test","provider":"codex","title":"Monitoring rollout",
+            "session":target.session,"block":"block:demo-alerts","starting":false
+        })).unwrap());
+        s.attention.questions[0].details=Some(serde_json::from_value(json!({
+          "context":"Retries run for a full day. During an outage, customers could lose access to benefits until the next morning. Two hours gives the team time to intervene without paging on short disruptions.",
+          "groups":[{"heading":"","options":[
+            {"label":"A","text":"Alert after two hours of continuous failures.","recommended":true},
+            {"label":"B","text":"Wait until the daily retry window closes.","recommended":false}
+          ]}],
+          "decision":{"state":"open","revision":1,"blocking":true,"messages":[]}
+        })).unwrap());
+        s.attention.questions.push(serde_json::from_value(json!({
+            "id":"approval","kind":"approval","session":target.session,"block":"block:demo-alerts","agent":"test","body":"Allow the monitoring build?"
+        })).unwrap());
+    });
+    step(rt);
+    tap(rt, "terminal")?;
+    let prior = rect(rt)?;
+    rt.key(terminal_prefix_chord());
+    rt.key(Key::Text("D".into()).into());
+    step(rt);
+    expect_element(rt, "decision-field")?;
+    ensure!(rect(rt)? == prior);
+    tap(rt, "decision-option-0-0")?;
+    screenshot(rt, &dir.join("decisions.png"))?;
+    tap(rt, "decision-list")?;
+    screenshot(rt, &dir.join("decision-list.png"))?;
+    tap(rt, "choose-question")?;
+    // A native prompt can include several questions, repeated in its plain-text body.
+    let original = rt.state.attention.questions[1].clone();
+    let groups = json!([
+        {"heading":"Where should the permanent checkout live on this Mac? The build cache will move with it so the next build can reuse the existing artifacts.","options":[
+            {"label":"~/dev/project","text":"Keep it alongside the other development checkouts.","recommended":true},
+            {"label":"~/project","text":"Use a separate folder in the home directory.","recommended":false},
+            {"label":"~/src/project","text":"Start a new folder for personal projects.","recommended":false}]},
+        {"heading":"After the migration, what should happen to the branches? There are unrelated changes on the current branch that still need review.","options":[
+            {"label":"Merge into main","text":"Fast-forward the main branch after verifying the migration and switch the checkout back to main.","recommended":true},
+            {"label":"Stay on the current branch","text":"Leave the checkout where it is for now.","recommended":false}]},
+        {"heading":"Should the new repository run the offline checks on every pull request?","options":[
+            {"label":"Linux checks","text":"Run the existing test suite on a Linux worker for each push and pull request.","recommended":true},
+            {"label":"Local checks","text":"Keep the current release workflow.","recommended":false}]},
+        {"heading":"When the work is verified locally, should I push?","options":[
+            {"label":"Push both","text":"Publish both branches together.","recommended":true},
+            {"label":"Push one","text":"Keep the original repository changes local.","recommended":false},
+            {"label":"Wait for approval","text":"Commit locally and wait.","recommended":false}]}
+    ]);
+    let body = groups.as_array().unwrap().iter()
+        .map(|g| g["heading"].as_str().unwrap())
+        .collect::<Vec<_>>().join("\n");
+    rt.update(|s, _| {
+        let q = &mut s.attention.questions[1];
+        q.kind = "question".into();
+        q.target = target.clone();
+        q.agent = Some("sync".into());
+        q.body = body.clone();
+        q.details = Some(serde_json::from_value(json!({"context":"","groups":groups})).unwrap());
+    });
+    step(rt);
+    tap(rt, "decision-next")?;
+    ensure!(rt.find("decision-field").is_none());
+    ensure!(!rt.elements().iter().any(|e| e.text.as_deref() == Some(body.as_str())),
+        "Grouped questions repeated as a single heading");
+    visible_controls(rt, &["decision-jump", "decision-close"])?;
+    screenshot(rt, &dir.join("decision-groups.png"))?;
+    rt.set_viewport((510., 430.), 1.);
+    step(rt);
+    rt.key(Key::End.into());
+    step(rt);
+    visible_controls(rt, &["decision-jump", "decision-close"])?;
+    ensure!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Wait for approval") && e.visible[3] > 10.),
+        "Cannot scroll to the last option");
+    screenshot(rt, &dir.join("decision-groups-small.png"))?;
+    rt.set_viewport((1040., 640.), 1.);
+    step(rt);
+    tap(rt, "decision-prev")?;
+    rt.update(|s, _| s.attention.questions[1] = original);
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.update(|s, _| {
+        s.visits.left.insert("sync".into(), now - 180);
+        s.attention.dependencies.push(collie::hq::Dependency {
+            owner: "sync".into(),
+            prerequisite: "test".into(),
+            title: "Monitoring rollout".into(),
+            reason: "The alert needs an on-call route.".into(),
+        });
+    });
+    let mut recap = app_chord('u');
+    recap.mods.shift = true;
+    rt.key(recap);
+    step(rt);
+    expect_element(rt, "catch-up-changes")?;
+    screenshot(rt, &dir.join("return.png"))?;
+    tap(rt, "catch-discuss-question")?;
+    expect_element(rt, "decision-field")?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    let mut hotkey = app_chord('i');
+    hotkey.mods.shift = true;
+    rt.key(hotkey);
+    step(rt);
+    tap(rt, "decision-field")?;
+    rt.paste("How often do we retry?");
+    step(rt);
+    rt.update(|s, _| {
+        s.attention.questions[0]
+            .details
+            .as_mut()
+            .unwrap()
+            .decision
+            .as_mut()
+            .unwrap()
+            .revision += 1
+    });
+    step(rt);
+    expect_element(rt, "decision-refresh")?;
+    tap(rt, "decision-refresh")?;
+    rt.update(|s,_|{
+        let thread=s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
+        thread.messages=serde_json::from_value(json!([
+           {"role":"user","text":"How often do we retry?","at":now},
+           {"role":"agent","text":"Every 15 minutes. The alert fires after eight failed attempts.","at":now}
+        ])).unwrap();
+        thread.revision+=1;
+    });
+    step(rt);
+    screenshot(rt, &dir.join("discussion.png"))?;
+    rt.set_viewport((510., 430.), 1.);
+    step(rt);
+    visible_controls(
+        rt,
+        &[
+            "decision-field",
+            "decision-ask",
+            "decision-send",
+            "decision-close",
+        ],
+    )?;
+    screenshot(rt, &dir.join("decisions-small.png"))?;
+    rt.update(|s, _| {
+        s.attention.questions.remove(0);
+    });
+    step(rt);
+    ensure!(rt.find("decision-field").is_none());
+    tap(rt, "decision-close")?;
+    rt.update(|s, tx| {
+        s.visits.left.clear();
+        s.attention.dependencies.clear();
+        s.attention.questions.clear();
+        crate::catch_up::open(s, tx);
+    });
+    step(rt);
+    rt.set_viewport((510., 430.), 1.);
+    step(rt);
+    visible_controls(rt, &["catch-up-close"])?;
+    screenshot(rt, &dir.join("catch-up-small.png"))?;
+    rt.key(Key::End.into());
+    step(rt);
+    ensure!(
+        rt.elements().iter().any(|e| e
+            .text
+            .as_deref()
+            .is_some_and(|t| t.starts_with("Keep retries"))
+            && e.visible[3] > 10.),
+        "Cannot scroll to the last decision"
+    );
+    rt.update(|s, _| s.attention.agents[0].id = "replacement".into());
+    step(rt);
+    ensure!(
+        rt.find("catch-up-summary").is_none(),
+        "Reused pane exposed the wrong handoff"
+    );
+    tap(rt, "catch-up-close")?;
+    println!("PASS catch-up prefix, palette, focus, terminal geometry and ownership");
+    Ok(())
+}

@@ -23,6 +23,8 @@ pub enum Action {
     Dismiss(Option<String>),
     Clear(String),
     Resolve(String),
+    Decision(String),
+    DeferredRestart(String),
     Seen(String),
     Rename(String),
     Link(String),
@@ -49,8 +51,10 @@ impl Action {
                 let id = (*id).to_owned();
                 Some(match (*resource, *action) {
                     ("notifications", "dismiss") => Self::Dismiss(Some(id)),
+                    ("questions", "respond") => Self::Decision(id),
                     ("questions", "resolve") => Self::Resolve(id),
                     ("waits", "clear") => Self::Clear(id),
+                    ("agents", "deferred-restart") => Self::DeferredRestart(id),
                     ("agents", "seen") => Self::Seen(id),
                     ("agents", "links") => Self::Link(id),
                     ("agents", "pulls") => Self::Pull(id),
@@ -149,6 +153,12 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
                 return Ok(conflict(message));
             }
         }
+        Action::DeferredRestart(id) => {
+            match crate::launch::resume::deferred::change(&db, &id, &data) {
+                Ok(value) => receipt = value,
+                Err(e) => return Ok(conflict(&e.to_string())),
+            }
+        }
         Action::Seen(id) => {
             let Some(revision) = data["revision"].as_i64().filter(|r| *r > 0) else {
                 return Ok(conflict("Invalid agent activity revision."));
@@ -166,7 +176,17 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
                 return Ok(conflict(message));
             }
         }
+        Action::Decision(id) => {
+            if let Err(error) = crate::terminal::decisions::submit(&db, &id, &data) {
+                return Ok(conflict(&error.to_string()));
+            }
+        }
         Action::Resolve(id) => {
+            if crate::terminal::decisions::interactive(&db, &id)? {
+                return Ok(conflict(
+                    "Use the decision inbox to respond to or dismiss this decision.",
+                ));
+            }
             if !questions::resolve(&db, &id, now)? {
                 return Ok(conflict(
                     "Resume this conversation before resolving its question.",

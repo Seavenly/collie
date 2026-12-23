@@ -13,6 +13,14 @@ use std::{
     time::Duration,
 };
 
+pub fn explicit_only() -> bool {
+    writer::configuration().is_ok_and(|c| c["decision_inbox"] == true)
+}
+
+pub(super) fn agent_handoffs() -> bool {
+    writer::configuration().is_ok_and(|config| config["agent_handoffs"] == true)
+}
+
 pub(super) fn codex_enabled() -> bool {
     writer::settings()
         .ok()
@@ -191,7 +199,9 @@ impl Job {
             if crate::terminal::active_agent(&tx, &address[0], &address[1])?.as_ref()
                 == Some(&self.agent)
             {
-                self.enrich(&tx, address, brief)?;
+                if !explicit_only() {
+                    self.enrich(&tx, address, brief)?;
+                }
             }
         }
         tx.commit()?;
@@ -202,7 +212,9 @@ impl Job {
         let owner = format!("{}:{}", self.provider, self.conversation);
         let prefix = format!("reply:{owner}:{}:", self.revision);
         let pins = pins::current(db, address)?;
-        for ask in brief["asks"].as_array().context("Missing asks")? {
+        let asks = brief["asks"].as_array().context("Missing asks")?;
+        let mut kept = vec![];
+        for ask in asks {
             let (body, details) = writer::card(ask);
             let fingerprint = reply::Ask::new(
                 ask["question"].as_str().unwrap_or_default(),
@@ -215,9 +227,28 @@ impl Job {
             if let Some(id) = existing {
                 db.execute("UPDATE questions SET body=? WHERE id=?", [&body, &id])?;
                 db.execute("INSERT INTO question_details(question,value) VALUES(?,?) ON CONFLICT(question) DO UPDATE SET value=excluded.value",params![id,details.to_string()])?;
+                kept.push(id);
             } else {
                 pins.hook(&owner, &key, &body, "reply", Some(details))?;
             }
+        }
+        // The reply parser's cards are a quick first pass over the same reply.
+        // Once the writer has read the whole turn and found its questions, a
+        // parser card it didn't match is a duplicate or a misread heading.
+        // With no asks from the writer, the parser's cards stay as they are.
+        if !asks.is_empty() {
+            db.execute(
+                "UPDATE questions SET resolved=?1 WHERE agent=?2 AND kind='reply' AND resolved IS NULL
+                AND substr(event_key,1,length(?3))=?3
+                AND substr(event_key,length(?3)+1,6)!='brief:'
+                AND id NOT IN (SELECT value FROM json_each(?4))",
+                params![
+                    jiff::Timestamp::now().as_second(),
+                    self.agent,
+                    prefix,
+                    serde_json::to_string(&kept)?
+                ],
+            )?;
         }
         Ok(())
     }

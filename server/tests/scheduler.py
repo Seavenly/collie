@@ -40,6 +40,7 @@ if method in ("session.create","session.new_window"):
     if (root / "fail").exists():
         sys.exit(1)
     window = request["initial_windows"][0] if method == "session.create" else request
+    (root / "label").write_text(window["window_label"])
     command = window["layout"]["block"]["options"]["command"]
     assert "launch-interactive" in command and not any("standup brief" in arg for arg in command)
     ticket = next(arg.split("=")[1] for arg in command if arg.startswith("--prompt-ticket="))
@@ -130,6 +131,8 @@ with running() as launch:
         assert first.result() == {"session": session, "block": block}
     assert launch() == first.result()
     assert (root / "calls").read_text().splitlines() == ["session.create"]
+    today = date.today()
+    assert (root / "label").read_text() == f"standup · {today:%a %b} {today.day}"
 
 # Simulate a crash after renaming the document and before committing SQLite.
 (notes / "briefs").mkdir()

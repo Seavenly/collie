@@ -3,7 +3,7 @@
 use super::{Agent, launch, release, reserve, wait};
 use crate::{commands, host, provider, rex, terminal::hooks};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use rustix::process::{Pid, test_kill_process};
 use serde_json::{Value, json};
 use std::{
@@ -65,7 +65,31 @@ fn descendants(roots: &HashSet<i32>, program: &str, listing: &str) -> HashSet<i3
     result
 }
 
-fn running(row: &Agent) -> Result<HashSet<i32>> {
+// Codex can finish a turn while a command continues. The event stream
+// does not report every local child, so an unrecognized child means wait.
+fn codex_clear(pids: &HashSet<i32>, listing: &str) -> bool {
+    let processes: Vec<_> = listing
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_ascii_whitespace();
+            Some((
+                cols.next()?.parse::<i32>().ok()?,
+                cols.next()?.parse::<i32>().ok()?,
+                Path::new(cols.next()?).file_name()?.to_str()?,
+            ))
+        })
+        .collect();
+    let owners: HashSet<i32> = processes
+        .iter()
+        .filter_map(|&(pid, _, name)| (name == "codex" && pids.contains(&pid)).then_some(pid))
+        .collect();
+    owners.len() == 1
+        && processes.iter().all(|&(_, parent, name)| {
+            !owners.contains(&parent) || matches!(name, "node_repl" | "codex-code-mode-host")
+        })
+}
+
+fn running(row: &Agent, deferred: bool) -> Result<HashSet<i32>> {
     let info = wait(rex::call(
         "com.superlogical.terminal.process",
         json!({
@@ -88,11 +112,50 @@ fn running(row: &Agent) -> Result<HashSet<i32>> {
     let mut cmd = tokio::process::Command::new("/bin/ps");
     cmd.args(["-axo", "pid=,ppid=,args="]);
     let bytes = wait(provider::output(cmd, 16 * 1024 * 1024, 5, false)).unwrap_or_default();
-    Ok(descendants(
-        &roots,
-        &row.provider,
-        &String::from_utf8_lossy(&bytes),
-    ))
+    let listing = String::from_utf8_lossy(&bytes);
+    let pids = descendants(&roots, &row.provider, &listing);
+    if deferred && row.provider == "codex" {
+        ensure!(
+            codex_clear(&pids, &listing),
+            "Waiting for Codex commands to finish."
+        );
+    }
+    Ok(pids)
+}
+
+// Newer Claude versions also list interactive terminals in agents --json.
+// Only disregard the exact idle process this restart will close. Never
+// relax the independent ownership checks during archive resume or launch.
+pub(super) fn check_interactive(
+    jobs: &mut Vec<Value>,
+    thread: &str,
+    closing: &HashSet<i32>,
+) -> Result<()> {
+    let mut matches = jobs
+        .iter()
+        .enumerate()
+        .filter(|(_, j)| j["sessionId"] == thread);
+    let Some((index, job)) = matches.next() else {
+        return Ok(());
+    };
+    if job["kind"] != "interactive" {
+        return Ok(());
+    }
+    ensure!(
+        matches.next().is_none(),
+        "More than one Claude session owns this conversation."
+    );
+    let pid = job["pid"].as_i64().and_then(|v| i32::try_from(v).ok());
+    ensure!(
+        pid.is_some_and(|p| p > 1 && closing.contains(&p)),
+        "Claude is running in another terminal or its process could not be verified."
+    );
+    ensure!(
+        job["status"] == "idle",
+        "Claude has active work. Wait for its agents and shells to finish before restarting."
+    );
+    jobs.remove(index);
+    Ok(())
 }
 
 fn settle(mut running: HashSet<i32>) -> Result<()> {
@@ -114,6 +177,15 @@ fn settle(mut running: HashSet<i32>) -> Result<()> {
 }
 
 pub(super) fn restart(root: &Path, db: &mut Connection, id: &str) -> Result<Value> {
+    attempt(root, db, id, None)?.context("Restart was not attempted.")
+}
+
+pub(super) fn attempt(
+    root: &Path,
+    db: &mut Connection,
+    id: &str,
+    request: Option<(&str, i64, bool)>,
+) -> Result<Option<Value>> {
     let initial = idle(db, id)?;
     ensure!(
         host::executable(&initial.provider).is_some(),
@@ -128,7 +200,8 @@ pub(super) fn restart(root: &Path, db: &mut Connection, id: &str) -> Result<Valu
     // Refuse to close the old terminal if we already know the replacement
     // would be unsafe. Launch and claim must still check for later changes.
     let config = super::config(&initial.provider)?;
-    match initial.inspect(db, &config, None)? {
+    let pids = running(&initial, request.is_some())?;
+    match initial.inspect_for_restart(db, &config, None, Some(&pids), request.is_some())? {
         super::Evidence::Live(address) => ensure!(
             address == initial.address,
             "This conversation is running in another Rex terminal."
@@ -136,8 +209,16 @@ pub(super) fn restart(root: &Path, db: &mut Connection, id: &str) -> Result<Valu
         super::Evidence::Viewer(_) => anyhow::bail!("Restart the background job in Claude."),
         super::Evidence::Resume => (),
     }
-    let pids = running(&initial)?;
+    if let Some((_, _, confirmed)) = request {
+        super::deferred::prompt(&initial)?;
+        if !confirmed {
+            return Ok(None);
+        }
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let Some((token, revision, _)) = request {
+        super::deferred::current(&tx, id, token, revision)?;
+    }
     let row = idle(&tx, id)?;
     ensure!(
         initial.address == row.address && initial.last == row.last,
@@ -154,26 +235,41 @@ pub(super) fn restart(root: &Path, db: &mut Connection, id: &str) -> Result<Valu
     if result.is_err() {
         release(db, &ticket)?;
     }
-    result
-}
-
-pub(crate) fn cli(root: &Path, db: &mut Connection, conversation: &str) -> Result<Value> {
-    let id: String = db
-        .query_row(
-            "SELECT id FROM agent_sessions WHERE agent_id=? AND archived_at IS NULL",
-            [conversation],
-            |r| r.get(0),
-        )
-        .optional()?
-        .with_context(|| {
-            format!("No live Claude or Codex session runs conversation {conversation}.")
-        })?;
-    restart(root, db, &id)
+    result.map(Some)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_only_accepts_its_own_idle_interactive_process() {
+        let closing = HashSet::from([42]);
+        let idle = json!({"sessionId":"s","kind":"interactive","pid":42,"status":"idle"});
+        let different = json!({"sessionId":"other","kind":"interactive","pid":77,"status":"busy"});
+        let mut rows = vec![idle.clone(), different.clone()];
+        check_interactive(&mut rows, "s", &closing).unwrap();
+        assert_eq!(rows, vec![different]);
+        for status in ["busy", "shell", "unknown"] {
+            let mut job = idle.clone();
+            job["status"] = status.into();
+            assert!(check_interactive(&mut vec![job], "s", &closing).is_err());
+        }
+        assert!(check_interactive(&mut vec![idle.clone()], "s", &HashSet::from([7])).is_err());
+        assert!(check_interactive(&mut vec![idle.clone(), idle], "s", &closing).is_err());
+        let mut jobs = vec![json!({"sessionId":"s","kind":"background"})];
+        check_interactive(&mut jobs, "s", &closing).unwrap();
+        assert_eq!(jobs.len(), 1);
+    }
+
+    #[test]
+    fn defer_codex_with_unfinished_commands() {
+        let pids = HashSet::from([10]);
+        let idle = "10 1 /bin/codex resume id\n11 10 node_repl";
+        assert!(codex_clear(&pids, idle));
+        assert!(!codex_clear(&pids, &format!("{idle}\n13 10 /bin/zsh")));
+        assert!(!codex_clear(&pids, ""));
+    }
 
     #[test]
     fn only_wait_for_roots_and_their_provider_descendants() {

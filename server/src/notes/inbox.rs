@@ -1,5 +1,6 @@
-//! Resolve a stable Today item ID against the current file. Dates, tag,
-//! updates and the trailing source are excluded from the display hash.
+//! Resolve a stable Today item ID against the current file. A trailing
+//! block ID such as `^k3f9a2` is the identity. A line without one falls back
+//! to its display hash, which excludes dates, tag, updates and the source.
 use super::{folder, read_at};
 use crate::{Service, commands, snapshot};
 use anyhow::{Context, Result, ensure};
@@ -22,12 +23,32 @@ use std::{
 const LIMIT: u64 = 1024 * 1024;
 static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\d{4}-\d{2}(?:-\d{2})?)(?:\s+|$)").unwrap());
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[^\p{L}\p{N}_])(#(?:mine|waiting|fyi))(?:$|[^\p{L}\p{N}_])").unwrap()
 });
 static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:\*\*)?\bUpdate ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:/([0-9]{2}(?:-[0-9]{2})?))?(?:\s+\([^)]*\))?(?:\*\*)?:?(?:\*\*)?\s*").unwrap()
 });
+/// A block ID: a caret and six lowercase letters or digits, separated by
+/// whitespace. Obsidian links to it when it ends the line.
+static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\^([a-z0-9]{6})").unwrap());
+
+/// Every block ID in a line, as byte ranges of the caret through the ID.
+/// An ID needs at least one digit, so a caret before a word is prose.
+pub(crate) fn blocks(raw: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let space = |c: Option<char>| c.is_none_or(|c| c == ' ' || c == '\t');
+    BLOCK
+        .captures_iter(raw)
+        .filter_map(|m| {
+            let range = m.get(0)?.range();
+            let id = m.get(1).unwrap().as_str();
+            (space(raw[..range.start].chars().next_back())
+                && space(raw[range.end..].chars().next())
+                && id.bytes().any(|b| b.is_ascii_digit()))
+            .then_some((range, id))
+        })
+        .collect()
+}
 static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
 static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}&&[^ ]]").unwrap());
 pub(crate) static BREAK: LazyLock<Regex> =
@@ -56,6 +77,53 @@ pub(crate) fn identifier(kind: char, text: &str) -> String {
     let folded = text.chars().default_case_fold().collect::<String>();
     let hash = format!("{:x}", Sha256::digest(folded.as_bytes()));
     format!("{kind}{}", &hash[..32])
+}
+
+/// Remove the last block ID from a line, returning the rest and the ID.
+/// `trailing` is false when text other than whitespace follows the ID.
+pub(crate) fn split_block(raw: &str) -> (String, Option<Block>) {
+    let Some((whole, id)) = blocks(raw).pop() else {
+        return (raw.to_owned(), None);
+    };
+    let id = id.to_owned();
+    let trailing = raw[whole.end..].trim().is_empty();
+    let mut rest = raw[..whole.start].trim_end().to_owned();
+    let after = raw[whole.end..].trim();
+    if !after.is_empty() {
+        rest.push(' ');
+        rest.push_str(after);
+    }
+    (rest, Some(Block { id, trailing }))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Block {
+    pub id: String,
+    pub trailing: bool,
+}
+
+/// A new block ID that is not in `taken`, with at least one digit.
+pub(crate) fn fresh_block(taken: &std::collections::HashSet<String>) -> Result<String> {
+    const ALPHABET: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    loop {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes)?;
+        // Reject bytes past the largest multiple of 36 to avoid bias.
+        let id: String = bytes
+            .iter()
+            .filter(|b| **b < 252)
+            .take(6)
+            .map(|b| ALPHABET[usize::from(*b % 36)] as char)
+            .collect();
+        if id.len() == 6 && id.bytes().any(|b| b.is_ascii_digit()) && !taken.contains(&id) {
+            return Ok(id);
+        }
+    }
+}
+
+/// The Today ID for an inbox line with the given block ID.
+pub(crate) fn block_identifier(block: &str) -> String {
+    identifier('i', &format!("^{block}"))
 }
 
 fn plain(text: &str) -> String {
@@ -119,10 +187,12 @@ pub(crate) struct Task {
     pub due: Option<Date>,
     pub source: String,
     pub updates: Vec<(String, String)>,
+    pub block: Option<Block>,
 }
 
 pub(crate) fn extract(raw: &str, number: usize) -> Option<Task> {
-    let (mut raised, rest) = date_prefix(raw);
+    let (raw, block) = split_block(raw);
+    let (mut raised, rest) = date_prefix(&raw);
     let mut text = rest.to_owned();
     let tag = if let Some(tag) = TAG.captures(&text).and_then(|m| m.get(1)) {
         let name = tag.as_str()[1..].to_ascii_lowercase();
@@ -171,7 +241,9 @@ pub(crate) fn extract(raw: &str, number: usize) -> Option<Task> {
     }
     let (title, body) = split_title(&text, &display);
     Some(Task {
-        id: identifier('i', &display),
+        id: block
+            .as_ref()
+            .map_or_else(|| identifier('i', &display), |b| block_identifier(&b.id)),
         tag,
         title: title.chars().take(240).collect(),
         body: body.chars().take(4000).collect(),
@@ -180,6 +252,7 @@ pub(crate) fn extract(raw: &str, number: usize) -> Option<Task> {
         due,
         source,
         updates,
+        block,
     })
 }
 
