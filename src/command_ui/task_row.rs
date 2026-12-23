@@ -938,6 +938,11 @@ pub(super) fn view(
             .child(column(NUMBER_WIDTH, shortcut.map(number)).pr(NUMBER_GAP))
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
+            .children(pin_cue(s, tab, true, pt(10.5)))
+            .children(question_cue(&target, tab, pt(10.5)))
+            .children(pulls)
+            .children(link.take())
+            // Keep the restart mark on the right edge regardless of badge width.
             .children(tab.agent.filter(|a| a.deferred_restart.is_some()).map(|_| {
                 rune::icon(&RESTART_ICON, pt(14.0))
                     .key(format!("task-restart/{}", tab.block.block_id))
@@ -945,11 +950,7 @@ pub(super) fn view(
                     .shrink_by(0.0)
                     .label("Restart queued")
                     .help("Will restart when idle. Cancel from the session’s Actions menu.")
-            }))
-            .children(pin_cue(s, tab, true, pt(10.5)))
-            .children(question_cue(&target, tab, pt(10.5)))
-            .children(pulls)
-            .children(link.take());
+            }));
         contents = col()
             .w_full()
             .min_w(0.0)

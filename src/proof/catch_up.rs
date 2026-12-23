@@ -45,8 +45,23 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &[&eye, &hourglass])?;
     screenshot(rt, &dir.join("wait-icons.png"))?;
     rt.update(|s, _| {
+        s.attention.agents[0].deferred_restart = Some("first".into());
+        s.attention.agents[1].deferred_restart = Some("second".into());
+        s.attention.agents[1].review_pr = Some("example/project#42".into());
+    });
+    step(rt);
+    let plain = format!("task-restart/{}", target.block);
+    let review = format!("task-restart/{other}");
+    let chip = format!("task-review/{other}");
+    visible_controls(rt, &[&plain, &review, &chip])?;
+    let x = |key: &str| rt.presented(key).map(|(r, _)| r[0]).context("restart row");
+    ensure!((x(&plain)? - x(&review)?).abs() < 1. && x(&chip)? < x(&review)?,
+            "Review badge shifted the queued restart icon");
+    screenshot(rt, &dir.join("restart-alignment.png"))?;
+    rt.update(|s, _| {
         s.snapshot.sessions = sessions;
         s.attention.agents.truncate(1);
+        s.attention.agents[0].deferred_restart = None;
         s.attention.questions = questions;
         s.attention.waits = waits;
     });
