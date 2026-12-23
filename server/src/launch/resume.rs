@@ -3,6 +3,7 @@
 //! write lock used by SessionStart and cleanup.
 pub(crate) mod conversation;
 pub(crate) mod deferred;
+pub(crate) mod inbox;
 pub(super) mod location;
 #[cfg(target_os = "linux")]
 mod process;

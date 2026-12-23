@@ -92,6 +92,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
     };
     let feed = attention::Feed::start(service.clone(), root.join("attention.sqlite3"));
     launch::resume::deferred::start(service.root.clone(),feed.clone());
+    launch::resume::inbox::start(service.root.clone(),feed.clone());
     brief::start(service.root.clone());
     terminal::hooks::briefs::start(service.root.clone(), feed.clone());
     today::start(service.clone());

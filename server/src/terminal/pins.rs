@@ -61,16 +61,14 @@ fn valid_key(key: &Option<String>) -> bool {
         .is_none_or(|k| !k.trim().is_empty() && k.chars().count() <= 512)
 }
 
-fn details(ask: &Ask) -> Result<Option<String>> {
-    let context = ask.context.trim();
-    ensure!(
-        context.chars().count() <= 2048,
-        "Keep the question context to 2,048 characters."
-    );
-    ensure!(ask.option.len() <= 8, "Use at most eight question options.");
+pub(super) fn choice_groups(
+    items: &[String],
+    recommend: Option<&str>,
+) -> Result<serde_json::Value> {
+    ensure!(items.len() <= 8, "Use at most eight question options.");
     let mut labels = HashSet::new();
     let mut options = Vec::new();
-    for item in &ask.option {
+    for item in items {
         let (label, text) = item.split_once('=').unwrap_or_default();
         let text = text.trim();
         ensure!(
@@ -84,30 +82,35 @@ fn details(ask: &Ask) -> Result<Option<String>> {
                 && labels.insert(label),
             "Use unique KEY=TEXT options with keys of 1–12 and text of 1–320 characters."
         );
-        options.push(
-            json!({"label":label,"text":text,"recommended":ask.recommend.as_deref()==Some(label)}),
-        );
+        options.push(json!({"label":label,"text":text,"recommended":recommend==Some(label)}));
     }
     ensure!(
-        ask.recommend
-            .as_ref()
-            .is_none_or(|k| labels.contains(k.as_str())),
+        recommend.is_none_or(|k| labels.contains(k)),
         "Recommend one of the supplied option keys."
     );
+    Ok(if options.is_empty() {
+        json!([])
+    } else {
+        json!([{"heading":"","options":options}])
+    })
+}
+
+fn details(ask: &Ask) -> Result<Option<String>> {
+    let context = ask.context.trim();
+    ensure!(
+        context.chars().count() <= 2048,
+        "Keep the question context to 2,048 characters."
+    );
+    let groups = choice_groups(&ask.option, ask.recommend.as_deref())?;
     if ask.decision {
         ensure!(
             !context.is_empty(),
             "Explain why the decision matters with --context."
         );
     }
-    if context.is_empty() && options.is_empty() {
+    if context.is_empty() && ask.option.is_empty() {
         return Ok(None);
     }
-    let groups = if options.is_empty() {
-        vec![]
-    } else {
-        vec![json!({"heading":"","options":options})]
-    };
     let mut details = json!({"context":context,"groups":groups});
     if ask.decision {
         details["decision"] =

@@ -1094,9 +1094,11 @@ connected hosts. Ready requests come first, with blocking decisions prioritized
 within each group. The position counter includes requests waiting on agents. **J** and **K** switch
 requests outside the editor. **All** shows the full queue. Select an option to draft an editable answer
 or write your own. **Ask follow-up** saves immediately and moves the request
-behind ready items while it waits for a reply. **Close** dismisses the inbox.
-You can leave other decisions unanswered. If the agent is idle, send a message
-in its session asking it to check Collie. **Send answer**
+behind ready items while keeping the conversation in view. **Discussion**
+shows messages in order and marks changed fields. **Choices** shows the
+current question, context, options and recommendation. Both views share
+one draft. A revision change prevents sending an outdated choice. **Close** dismisses the inbox.
+You can leave other decisions unanswered. **Send answer**
 queues the answer for acknowledgement. Drafts stay in this window and belong
 to the exact request revision. Native prompts always open in their terminal.
 **Dismiss** closes an explicit decision without recording an answer.
@@ -1107,25 +1109,36 @@ the sidebar summaries with shortcuts, and skips both inference from replies
 and the background brief writer. No extra model runs on opening or switching.
 Start or resume Claude or Codex to load the instructions. The primary agent
 publishes only genuine decisions. It handles the dialogue in the existing
-conversation, without injecting keystrokes or forking a session.
+conversation. The host batches new follow-ups and submitted answers for each
+agent. Once the provider is idle and the live Rex prompt looks empty, Collie
+submits one fixed notice via Rex terminal input. The prompt hook lists IDs.
+User text stays in the decision store until the agent reads it. Active turns,
+native approvals, drafts and unverified prompts defer delivery. An ambiguous
+write is never replayed automatically. If delivery is unconfirmed, ask the
+agent to check Collie in its session. Notifications can start a billable turn.
 
 ```sh
 collie-hq ask --decision --key alert-window --blocking \
   --context 'Retries last a day. Two hours gives us time to intervene.' \
   --option 'A=Alert after two hours' --option 'B=Wait a day' --recommend A \
   'When should we alert on continuous failures?'
-collie-hq decision ID --wait 600
+collie-hq decision ID
 ```
 
 The agent reads the returned state and revision. If closed, stop. For
-`follow_up`, use `collie-hq decision ID --revision N --reply TEXT --wait 600`.
+`follow_up`, use `collie-hq decision ID --revision N --reply TEXT`. In the
+same reply, change `--question`, `--context` or `--recommend KEY`. Supplying
+`--option KEY=TEXT` replaces all options and resets the recommendation,
+so provide the full set and preferred key. Use `--free-text` to clear them.
 For `answered`, read the answer and run `collie-hq decision ID --revision N --ack`.
 When the user answers in chat, use `--answer TEXT` instead. The prompt hook
 reminds the agent of pending IDs. Only a deliberate acknowledgement or chat
 answer records the choice. Use `--withdraw` or `--supersede` for obsolete
-questions. Revision conflicts require a fresh read. An idle agent cannot
-be awakened by a stored response. If the wait expires, the next user prompt
-reminds it to check the inbox.
+questions. Revision conflicts require a fresh read. The optional
+`--wait 600` command remains available for explicit waits. Older saved
+responses without a delivery marker still surface on the next user prompt.
+For those requests, **Notify agent** queues a single notice for all older
+pending responses in that conversation.
 
 Use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` to link
 a prerequisite on the same host and `collie-hq depends-on SESSION_ID --remove`

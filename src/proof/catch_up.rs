@@ -271,13 +271,21 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s,_|{
         let thread=s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
         thread.messages=serde_json::from_value(json!([
+           {"role":"user","text":"Can we wait until the next day?","at":now},
+           {"role":"agent","text":"A full day could leave the queue unprocessed overnight.","at":now},
            {"role":"user","text":"How often do we retry?","at":now},
-           {"role":"agent","text":"Every 15 minutes. The alert fires after eight failed attempts.","at":now}
+           {"role":"agent","text":"Every 15 minutes. The alert fires after eight failed attempts.","at":now,"changes":["Context","Recommendation"]}
         ])).unwrap();
         thread.revision+=1;
     });
     step(rt);
     screenshot(rt, &dir.join("discussion.png"))?;
+    ensure!(rt.find("decision-option-0-0").is_none());
+    tap(rt, "decision-choices")?;
+    expect_element(rt, "decision-option-0-0")?;
+    screenshot(rt, &dir.join("decision-choices.png"))?;
+    tap(rt, "decision-thread")?;
+    expect_element(rt, "decision-message-3")?;
     rt.set_viewport((510., 430.), 1.);
     step(rt);
     visible_controls(
@@ -289,17 +297,25 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "decision-close",
         ],
     )?;
+    visible_controls(rt, &["decision-current-question","decision-thread","decision-choices"])?;
     screenshot(rt, &dir.join("decisions-small.png"))?;
     rt.update(|s, _| {
         let thread = s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
         thread.state = "follow_up".into();
+        thread.delivery = Some("queued".into());
         thread.messages.pop();
         thread.revision += 1;
     });
     step(rt);
-    tap(rt, "decision-next")?;
+    expect_element(rt, "decision-thread")?;
     visible_controls(rt, &["decision-close", "decision-jump"])?;
     screenshot(rt, &dir.join("decision-waiting.png"))?;
+    rt.update(|s, _| {
+        s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap().delivery = None;
+    });
+    step(rt);
+    visible_controls(rt, &["decision-notify", "decision-close"])?;
+    screenshot(rt, &dir.join("decision-notify.png"))?;
     rt.update(|s, _| {
         s.attention.questions.remove(0);
     });

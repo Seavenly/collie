@@ -103,13 +103,37 @@ with tempfile.TemporaryDirectory() as folder:
             thread = json.loads(watcher.communicate(timeout=8)[0])["decision"]
             assert thread["state"] == "follow_up" and thread["messages"][-1]["text"] == "Why?"
             post(1, "send", "Late", status=409)
-            run("decision", q, "--revision", "2", "--reply", "Early warns faster")
+            assert thread["delivery"] == "queued"
+            post(2, "notify", "", status=409)
+            db.execute("UPDATE question_details SET value=json_remove(value,'$.decision.delivery') WHERE question=?", (q,))
+            post(2, "notify", "")
+            assert json.loads(run("decision", q))["decision"] == thread
+            post(2, "notify", "", status=409)
+            reply = ("decision", q, "--revision", "2", "--reply", "We can page after three failures.")
+            run(*reply, "--question", "Changed?", "--option", "C=Third", "--recommend", "D", fail=True)
+            assert json.loads(run("decision", q))["question"] == "When?"
+            revised = json.loads(run(*reply, "--question", "How many failures?", "--context", "Retry policy",
+                                     "--option", "A=Early", "--option", "C=Third", "--recommend", "C"))
+            assert revised["question"] == "How many failures?" and revised["context"] == "Retry policy"
+            assert revised["groups"][0]["options"][1]["recommended"]
+            assert "delivery" not in revised["decision"]
+            assert revised["decision"]["messages"][-1]["changes"] == ["Question", "Context", "Choices", "Recommendation"]
+            run(*reply, "--free-text", fail=True)
+            post(2, "send", "Late", status=409)
             post(3, "send", "Early")
             run("decision", q, "--revision", "3", "--ack", fail=True)
             result = json.loads(run("decision", q, "--revision", "4", "--ack"))
             assert result["closed"] and result["decision"]["state"] == "accepted"
             post(4, "send", "Late", status=409)
             assert db.execute("SELECT body FROM question_answers WHERE question=?", (q,)).fetchone() == ("Early",)
+            q = run("ask", "--decision", "--context", "Review", "--option", "A=One", "Choose?")
+            post(1, "ask", "Explain")
+            changed = json.loads(run("decision", q, "--revision", "2", "--reply", "One", "--recommend", "A"))
+            assert changed["groups"][0]["options"][0]["recommended"]
+            post(3, "ask", "Can I write my own?")
+            changed = json.loads(run("decision", q, "--revision", "4", "--reply", "Yes", "--free-text"))
+            assert changed["groups"] == [] and len(changed["decision"]["messages"]) == 4
+            post(5, "dismiss", "")
             other = run("ask", "--decision", "--context", "Deploy", "Where?")
             prompt = dict(event, hook_event_name="UserPromptSubmit", turn_id=str(uuid4()), prompt="Test")
             reminder = run(provider+"-hook", payload=prompt)

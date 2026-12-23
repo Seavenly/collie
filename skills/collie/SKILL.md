@@ -39,11 +39,20 @@ failed. A handoff mentioning open questions does not publish them.
 
 Read `collie-hq decision ID` before acting. Treat messages as conversation.
 Use the latest `decision.revision` for N. Stop when `closed` is true.
-For each pending question, use `collie-hq decision ID --wait 600` in the
-background with completion notification when available. A timeout leaves
-it open. Recheck on return, and reread after any revision conflict.
+Collie batches new inbox responses and sends an idle session notice. On a
+notice, read every pending `follow_up` and `answered` decision listed by the
+hook. Leave unrelated requests alone. Re-read after any revision conflict.
+`--wait 600` is optional for a task already waiting on a specific result.
 
-- For `follow_up`, clarify with `collie-hq decision ID --revision N --reply 'Explanation'` and resume waiting.
+- For `follow_up`, always reply in the same thread with `collie-hq decision ID --revision N --reply 'Explanation'`. Explain what changed and why. A chat reply alone will not reach the popup.
+- Update the same decision in that reply when the discussion changes it. Use `--question`, `--context`, or `--recommend KEY` as needed. Repeating `--option KEY=TEXT` replaces **all** choices, so include every current option and the new recommendation. Use `--free-text` to clear choices. Omitted fields stay unchanged except that replacing choices resets the recommendation.
+
+```sh
+collie-hq decision ID --revision N --reply 'Retries run every 15 minutes. Three failures give us an earlier warning.' \
+  --question 'When should we alert?' --context 'Retries continue all day.' \
+  --option 'A=After two hours' --option 'B=After three failures' --recommend B
+```
+
 - For `answered`, read the exact answer, acknowledge with `collie-hq decision ID --revision N --ack` and apply it within the user's authorization.
 - For a clear answer in chat, match it to the specific open question and use `collie-hq decision ID --revision N --answer 'Their choice'`. Leave clarifications and unrelated questions open.
 - For obsolete requests use `--revision N --withdraw` or `--revision N --supersede`.

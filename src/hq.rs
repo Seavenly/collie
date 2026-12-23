@@ -386,6 +386,8 @@ pub struct Question {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Decision {
+    #[serde(default)]
+    pub delivery: Option<String>,
     pub revision: u64,
     pub state: String,
     pub messages: Vec<DecisionMessage>,
@@ -394,6 +396,8 @@ pub struct Decision {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct DecisionMessage {
+    #[serde(default)]
+    pub changes: Vec<String>,
     pub role: String,
     pub text: String,
     pub at: u64,

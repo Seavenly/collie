@@ -32,6 +32,7 @@ fn remember(s: &mut State, d: Dialog) -> Option<String> {
 type Receipt = oneshot::Receiver<Result<(), String>>;
 pub(super) struct Dialog {
     list: bool,
+    choices: bool,
     item: Option<Question>,
     focus: Option<String>,
     draft: TextEdit,
@@ -80,6 +81,7 @@ fn show(s: &mut State, tx: &mut Tx, item: Option<Question>) {
         .unwrap_or_else(|| TextEdit::new(""));
     s.decisions = Some(Dialog {
         list: false,
+        choices: false,
         item,
         focus,
         draft,
@@ -140,7 +142,7 @@ fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
         return;
     }
     let body = d.draft.text.trim().to_string();
-    if action != "dismiss" && body.is_empty() {
+    if matches!(action, "send" | "ask") && body.is_empty() {
         d.error = Some("Choose an option or write a message first.".into());
         return;
     }
@@ -203,8 +205,19 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if !d.saved && !d.draft.text.is_empty() {
             return changed;
         }
+        if let (Some(old), Some(new)) = (&d.item, current)
+            && identity(old).is_some()
+            && identity(old) == identity(new)
+            && waiting(new)
+        {
+            d.item = Some(new.clone());
+            d.saved = false;
+            return true;
+        }
         let updated = current.cloned();
-        if let Some(q) = updated.filter(|q| !waiting(q) || ready(s) == 0) {
+        if let Some(q) = updated
+            .filter(|q| !q.decision().is_some_and(|v| v.state == "answered") || ready(s) == 0)
+        {
             show(s, tx, Some(q))
         } else {
             open(s, tx)
@@ -321,6 +334,8 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             );
     }
     head = head.child(chrome_button(CLOSE, "Close", false, close).h(if touch { 44. } else { 30. }));
+    let mut discussion = false;
+    let mut tabs = col().w_full().shrink_by(0.);
     let mut body = col().w_full().gap(12.).padding(18.).shrink_by(0.);
     let mut foot = col().w_full().gap(8.).padding(12.).shrink_by(0.);
     let mut buttons = row()
@@ -371,7 +386,31 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             q.id,
             q.decision().map_or(0, |v| v.revision)
         );
-        body = body.child(caption(&origin(s, q)));
+        discussion = !d.choices && q.decision().is_some_and(|v| !v.messages.is_empty());
+        if discussion {
+            if !small {
+                tabs = tabs.child(
+                    text(origin(s, q))
+                        .key("decision-thread-origin")
+                        .font(type_scale::control())
+                        .color(color(theme::MUTED))
+                        .truncate()
+                        .px(18.)
+                        .pt(10.),
+                );
+            }
+            tabs = tabs.child(
+                text(&q.body)
+                    .key("decision-current-question")
+                    .font(font(if small { 14. } else { 17. }, 600.))
+                    .color(color(theme::TEXT))
+                    .truncate()
+                    .px(18.)
+                    .pt(8.),
+            );
+        } else {
+            body = body.child(caption(&origin(s, q)));
+        }
         // Claude joins the group headings into the body. Preserve any distinct preamble.
         let repeated = q.details.as_ref().is_some_and(|info| {
             !info.groups.is_empty()
@@ -384,32 +423,83 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     .trim()
                     == q.body.trim()
         });
-        if !repeated {
+        if !discussion && !repeated {
             body = body.child(question_title(&q.body));
         }
         let editable = q.decision().is_some() && !waiting(q) && pos.is_some() && !busy;
-        if let Some(thread) = q.decision()
-            && !thread.messages.is_empty()
-        {
-            let last = thread.messages.len() - 1;
-            let first = if thread.messages[last].role == "agent" {
-                last.saturating_sub(1)
+        if let Some(thread) = q.decision().filter(|v| !v.messages.is_empty()) {
+            let options = q
+                .details
+                .iter()
+                .flat_map(|info| &info.groups)
+                .flat_map(|g| &g.options);
+            let count = options.clone().count();
+            let title = if count == 0 {
+                "Details".to_owned()
             } else {
-                last
+                format!("Choices · {count}")
             };
-            for (i, msg) in thread.messages[first..].iter().enumerate() {
-                body = body.child(
-                    col()
-                        .key(format!("latest-{i}"))
-                        .w_full()
-                        .gap(4.)
-                        .child(caption(if msg.role == "user" { "You" } else { "Agent" }))
-                        .child(paragraph(&msg.text)),
+            let mut bar = row()
+                .key("decision-tabs")
+                .w_full()
+                .items_center()
+                .gap(6.)
+                .px(12.)
+                .py(6.)
+                .child(chrome_button(
+                    "decision-thread",
+                    "Discussion",
+                    discussion,
+                    |s, _| {
+                        if let Some(d) = &mut s.decisions {
+                            d.choices = false;
+                        }
+                    },
+                ))
+                .child(chrome_button(
+                    "decision-choices",
+                    &title,
+                    !discussion,
+                    |s, _| {
+                        if let Some(d) = &mut s.decisions {
+                            d.choices = true;
+                        }
+                    },
+                ));
+            if let Some(opt) = options.into_iter().find(|o| o.recommended) {
+                bar = bar.child(rune::el().grow(1.)).child(
+                    text(format!("Recommended · {}", opt.label))
+                        .font(type_scale::emphasis())
+                        .color(color(theme::GREEN))
+                        .min_w(0.)
+                        .truncate(),
                 );
             }
-            body = body.child(divider()).child(caption("Original context"));
+            tabs = tabs.child(bar).child(divider());
+            if discussion {
+                key.push_str("-discussion");
+                for (i, msg) in thread.messages.iter().enumerate() {
+                    let user = msg.role == "user";
+                    let mut entry = col().key(format!("decision-message-{i}")).w_full().gap(5.);
+                    if user {
+                        entry = entry.padding(10.).radius(7.).fill(color(theme::PANEL));
+                    }
+                    entry = entry
+                        .child(
+                            text(if user { "You" } else { "Agent" })
+                                .font(type_scale::emphasis())
+                                .color(color(if user { theme::MUTED } else { theme::LINK })),
+                        )
+                        .child(paragraph(&msg.text));
+                    if !msg.changes.is_empty() {
+                        entry =
+                            entry.child(caption(&format!("Updated · {}", msg.changes.join(" · "))));
+                    }
+                    body = body.child(entry);
+                }
+            }
         }
-        if let Some(info) = &q.details {
+        if !discussion && let Some(info) = &q.details {
             if !info.context.is_empty() {
                 body = body.child(paragraph(&info.context));
             }
@@ -501,27 +591,6 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 body = body.child(paragraph(rec))
             }
         }
-        if let Some(thread) = q.decision() {
-            let recent = if thread.messages.last().is_some_and(|m| m.role == "agent") {
-                2
-            } else {
-                1
-            };
-            for msg in thread
-                .messages
-                .iter()
-                .take(thread.messages.len().saturating_sub(recent))
-            {
-                body = body
-                    .child(divider())
-                    .child(caption(if msg.role == "user" {
-                        "Earlier · You"
-                    } else {
-                        "Earlier · Agent"
-                    }))
-                    .child(paragraph(&msg.text));
-            }
-        }
         if pos.is_none() {
             body = body
                 .child(
@@ -569,7 +638,9 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                         .key("decision-editor")
                         .w_full()
                         .h(height)
-                        .scroll(ScrollSpec { stick_bottom: false })
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
                         .radius(5.)
                         .clip_rounded(5.)
                         .scroll_edge_fade(8.)
@@ -609,10 +680,19 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 } else {
                     "Saving…"
                 }))
+            } else if waiting(q) && q.decision().is_some_and(|t| t.delivery.is_none()) {
+                foot = foot.child(caption("Saved before automatic delivery. Notify this agent about all pending responses."));
+                buttons = buttons.child(rune::el().grow(1.)).child(primary_button(
+                    "decision-notify",
+                    "Notify agent",
+                    |s, tx| send(s, tx, "notify"),
+                ));
             } else if waiting(q) {
-                foot = foot.child(caption(
-                    "You can close now. If the agent is idle, open the session and ask it to check Collie.",
-                ))
+                foot = foot.child(caption(match q.decision().and_then(|t| t.delivery.as_deref()) {
+                    Some("queued") => "Saved. Collie will notify the agent when its prompt is clear. You can close now.",
+                    Some("notified") => "Agent notified. You can close this while you wait.",
+                    _ => "Saved. Delivery unconfirmed. Open the session and ask the agent to check Collie.",
+                }))
             } else if terminal_for(s, &q.target).is_none() {
                 body = body.child(caption("Respond in the original terminal."))
             }
@@ -669,6 +749,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         .max_h((bounds[3] - 24.).max(64.))
         .child(head)
         .child(divider())
+        .child(tabs)
         .child(
             col()
                 .key(content_key)
@@ -676,7 +757,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 .min_h(0.)
                 .shrink()
                 .scroll(ScrollSpec {
-                    stick_bottom: false,
+                    stick_bottom: discussion,
                 })
                 .child(body),
         )

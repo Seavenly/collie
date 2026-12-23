@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn idle(db: &Connection, id: &str) -> Result<Agent> {
+pub(super) fn idle(db: &Connection, id: &str) -> Result<Agent> {
     let row = Agent::get(db, id)?;
     ensure!(row.archived.is_none(), "This session isn't running.");
     ensure!(
@@ -89,7 +89,7 @@ fn codex_clear(pids: &HashSet<i32>, listing: &str) -> bool {
         })
 }
 
-fn running(row: &Agent, deferred: bool) -> Result<HashSet<i32>> {
+pub(super) fn running(row: &Agent, deferred: bool) -> Result<HashSet<i32>> {
     let info = wait(rex::call(
         "com.superlogical.terminal.process",
         json!({

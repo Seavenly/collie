@@ -1,0 +1,181 @@
+//! The user message lives in SQLite. Rex only ever receives a fixed notice.
+//! Reserve the batch before I/O: after an ambiguous write, never submit twice.
+use super::{Agent, deferred, restart, wait};
+use crate::{attention::Feed, database, rex, terminal::hooks};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+const NOTICE: &str = "Collie inbox update. Read pending follow_up and answered decisions with collie-hq decision. Reply in each thread or acknowledge the exact answer using collie-hq skill. Leave other decisions open.";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Batch {
+    activity: i64,
+    session: String,
+    block: String,
+    conversation: String,
+    requests: Vec<(String, i64)>,
+}
+
+fn pending(db: &Connection) -> Result<BTreeMap<String, Batch>> {
+    let mut stmt=db.prepare("SELECT a.id,p.revision,a.session,a.block,a.agent_id,q.id,json_extract(d.value,'$.decision.revision')
+        FROM active_questions q JOIN question_details d ON d.question=q.id
+        JOIN agent_sessions a ON a.id=q.agent JOIN agent_activity p ON p.agent=a.id
+        WHERE q.resolved IS NULL AND q.kind='question'
+        AND json_extract(d.value,'$.decision.state') IN ('follow_up','answered')
+        AND json_extract(d.value,'$.decision.delivery')='queued'
+        AND p.phase IN ('idle','done') AND a.resume_ticket IS NULL AND a.background_viewer=0
+        AND a.provider IN ('claude','codex')
+        AND NOT EXISTS (SELECT 1 FROM codex_subagents WHERE conversation=a.agent_id AND returned=0)
+        AND NOT EXISTS (SELECT 1 FROM agent_sessions other WHERE other.archived_at IS NULL
+            AND other.block=a.block AND other.id<>a.id)
+        ORDER BY a.id,q.created,q.id")?;
+    let mut rows = stmt.query([])?;
+    let mut batches = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let batch = batches.entry(row.get::<_, String>(0)?).or_insert(Batch {
+            activity: row.get(1)?,
+            session: row.get(2)?,
+            block: row.get(3)?,
+            conversation: row.get(4)?,
+            requests: vec![],
+        });
+        batch.requests.push((row.get(5)?, row.get(6)?));
+    }
+    Ok(batches)
+}
+
+fn mark(db: &Connection, batch: &Batch, from: &str, to: &str) -> Result<()> {
+    for (id, revision) in &batch.requests {
+        db.execute(
+            "UPDATE question_details SET value=json_set(value,'$.decision.delivery',?1)
+            WHERE question=?2 AND json_extract(value,'$.decision.revision')=?3
+            AND json_extract(value,'$.decision.delivery')=?4",
+            params![to, id, revision, from],
+        )?;
+    }
+    Ok(())
+}
+
+fn claim(db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure!(pending(&tx)?.get(id) == Some(batch), "Inbox changed");
+    let row = restart::idle(&tx, id)?;
+    mark(&tx, batch, "queued", "uncertain")?;
+    tx.commit()?;
+    Ok(row)
+}
+
+fn deliver(db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
+    let row = restart::idle(db, id)?;
+    ensure!(
+        row.address == [batch.session.clone(), batch.block.clone()]
+            && row.thread == batch.conversation,
+        "Owner changed"
+    );
+    let pids = restart::running(&row, true)?;
+    match row.inspect_for_restart(db, &super::config(&row.provider)?, None, Some(&pids), true)? {
+        super::Evidence::Resume => (),
+        super::Evidence::Live(address) if address == row.address => (),
+        _ => anyhow::bail!("Conversation moved"),
+    }
+    deferred::prompt(&row)?;
+    let row = claim(db, id, batch)?;
+    // Check again after reserving, in case the user started typing.
+    if let Err(e) = deferred::prompt(&row) {
+        mark(db, batch, "uncertain", "queued")?;
+        return Err(e);
+    }
+    wait(rex::call(
+        "com.superlogical.terminal.input",
+        json!({
+            "session_id":row.address[0],"block_id":row.address[1],
+            "args":{"parts":[{"paste":NOTICE},{"key":"enter"}]}
+        }),
+    ))?;
+    mark(db, batch, "uncertain", "notified")
+}
+
+fn tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Result<()> {
+    if !hooks::briefs::explicit_only() {
+        previous.clear();
+        return Ok(());
+    }
+    let mut db = database::open(root, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    database::check(&db)?;
+    let batches = pending(&db)?;
+    for (id, batch) in &batches {
+        // Two observations coalesce rapid replies and avoid interrupting a new turn.
+        if previous.get(id) == Some(batch) && deliver(&mut db, id, batch).is_ok() {
+            feed.wake();
+        }
+    }
+    *previous = batches;
+    Ok(())
+}
+
+pub(crate) fn start(root: Arc<PathBuf>, feed: Feed) {
+    tokio::spawn(async move {
+        let mut previous = BTreeMap::new();
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let root = root.clone();
+            let feed = feed.clone();
+            previous = tokio::task::spawn_blocking(move || {
+                if let Err(error) = tick(&root, &mut previous, &feed) {
+                    previous.clear();
+                    eprintln!("Could not check the decision inbox: {error}");
+                }
+                previous
+            })
+            .await
+            .unwrap_or_default();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn notify_once_per_batch_and_recheck_ownership() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../../schema.sql"))?;
+        db.execute_batch("INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title)
+            VALUES('a','codex','thread','s','b','/','test');
+            INSERT INTO agent_activity VALUES('a','idle','x',1,1);
+            INSERT INTO questions(id,session,block,event_key,body,created,agent)
+            VALUES('q','s','b','key','question',1,'a'),('r','s','b','key2','other',2,'a');
+            INSERT INTO question_details VALUES
+            ('q','{\"decision\":{\"revision\":2,\"state\":\"answered\",\"delivery\":\"queued\"}}'),
+            ('r','{\"decision\":{\"revision\":4,\"state\":\"follow_up\",\"delivery\":\"queued\"}}');")?;
+        let batch = pending(&db)?.remove("a").unwrap();
+        assert_eq!(batch.requests.len(), 2);
+        for sql in [
+            "UPDATE agent_activity SET phase='working'",
+            "UPDATE agent_activity SET revision=3",
+            "UPDATE agent_sessions SET block='other'",
+            "UPDATE agent_sessions SET agent_id='new'",
+            "UPDATE questions SET resolved=2 WHERE id='q'",
+            "UPDATE agent_sessions SET background_viewer=1",
+            "UPDATE questions SET kind='approval' WHERE id='r'",
+        ] {
+            db.execute_batch("SAVEPOINT test")?;
+            db.execute_batch(sql)?;
+            assert_ne!(pending(&db)?.get("a"), Some(&batch));
+            db.execute_batch("ROLLBACK TO test; RELEASE test")?;
+        }
+        claim(&mut db, "a", &batch)?;
+        assert!(claim(&mut db, "a", &batch).is_err());
+        assert!(pending(&db)?.is_empty());
+        mark(&db, &batch, "uncertain", "notified")?;
+        assert!(pending(&db)?.is_empty());
+        Ok(())
+    }
+}

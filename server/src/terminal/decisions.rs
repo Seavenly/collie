@@ -19,6 +19,8 @@ pub(super) struct Decision {
     /// Respond to a follow-up or clarify the question
     #[arg(long, group = "change", requires = "revision")]
     reply: Option<String>,
+    #[command(flatten)]
+    edits: Edits,
     /// Record the user's answer from the main conversation
     #[arg(long, group = "change", requires = "revision")]
     answer: Option<String>,
@@ -29,6 +31,86 @@ pub(super) struct Decision {
     withdraw: bool,
     #[arg(long, group = "change", requires = "revision")]
     supersede: bool,
+}
+
+#[derive(clap::Args, Default)]
+struct Edits {
+    /// Replace the question together with a reply
+    #[arg(long, requires = "reply")]
+    question: Option<String>,
+    /// Replace the current context
+    #[arg(long, requires = "reply")]
+    context: Option<String>,
+    /// Replace all choices. Repeat for each KEY=TEXT
+    #[arg(
+        long,
+        requires = "reply",
+        value_name = "KEY=TEXT",
+        conflicts_with = "free_text"
+    )]
+    option: Vec<String>,
+    /// Remove all choices and accept a free-text answer
+    #[arg(long, requires = "reply", conflicts_with = "recommend")]
+    free_text: bool,
+    /// Recommend a key from the new or current choices
+    #[arg(long, requires = "reply")]
+    recommend: Option<String>,
+}
+
+impl Edits {
+    fn apply(&self, row: &mut Value) -> Result<Vec<&'static str>> {
+        let mut changed = Vec::new();
+        if let Some(question) = &self.question {
+            let question = question.trim();
+            ensure!(
+                !question.is_empty() && question.chars().count() <= 8192,
+                "Supply a question of 1–8192 characters."
+            );
+            if row["question"] != question {
+                row["question"] = question.into();
+                changed.push("Question");
+            }
+        }
+        if let Some(context) = &self.context {
+            let context = message(context)?;
+            if row["context"] != context {
+                row["context"] = context.into();
+                changed.push("Context");
+            }
+        }
+        let mut groups = row["groups"].clone();
+        if self.free_text || !self.option.is_empty() {
+            groups = super::pins::choice_groups(&self.option, self.recommend.as_deref())?;
+        } else if let Some(key) = &self.recommend {
+            let options = groups
+                .pointer_mut("/0/options")
+                .and_then(Value::as_array_mut)
+                .context("Supply choices first.")?;
+            ensure!(
+                options.iter().any(|v| v["label"] == *key),
+                "Unknown choice."
+            );
+            for opt in options {
+                opt["recommended"] = (opt["label"] == *key).into();
+            }
+        }
+        if groups != row["groups"] {
+            if !self.option.is_empty() || self.free_text {
+                changed.push("Choices");
+            }
+            let recommended = |g: &Value| {
+                g[0]["options"]
+                    .as_array()
+                    .and_then(|opts| opts.iter().find(|v| v["recommended"] == true))
+                    .map(|v| v["label"].clone())
+            };
+            if recommended(&groups) != recommended(&row["groups"]) {
+                changed.push("Recommendation");
+            }
+            row["groups"] = groups;
+        }
+        Ok(changed)
+    }
 }
 
 fn read(db: &Connection, id: &str, agent: &str) -> Result<Value> {
@@ -71,12 +153,33 @@ fn change(
     revision: u64,
     action: &str,
     text: &str,
+    edits: &Edits,
 ) -> Result<()> {
     let mut row = read(db, id, agent)?;
     ensure!(
         row["closed"] == false && row["decision"]["revision"] == revision,
         "This decision changed. Read it again."
     );
+    if action == "notify" {
+        ensure!(
+            matches!(
+                row["decision"]["state"].as_str(),
+                Some("answered" | "follow_up")
+            ) && row["decision"]["delivery"].is_null(),
+            "Already queued or no longer pending."
+        );
+        // Older saved responses have no delivery marker. Notify only on explicit
+        // request, once for the owner's entire pending inbox, without replaying an answer.
+        db.execute(
+            "UPDATE question_details SET value=json_set(value,'$.decision.delivery','queued')
+            WHERE question IN (SELECT id FROM active_questions WHERE agent=? AND resolved IS NULL)
+            AND json_extract(value,'$.decision.state') IN ('answered','follow_up')
+            AND json_extract(value,'$.decision.delivery') IS NULL",
+            [agent],
+        )?;
+        return Ok(());
+    }
+    let changes = edits.apply(&mut row)?;
     let thread = &mut row["decision"];
     let current = thread["state"].as_str().unwrap_or_default().to_owned();
     let state = current.as_str();
@@ -102,8 +205,12 @@ fn change(
             history.len() < 60 || matches!(action, "send" | "answer") || state == "follow_up",
             "Continue this discussion in the terminal."
         );
-        history
-            .push(json!({"role":if action=="reply" {"agent"} else {"user"},"text":body,"at":now}));
+        let mut entry =
+            json!({"role":if action=="reply" {"agent"} else {"user"},"text":body,"at":now});
+        if !changes.is_empty() {
+            entry["changes"] = json!(changes);
+        }
+        history.push(entry);
     }
     if next == "accepted" {
         let answer = history
@@ -121,11 +228,25 @@ fn change(
             params![now, id],
         )?;
     }
+    if matches!(action, "ask" | "send") {
+        thread["delivery"] = "queued".into();
+    } else {
+        thread.as_object_mut().unwrap().remove("delivery");
+    }
     thread["state"] = next.into();
     thread["revision"] = (revision + 1).into();
+    if changes.contains(&"Question") {
+        db.execute(
+            "UPDATE questions SET body=? WHERE id=?",
+            params![row["question"].as_str(), id],
+        )?;
+    }
+    for name in ["id", "question", "closed"] {
+        row.as_object_mut().unwrap().remove(name);
+    }
     db.execute(
-        "UPDATE question_details SET value=json_set(value,'$.decision',json(?)) WHERE question=?",
-        params![thread.to_string(), id],
+        "UPDATE question_details SET value=? WHERE question=?",
+        params![row.to_string(), id],
     )?;
     Ok(())
 }
@@ -133,7 +254,7 @@ fn change(
 pub(crate) fn submit(db: &Connection, id: &str, data: &Value) -> Result<()> {
     let kind = data["action"].as_str().unwrap_or_default();
     ensure!(
-        matches!(kind, "send" | "ask" | "dismiss"),
+        matches!(kind, "send" | "ask" | "dismiss" | "notify"),
         "Unsupported decision action."
     );
     change(
@@ -143,6 +264,7 @@ pub(crate) fn submit(db: &Connection, id: &str, data: &Value) -> Result<()> {
         data["revision"].as_u64().context("Missing revision")?,
         kind,
         data["text"].as_str().unwrap_or_default(),
+        &Edits::default(),
     )
 }
 
@@ -175,6 +297,7 @@ pub(super) async fn run(db: &mut Connection, address: [String; 2], args: Decisio
             args.revision.context("Supply --revision")?,
             kind,
             &text,
+            &args.edits,
         )?;
         tx.commit()?;
     }
@@ -201,7 +324,7 @@ pub(super) async fn run(db: &mut Connection, address: [String; 2], args: Decisio
 pub(super) fn pending(db: &Connection, agent: &str) -> Result<Vec<String>> {
     let mut stmt=db.prepare("SELECT q.id,json_extract(d.value,'$.decision.state'),json_extract(d.value,'$.decision.revision')
         FROM active_questions q JOIN question_details d ON q.id=d.question
-        WHERE q.agent=? AND q.resolved IS NULL AND json_extract(d.value,'$.decision') IS NOT NULL ORDER BY q.created LIMIT 20")?;
+        WHERE q.agent=? AND q.resolved IS NULL AND json_extract(d.value,'$.decision') IS NOT NULL ORDER BY json_extract(d.value,'$.decision.state')='open',q.created LIMIT 20")?;
     Ok(stmt
         .query_map([agent], |r| {
             Ok(format!(

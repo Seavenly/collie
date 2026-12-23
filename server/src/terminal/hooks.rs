@@ -248,7 +248,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                 text.push_str(&format!(
                     "Collie decisions here: {}. Read each with collie-hq decision ID. \
                      For state answered, read and acknowledge with collie-hq decision ID --revision N --ack. \
-                     For follow_up, use --revision N --reply TEXT. If the user clearly answered in this chat, \
+                     For follow_up, use --revision N --reply TEXT and revise choices when needed (see collie-hq skill). If the user clearly answered in this chat, \
                      record --revision N --answer TEXT. A clarification is not an answer. Never resolve unrelated questions.",
                     pending.join(", ")
                 ));
