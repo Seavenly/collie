@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use collie::review::{Lane, Pull, PullChecks};
-use rune::{El, el, row, text};
+use rune::{El, Path, Shape, canvas_with, el, row, text};
 
 use crate::{
     theme,
@@ -204,27 +204,44 @@ impl PullStatus {
 
 /// One dot in two half circles with a clear gap between, as Herdr draws it: the left
 /// half is the latest news, the right half the review, so two pale colours this small
-/// don't run together. Each half is a whole circle with one side's border as thick as
-/// its radius: a corner can round by at most half a box's shorter side, so a box half
-/// the dot's width could never draw a round half.
+/// don't run together. The dot is one shape whose halves and gap are whole device
+/// pixels, rounded together: boxes would each round their own edges, so a row placing
+/// the dot a fraction of a pixel differently drew a pixel wider gap or a larger dot.
 fn split_mark(key: &str, news: theme::Role, verdict: theme::Role) -> El {
     const HALF: f32 = 5.5;
     const GAP: f32 = 2.0;
-    let side = |part: &str, tone: theme::Role, left: bool| {
-        let widths = if left {
-            [0.0, 0.0, 0.0, HALF]
-        } else {
-            [0.0, HALF, 0.0, 0.0]
+    let (news, verdict) = (color(news), color(verdict));
+    let dot = canvas_with(move |[width, height], scale| {
+        let half = (HALF * scale).round().max(1.0);
+        let gap = (GAP * scale).round().max(1.0);
+        let left = ((width * scale - 2.0 * half - gap) / 2.0).round();
+        let top = ((height * scale - 2.0 * half) / 2.0).round();
+        // A half disc of radius `half` against its flat side at `flat`, toward `side`.
+        let half_disc = |flat: f32, side: f32| {
+            const K: f32 = 0.552_284_8;
+            let point = |x: f32, y: f32| {
+                [(flat + side * x * half) / scale, (top + half + y * half) / scale]
+            };
+            Path::new()
+                .move_to(point(0.0, -1.0))
+                .cubic_to(point(K, -1.0), point(1.0, -K), point(1.0, 0.0))
+                .cubic_to(point(1.0, K), point(K, 1.0), point(0.0, 1.0))
+                .close()
         };
+        Shape::new()
+            .fill_path(&half_disc(left + half, -1.0), news)
+            .fill_path(&half_disc(left + half + gap, 1.0), verdict)
+    });
+    // Each half keeps its own key, so a caller can find the news and the review apart.
+    let side = |part: &str, left: bool| {
         el().key(format!("{key}/{part}"))
             .pin(Some(if left { 0.0 } else { GAP }), Some(0.0), None, None)
             .size(HALF * 2.0, HALF * 2.0)
-            .radius(HALF)
-            .border_sides(widths, color(tone))
     };
     el().size(HALF * 2.0 + GAP, HALF * 2.0)
-        .child(side("news", news, true))
-        .child(side("verdict", verdict, false))
+        .child(dot.w_full().h_full())
+        .child(side("news", true))
+        .child(side("verdict", false))
 }
 
 fn shadow_approved(label: &str) -> bool {

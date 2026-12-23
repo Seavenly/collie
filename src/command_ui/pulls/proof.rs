@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::{
     State,
-    proof::{screenshot, step, tap, visible_controls, wait},
+    proof::{capture, screenshot, step, tap, visible_controls, wait},
 };
 
 const CLAUDE: &str = "sample/alpha#1";
@@ -529,6 +529,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
             .context("Each background PR needs separate news and review marks")?;
     }
     screenshot(rt, &dir.join("command-background-pr-marks.png"))?;
+    prove_marks_draw_alike(rt, dir)?;
     prove_review_task_marks(rt, dir, &codex)?;
     let next = format!("block/{}", codex.block);
     let (_, y) = rt.find(&task).context("Active task row")?;
@@ -1328,5 +1329,103 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
     println!(
         "PASS Command PRs follow each agent, show waiting and review facts, and keep both owners in space scope"
     );
+    Ok(())
+}
+
+/// A PR's split dot has the same size and gap on a collapsed task row as on its expanded
+/// PR row, at every interface scale a person can pick: only its position differs. Each
+/// half is measured by its ink, so a sub-pixel shift that only moves anti-aliasing passes
+/// and a pixel of size or gap does not.
+fn prove_marks_draw_alike(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let (width, height) = rt.window_viewport();
+    let before = rt.state.command.preferences.interface_scale;
+    for percent in (80u8..=125).step_by(5) {
+        // The interface scale zooms the view; the window grows with it so the same
+        // rows stay on screen.
+        let zoom = f32::from(percent) / 100.0;
+        rt.set_viewport((width * zoom, height * zoom), 1.0);
+        rt.update(|s, _| s.command.preferences.interface_scale = percent);
+        let (pixels, stride) = capture(rt, &dir.join(format!("command-pr-marks-{percent}.png")))?;
+        let scale = rt.zoom();
+        ensure!((scale - zoom).abs() < 0.01, "The interface should zoom to {zoom}, not {scale}");
+        let mut marks = Vec::new();
+        for node in rt.elements() {
+            let Some(key) = node.key.as_deref() else { continue };
+            let Some(mark) = key.strip_suffix("/news").filter(|mark| {
+                mark.starts_with("sidebar-pr-mark/") || mark.starts_with("task-pull-mark/")
+            }) else {
+                continue;
+            };
+            let [x, y, w, h] = node.rect;
+            // Only a mark wholly on screen: one cut off by a scroll edge draws less of itself.
+            if node.visible[2] < w - 0.01 || node.visible[3] < h - 0.01 {
+                continue;
+            }
+            // The whole dot and a margin, so a pixel of rounding either way stays inside.
+            let left = ((x - 2.0) * scale).floor().max(0.0) as usize;
+            let top = ((y - 2.0) * scale).floor().max(0.0) as usize;
+            let right = ((x + w + 4.0) * scale).ceil() as usize;
+            let bottom = ((y + h + 2.0) * scale).ceil() as usize;
+            let at = |px: usize, py: usize| {
+                let p = &pixels[(py * stride as usize + px) * 4..][..3];
+                [f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]
+            };
+            let background = at(left, top);
+            let ink = |px: usize, py: usize| {
+                at(px, py).iter().zip(background).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+            };
+            // Each half has its own colour, so each pixel counts by how much of its half's
+            // colour covers it: Collie blends sRGB values, so that is its share of the ink.
+            let middle = ((x + 6.5) * scale) as usize;
+            let mut halves = [(0.0f32, 0.0f32, 0.0f32); 2];
+            for (half, columns) in halves.iter_mut().zip([left..middle, middle..right]) {
+                let cells = || (top..bottom).flat_map(|py| columns.clone().map(move |px| (px, py)));
+                let full = cells().map(|(px, py)| ink(px, py)).fold(0.0, f32::max);
+                ensure!(full > 0.0, "{mark} has an empty half at {percent}%");
+                let cover = |px: usize, py: usize| ink(px, py) / full;
+                let (area, moment) = cells().fold((0.0, 0.0), |(area, moment), (px, py)| {
+                    (area + cover(px, py), moment + cover(px, py) * px as f32)
+                });
+                // Its extent counts each column and row by its most covered pixel.
+                let extent = |lines: Vec<Vec<f32>>| -> f32 {
+                    lines.iter().map(|line| line.iter().copied().fold(0.0, f32::max)).sum()
+                };
+                let wide = extent(columns.clone().map(|px| (top..bottom).map(|py| cover(px, py)).collect()).collect());
+                let tall = extent((top..bottom).map(|py| columns.clone().map(|px| cover(px, py)).collect()).collect());
+                *half = (area, moment / area, area / (wide * tall));
+            }
+            let [(left_area, left_x, left_fill), (right_area, right_x, right_fill)] = halves;
+            // A half disc fills a quarter turn of its box: π/4.
+            for fill in [left_fill, right_fill] {
+                ensure!(
+                    (fill - std::f32::consts::FRAC_PI_4).abs() < 0.07,
+                    "At {percent}% a half of {mark} fills {fill:.2} of its box, not a half disc's 0.79"
+                );
+            }
+            marks.push((mark.to_owned(), left_area, right_area, right_x - left_x));
+        }
+        ensure!(
+            marks.iter().any(|(mark, ..)| mark.starts_with("sidebar-pr-mark/"))
+                && marks.iter().any(|(mark, ..)| mark.starts_with("task-pull-mark/")),
+            "Both kinds of PR mark should be on screen at {percent}%"
+        );
+        let (first, area, _, apart) = &marks[0];
+        for (mark, left_area, right_area, distance) in &marks {
+            for half in [left_area, right_area] {
+                ensure!(
+                    (half / area - 1.0).abs() < 0.04,
+                    "At {percent}% a half of {mark} covers {half:.1} px where {first} covers {area:.1}"
+                );
+            }
+            ensure!(
+                (distance - apart).abs() < 0.3,
+                "At {percent}% the halves of {mark} sit {distance:.2} px apart where {first}'s sit {apart:.2}"
+            );
+        }
+    }
+    rt.set_viewport((width, height), 1.0);
+    rt.update(|s, _| s.command.preferences.interface_scale = before);
+    step(rt);
+    println!("PASS PR marks keep one size and gap on task rows and PR rows at every interface scale");
     Ok(())
 }
