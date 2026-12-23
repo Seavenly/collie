@@ -2,8 +2,8 @@
 
 [Releases](https://github.com/Seavenly/collie/releases) belong to this
 private repository. Each component has its own version. Use an exact tag
-like `android-v0.2.256`, `server-v0.1.0-preview.1` or
-`desktop-v0.508.0-preview.1`. Check the listed platforms before choosing a tag.
+like `android-v0.2.258-preview.1`, `server-v0.1.2-preview.1` or
+`desktop-v0.508.1-preview.1`. Check the listed platforms before choosing a tag.
 The release command publishes automatically after verification. Previews are
 opt-in. The command never installs an update on a running host.
 
@@ -16,7 +16,7 @@ just the downloader on a machine without a checkout, review
 ```sh
 gh api repos/Seavenly/collie/contents/scripts/collie-release.py \
   -H 'Accept: application/vnd.github.raw+json' > collie-release.py
-python3 collie-release.py android-v0.2.256
+python3 collie-release.py android-v0.2.258-preview.1
 ```
 
 In a checkout, use `python3 scripts/collie-release.py`. The downloader
@@ -34,10 +34,12 @@ the download command with a server tag. Leave it off for a dry download.
 Use the target's Rex account and existing state settings.
 
 For mgmt, prefer downloading on dev so the VM needs no GitHub credentials.
-Confirm the target CPU and glibc version. Adjust the target if necessary.
+Check the target with `uname -m` and `getconf GNU_LIBC_VERSION`. Both Linux
+assets for server 0.1.2 preview 1 require glibc 2.39 or newer. Use
+`aarch64-unknown-linux-gnu` for ARM64.
 
 ```sh
-python3 scripts/collie-release.py server-v0.1.0-preview.1 --target x86_64-unknown-linux-gnu
+python3 scripts/collie-release.py server-v0.1.2-preview.1 --target x86_64-unknown-linux-gnu
 ```
 
 Transfer the verified directory over SSH into a fresh private directory.
@@ -126,8 +128,11 @@ environment problems and retry from the same main commit. Include
 ./scripts/release.sh all --preview --resume
 ```
 
-Resume skips published components, rebuilds missing native releases and
-reuses an already verified stable APK when the feed has advanced. Check
+Resume skips published components. For the same tag and commit, it rejoins
+an active workflow or reuses successful builds with unexpired artifacts.
+It also reuses a verified stable APK when the feed has advanced. To finish
+an unaffected component separately, resume just that component before
+advancing main. Check
 for a leftover unpublished GitHub draft if an upload was interrupted.
 If the fix requires source changes, commit them and cut a new version.
 Never move a published tag. Use the installation sections above for rollback.
