@@ -2617,8 +2617,9 @@ reads `~/.agent-teams/runs/epic-*/epic.json` on the Rex host. Set
 directory. It includes runs touched in the last two weeks and older runs
 whose Claude or Codex conversation is still registered.
 
-Select **Next action** or press **N** in the graph to jump to the first
-recommended story. Select a count to cycle through its stories. A gate
+The **NEXT** badge stays on the recommended card as you browse. Press **N**
+in the graph to jump back to it. A building card shows completed slices
+when the run reports progress. Select a count to cycle through its stories. A gate
 shows its next step in the graph and full instructions in Story. A stackable
 story can build on approved agent branches but still waits to land.
 
