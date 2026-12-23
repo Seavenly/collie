@@ -1,0 +1,4 @@
+interface:
+  display_name: "Collie"
+  short_description: "Publish decisions and handoffs in Collie"
+  default_prompt: "Use $collie to publish a decision with options for this tracked session."

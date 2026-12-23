@@ -17,8 +17,15 @@ pub fn explicit_only() -> bool {
     writer::configuration().is_ok_and(|c| c["decision_inbox"] == true)
 }
 
-pub(super) fn agent_handoffs() -> bool {
-    writer::configuration().is_ok_and(|config| config["agent_handoffs"] == true)
+pub(super) fn agent_guidance() -> &'static str {
+    let config = writer::configuration().unwrap_or_default();
+    if config["decision_inbox"] == true {
+        concat!(include_str!("inbox.txt"), include_str!("handoff.txt"))
+    } else if config["agent_handoffs"] == true {
+        include_str!("handoff.txt")
+    } else {
+        ""
+    }
 }
 
 pub(super) fn codex_enabled() -> bool {

@@ -104,7 +104,7 @@ fn group(cmd: &str, matcher: &str, timeout: u32) -> Value {
 }
 
 fn settings(provider: &str, cmd: &str, root: &Path) -> Result<Value> {
-    let start = group(cmd, "startup|resume|clear|fork", 0);
+    let start = group(cmd, "startup|resume|clear|compact|fork", 0);
     let guarded = permissions(cmd, provider, root)?;
     let pulls = filter(cmd, r#"*"pr create"*|*"pr new"*"#);
     let pages = filter(cmd, "*.htm*|*.HTM*");

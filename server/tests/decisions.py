@@ -23,6 +23,9 @@ with tempfile.TemporaryDirectory() as folder:
         assert bool(proc.returncode) == fail, (args, proc.stdout, proc.stderr)
         return proc.stdout.strip()
 
+    skill = Path(__file__).resolve().parents[2] / "skills/collie/SKILL.md"
+    assert run("skill") == skill.read_text().strip()
+    assert not (home / "attention.sqlite3").exists()
     child = subprocess.Popen([binary, "serve", "--port", "0"], env=env, cwd=home,
                              text=True, stdout=subprocess.PIPE)
     try:
@@ -33,8 +36,23 @@ with tempfile.TemporaryDirectory() as folder:
         for provider in ("claude", "codex"):
             env["REX_BLOCK"] = f"block:{uuid4()}"
             event = dict(hook_event_name="SessionStart", source="startup", cwd=str(home), session_id=str(uuid4()))
-            start = json.loads(run(provider+"-hook", payload=event))
-            assert "ask --decision" in start["hookSpecificOutput"]["additionalContext"]
+            config_cmd = "claude-settings" if provider == "claude" else "codex-hooks"
+            matcher = json.loads(run(config_cmd))["hooks"]["SessionStart"][0]["matcher"]
+            assert "compact" in matcher.split("|")
+
+            def context(source, **extra):
+                payload = dict(event, source=source, **extra)
+                output = json.loads(run(provider+"-hook", payload=payload) or "{}")
+                if not output:
+                    return ""
+                hook = output["hookSpecificOutput"]
+                assert hook["hookEventName"] == "SessionStart"
+                return hook["additionalContext"]
+
+            assert not context("compact")
+            start = context("startup")
+            assert "MUST publish" in start and "collie-hq ask --decision" in start
+            assert "collie-hq skill" in start and "collie-hq update-task" in start
             agent = db.execute("SELECT id FROM agent_sessions WHERE block=?", (env["REX_BLOCK"],)).fetchone()[0]
             agents.append((agent, env["REX_BLOCK"]))
             def schedule(action, ticket=None):
@@ -96,7 +114,21 @@ with tempfile.TemporaryDirectory() as folder:
             prompt = dict(event, hook_event_name="UserPromptSubmit", turn_id=str(uuid4()), prompt="Test")
             reminder = run(provider+"-hook", payload=prompt)
             assert other in reminder and q not in reminder, reminder
+            # A mid-turn compaction must not reset activity, register a different
+            # conversation or expose the pending decision to delegated work.
+            def snapshot():
+                return [db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+                        for table in ("agent_sessions", "agent_activity", "codex_turns", "questions")]
+            before = snapshot()
+            assert not context("compact", session_id=str(uuid4()))
+            assert not context("compact", agent_id=str(uuid4()))
+            compact = context("compact", session_title="Do not rename")
+            assert start in compact and other in compact and q not in compact
+            assert "open revision 1" in compact and "Where?" not in compact
+            assert snapshot() == before
+            assert other in context("resume")
             run("decision", other, "--revision", "1", "--answer", "Test")
+            assert context("compact") == start
             assert other not in run(provider+"-hook", payload=dict(prompt, turn_id=str(uuid4())))
             for flag in ("--supersede", "--withdraw"):
                 obsolete = run("ask", "--decision", "--context", "Moved on", "Still needed?")

@@ -20,7 +20,7 @@ mkdir "$tmp/source" "$tmp/$name"
 
 # Snapshot both sides of the launcher contract. Never copy a live install,
 # untracked helper modules, credentials or workspace files into the archive.
-git archive "$commit" -- server scripts/install-server.py scripts/collie_service.py \
+git archive "$commit" -- server skills/collie scripts/install-server.py scripts/collie_service.py \
   scripts/collie-hq.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
   scripts/test-install-server.py | tar -xf - -C "$tmp/source"
 
@@ -37,7 +37,8 @@ print(installer["build"]())
 PYTHON
 )
 install -m 700 "$binary" "$tmp/$name/collie-server"
-mv "$tmp/source/scripts" "$tmp/$name/"
+mv "$tmp/source/scripts" "$tmp/source/skills" "$tmp/$name/"
+"$tmp/$name/collie-server" skill | cmp - "$tmp/$name/skills/collie/SKILL.md"
 mkdir -p "$tmp/$name/server/src"
 cp "$tmp/source/server/src/schema.sql" "$tmp/$name/server/src/"
 printf '%s\n' "$commit" > "$tmp/$name/REVISION"

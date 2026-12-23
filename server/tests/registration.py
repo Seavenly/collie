@@ -224,6 +224,8 @@ def handoffs(home):
         response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
         assert response["hookEventName"] == "SessionStart"
         assert "collie-hq update-task" in response["additionalContext"]
+        assert "ask --decision" not in response["additionalContext"]
+        assert json.loads(run(provider + "-hook", payload=dict(event, source="compact")))["hookSpecificOutput"] == response
         run("update-task", "Preserve the goal", "--decision", "Keep the worker disabled")
         with sqlite3.connect(home / "attention.sqlite3") as db:
             db.execute("""INSERT INTO turn_briefs SELECT agent,'reply',1,'Tests passed','[]','[]',
@@ -235,6 +237,7 @@ def handoffs(home):
         assert standing["handoff"]["decisions"] == ["Keep the worker disabled"]
         assert run(provider + "-hook", payload=dict(event, source="fork")) == ("{}\n" if provider == "codex" else "")
         settings.write_text('{"agent_handoffs":false}')
+        assert run(provider + "-hook", payload=dict(event, source="compact")) == ("{}\n" if provider == "codex" else "")
         assert run(provider + "-hook", payload=event) == ("{}\n" if provider == "codex" else "")
 
 

@@ -95,8 +95,7 @@ fn identity(raw: &Value) -> Option<String> {
 pub enum Outcome {
     Legacy,
     Handled,
-    Handoff,
-    Pending(String),
+    Context { event: String, text: String },
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -112,7 +111,14 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
         return Ok(Outcome::Handled);
     }
     let start = event == "SessionStart";
-    if start && payload["source"] == "compact" {
+    let compact = start && payload["source"] == "compact";
+    let primary = payload["agent_id"].is_null() && payload["source"] != "fork";
+    let guidance = if start && primary {
+        briefs::agent_guidance()
+    } else {
+        ""
+    };
+    if compact && guidance.is_empty() {
         return Ok(Outcome::Handled);
     }
     let lifecycle = start
@@ -164,7 +170,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
     let root = host::state()?;
     let mut db = database::initialize(&root)?;
     let address = rex::terminal().await?;
-    let mut registration = if start {
+    let mut registration = if start && !compact {
         Some(Registration::prepare(&payload).await?)
     } else {
         None
@@ -186,7 +192,13 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
             event,
             tool,
         };
-        if start {
+        if compact {
+            // Refresh context only. Re-registering can relocate an unrelated session
+            // or reset the current turn while its tools are still running.
+            if hook.agent.is_none() || !hook.eligible()? {
+                return Ok(Outcome::Handled);
+            }
+        } else if start {
             hook.register(registration.as_ref().unwrap())?;
         } else {
             let eligible = hook.eligible()?;
@@ -218,26 +230,27 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                 hook.apply(raw)?;
             }
         }
-        let pending =
-            if event == "UserPromptSubmit" && payload["agent_id"].is_null() && hook.eligible()? {
-                if let Some(agent) = hook.agent.as_deref() {
-                    super::decisions::pending(&tx, agent)?
-                } else {
-                    vec![]
-                }
-            } else {
-                vec![]
-            };
-        tx.commit()?;
-        if !pending.is_empty() {
-            return Ok(Outcome::Pending(pending.join(", ")));
-        }
-        if start
-            && payload["agent_id"].is_null()
-            && payload["source"] != "fork"
-            && (briefs::agent_handoffs() || briefs::explicit_only())
+        let mut text = guidance.to_owned();
+        if (!guidance.is_empty() || (primary && event == "UserPromptSubmit" && hook.eligible()?))
+            && let Some(agent) = hook.agent.as_deref()
         {
-            return Ok(Outcome::Handoff);
+            let pending = super::decisions::pending(&tx, agent)?;
+            if !pending.is_empty() {
+                text.push_str(&format!(
+                    "Collie decisions here: {}. Read each with collie-hq decision ID. \
+                     For state answered, read and acknowledge with collie-hq decision ID --revision N --ack. \
+                     For follow_up, use --revision N --reply TEXT. If the user clearly answered in this chat, \
+                     record --revision N --answer TEXT. A clarification is not an answer. Never resolve unrelated questions.",
+                    pending.join(", ")
+                ));
+            }
+        }
+        tx.commit()?;
+        if !text.is_empty() {
+            return Ok(Outcome::Context {
+                event: event.to_owned(),
+                text,
+            });
         }
         return Ok(Outcome::Handled);
     }

@@ -1057,6 +1057,35 @@ at meaningful milestones. Each call replaces the prior summary and its
 decisions. Existing conversations can publish immediately with the same
 command. Remove the flag to stop adding the instruction to new sessions.
 
+### Collie agent skill
+
+The [Collie skill](skills/collie/SKILL.md) describes the agent-facing CLI.
+Run `collie-hq skill` to read the copy built into the installed server.
+This works from any project without a checkout, network request or MCP server.
+For native skill discovery, you can also link the repository's
+`skills/collie` directory into `~/.claude/skills/collie` and
+`~/.agents/skills/collie` on a development machine.
+
+Collie sends the short rules for enabled features to the primary agent on
+startup, resume, clear and compaction. Restart sessions launched with the
+old hook matcher once to receive future compaction events. Compaction checks
+the current conversation and terminal without registering a new session.
+Pending reminders include up to 20 unresolved decision IDs with states and
+revisions. The full skill is available on demand. Ordinary turns with no
+pending decisions incur no extra prompt reminder.
+
+With the inbox enabled, publish each independent request for user judgment
+or missing information before asking in chat, even in a status update.
+`update-task --decision` records a settled choice. Only `ask --decision`
+starts an interactive inbox thread. Native prompts are captured separately.
+To check adherence, compare genuine requests in the conversation with
+`collie-hq pins --all --json` in that terminal. Count native prompts once
+and exclude approvals and optional offers. Delivery of instructions alone
+does not establish that an agent published every question.
+
+When changing the agent workflow, update the skill, hook text, examples
+and tests together. See [repository guidance](AGENTS.md#agent-facing-behavior).
+
 ### Decision inbox
 
 Choose **Decision inbox** from the palette, press **Command-Shift-I** on

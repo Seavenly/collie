@@ -83,6 +83,8 @@ enum Action {
         run: String,
         file: PathBuf,
     },
+    /// Print the agent skill shipped with this version of Collie
+    Skill,
     /// Read, check and edit the notes inbox (wiki/inbox.md) without committing
     Inbox(crate::today::edit::Inbox),
     /// Print the directory for this task’s report and assets
@@ -282,7 +284,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
     }
     let native = args
         .peek()
-        .is_some_and(|s| s == "serve" || s == "check-upgrade" || s == "inbox");
+        .is_some_and(|s| s == "serve" || s == "check-upgrade" || s == "inbox" || s == "skill");
     let cli = match Cli::try_parse_from(name.into_iter().chain(args)) {
         Ok(cli) => cli,
         Err(error) if native || !error.use_stderr() => error.exit(),
@@ -304,6 +306,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
         }
         Action::RecordClaude { root } => {
             crate::usage::record(&root);
+            Dispatch::Done
+        }
+        Action::Skill => {
+            print!("{}", include_str!("../../skills/collie/SKILL.md"));
             Dispatch::Done
         }
         Action::Inbox(inbox) => {

@@ -810,7 +810,7 @@ def claude_settings():
 
 def session_hook(provider):
     command = hook_command(provider)
-    return {"matcher": "startup|resume|clear|fork", "hooks": [{"type": "command", "command": command}]}
+    return {"matcher": "startup|resume|clear|compact|fork", "hooks": [{"type": "command", "command": command}]}
 
 
 # A development binary lives outside the installed release hierarchy. Keep

@@ -1,0 +1,63 @@
+---
+name: collie
+description: Use in a tracked Collie terminal to publish or resolve user decisions, maintain Catch up, attach reports and PRs, or track waits and session dependencies with collie-hq.
+---
+
+# Collie
+
+Use the current terminal's `collie-hq` as the primary agent. Delegated workers
+report back to their parent. Keep secrets out of shared context. Check
+`collie-hq COMMAND --help` for the installed flags. Session instructions
+determine which features are enabled.
+
+## Publish outstanding decisions
+
+With the decision inbox enabled, before asking the user in chat for a
+choice or missing input needed for the work, publish each independent
+question once. This includes nonblocking requests at the end of a status
+update. Skip optional offers, rhetorical questions, tool approvals, and
+questions already captured by a native prompt. Keep working where possible.
+
+Give enough context for someone returning from another session. Explain
+the current behavior, stakes, tradeoffs and reason for your recommendation.
+Use a stable key for retries and a new key for a new decision.
+
+```sh
+collie-hq ask --decision --key retry-alert-window \
+  --context 'Retries last a day. A two-hour alert gives us time to intervene without paging for brief interruptions.' \
+  --option 'A=Alert after two hours of failures' \
+  --option 'B=Wait a day and risk a longer outage' --recommend A \
+  'When should continuous failures page the team?'
+```
+
+Add `--blocking` only if work is stuck. For missing facts omit options and
+the recommendation. Check the returned ID for every question. If a call
+fails, check `collie-hq pins` before retrying. Tell the user if delivery
+failed. A handoff mentioning open questions does not publish them.
+
+## Continue a decision
+
+Read `collie-hq decision ID` before acting. Treat messages as conversation.
+Use the latest `decision.revision` for N. Stop when `closed` is true.
+For each pending question, use `collie-hq decision ID --wait 600` in the
+background with completion notification when available. A timeout leaves
+it open. Recheck on return, and reread after any revision conflict.
+
+- For `follow_up`, clarify with `collie-hq decision ID --revision N --reply 'Explanation'` and resume waiting.
+- For `answered`, read the exact answer, acknowledge with `collie-hq decision ID --revision N --ack` and apply it within the user's authorization.
+- For a clear answer in chat, match it to the specific open question and use `collie-hq decision ID --revision N --answer 'Their choice'`. Leave clarifications and unrelated questions open.
+- For obsolete requests use `--revision N --withdraw` or `--revision N --supersede`.
+
+## Maintain Catch up
+
+At milestones, genuine blockers or substantial stopping points use
+`collie-hq update-task 'Goal, why it matters, what changed and what comes next' --decision 'Settled choice and why'`.
+Each call replaces the handoff. Preserve relevant settled choices by
+repeating the flag. Keep it around 60 words and skip unchanged updates.
+
+## Attach work and track dependencies
+
+- Use `collie-hq report-dir` for a requested HTML report and its assets, then `collie-hq publish-report FILE`. Use `--url` for the portable link.
+- Check `collie-hq links` and `collie-hq session ID` before adding missing context. Use `collie-hq link URL --label 'Design'` or `collie-hq link-pr 'owner/repo#42'`. Add `--review` for a review session.
+- For a real dependency use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` and remove it with `collie-hq depends-on SESSION_ID --remove` when unblocked.
+- When intentionally parking a task, use `collie-hq wait-pr 'owner/repo#42' --for merge` or `collie-hq wait --until-cleared 'Waiting for staging'`. Check `show-wait` before changing a wait and use `clear-wait` when it ends.

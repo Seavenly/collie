@@ -9,3 +9,13 @@ materials or Firebase configuration. Release artifacts must exclude them.
 
 Track the private release migration in issue #1. After release validation,
 return to issue #2 for the mgmt rollout. Keep compilation off mgmt.
+
+## Agent-facing behavior
+
+When changing agent commands, decisions, handoffs, provider hooks, reports,
+waits, dependencies or PR tracking, review and update `skills/collie/SKILL.md`
+in the same change. Keep mandatory rules in `server/src/terminal/hooks/inbox.txt`
+and `handoff.txt` short and consistent with the skill. Check README examples
+and both provider fixtures in `server/tests/decisions.py` and
+`server/tests/registration.py`. Verify `collie-hq skill` against the source
+and exercise changed examples with disposable state.
