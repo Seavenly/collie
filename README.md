@@ -1090,9 +1090,13 @@ and tests together. See [repository guidance](AGENTS.md#agent-facing-behavior).
 
 Choose **Decision inbox** from the palette, press **Command-Shift-I** on
 Mac or use the optional **Ctrl-A** then **Shift-D** prefix. The inbox spans
-connected hosts. Blocking decisions come first. **J** and **K** switch
+connected hosts. Ready requests come first, with blocking decisions prioritized
+within each group. The position counter includes requests waiting on agents. **J** and **K** switch
 requests outside the editor. **All** shows the full queue. Select an option to draft an editable answer
-or write your own. **Ask follow-up** keeps the decision open. **Send answer**
+or write your own. **Ask follow-up** saves immediately and moves the request
+behind ready items while it waits for a reply. **Close** dismisses the inbox.
+You can leave other decisions unanswered. If the agent is idle, send a message
+in its session asking it to check Collie. **Send answer**
 queues the answer for acknowledgement. Drafts stay in this window and belong
 to the exact request revision. Native prompts always open in their terminal.
 **Dismiss** closes an explicit decision without recording an answer.

@@ -238,7 +238,22 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(hotkey);
     step(rt);
     tap(rt, "decision-field")?;
-    rt.paste("How often do we retry?");
+    rt.paste(&"How often do we retry? Can you explain what happens if the connection drops during a retry and how we recover? ".repeat(14));
+    step(rt);
+    screenshot(rt, &dir.join("decision-long.png"))?;
+    visible_controls(rt, &["decision-ask", "decision-send"])?;
+    let (x, y) = rt.find("decision-editor").context("Decision editor")?;
+    let top = |rt: &Runtime<State>| rt.presented("decision-field").unwrap().0[1];
+    let end = top(rt);
+    for delta in [4096., -4096.] {
+        rt.wheel_event(rune::WheelEvent::new(0., delta).at(x, y).notch(true));
+        step(rt);
+        let offset = top(rt) - end;
+        ensure!(
+            if delta > 0. { offset > 50. } else { offset <= 1. },
+            "Decision draft scroll {delta} left offset {offset}"
+        );
+    }
     step(rt);
     rt.update(|s, _| {
         s.attention.questions[0]
@@ -275,6 +290,16 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ],
     )?;
     screenshot(rt, &dir.join("decisions-small.png"))?;
+    rt.update(|s, _| {
+        let thread = s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
+        thread.state = "follow_up".into();
+        thread.messages.pop();
+        thread.revision += 1;
+    });
+    step(rt);
+    tap(rt, "decision-next")?;
+    visible_controls(rt, &["decision-close", "decision-jump"])?;
+    screenshot(rt, &dir.join("decision-waiting.png"))?;
     rt.update(|s, _| {
         s.attention.questions.remove(0);
     });

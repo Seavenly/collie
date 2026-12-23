@@ -283,7 +283,13 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             text(if bounds[2] < 540. {
                 "Decisions".to_owned()
             } else {
-                format!("Decisions · {} ready", ready(s))
+                let pending = ready(s);
+                let waiting = items.len() - pending;
+                if waiting > 0 {
+                    format!("Decisions · {pending} ready · {waiting} waiting")
+                } else {
+                    format!("Decisions · {pending} ready")
+                }
             })
             .font(font(16., 650.))
             .color(color(theme::TEXT))
@@ -546,17 +552,29 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 ));
             }
             if editable {
+                let height = if bounds[3] < 500. { 46. } else { 68. };
+                let field = text_input(&d.draft, font(15., 400.))
+                    .key(FIELD)
+                    .label("Answer or follow-up")
+                    .w_full()
+                    .min_w(0.)
+                    .min_h(height)
+                    .padding(9.)
+                    .wrap_anywhere()
+                    .reveal_caret_on_focus(true)
+                    .color(color(theme::TEXT))
+                    .on_edit(|s: &mut State| &mut s.decisions.as_mut().unwrap().draft);
                 foot = foot.child(
-                    text_input(&d.draft, font(15., 400.))
-                        .key(FIELD)
-                        .label("Answer or follow-up")
+                    col()
+                        .key("decision-editor")
                         .w_full()
-                        .h(if bounds[3] < 500. { 46. } else { 68. })
-                        .padding(9.)
+                        .h(height)
+                        .scroll(ScrollSpec { stick_bottom: false })
                         .radius(5.)
+                        .clip_rounded(5.)
+                        .scroll_edge_fade(8.)
                         .fill(color(theme::FIELD))
-                        .color(color(theme::TEXT))
-                        .on_edit(|s: &mut State| &mut s.decisions.as_mut().unwrap().draft),
+                        .child(field),
                 );
                 buttons = buttons
                     .child(chrome_button(
@@ -592,8 +610,8 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     "Saving…"
                 }))
             } else if waiting(q) {
-                body = body.child(caption(
-                    "If the agent stopped waiting, resume the session to pick up your message.",
+                foot = foot.child(caption(
+                    "You can close now. If the agent is idle, open the session and ask it to check Collie.",
                 ))
             } else if terminal_for(s, &q.target).is_none() {
                 body = body.child(caption("Respond in the original terminal."))
