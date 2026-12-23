@@ -47,6 +47,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
@@ -3863,6 +3864,12 @@ class ConnectionErrors:
 
 
 class Server(ConnectionErrors, ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer reverse-resolves even 127.0.0.1. A slow resolver can
+        # exhaust the upgrade health deadline before this service listens.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
     def service_actions(self):
         try:
             self.clipboard_images.sweep()

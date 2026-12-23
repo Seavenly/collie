@@ -161,6 +161,13 @@ class TestInstall(unittest.TestCase):
         self.assertEqual((self.install.state / "token").read_bytes(), token)
         self.assertFalse(self.state.exists())
 
+    def test_legacy_loopback_bind_without_dns(self):
+        with patch.dict("os.environ", self.manager.env, clear=True):
+            host = runpy.run_path(str(SCRIPTS / "hq-host.py"))
+        with patch("socket.getfqdn", side_effect=AssertionError("Unexpected reverse lookup")):
+            with host["Server"](("127.0.0.1", 0), host["Handler"]) as server:
+                self.assertEqual((server.server_name, server.server_port), server.socket.getsockname())
+
     def test_legacy_upgrade(self):
         for file in SCRIPTS.glob("hq_*.py"):
             shutil.copy(file, self.manager.bin)
