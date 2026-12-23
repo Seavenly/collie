@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 from xml.etree import ElementTree
 
@@ -100,13 +101,48 @@ def packages(folder, name, commit):
     return assets
 
 
-def native(name, tag, commit, folder):
-    output = read("gh", "workflow", "run", "release.yml", "-R", REPO, "--ref", tag, "-f", f"component={name}")
-    print(output, flush=True)
-    match = re.search(r"/actions/runs/(\d+)", output)
-    if not match:
-        raise ValueError("Expected a run URL from gh workflow run. Use a recent GitHub CLI.")
-    job = match[1]
+def existing_run(tag, commit):
+    # A dispatch can succeed even when the local watcher is interrupted.
+    result = json.loads(read("gh", "run", "list", "-R", REPO, "--workflow", "release.yml",
+                             "--branch", tag, "--commit", commit, "--event", "workflow_dispatch",
+                             "--limit", "1", "--json", "databaseId,status,conclusion"))
+    if not result:
+        return None
+    job = str(result[0]["databaseId"])
+    if result[0]["status"] != "completed":
+        return job
+    if result[0]["conclusion"] == "success":
+        assets = json.loads(read("gh", "api", f"repos/{REPO}/actions/runs/{job}/artifacts"))
+        if set(TARGETS) <= {item["name"] for item in assets["artifacts"] if not item["expired"]}:
+            return job
+    return None
+
+
+def wait_for_run(job, commit):
+    # GitHub may return a run URL before the run is visible to the read API.
+    for delay in (1, 2, 4, 8, 15, 30, None):
+        try:
+            revision = read("gh", "run", "view", job, "-R", REPO, "--json", "headSha", "--jq", ".headSha")
+        except subprocess.CalledProcessError:
+            if delay is None:
+                raise
+            time.sleep(delay)
+            continue
+        if revision != commit:
+            raise ValueError("The hosted build used a different revision")
+        return
+
+
+def native(name, tag, commit, folder, resume=False):
+    job = existing_run(tag, commit) if resume else None
+    if not job:
+        output = read("gh", "workflow", "run", "release.yml", "-R", REPO, "--ref", tag, "-f", f"component={name}")
+        match = re.search(r"/actions/runs/(\d+)", output)
+        if not match:
+            raise ValueError("Expected a run URL from gh workflow run. Use a recent GitHub CLI.")
+        job = match[1]
+    print(f"https://github.com/{REPO}/actions/runs/{job}", flush=True)
+    wait_for_run(job, commit)
     run("gh", "run", "watch", job, "-R", REPO, "--exit-status", "--interval", "15", "--compact")
     if read("gh", "run", "view", job, "-R", REPO, "--json", "headSha", "--jq", ".headSha") != commit:
         raise ValueError("The hosted build used a different revision")
@@ -222,7 +258,7 @@ def release(args):
                     raise ValueError("Checkout changed during native builds")
                 builds[name] = android(folder, args.preview, args.resume)
             else:
-                builds[name] = native(name, tag, commit, folder)
+                builds[name] = native(name, tag, commit, folder, args.resume)
         for name, tag in tags.items():
             publish(name, tag, commit, builds[name], Path(tmp) / name)
 

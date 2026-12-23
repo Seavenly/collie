@@ -43,6 +43,24 @@ class CutRelease(unittest.TestCase):
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
             os.environ.pop(key, None)
 
+    def test_delayed_run_visibility(self):
+        responses = [subprocess.CalledProcessError(1, "gh"), "abc"]
+        with patch.object(cut, "read", side_effect=responses), patch.object(cut.time, "sleep") as sleep:
+            cut.wait_for_run("7", "abc")
+            sleep.assert_called_once_with(1)
+        with patch.object(cut, "read", return_value="different"), self.assertRaises(ValueError):
+            cut.wait_for_run("7", "abc")
+
+    def test_reconnect_to_native_run(self):
+        running = '[{"databaseId": 7, "status": "in_progress"}]'
+        with patch.object(cut, "read", return_value=running):
+            self.assertEqual(cut.existing_run("desktop-v1.0.0", "abc"), "7")
+        success = '[{"databaseId": 7, "status": "completed", "conclusion": "success"}]'
+        for expired in (False, True):
+            assets = cut.json.dumps({"artifacts": [{"name": name, "expired": expired} for name in cut.TARGETS]})
+            with patch.object(cut, "read", side_effect=[success, assets]):
+                self.assertEqual(cut.existing_run("desktop-v1.0.0", "abc"), None if expired else "7")
+
     def test_bumps(self):
         self.assertEqual(cut.bump("0.2.9", "patch"), "0.2.10")
         self.assertEqual(cut.bump("0.2.9", "minor"), "0.3.0")
