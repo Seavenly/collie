@@ -487,3 +487,20 @@ from gesture, background and timing claims.
 - On a phone, copy the public key, switch to a trusted text editor and verify the complete public line. Return to the open form, paste a trusted non-secret setup code, verify the fields, then cancel and check the registry stayed unchanged. Repeat with Save on a disposable server. Confirm that the original session remains usable.
 - Run `python3 scripts/test-rex-launch.py --android-preflight` to check automatic HQ against the isolated OpenSSH fixture. Its forced command only reads a fake token under the test directory. Test wrong SSH pin, missing Rex socket, malformed, oversized and rejected credentials, manual credentials and terminal-only access. The UI proof switches from automatic to manual and back, preserving the draft.
 - Run `python3 scripts/test-collie-setup.py` to check the helper’s authenticated loopback probe, refusal to replace an unexpected listener, explicit install behavior and Linux file installation with a stub systemd user manager.
+
+### Android touch at non-default interface sizes
+
+Android sends the host density-adjusted window coordinates. Rune at
+`a32440d3` passed them straight to view-space hit testing. At 110%, a
+centered tap on Settings missed by roughly 74 vertical points in a
+1360 × 840 window. The Android build applies a small backport of Rune's
+window touch mapping to the extracted dependency. For an independent
+Rune Git checkout, apply `scripts/patches/rune-android-window-touch.patch`
+in that checkout first. Recheck this patch at the next Rune update.
+
+The screen gallery now runs the Settings touch proof. To run it alone,
+use `COLLIE_DEMO=1 COLLIE_SCALE_TOUCH_PROOF=1 target/debug/collie --proof artifacts/scale-touch`.
+It drives visible window coordinates through Rune's touch mapping at
+100%, 110%, 80% and 125%. On Android also reopen Settings after a cold
+start at 110%, reset to 100%, and check scrolling and selection near the
+bottom edge. The proof uses the runtime without a physical touch panel.

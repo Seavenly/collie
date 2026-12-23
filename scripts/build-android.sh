@@ -72,7 +72,7 @@ if [[ ! -f "$ANDROID_JAR" || ! -x "$SDK_BUILD/aapt2" || ! -x "$SDK_BUILD/d8" || 
   echo "Android platform 35, build-tools 35.0.0, or the NDK compiler are missing." >&2
   exit 1
 fi
-scripts/bootstrap.sh --check-rune
+scripts/prepare-rune-touch.sh
 if [[ ! -d .deps/rune/crates/rune/android/src/main/java ]]; then
   echo "Run scripts/bootstrap.sh to install Collie's pinned Rune source." >&2
   exit 1

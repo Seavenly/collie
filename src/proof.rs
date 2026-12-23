@@ -501,6 +501,39 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
     if demo {
+        if std::env::var_os("COLLIE_SCALE_TOUCH_PROOF").is_some() {
+            // Android removes display density first, leaving window points.
+            // Exercise the same mapping as the Rune Android page, including
+            // taps far from the origin after changing scale without restarting.
+            let mut timestamp = 0.0;
+            let mut touch = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
+                for _ in 0..4 {
+                    step(rt);
+                }
+                let (x, y) = rt.find(key).with_context(|| format!("Missing {key} at {}%", rt.zoom() * 100.0))?;
+                let (x, y) = (x * rt.zoom(), y * rt.zoom());
+                timestamp += 1.0;
+                rt.window_touch(1, rune::TouchPhase::Started, x, y, timestamp);
+                rt.window_touch(1, rune::TouchPhase::Ended, x, y, timestamp + 0.04);
+                step(rt);
+                Ok(())
+            };
+            for delta in [2_i32, -4, 5] {
+                touch(&mut rt, "sidebar-settings")?;
+                for _ in 0..delta.abs() {
+                    touch(&mut rt, if delta > 0 { "ui-scale-up" } else { "ui-scale-down" })?;
+                }
+                let expected = 1.0 + 0.05 * delta as f32;
+                ensure!((rt.zoom() - expected).abs() < 0.001, "Expected {expected}, got {}", rt.zoom());
+                touch(&mut rt, "close-shortcuts")?;
+                touch(&mut rt, "sidebar-settings")?;
+                touch(&mut rt, "ui-scale-reset")?;
+                ensure!(rt.zoom() == 1.0, "Reset missed at {expected}");
+                touch(&mut rt, "close-shortcuts")?;
+            }
+            println!("PASS visible Settings, size controls and reset at 80%, 100%, 110% and 125%");
+            return Ok(());
+        }
         if std::env::var_os("COLLIE_ENGINEERING_PROOF").is_some() {
             return crate::today_ui::proof::engineering(&mut rt, dir);
         }

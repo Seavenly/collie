@@ -1,0 +1,14 @@
+--- a/crates/rune/src/platform/android/page.rs
++++ b/crates/rune/src/platform/android/page.rs
+@@ -328,5 +328,10 @@
+         if let Some(rt) = &mut self.rt {
+             rt.with_driver(&mut |core, app| {
+-                core.touch(app, id, phase, x, y, time_secs);
++                // Android has removed display density. Map window points through
++                // the active UI zoom just like Runtime::window_touch.
++                let mapped = core.map_window_point(app, x, y);
++                core.dispatch_mapped_touch(
++                    app, id, phase, mapped, time_secs, crate::runtime::PrimaryPointer::Touch,
++                );
+             });
+         }

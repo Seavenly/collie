@@ -140,6 +140,7 @@ def capture(binary, temp, screens):
 
     run("COMPONENT", current)
     if screens:
+        run("SCALE_TOUCH", temp / "scale-touch")
         manifest = current / "manifest.json"
         frames = json.loads(manifest.read_text())
         for proof, scenes in SCREENS.items():
