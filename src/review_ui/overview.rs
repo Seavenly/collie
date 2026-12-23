@@ -694,7 +694,7 @@ fn review_state(pr: &Overview, pull: Option<&Pull>) -> (&'static str, &'static s
         "APPROVED" if pull.is_some_and(|pull| pull.signals.human_approval == Some(false)) => {
             ("Approved · no human approval", theme::WORKING)
         }
-        "APPROVED" => ("Approved", theme::DONE),
+        "APPROVED" => ("Approved", theme::APPROVED),
         "CHANGES_REQUESTED" => ("Changes requested", theme::BLOCKED),
         "REVIEW_REQUIRED" => ("Review required", theme::TEXT),
         _ => ("Awaiting a review decision", theme::MUTED),

@@ -75,12 +75,13 @@ impl Verdict {
     fn tone(self) -> theme::Role {
         match self {
             Self::ChangesRequested => theme::BLOCKED,
-            // The same colours as Herdr's marks, state for state.
+            // Herdr's marks, state for state, except that an approval and a PR
+            // still in review have roles of their own that stay apart in every theme.
             Self::Draft => theme::HIGHLIGHT_HIGH,
             Self::YourReview => theme::ACCENT,
-            Self::Approved => theme::DONE,
+            Self::Approved => theme::APPROVED,
             Self::ShadowApproved => theme::IRIS,
-            Self::Open => theme::PINE,
+            Self::Open => theme::IN_REVIEW,
         }
     }
 

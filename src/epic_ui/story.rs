@@ -703,7 +703,7 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str, touch: bool
                 })),
         );
         let (review, review_tone) = match pull.decision.as_str() {
-            "APPROVED" => ("Approved", theme::DONE),
+            "APPROVED" => ("Approved", theme::APPROVED),
             "CHANGES_REQUESTED" => ("Changes requested", theme::BLOCKED),
             _ if pull.draft => ("Draft", theme::MUTED),
             _ => ("Review pending", theme::MUTED),

@@ -171,6 +171,9 @@ palette! {
     PANE_FOCUS: PaneFocus = ["#8776b5", "#6f9e96", "#967865", "#796888", "#788dbf", "#6ca478", "#7e9cd8", "#4facd4", "#d47e74", "#31739b"];
     INFO: Info = ["#b7c9f4", "#b4d4ed", "#b6c9e8", "#435a83", "#b9c6ea", "#a5c8ed", "#aec5eb", "#95cfff", "#bdcafb", "#23558c"];
     PINE: Pine = ["#3e8fb0", "#66a8ab", "#75a99d", "#246374", "#82adba", "#70b7a0", "#7fb4ca", "#65c8dc", "#81cbbe", "#086576"];
+    // The review half of a PR mark: an approval and a PR still in review.
+    APPROVED: Approved = ["#a3d2ae", "#aee48b", "#bce0b5", "#3a5f00", "#9ed691", "#aae188", "#98bc67", "#8ae5ab", "#c5e097", "#266f25"];
+    IN_REVIEW: InReview = ["#31a3dd", "#64a9ac", "#61a6a9", "#1f6198", "#719ec0", "#59abaf", "#67c2fc", "#50b5f3", "#3fbad0", "#0c4a7a"];
     HOST_BLUE: HostBlue = ["#9dceff", "#9ecef8", "#9ccbf5", "#224c79", "#a4caff", "#91c7ff", "#9ecafa", "#95cfff", "#accfff", "#214d80"];
     HOST_VIOLET: HostViolet = ["#d7b8ff", "#d1b9ff", "#dbbafc", "#69408c", "#cdbbff", "#dbbaff", "#d0bcff", "#cbb6ff", "#dcbcff", "#693d91"];
     HOST_MINT: HostMint = ["#95dfcf", "#98e0c5", "#9adaca", "#145e53", "#95dbc6", "#86e5be", "#93dfc4", "#89e1d0", "#96dbca", "#006357"];
@@ -254,6 +257,47 @@ mod tests {
 
     fn contrast(foreground: f64, background: f64) -> f64 {
         (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
+    }
+
+    fn oklab(color: &str) -> [f64; 3] {
+        let channel = |index: usize| {
+            let value = f64::from(u8::from_str_radix(&color[1 + 2 * index..3 + 2 * index], 16).unwrap()) / 255.0;
+            if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        let [r, g, b] = [channel(0), channel(1), channel(2)];
+        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+        [
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        ]
+    }
+
+    fn distance(a: Role, b: Role, theme: Theme) -> f64 {
+        let [a, b] = [oklab(a.in_theme(theme)), oklab(b.in_theme(theme))];
+        a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
+    }
+
+    #[test]
+    fn pull_request_review_states_stay_apart_in_every_theme() {
+        // The review half of a PR mark is a few points wide, so an approved PR
+        // and one still in review need clearly different colours.
+        for theme in Theme::ALL {
+            let apart = distance(APPROVED, IN_REVIEW, theme);
+            assert!(apart >= 0.2, "{theme:?}: approved and in review are {apart:.3} apart");
+            for state in [APPROVED, IN_REVIEW] {
+                for other in [BLOCKED, HIGHLIGHT_HIGH, ACCENT, IRIS] {
+                    let apart = distance(state, other, theme);
+                    assert!(apart >= 0.1, "{theme:?}: {state:?} and {other:?} are {apart:.3} apart");
+                }
+            }
+        }
+        for surface in [PANEL, CHROME, OPTION_HOVER, SELECTED] {
+            check(APPROVED, surface, 4.5);
+            check(IN_REVIEW, surface, 3.0);
+        }
     }
 
     #[test]
