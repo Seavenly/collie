@@ -12,7 +12,12 @@ use ghostty_vt::{
     terminal::{Mode, Point, PointCoordinate, ScrollViewport},
 };
 use serde::Deserialize;
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    ops::Range,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 mod search;
 mod selection;
@@ -53,6 +58,8 @@ pub struct TerminalFrame {
 
 // Enough rows for several batched fast touch samples before the next viewport frame.
 const SCROLL_BUFFER_ROWS: usize = 12;
+/// How long a synchronized update may keep its last frame on screen.
+const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ScrollBuffer {
@@ -533,6 +540,7 @@ pub struct TerminalScreen {
     last_top: Option<usize>,
     last_colors: Option<(RgbColor, RgbColor)>,
     rows_may_have_changed: bool,
+    held_since: Option<Instant>,
 }
 
 impl TerminalScreen {
@@ -587,7 +595,29 @@ impl TerminalScreen {
             last_top: None,
             last_colors: None,
             rows_may_have_changed: false,
+            held_since: None,
         })
+    }
+
+    /// Whether the screen holds a frame the program means to show.
+    ///
+    /// A program in a synchronized update (mode 2026) redraws in pieces and
+    /// says when the frame is complete; Rex can deliver those pieces in
+    /// separate reads. While an update is open the screen is part old frame,
+    /// part new, so callers keep the last frame they showed. A program that
+    /// never ends its update is shown after a second, as Ghostty does.
+    pub fn presentable(&mut self, now: Instant) -> Result<bool> {
+        if !self.terminal.mode(Mode::SYNC_OUTPUT)? {
+            self.held_since = None;
+            return Ok(true);
+        }
+        let since = *self.held_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < SYNC_OUTPUT_TIMEOUT {
+            return Ok(false);
+        }
+        self.terminal.set_mode(Mode::SYNC_OUTPUT, false)?;
+        self.held_since = None;
+        Ok(true)
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Result<()> {
@@ -595,7 +625,13 @@ impl TerminalScreen {
         if let Some(search) = &mut self.search {
             search.changed();
         }
-        self.stream.feed(&mut self.terminal, bytes)
+        self.stream.feed(&mut self.terminal, bytes)?;
+        // Each update gets its own timeout, even when one read ends an
+        // update and the next read starts another.
+        if !self.terminal.mode(Mode::SYNC_OUTPUT)? {
+            self.held_since = None;
+        }
+        Ok(())
     }
 
     pub fn scroll(&mut self, delta: isize) {
@@ -1320,6 +1356,52 @@ mod tests {
         ] {
             assert!(WebLink::parse(url).is_none(), "{url}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn synchronized_updates_show_only_complete_frames() -> Result<()> {
+        let target = Target {
+            session: "session:sync".into(),
+            block: "block:sync".into(),
+        };
+        let terminal = Terminal::new(TerminalOptions {
+            cols: 20,
+            rows: 3,
+            ..TerminalOptions::default()
+        })?;
+        let mut screen = TerminalScreen::new(terminal, 0)?;
+        let text = |screen: &mut TerminalScreen| -> Result<String> {
+            Ok(screen.frame(&target)?.contents())
+        };
+        let start = std::time::Instant::now();
+        screen.feed(b"old one\r\nold two")?;
+        assert!(screen.presentable(start)?);
+
+        // One redraw, split across two reads.
+        screen.feed(b"\x1b[?2026h\x1b[H\x1b[2Knew one")?;
+        assert!(!screen.presentable(start)?);
+        screen.feed(b"\r\n\x1b[2Knew two\x1b[?2026l")?;
+        assert!(screen.presentable(start)?);
+        assert_eq!(text(&mut screen)?.trim_end(), "new one\nnew two");
+
+        // A redraw that ends one update and starts the next is still held.
+        screen.feed(b"\x1b[?2026h\x1b[H\x1b[2Kthird")?;
+        assert!(!screen.presentable(start)?);
+
+        // A program that never ends its update is shown after a second.
+        let later = start + Duration::from_millis(999);
+        assert!(!screen.presentable(later)?);
+        assert!(screen.presentable(start + Duration::from_secs(1))?);
+        assert!(screen.presentable(start + Duration::from_secs(1))?);
+        assert!(text(&mut screen)?.starts_with("third\n"));
+
+        // The timeout belongs to each update: a new one is held again.
+        screen.feed(b"\x1b[?2026h\x1b[H\x1b[2Kfourth")?;
+        let resumed = start + Duration::from_secs(2);
+        assert!(!screen.presentable(resumed)?);
+        assert!(!screen.presentable(resumed + Duration::from_millis(999))?);
+        assert!(screen.presentable(resumed + Duration::from_secs(1))?);
         Ok(())
     }
 

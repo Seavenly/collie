@@ -700,6 +700,11 @@ impl PreviewTask {
                     }
                 }
                 _ = tokio::time::sleep_until(next_frame), if dirty || screen.search_pending() => {
+                    if !screen.presentable(Instant::now().into_std())? {
+                        // Wait for the program to finish its redraw.
+                        next_frame = Instant::now() + OUTPUT_FRAME_INTERVAL;
+                        continue;
+                    }
                     screen.update_search();
                     let next = screen.frame(target)?;
                     if next != frame {
