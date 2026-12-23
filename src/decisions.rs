@@ -3,6 +3,7 @@ use crate::{
     State, theme,
     ui::{
         chrome_button, color, controls, divider, font, form_overlay, primary_button, terminal_for,
+        type_scale,
     },
 };
 use collie::hq::Question;
@@ -227,6 +228,13 @@ fn jump(s: &mut State, tx: &mut Tx) {
         tx.focus_when_shown("terminal", true);
     }
 }
+fn question_title(value: &str) -> El {
+    text(value)
+        .font(font(17., 600.))
+        .color(color(theme::TEXT))
+        .wrap()
+}
+
 fn paragraph(value: &str) -> El {
     text(value)
         .font(font(15., 400.))
@@ -235,8 +243,8 @@ fn paragraph(value: &str) -> El {
 }
 fn caption(value: &str) -> El {
     text(value)
-        .font(font(13., 550.))
-        .color(color(theme::LINK))
+        .font(type_scale::control())
+        .color(color(theme::MUTED))
         .wrap()
 }
 fn origin(s: &State, q: &Question) -> String {
@@ -357,12 +365,22 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             q.id,
             q.decision().map_or(0, |v| v.revision)
         );
-        body = body.child(caption(&origin(s, q))).child(
-            text(&q.body)
-                .font(font(20., 650.))
-                .color(color(theme::TEXT))
-                .wrap(),
-        );
+        body = body.child(caption(&origin(s, q)));
+        // Claude joins the group headings into the body. Preserve any distinct preamble.
+        let repeated = q.details.as_ref().is_some_and(|info| {
+            !info.groups.is_empty()
+                && info
+                    .groups
+                    .iter()
+                    .map(|g| g.heading.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .trim()
+                    == q.body.trim()
+        });
+        if !repeated {
+            body = body.child(question_title(&q.body));
+        }
         let editable = q.decision().is_some() && !waiting(q) && pos.is_some() && !busy;
         if let Some(thread) = q.decision()
             && !thread.messages.is_empty()
@@ -390,19 +408,37 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 body = body.child(paragraph(&info.context));
             }
             for (i, group) in info.groups.iter().enumerate() {
+                let mut section = col().w_full().gap(10.).shrink_by(0.);
                 if !group.heading.is_empty() {
-                    body = body.child(caption(&group.heading));
+                    let mut heading = row().w_full().gap(10.);
+                    if info.groups.len() > 1 {
+                        heading = heading.child(
+                            text(format!("{:02}", i + 1))
+                                .min_w(22.)
+                                .font(type_scale::heading())
+                                .color(color(theme::LINK)),
+                        );
+                        if i > 0 {
+                            section = section.pt(10.);
+                        }
+                    }
+                    section = section
+                        .child(heading.child(question_title(&group.heading).grow(1.).min_w(0.)));
                 }
+                let mut choices = col().w_full().px(14.).radius(7.).fill(color(theme::PANEL));
                 for (j, opt) in group.options.iter().enumerate() {
+                    if j > 0 {
+                        choices = choices.child(divider());
+                    }
                     let answer = format!("{} - {}", opt.label, opt.text);
-                    let label = opt.label.clone();
-                    let mut choice = row().w_full().gap(10.).items_center();
+                    let mut label = col().gap(3.);
                     if editable {
-                        choice = choice.child(
+                        let selected = d.draft.text == answer;
+                        label = label.child(
                             chrome_button(
                                 &format!("decision-option-{i}-{j}"),
-                                &label,
-                                d.draft.text == answer,
+                                &opt.label,
+                                selected,
                                 move |s, tx| {
                                     if let Some(d) = &mut s.decisions {
                                         d.draft = TextEdit::new(&answer);
@@ -412,24 +448,51 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                                     }
                                 },
                             )
-                            .h(36.)
+                            .h(34.)
                             .min_w(40.)
-                            .fill(color(theme::FIELD)),
+                            .fill(color(if selected {
+                                theme::SELECTED
+                            } else {
+                                theme::FIELD
+                            })),
                         );
                     } else {
-                        choice = choice.child(caption(&label))
+                        label = label.child(
+                            text(&opt.label)
+                                .font(type_scale::title())
+                                .color(color(theme::TEXT))
+                                .wrap(),
+                        );
                     }
-                    let mut desc = col().grow(1.).min_w(0.).gap(3.);
                     if opt.recommended {
-                        desc = desc.child(caption("Recommended"))
+                        label = label.child(
+                            text("Recommended")
+                                .font(type_scale::emphasis())
+                                .color(color(theme::GREEN)),
+                        );
                     }
-                    body = body
-                        .child(divider())
-                        .child(choice.child(desc.child(paragraph(&opt.text))));
+                    let description = text(&opt.text)
+                        .font(font(14., 400.))
+                        .color(color(theme::PROSE))
+                        .wrap();
+                    let choice = if small && !editable {
+                        col().gap(4.).child(label).child(description)
+                    } else {
+                        row()
+                            .gap(14.)
+                            .items_center()
+                            .child(label.w(if editable { 104. } else { 178. }).shrink_by(0.))
+                            .child(description.grow(1.).min_w(0.))
+                    };
+                    choices = choices.child(choice.w_full().py(10.));
                 }
+                if !group.options.is_empty() {
+                    section = section.child(choices);
+                }
+                body = body.child(section);
             }
             if let Some(rec) = &info.recommendation {
-                body = body.child(caption(rec))
+                body = body.child(paragraph(rec))
             }
         }
         if let Some(thread) = q.decision() {
@@ -462,7 +525,19 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 .child(paragraph(&d.draft.text).key("unsent"));
             buttons = buttons.child(primary_button("decision-refresh", "Return to inbox", open));
         } else {
-            if terminal_for(s, &q.target).is_some() {
+            if q.decision().is_none() && terminal_for(s, &q.target).is_some() {
+                buttons = buttons
+                    .child(
+                        caption(if small {
+                            "Answer in terminal"
+                        } else {
+                            "Answer in the original terminal"
+                        })
+                        .min_w(0.)
+                        .grow(1.),
+                    )
+                    .child(primary_button("decision-jump", "Open session", jump));
+            } else if terminal_for(s, &q.target).is_some() {
                 buttons = buttons.child(chrome_button(
                     "decision-jump",
                     if small { "Session" } else { "Open session" },
@@ -520,7 +595,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 body = body.child(caption(
                     "If the agent stopped waiting, resume the session to pick up your message.",
                 ))
-            } else {
+            } else if terminal_for(s, &q.target).is_none() {
                 body = body.child(caption("Respond in the original terminal."))
             }
         }
@@ -572,7 +647,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             controls::scroll_key(&key, event, tx)
         })
         .w_full()
-        .max_w(710.)
+        .max_w(816.)
         .max_h((bounds[3] - 24.).max(64.))
         .child(head)
         .child(divider())

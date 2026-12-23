@@ -149,9 +149,54 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "decision-list")?;
     screenshot(rt, &dir.join("decision-list.png"))?;
     tap(rt, "choose-question")?;
+    // A native prompt can include several questions, repeated in its plain-text body.
+    let original = rt.state.attention.questions[1].clone();
+    let groups = json!([
+        {"heading":"Where should the permanent checkout live on this Mac? The build cache will move with it so the next build can reuse the existing artifacts.","options":[
+            {"label":"~/dev/project","text":"Keep it alongside the other development checkouts.","recommended":true},
+            {"label":"~/project","text":"Use a separate folder in the home directory.","recommended":false},
+            {"label":"~/src/project","text":"Start a new folder for personal projects.","recommended":false}]},
+        {"heading":"After the migration, what should happen to the branches? There are unrelated changes on the current branch that still need review.","options":[
+            {"label":"Merge into main","text":"Fast-forward the main branch after verifying the migration and switch the checkout back to main.","recommended":true},
+            {"label":"Stay on the current branch","text":"Leave the checkout where it is for now.","recommended":false}]},
+        {"heading":"Should the new repository run the offline checks on every pull request?","options":[
+            {"label":"Linux checks","text":"Run the existing test suite on a Linux worker for each push and pull request.","recommended":true},
+            {"label":"Local checks","text":"Keep the current release workflow.","recommended":false}]},
+        {"heading":"When the work is verified locally, should I push?","options":[
+            {"label":"Push both","text":"Publish both branches together.","recommended":true},
+            {"label":"Push one","text":"Keep the original repository changes local.","recommended":false},
+            {"label":"Wait for approval","text":"Commit locally and wait.","recommended":false}]}
+    ]);
+    let body = groups.as_array().unwrap().iter()
+        .map(|g| g["heading"].as_str().unwrap())
+        .collect::<Vec<_>>().join("\n");
+    rt.update(|s, _| {
+        let q = &mut s.attention.questions[1];
+        q.kind = "question".into();
+        q.target = target.clone();
+        q.agent = Some("sync".into());
+        q.body = body.clone();
+        q.details = Some(serde_json::from_value(json!({"context":"","groups":groups})).unwrap());
+    });
+    step(rt);
     tap(rt, "decision-next")?;
     ensure!(rt.find("decision-field").is_none());
+    ensure!(!rt.elements().iter().any(|e| e.text.as_deref() == Some(body.as_str())),
+        "Grouped questions repeated as a single heading");
+    visible_controls(rt, &["decision-jump", "decision-close"])?;
+    screenshot(rt, &dir.join("decision-groups.png"))?;
+    rt.set_viewport((510., 430.), 1.);
+    step(rt);
+    rt.key(Key::End.into());
+    step(rt);
+    visible_controls(rt, &["decision-jump", "decision-close"])?;
+    ensure!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Wait for approval") && e.visible[3] > 10.),
+        "Cannot scroll to the last option");
+    screenshot(rt, &dir.join("decision-groups-small.png"))?;
+    rt.set_viewport((1040., 640.), 1.);
+    step(rt);
     tap(rt, "decision-prev")?;
+    rt.update(|s, _| s.attention.questions[1] = original);
     rt.key(Key::Escape.into());
     step(rt);
     rt.update(|s, _| {
