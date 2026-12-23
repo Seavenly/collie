@@ -212,9 +212,7 @@ pub(super) fn legend() -> El {
         let shape = if stacked {
             Shape::new().line([0.0, 5.0], [20.0, 5.0], 1.7, LineCap::Round, tone)
         } else {
-            [0.0, 7.0, 14.0].into_iter().fold(Shape::new(), |shape, x| {
-                shape.line([x, 5.0], [x + 4.0, 5.0], 1.2, LineCap::Round, tone)
-            })
+            dashed(Shape::new(), [0.0, 5.0], [20.0, 5.0], 10.0, tone, None)
         };
         row()
             .gap(5.0)
@@ -430,7 +428,7 @@ pub(super) fn view(
         if edge.stacked {
             links = links.stroke_path(&path, 1.7, LineCap::Round, ink);
         } else {
-            links = dashed(links, a, b, middle, ink);
+            links = dashed(links, a, b, middle, ink, viewport);
         }
     }
     content = content.child(canvas(links).absolute(0.0, 0.0).w_full().h_full());
@@ -461,22 +459,105 @@ pub(super) fn view(
     content
 }
 
-fn dashed(mut shape: Shape, a: [f32; 2], b: [f32; 2], middle: f32, ink: Color) -> Shape {
-    let steps = (((b[0] - a[0]).abs() + (b[1] - a[1]).abs()) / 9.0)
-        .ceil()
-        .clamp(5.0, 120.0) as usize;
-    let point = |i: usize| {
-        let t = i as f32 / steps as f32;
+/// Dependency links are dashed by distance along the curve, so a link to the
+/// next wave and one across the whole epic share one pattern.
+const DASH: f32 = 4.0;
+const GAP: f32 = 4.0;
+const DASH_WIDTH: f32 = 1.1;
+
+fn dashed(
+    shape: Shape,
+    a: [f32; 2],
+    b: [f32; 2],
+    middle: f32,
+    ink: Color,
+    viewport: Option<&Viewport>,
+) -> Shape {
+    // A link across the whole epic has hundreds of dashes; draw the ones in view.
+    dashes(a, b, middle)
+        .into_iter()
+        .filter(|dash| {
+            viewport.is_none_or(|viewport| viewport.intersects(dash[0], dash[dash.len() - 1]))
+        })
+        .fold(shape, |shape, dash| shape.stroke(dash, DASH_WIDTH, ink))
+}
+
+/// The dashes of the link from `a` to `b`, each a polyline along the curve.
+fn dashes(a: [f32; 2], b: [f32; 2], middle: f32) -> Vec<Vec<[f32; 2]>> {
+    let point = |t: f32| {
         let u = 1.0 - t;
         [
             u.powi(3) * a[0] + 3.0 * u * t * middle + t.powi(3) * b[0],
             u * u * (u + 3.0 * t) * a[1] + t * t * (t + 3.0 * u) * b[1],
         ]
     };
-    for i in (0..steps).step_by(2) {
-        shape = shape.line(point(i), point(i + 1), 1.1, LineCap::Round, ink);
+    // The curve is no longer than its control polygon, so these chords are
+    // each under three points long and follow it closely.
+    let samples = (((b[0] - a[0]).abs() + (b[1] - a[1]).abs()) / 3.0).ceil().max(1.0) as usize;
+    let mut dashes = Vec::new();
+    let mut dash = Some(vec![a]);
+    let mut along = 0.0;
+    let mut from = a;
+    for i in 1..=samples {
+        let to = point(i as f32 / samples as f32);
+        loop {
+            let left = (to[0] - from[0]).hypot(to[1] - from[1]);
+            let room = if dash.is_some() { DASH - along } else { DASH + GAP - along };
+            if left < room {
+                along += left;
+                if let Some(dash) = &mut dash {
+                    dash.push(to);
+                }
+                from = to;
+                break;
+            }
+            let f = room / left;
+            let cut = [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f];
+            if let Some(mut done) = dash.take() {
+                done.push(cut);
+                dashes.push(done);
+                along = DASH;
+            } else {
+                dash = Some(vec![cut]);
+                along = 0.0;
+            }
+            from = cut;
+        }
     }
-    shape
+    dashes.extend(dash.filter(|dash| dash.len() >= 2));
+    dashes
+}
+
+#[test]
+fn dependency_dashes_keep_one_length_on_every_link() {
+    let length = |points: &[[f32; 2]]| -> f32 {
+        points
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum()
+    };
+    // A neighbour in the next wave, a long run across many waves, and a
+    // steep S-curve down several rows.
+    for (a, b) in [
+        ([0.0, 0.0], [40.0, 0.0]),
+        ([0.0, 0.0], [2400.0, 70.0]),
+        ([0.0, 0.0], [180.0, 420.0]),
+    ] {
+        let middle = (a[0] + b[0]) * 0.5;
+        let dashes = dashes(a, b, middle);
+        assert!(dashes.len() >= 2, "{a:?} to {b:?}");
+        let (last, whole) = dashes.split_last().unwrap();
+        for dash in whole {
+            assert!((length(dash) - DASH).abs() < 0.05, "{a:?} to {b:?}: dash {}", length(dash));
+        }
+        assert!(length(last) <= DASH + 0.05);
+        for pair in dashes.windows(2) {
+            let (end, start) = (pair[0][pair[0].len() - 1], pair[1][0]);
+            let gap = (start[0] - end[0]).hypot(start[1] - end[1]);
+            assert!(gap > GAP - 0.2 && gap < GAP + 0.05, "{a:?} to {b:?}: gap {gap}");
+        }
+        assert_eq!(dashes[0][0], a);
+    }
 }
 
 #[test]
