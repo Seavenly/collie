@@ -1,28 +1,24 @@
-name: Build a private release draft
+name: Build tagged Collie packages
 on:
   workflow_dispatch:
     inputs:
       component:
         type: choice
-        description: Component
         required: true
-        options: [server, desktop]
-      runner:
-        type: choice
-        description: Native build host
-        required: true
-        options: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
+        description: Use scripts/release.sh to coordinate publication
+        options: [desktop, server]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private
-    runs-on: ${{ inputs.runner }}
+    if: github.event.repository.private && startsWith(github.ref, format('refs/tags/{0}-v', inputs.component))
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +30,7 @@ jobs:
         run: |
           rustup show active-toolchain
           python3 scripts/test-release.py
+          python3 scripts/test-cut-release.py
       - name: Package server
         if: inputs.component == 'server'
         run: |
@@ -41,42 +38,17 @@ jobs:
           scripts/package-server.sh dist
       - name: Package desktop client
         if: inputs.component == 'desktop'
-        run: python3 scripts/package-desktop.py
-      - name: Record version and checksums
-        id: version
-        env:
-          COMPONENT: ${{ inputs.component }}
         run: |
-          manifest=Cargo.toml
-          if [[ "$COMPONENT" == server ]]; then manifest=server/Cargo.toml; fi
-          version=$(awk -F '"' '/^version = "/ {print $2; exit}' "$manifest")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "tag=$COMPONENT-v$version-preview.$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-          cd dist
-          shasum -a 256 collie-*.tar.gz > SHA256SUMS
+          python3 scripts/package-desktop.py
+          COLLIE_DEMO=1 target/release/collie --proof artifacts/release-proof
+      - name: Checksum the native package
+        working-directory: dist
+        run: shasum -a 256 collie-*.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: release
+          name: ${{ matrix.runner }}
           path: |
             dist/collie-*.tar.gz
             dist/SHA256SUMS
           retention-days: 1
           if-no-files-found: error
-  draft:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: release
-      - name: Create draft for review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.build.outputs.tag }}
-        run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --draft --prerelease --title "$TAG" --notes "Native build of $GITHUB_SHA. Verify on the target before promotion." \
-            collie-*.tar.gz SHA256SUMS

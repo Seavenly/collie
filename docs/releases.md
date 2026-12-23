@@ -4,8 +4,8 @@
 private repository. Each component has its own version. Use an exact tag
 like `android-v0.2.256`, `server-v0.1.0-preview.1` or
 `desktop-v0.508.0-preview.1`. Check the listed platforms before choosing a tag.
-A draft is for review. A published prerelease is available to readers who
-choose that version. No job installs a release on a running host.
+The release command publishes automatically after verification. Previews are
+opt-in. The command never installs an update on a running host.
 
 ## Download and verify
 
@@ -74,29 +74,60 @@ Check `codesign --verify --strict "$NEW_APP"`, run
 the new copy in Finder. Check local and remote connections, notification
 clicks, microphone permission and sleep/wake. Reopen the old app to revert.
 
-## Make a release
+## Cut a release
 
-Use a clean checkout of the intended commit on main. Push the commit before
-drafting. Keep the repository private during verification.
+Use a clean, synced main checkout of this private repository. Run one of
+these commands at the repository root. Each command publishes when the
+required checks pass. Use `--dry-run` to print the planned tags without
+changing files, calling GitHub or starting a build.
 
-- For a native build on your own host, run `scripts/package-server.sh dist`
-  or `python3 scripts/package-desktop.py`. The server package runs the
-  disposable installer tests. Run `python3 scripts/test-release.py` to check
-  packaging, simulated Mac signing and download validation.
-- For a hosted build, manually run [Build a private release draft](https://github.com/Seavenly/collie/actions/workflows/release.yml)
-  from main. Select one component and host. A separate publishing job
-  creates a draft with a unique preview tag. Check Actions allowance and
-  spending limits first. Pushes, pull requests and tags never start the job.
-  The Mac runner builds for Apple Silicon. The signing key stays on the Mac.
-- For Android, follow the [signed update process](../android/README.md)
-  on the trusted build host. Run `python3 scripts/draft-android.py` with
-  Python 3.11+, Java and ANDROID_HOME to verify the signed APK against the
-  live update feed. Add `--draft` to upload only that APK and its checksum.
-  Keep the existing in-app feed while releases are private. No GitHub
-  credential goes in the APK. Android usually requires a higher version
-  code to deliver fixes via the feed. Keep the signing identity unchanged.
+```sh
+./scripts/release.sh desktop --patch
+./scripts/release.sh server --minor
+./scripts/release.sh android --patch
+./scripts/release.sh all --preview
+```
 
-Review draft contents, source SHA, architecture and checksums before
-publication. Never upload an installed Mac bundle or copy local state,
-server credentials, signing files or Firebase service account keys. Leave
-preview releases marked as prereleases until the relevant hardware checks pass.
+Use Python 3.11+, Git, a recent authenticated GitHub CLI that prints the
+workflow run URL, and the pinned Rust toolchain. Run `scripts/bootstrap.sh`
+for desktop and Android builds. GitHub access needs permission to push
+main and tags, dispatch and watch workflows, download artifacts and create
+releases. The coordinator stays running locally, so keep the terminal open.
+
+- Choose `--major`, `--minor` or `--patch` (default). Each component advances
+  its own numeric version. Android also increments its version code.
+  `--preview` consumes a version and adds `-preview.1` to the Git tag.
+  The next stable cut bumps again. A preview never updates the phone feed.
+- The command commits the versions and pushes main and the selected tags
+  together. Ordinary pushes never trigger builds. Desktop and server each
+  dispatch a read-only Actions workflow at the exact tag. Standard runners
+  build Linux x86-64, Linux ARM64 and Apple Silicon packages in parallel.
+  Private Actions jobs consume the account's included minutes. Each runner
+  has a 30-minute timeout. The Mac signing key stays on your Mac.
+- Run Android and `all` on the [Android signing host](../android/README.md)
+  with ANDROID_HOME, Kotlin, Java, Gradle, the existing signer and visual
+  baseline, and COLLIE_FIREBASE_CONFIG pointing to the Android client JSON.
+  The release runs feed and updater tests, checks the APK and compares
+  visual captures. Stable cuts update and verify the loopback feed before
+  uploading those exact bytes to GitHub. The phone needs no GitHub token.
+- After all requested builds and tests pass, the coordinator publishes one
+  GitHub release per component with notes and SHA256SUMS. No second approval
+  is required. GitHub uploads and the phone feed are separate operations.
+  An interruption can leave a published feed or some completed releases.
+
+### Recover a failed cut
+
+A failed build leaves the version commit and tags in place. Fix transient
+environment problems and retry from the same main commit. Include
+`--preview` again when retrying a preview.
+
+```sh
+./scripts/release.sh desktop --resume
+./scripts/release.sh all --preview --resume
+```
+
+Resume skips published components, rebuilds missing native releases and
+reuses an already verified stable APK when the feed has advanced. Check
+for a leftover unpublished GitHub draft if an upload was interrupted.
+If the fix requires source changes, commit them and cut a new version.
+Never move a published tag. Use the installation sections above for rollback.
