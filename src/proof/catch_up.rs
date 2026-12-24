@@ -274,7 +274,21 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Only the recommended choice should have a labeled star"
     );
     screenshot(rt, &dir.join("inbox-current.png"))?;
-    tap(rt, "decision-next")?;
+    for key in ["decision-prev", "decision-next"] {
+        let (x, y) = rt.find(key).context("Decision arrow")?;
+        rt.pointer_move(x, y);
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+        screenshot(rt, &dir.join(format!("{key}-hover.png")))?;
+    }
+    // The dark margin on the counter side still belongs to the button.
+    let ([left, top, _, height], _) = rt.presented("decision-next").context("Next target")?;
+    let (x, y) = (left + 1., top + height / 2.);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    step(rt);
     check_scope(rt, "retry", "This session")?;
     tap(rt, "decision-next")?;
     check_scope(rt, "rollout", "Other session")?;

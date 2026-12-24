@@ -388,7 +388,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     controls::icon_button(
                         "decision-prev",
                         "Previous decision",
-                        controls::ActionIcon::Back,
+                        controls::ActionIcon::PreviousPage,
                         touch,
                         |s, tx| cycle(s, tx, false),
                     )
@@ -404,7 +404,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     controls::icon_button(
                         "decision-next",
                         "Next decision",
-                        controls::ActionIcon::Forward,
+                        controls::ActionIcon::NextPage,
                         touch,
                         |s, tx| cycle(s, tx, true),
                     )

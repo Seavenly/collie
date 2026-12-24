@@ -616,7 +616,8 @@ pub(crate) enum ActionIcon {
     Refreshing,
     Close,
     Back,
-    Forward,
+    PreviousPage,
+    NextPage,
     List,
 }
 
@@ -642,20 +643,36 @@ pub(crate) fn icon_button(
         ),
         ActionIcon::Refreshing => activity_ring(13., ink, None).a11y_hidden(),
         ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
-        ActionIcon::Back => stroke("M10 3L5 8L10 13"),
-        ActionIcon::Forward => stroke("M6 3L11 8L6 13"),
+        ActionIcon::Back | ActionIcon::PreviousPage => stroke("M10 3L5 8L10 13"),
+        ActionIcon::NextPage => stroke("M6 3L11 8L6 13"),
         ActionIcon::List => stroke(
             "M2 3.5H2.5 M5.5 3.5H14 M2 8H2.5 M5.5 8H14 M2 12.5H2.5 M5.5 12.5H14",
         ),
     };
     let size = target_size(touch, 28.);
-    chrome_button(key, "", false, action)
+    let target = chrome_button(key, "", false, action)
         .size(size, size)
         .px(0.)
         .center()
         .label(name)
-        .help(name)
-        .child(glyph)
+        .help(name);
+    // Keep the full target beside the counter, but inset the hover paint on all sides.
+    if matches!(icon, ActionIcon::PreviousPage | ActionIcon::NextPage) {
+        let side = size - 8.;
+        target
+            .hover(rune::Color::TRANSPARENT)
+            .hover_group_pointer()
+            .child(
+                rune::row()
+                    .size(side, side)
+                    .center()
+                    .radius(4.)
+                    .group_fill(super::color(crate::theme::BORDER))
+                    .child(glyph),
+            )
+    } else {
+        target.child(glyph)
+    }
 }
 
 /// The Close action at the end of a dialog header.
