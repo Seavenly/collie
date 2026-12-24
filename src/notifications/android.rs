@@ -223,7 +223,7 @@ fn register_devices(
         if let Some(reply) = send(id, &item["scope"], item["registration"].clone())
             && reply["registered"] == true
         {
-            results[id] = json!({"ok":true,"registrar":reply["registrar"]==true});
+            results[id] = json!({"ok":true,"registrar":reply["registrar"]==true,"relayed":reply["mode"]=="relay"});
         }
     }
     for (id, item) in registrations {

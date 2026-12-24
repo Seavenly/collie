@@ -37,6 +37,9 @@ internal class ColliePush(
         private set
 
     private fun scope(feed: JSONObject) = feed.getString("scope")
+    private fun deliveryMode(device: JSONObject) =
+        if (device.optBoolean("relayed") || device.optString("homeScope").isNotEmpty()) "relay" else "direct"
+
     private fun choice(feed: JSONObject) = "relay." + scope(feed)
     private fun opted(feed: JSONObject) = app.store().getString(choice(feed), "").orEmpty()
 
@@ -168,7 +171,7 @@ internal class ColliePush(
         if (eligible.isEmpty()) { changed(false); return }
         if (!storeChanged() && lastTry - renewed in 0L..86400000L &&
             eligible.all { stored.getJSONObject(it).optBoolean("active") }) {
-            for (id in eligible) statuses.put(id, if (opted(feeds.getJSONObject(id)).isEmpty()) "direct" else "relay")
+            for (id in eligible) statuses.put(id, deliveryMode(stored.getJSONObject(id)))
             home = stored.optJSONObject("")?.optBoolean("registrar") == true
             ready = eligible.size == servers.size
             changed(ready)
@@ -218,7 +221,8 @@ internal class ColliePush(
                 val result = results.optJSONObject(server)
                 val ok = result?.optBoolean("ok") == true
                 device.put("active", ok).put("registrar", result?.optBoolean("registrar") == true)
-                if (ok) statuses.put(server, if (device.optString("homeScope").isEmpty()) "direct" else "relay")
+                device.put("relayed", result?.optBoolean("relayed") == true)
+                if (ok) statuses.put(server, deliveryMode(device))
             }
             save(devices)
             home = devices.optJSONObject("")?.optBoolean("registrar") == true

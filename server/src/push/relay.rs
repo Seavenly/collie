@@ -58,13 +58,52 @@ fn key(seed: &[u8]) -> Result<Ed25519KeyPair> {
 }
 
 pub fn prepare(root: &Path) -> Result<String> {
-    let path = root.join("relay.seed");
+    Ok(STANDARD.encode(local_key(root, "relay.seed")?.public_key().as_ref()))
+}
+
+fn local_key(root: &Path, name: &str) -> Result<Ed25519KeyPair> {
+    let path = root.join(name);
     if !path.try_exists()? {
         let mut bytes = Zeroizing::new([0u8; 32]);
         getrandom::fill(bytes.as_mut())?;
-        create(root, "relay.seed", bytes.as_ref())?;
+        create(root, name, bytes.as_ref())?;
     }
-    Ok(STANDARD.encode(key(&private(&path)?)?.public_key().as_ref()))
+    key(&private(&path)?)
+}
+
+pub struct Home {
+    registrar: Relay,
+    public: String,
+}
+
+impl Home {
+    pub fn connect(root: &Path, registrar: Relay) -> Result<(Self, Relay)> {
+        let key = local_key(root, "home-relay.seed")?;
+        let public = STANDARD.encode(key.public_key().as_ref());
+        let sender = Relay {
+            origin: registrar.origin.clone(),
+            epoch: registrar.epoch.clone(),
+            key,
+        };
+        Ok((Self { registrar, public }, sender))
+    }
+
+    pub async fn register(&self, device: &super::Device) -> Result<()> {
+        self.registrar
+            .enroll(
+                &json!({"binding":device.binding,"key":self.public}),
+                &device.token,
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn remove(&self, binding: &str) -> Result<()> {
+        self.registrar
+            .enroll(&json!({"binding":binding,"remove":true}), "")
+            .await?;
+        Ok(())
+    }
 }
 
 impl Relay {
@@ -203,5 +242,65 @@ impl Sender for Relay {
             403 => Ok(Outcome::Unregistered),
             _ => anyhow::bail!("Relay unavailable"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        database,
+        push::{
+            self, Mode, Push, devices, events,
+            tests::{Fake, registration},
+        },
+    };
+
+    #[tokio::test]
+    async fn home_routes_existing_phone_without_exposing_token() -> Result<()> {
+        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let root = root.path();
+        database::initialize(root)?;
+        let registrar = || {
+            Relay::new(
+                &json!({"origin":"https://relay.invalid","epoch":"b".repeat(32)}),
+                key(&[42; 32])?,
+            )
+        };
+        let (home, sender) = Home::connect(root, registrar()?)?;
+        assert_ne!(
+            home.registrar.key.public_key().as_ref(),
+            sender.key.public_key().as_ref()
+        );
+        assert_eq!(home.public, Home::connect(root, registrar()?)?.0.public);
+        let (direct, _) = Push::open(root, "fixture".into(), Fake::default())?;
+        direct.register(registration()).await?;
+        let fake = Fake::default();
+        let (push, mut watch) = Push::open_mode(
+            root,
+            "fixture".into(),
+            fake.clone(),
+            Mode::Home(Box::new(home)),
+        )?;
+        let binding = "a".repeat(32);
+        let at = push::now();
+        assert!(devices::destination(&push.registry, &binding, at)?.is_some());
+        push.flush(
+            &mut watch,
+            vec![events::Delivery {
+                pair: (binding.clone(), "c".repeat(32)),
+                fields: json!({"title":"private title"}),
+                at,
+                attempt: 1,
+            }],
+        )
+        .await;
+        let sent = fake.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["binding"], binding);
+        assert!(sent[0]["sealed"].is_string());
+        assert!(!sent[0].to_string().contains("private title"));
+        assert!(!sent[0].to_string().contains("first"));
+        Ok(())
     }
 }

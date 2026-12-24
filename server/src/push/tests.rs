@@ -5,8 +5,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{collections::VecDeque, os::unix::fs::PermissionsExt, sync::Mutex as Lock};
 
 #[derive(Default, Clone)]
-struct Fake {
-    sent: Arc<Lock<Vec<Value>>>,
+pub(super) struct Fake {
+    pub(super) sent: Arc<Lock<Vec<Value>>>,
     outcomes: Arc<Lock<VecDeque<Result<Outcome>>>>,
 }
 #[async_trait::async_trait]
@@ -20,7 +20,7 @@ impl Sender for Fake {
             .unwrap_or(Ok(Outcome::Accepted))
     }
 }
-fn registration() -> Value {
+pub(super) fn registration() -> Value {
     json!({"binding":"a".repeat(32),"project":"fixture","secret":STANDARD.encode(std::array::from_fn::<_,32,_>(|i| i as u8)),"token":"first".repeat(6)})
 }
 
@@ -305,7 +305,7 @@ async fn relay_pins_private_sender_and_keeps_direct_registry_separate() -> Resul
     assert_eq!(relay::Relay::load(root)?.0, "fixture");
     cfg["origin"] = "https://other.invalid".into();
     assert!(relay::Relay::candidate(root, &cfg).is_err());
-    let (push, _) = Push::open_mode(root, "fixture".into(), Fake::default(), true)?;
+    let (push, _) = Push::open_mode(root, "fixture".into(), Fake::default(), Mode::Secondary)?;
     let mut reg = registration();
     reg["token"] = reg["binding"].clone();
     assert!(push.register(reg.clone()).await.is_err());

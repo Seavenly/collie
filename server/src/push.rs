@@ -46,10 +46,16 @@ trait Sender: Send + Sync {
     async fn send(&self, message: Value) -> Result<Outcome>;
 }
 
+enum Mode {
+    Direct,
+    Home(Box<relay::Home>),
+    Secondary,
+}
+
 pub struct Push {
     registry: PathBuf,
     project: String,
-    relayed: bool,
+    mode: Mode,
     sender: Box<dyn Sender>,
     // Serialize changes to the same registry without holding SQLite locks
     // during Firebase validation.
@@ -66,16 +72,16 @@ impl Push {
         project: String,
         sender: impl Sender + 'static,
     ) -> Result<(Self, events::Watch)> {
-        Self::open_mode(root, project, sender, false)
+        Self::open_mode(root, project, sender, Mode::Direct)
     }
 
     fn open_mode(
         root: &Path,
         project: String,
         sender: impl Sender + 'static,
-        relayed: bool,
+        mode: Mode,
     ) -> Result<(Self, events::Watch)> {
-        let registry = root.join(if relayed {
+        let registry = root.join(if matches!(mode, Mode::Secondary) {
             "relay.sqlite3"
         } else {
             "push.sqlite3"
@@ -85,7 +91,7 @@ impl Push {
         Ok((
             Self {
                 registry,
-                relayed,
+                mode,
                 project,
                 sender: Box::new(sender),
                 registrations: Mutex::new(()),
@@ -107,10 +113,24 @@ impl Push {
         let path = self.registry.clone();
         let _guard = self.registrations.lock().await;
         if data["remove"] == true {
+            if let Mode::Home(home) = &self.mode {
+                let db = path.clone();
+                let id = binding.clone();
+                if spawn_blocking(move || devices::destination(&db, &id, now()))
+                    .await??
+                    .is_some()
+                {
+                    home.remove(&binding).await?;
+                }
+            }
             return spawn_blocking(move || devices::remove(&path, &binding, None)).await?;
         }
         let device = Device::parse(&data, &binding, &self.project, now())?;
-        if self.relayed {
+        if let Mode::Home(home) = &self.mode {
+            home.register(&device).await?;
+            return spawn_blocking(move || devices::save(&path, &device)).await?;
+        }
+        if matches!(self.mode, Mode::Secondary) {
             ensure!(
                 data["op"] == "activate",
                 "Explicit relay registration required"
@@ -156,14 +176,20 @@ impl Push {
                 continue;
             }
             let result = match envelope::message(&device, &pair.1, fields, at) {
-                Ok(message) if self.relayed => {
-                    self.deliver(relay::event(
-                        &pair.0,
-                        &pair.1,
-                        at,
-                        &message["message"]["data"]["sealed"],
-                    ))
-                    .await
+                Ok(message) if !matches!(self.mode, Mode::Direct) => {
+                    let event =
+                        relay::event(&pair.0, &pair.1, at, &message["message"]["data"]["sealed"]);
+                    match (&self.mode, self.deliver(event.clone()).await) {
+                        // Existing phones may predate the switch from direct delivery.
+                        // A relay refusal must never erase Home's phone registration.
+                        (Mode::Home(home), Ok(Outcome::Unregistered)) => {
+                            match home.register(&device).await {
+                                Ok(()) => self.deliver(event).await,
+                                Err(e) => Err(e),
+                            }
+                        }
+                        (_, result) => result,
+                    }
                 }
                 Ok(message) => self.deliver(message).await,
                 Err(error) => Err(error),
@@ -177,9 +203,17 @@ impl Push {
                     };
                     eprintln!(
                         "{} accepted {kind} on attempt {attempt}",
-                        if self.relayed { "Relay" } else { "FCM" }
+                        if matches!(self.mode, Mode::Direct) {
+                            "FCM"
+                        } else {
+                            "Relay"
+                        }
                     );
                     watch.finish(&pair);
+                }
+                Ok(Outcome::Unregistered) if matches!(self.mode, Mode::Home(_)) => {
+                    eprintln!("Home relay refused delivery, will retry");
+                    watch.retry(&pair, now());
                 }
                 Ok(Outcome::Unregistered) => {
                     let path = self.registry.clone();
@@ -208,12 +242,17 @@ impl Push {
 }
 
 pub fn start(root: &Path) -> Option<Arc<Push>> {
-    let loaded = if let Some(credentials) = host::variable("COLLIE_FCM_CREDENTIALS") {
+    let loaded = if let Some(project) = host::setting("COLLIE_PUSH_HOME_PROJECT") {
+        relay::Relay::home().and_then(|registrar| {
+            let (home, sender) = relay::Home::connect(root, registrar)?;
+            Push::open_mode(root, project, sender, Mode::Home(Box::new(home)))
+        })
+    } else if let Some(credentials) = host::variable("COLLIE_FCM_CREDENTIALS") {
         fcm::Firebase::load(&credentials)
             .and_then(|(project, sender)| Push::open(root, project, sender))
     } else if root.join("relay.json").is_file() {
         relay::Relay::load(root)
-            .and_then(|(project, sender)| Push::open_mode(root, project, sender, true))
+            .and_then(|(project, sender)| Push::open_mode(root, project, sender, Mode::Secondary))
     } else {
         return None;
     };
@@ -275,7 +314,8 @@ async fn registration(service: &Service, data: Value) -> Result<Value> {
     let op = data["op"].as_str().unwrap_or("direct");
     if matches!(op, "prepare" | "activate") {
         ensure!(
-            host::variable("COLLIE_FCM_CREDENTIALS").is_none(),
+            host::variable("COLLIE_FCM_CREDENTIALS").is_none()
+                && host::variable("COLLIE_PUSH_HOME_PROJECT").is_none(),
             "Direct delivery configured"
         );
         let root = service.root.clone();
@@ -307,7 +347,10 @@ async fn registration(service: &Service, data: Value) -> Result<Value> {
     }
     let push = service.push.get().context("Missing sender")?;
     if op == "enroll" {
-        ensure!(!push.relayed, "Home requires a direct sender");
+        ensure!(
+            !matches!(push.mode, Mode::Secondary),
+            "Home requires a phone registry"
+        );
         let registrar = relay::Relay::home()?;
         if data["remove"] == true {
             return registrar.enroll(&data, "").await;
@@ -324,11 +367,12 @@ async fn registration(service: &Service, data: Value) -> Result<Value> {
         return registrar.enroll(&data, &device.token).await;
     }
     ensure!(
-        matches!(op, "direct" | "activate") && (op != "activate" || push.relayed),
+        matches!(op, "direct" | "activate")
+            && (op != "activate" || matches!(push.mode, Mode::Secondary)),
         "Invalid transport"
     );
     push.register(data).await?;
     Ok(
-        json!({"registered":true,"mode":if push.relayed {"relay"}else{"direct"},"registrar":!push.relayed&&relay::Relay::home().is_ok()}),
+        json!({"registered":true,"mode":if !matches!(push.mode,Mode::Direct) {"relay"}else{"direct"},"registrar":!matches!(push.mode,Mode::Secondary)&&relay::Relay::home().is_ok()}),
     )
 }
