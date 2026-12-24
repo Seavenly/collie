@@ -119,6 +119,19 @@ pub(super) fn prose(value: &str) -> El {
     body
 }
 
+pub(super) fn recommendation_star() -> El {
+    static STAR: rune::Icon = rune::Icon {
+        name: "collie-recommended",
+        view: 16.,
+        body: r#"<path fill="currentColor" stroke="currentColor" stroke-linejoin="round" d="M8 1.5 10 5.7 14.6 6.3 11.25 9.55 12.1 14.1 8 11.9 3.9 14.1 4.75 9.55 1.4 6.3 6 5.7Z"/>"#,
+    };
+    rune::icon(&STAR, 16.)
+        .color(color(theme::WORKING))
+        .label("Recommended")
+        .help("Recommended")
+        .shrink_by(0.)
+}
+
 pub(super) fn choice(
     key: &str,
     opt: &QuestionOption,
@@ -183,24 +196,14 @@ pub(super) fn choice(
                 .font(font(13., 600.).mono())
                 .color(color(if selected { theme::LINK } else { theme::TEXT })),
         );
-    let mut copy = col().grow(1.).min_w(0.).gap(3.).child(
-        text(&opt.text)
-            .font(font(14., 500.).lh(19.))
-            .color(color(theme::TEXT))
-            .wrap_anywhere(),
-    );
-    let badge = text("Recommended")
-        .font(type_scale::emphasis())
-        .color(color(theme::GREEN))
-        .shrink_by(0.);
-    line = line.child(marker);
-    if small && opt.recommended {
-        copy = copy.child(badge);
-        return line.child(copy);
-    }
-    line = line.child(copy);
-    if opt.recommended {
-        line = line.child(badge);
-    }
-    line
+    line.child(marker)
+        .child(
+            text(&opt.text)
+                .font(font(14., 500.).lh(19.))
+                .color(color(theme::TEXT))
+                .grow(1.)
+                .min_w(0.)
+                .wrap_anywhere(),
+        )
+        .children(opt.recommended.then(recommendation_star))
 }

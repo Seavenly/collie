@@ -363,43 +363,58 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     let mut head = controls::dialog_header(title, short || bounds[2] < 375., touch);
     if !d.list && items.len() > 1 {
         head = head.child(
-            chrome_button("decision-list", "All", false, |s, tx| {
-                if let Some(d) = &mut s.decisions {
-                    d.list = true;
-                    tx.focus_when_shown(CLOSE, true);
-                }
-            })
+            controls::icon_button(
+                "decision-list",
+                "All decisions",
+                controls::ActionIcon::List,
+                touch,
+                |s, tx| {
+                    if let Some(d) = &mut s.decisions {
+                        d.list = true;
+                        tx.focus_when_shown(CLOSE, true);
+                    }
+                },
+            )
             .disabled(busy),
         );
-    }
-    if let Some(i) = pos.filter(|_| bounds[2] > 375. && !d.list && items.len() > 1) {
-        head = head
-            .child(
-                controls::icon_button(
-                    "decision-prev",
-                    "Previous decision",
-                    controls::ActionIcon::Back,
-                    touch,
-                    |s, tx| cycle(s, tx, false),
+        if let Some(i) = pos.filter(|_| bounds[2] > 375.) {
+            let pager = row()
+                .key("decision-pager")
+                .items_center()
+                .shrink_by(0.)
+                .radius(6.)
+                .fill(color(theme::PANEL))
+                .child(
+                    controls::icon_button(
+                        "decision-prev",
+                        "Previous decision",
+                        controls::ActionIcon::Back,
+                        touch,
+                        |s, tx| cycle(s, tx, false),
+                    )
+                    .disabled(busy),
                 )
-                .disabled(busy),
-            )
-            .child(
-                text(format!("{} / {}", i + 1, items.len()))
-                    .font(type_scale::control())
-                    .color(color(theme::MUTED))
-                    .shrink_by(0.),
-            )
-            .child(
-                controls::icon_button(
-                    "decision-next",
-                    "Next decision",
-                    controls::ActionIcon::Forward,
-                    touch,
-                    |s, tx| cycle(s, tx, true),
+                .child(
+                    text(format!("{} / {}", i + 1, items.len()))
+                        .font(type_scale::control())
+                        .color(color(theme::TEXT))
+                        .shrink_by(0.),
                 )
-                .disabled(busy),
-            );
+                .child(
+                    controls::icon_button(
+                        "decision-next",
+                        "Next decision",
+                        controls::ActionIcon::Forward,
+                        touch,
+                        |s, tx| cycle(s, tx, true),
+                    )
+                    .disabled(busy),
+                );
+            head = head.child(pager);
+        }
+        if !touch {
+            head = head.child(rune::el().key("decision-close-gap").w(6.));
+        }
     }
     head = head.child(controls::close_button(CLOSE, touch, close));
     let mut discussion = false;
@@ -543,11 +558,17 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 ));
             if let Some(opt) = options.into_iter().find(|o| o.recommended) {
                 bar = bar.child(rune::el().grow(1.)).child(
-                    text(format!("Recommended · {}", opt.label))
-                        .font(type_scale::emphasis())
-                        .color(color(theme::GREEN))
+                    row()
+                        .items_center()
+                        .gap(5.)
                         .min_w(0.)
-                        .truncate(),
+                        .child(reading::recommendation_star())
+                        .child(
+                            text(&opt.label)
+                                .font(type_scale::emphasis())
+                                .color(color(theme::TEXT))
+                                .truncate(),
+                        ),
                 );
             }
             tabs = tabs.child(bar).child(divider());
@@ -621,19 +642,17 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     if j > 0 {
                         choices = choices.child(divider());
                     }
-                    let mut label = col().gap(3.).child(
-                        text(&opt.label)
-                            .font(type_scale::title())
-                            .color(color(theme::TEXT))
-                            .wrap_anywhere(),
-                    );
-                    if opt.recommended {
-                        label = label.child(
-                            text("Recommended")
-                                .font(type_scale::emphasis())
-                                .color(color(theme::GREEN)),
-                        );
-                    }
+                    let label = row()
+                        .items_center()
+                        .gap(6.)
+                        .child(
+                            text(&opt.label)
+                                .font(type_scale::title())
+                                .color(color(theme::TEXT))
+                                .min_w(0.)
+                                .wrap_anywhere(),
+                        )
+                        .children(opt.recommended.then(reading::recommendation_star));
                     let description = text(&opt.text)
                         .font(font(14., 400.))
                         .color(color(theme::PROSE))

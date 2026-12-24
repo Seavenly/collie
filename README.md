@@ -1103,9 +1103,11 @@ Mac or use the optional **Ctrl-A** then **I** prefix. The inbox spans
 connected hosts. Ready requests from the focused session come first, followed
 by other ready requests, then items waiting on agents. Within each group,
 blocking requests come first, then the oldest requests. **This session** and
-**Other session** identify where each request belongs, including in **All**.
+**Other session** identify where each request belongs, including in **All decisions**.
 The position counter includes requests waiting on agents. **J** and **K** switch
-requests outside the editor. **All** shows the full queue. Select anywhere on an option row to draft an editable answer
+requests outside the editor. The **All decisions** list icon shows the full queue.
+A star marks the agent’s recommended option. Select anywhere on an option row
+to draft an editable answer
 or write your own. The question and choices appear together, followed by
 context. For longer context or replies, start each point on a new line
 with `- `. Keep paths and lists of IDs on their own lines. **Ask follow-up** saves immediately and moves the request

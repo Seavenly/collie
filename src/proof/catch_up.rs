@@ -258,11 +258,21 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     check_scope(rt, "question", "This session")?;
     let elements = rt.elements();
-    for (key, name) in [("decision-prev", "Previous decision"), ("decision-next", "Next decision")] {
+    for (key, name) in [
+        ("decision-list", "All decisions"),
+        ("decision-prev", "Previous decision"),
+        ("decision-next", "Next decision"),
+    ] {
         ensure!(elements.iter().any(|node| node.key.as_deref() == Some(key)
             && node.label.as_deref() == Some(name) && node.help.as_deref() == Some(name)),
             "Missing accessible navigation control {name}");
     }
+    ensure!(
+        elements.iter().filter(|node| node.label.as_deref() == Some("Recommended")
+            && node.help.as_deref() == Some("Recommended") && node.visible[2] > 0.).count() == 1
+            && !elements.iter().any(|node| node.text.as_deref() == Some("Recommended")),
+        "Only the recommended choice should have a labeled star"
+    );
     screenshot(rt, &dir.join("inbox-current.png"))?;
     tap(rt, "decision-next")?;
     check_scope(rt, "retry", "This session")?;

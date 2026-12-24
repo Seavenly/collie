@@ -617,6 +617,7 @@ pub(crate) enum ActionIcon {
     Close,
     Back,
     Forward,
+    List,
 }
 
 /// A secondary action in a dialog header, drawn as a 16-point vector icon in
@@ -643,6 +644,9 @@ pub(crate) fn icon_button(
         ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
         ActionIcon::Back => stroke("M10 3L5 8L10 13"),
         ActionIcon::Forward => stroke("M6 3L11 8L6 13"),
+        ActionIcon::List => stroke(
+            "M2 3.5H2.5 M5.5 3.5H14 M2 8H2.5 M5.5 8H14 M2 12.5H2.5 M5.5 12.5H14",
+        ),
     };
     let size = target_size(touch, 28.);
     chrome_button(key, "", false, action)
