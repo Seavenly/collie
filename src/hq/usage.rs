@@ -54,6 +54,19 @@ pub struct Window {
     pub used: f32,
     pub resets_at: Option<u64>,
     pub duration_seconds: Option<u64>,
+    /// What a spend allowance has used of what it allows, in each unit the
+    /// provider reports. Rolling windows have none.
+    #[serde(default)]
+    pub amounts: Vec<Amount>,
+}
+
+/// An amount spent of an allowance. `unit` is a currency code such as `USD`,
+/// or `credits`.
+#[derive(Deserialize)]
+pub struct Amount {
+    pub used: f64,
+    pub limit: f64,
+    pub unit: String,
 }
 
 impl Worker {

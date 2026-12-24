@@ -232,14 +232,28 @@ The bar shows the percentage used. Its tick marks how much of
 the quota window has elapsed, so you can see how usage compares with an
 even pace. The tick appears on active windows with a known duration and reset.
 
+Plans with a monthly allowance, such as business seats, show **Monthly
+spend** instead of or beside the rolling windows. It reads like the
+provider's own usage page: the dollars spent of the dollars allowed and,
+for Codex, the credits used of the credits allowed. Its tick marks how
+much of the month has passed.
+
 On the Rex host, Collie Server reads Codex limits from the installed Codex app
 server on demand and caches successful reads for 45 seconds. With an
 up-to-date HQ, **Refresh** bypasses that cache. Concurrent refreshes
-share the same check. Run
-`collie-hq setup-claude-usage` on the host to enable Claude Code’s usage
-status line. Collie shows the quota from the next normal Claude Code turn
-that reports one. The setup command preserves an existing status-line
-command and supplies the Collie recorder command for integrating it.
+share the same check. Codex reports a business allowance in credits.
+Collie prices a credit from ChatGPT's own usage estimate for the account's
+recent Codex threads, reads that price again every few hours, and never
+stores it. Without a price, the credits still show.
+
+Claude limits come from the account usage API that Claude Code's `/usage`
+reads. Collie Server signs in with Claude Code's own login on the host:
+the macOS login keychain, or `~/.claude/.credentials.json` on Linux. The
+first read on a Mac can ask to let `security` use the keychain item.
+Collie only reads the login and never refreshes it, so if Claude Code
+hasn't run for a while, Usage asks you to use Claude Code to renew it.
+No status line is needed. `collie-hq setup-claude-usage` removes the
+status line earlier releases installed and leaves any other one alone.
 
 See [Publish an Android update](#publish-an-android-update) to make a new
 build available through **Check for updates**.

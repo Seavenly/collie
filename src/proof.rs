@@ -1833,7 +1833,10 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(loading == loaded, "Usage controls moved on load: {loading:?} -> {loaded:?}");
     let usage = rt.accessibility_json().to_string();
     ensure!(!usage.contains("99% used"), "An expired window still looks active");
-    for expected in ["59% left", "99.9% used · 0.1% left", "Reset passed", "6d 13h", "Resets in"] {
+    for expected in [
+        "59% left", "99.9% used · 0.1% left", "Reset passed", "6d 13h", "Resets in", "Monthly spend",
+        "$125.00 of $500.00 · 500 of 2,000 credits", "$12.34 of $50.00",
+    ] {
         ensure!(usage.contains(expected), "Missing usage detail {expected}");
     }
     rt.set_viewport((195.0, 460.0), 1.0);

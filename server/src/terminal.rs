@@ -35,7 +35,7 @@ enum Action {
     },
     /// Test a workspace upgrade on an in-memory copy without changing the database
     CheckUpgrade { database: PathBuf },
-    /// Record Claude Code usage windows on this host
+    /// Remove the Claude Code status line earlier releases used for usage
     SetupClaudeUsage,
     #[command(hide = true)]
     RecordClaude { root: PathBuf },

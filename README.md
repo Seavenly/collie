@@ -802,10 +802,14 @@ Use **Home**, **End**, **Page Up** and **Page Down** to read long lists in
 Usage and Settings. If a refresh fails, Collie shows the error above the
 last available reading. Choose **Refresh** to try again.
 
-Opening the dialog can reuse the last Codex reading for 45 seconds. With
-the matching HQ installed, **Refresh** requests a fresh reading. Claude
-limits come from the last status line update on that host. See
-[Android account limits](android/README.md#account-limits) for setup.
+Opening the dialog can reuse the last reading for 45 seconds. With
+the matching HQ installed, **Refresh** requests a fresh reading. Codex
+limits come from the Codex app server on that host. Claude limits come
+from the account usage API that Claude Code's `/usage` reads, using
+Claude Code's own sign-in on the host. Plans with a monthly allowance
+show **Monthly spend**: the amount spent of the amount allowed, in dollars
+and, for Codex, credits. See
+[Android account limits](android/README.md#account-limits) for details.
 
 <a id="collie-server-preview"></a>
 

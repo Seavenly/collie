@@ -407,11 +407,16 @@ Commands given only a Rex block ID ask Rex to resolve the session. The server ch
 a report's registration and opens its file before honoring a cached revision.
 Interactive HTML retains a sandbox separate from the static report page.
 
-The Rust usage endpoint shares concurrent Codex checks, keeps the last good
-reading on failure and filters expired or malformed Claude windows.
-`collie-server setup-claude-usage` preserves existing status lines. New
-recorders reference their exact release so they keep working across rollback.
-Keep the release directory for any configured recorder.
+The Rust usage endpoint shares concurrent checks, keeps the last good
+reading on failure and filters expired or malformed windows. Codex limits
+come from the Codex app server; a business plan's credits are priced from
+ChatGPT's per-thread usage estimate, cached in memory for six hours.
+Claude limits come from Claude's account usage API with Claude Code's own
+login, which Collie reads and never refreshes. Provider replies are
+projected to meter fields only. `collie-server setup-claude-usage` removes
+the Claude status line earlier releases installed. The hidden
+`record-claude` command stays as a silent no-op for status lines that
+still call it.
 
 ### Agent launches
 

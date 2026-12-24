@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use collie::hq::usage::{Account, Provider, Snapshot, Source, Window};
+use collie::hq::usage::{Account, Amount, Provider, Snapshot, Source, Window};
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
@@ -267,6 +267,41 @@ fn usage_summary(used: f32) -> String {
     }
 }
 
+// Group thousands so large allowances stay readable: 12,345.67.
+fn grouped(value: f64, decimals: usize) -> String {
+    let fixed = format!("{:.*}", decimals, value.max(0.0));
+    let (whole, fraction) = fixed.split_once('.').map_or((fixed.as_str(), None), |(w, f)| (w, Some(f)));
+    let mut out = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    if let Some(fraction) = fraction {
+        out.push('.');
+        out.push_str(fraction);
+    }
+    out
+}
+
+fn quantity(value: f64, unit: &str) -> String {
+    match unit {
+        "USD" => format!("${}", grouped(value, 2)),
+        "credits" => grouped(value, if value < 10.0 && value.fract() != 0.0 { 1 } else { 0 }),
+        code => format!("{} {code}", grouped(value, 2)),
+    }
+}
+
+fn amount(amount: &Amount) -> String {
+    let suffix = if amount.unit == "credits" { " credits" } else { "" };
+    format!(
+        "{} of {}{suffix}",
+        quantity(amount.used, &amount.unit),
+        quantity(amount.limit, &amount.unit)
+    )
+}
+
 fn meter(window: &Window, now: u64) -> El {
     let used = window.used.clamp(0.0, 100.0);
     let ink = if used >= 95.0 {
@@ -332,6 +367,13 @@ fn meter(window: &Window, now: u64) -> El {
                         .child(el().w(0.0).grow(100.0 - point))
                 })),
         )
+        .children((!window.amounts.is_empty()).then(|| {
+            let spent: Vec<_> = window.amounts.iter().map(amount).collect();
+            text(spent.join(" · "))
+                .font(font(12.0, 500.0).mono())
+                .wrap()
+                .color(color(theme::TEXT))
+        }))
         .child(label(&reset).wrap().label(pace.map_or_else(
             || reset.clone(),
             |point| format!("{reset}. Even usage pace: {point:.0}%"),
@@ -482,7 +524,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     label(format!(
                         "{} usage isn’t available on this host.{}",
                         provider.name(),
-                        if provider == Provider::Claude { " Claude Code reports limits after a turn with its usage status line enabled." } else { "" }
+                        if provider == Provider::Claude { " Sign in to Claude Code on this host to see its limits." } else { "" }
                     ))
                     .wrap()
                     .padding(6.0),
@@ -516,8 +558,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .press_on_return(),
         );
     }
-    // Reserve space for both providers before the first response. Refresh
-    // and Close must stay put when a window expires or a provider is missing.
+    // Reserve space for both providers and their spend before the first
+    // response. Refresh and Close must stay put when a window expires or a
+    // provider is missing.
     let height = (height - 12.).max(action_height);
     let panel = crate::ui::controls::dialog("usage-dialog", "Agent usage", theme::CHROME)
         .modal_tx(true, close)
@@ -529,7 +572,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .max_h(height);
     let panel = if s.hq_worker.is_some() {
         content = content.grow(1.);
-        panel.h(height.min(368. + action_height + if tabs.is_some() { action_height } else { 0. }))
+        panel.h(height.min(472. + action_height + if tabs.is_some() { action_height } else { 0. }))
     } else {
         panel
     };
@@ -634,6 +677,16 @@ mod tests {
         }
         assert!(reset_time(u64::MAX).is_none());
     }
+}
+
+#[test]
+fn spend_amounts_read_like_the_providers_own_pages() {
+    let row = |used, limit, unit: &str| amount(&Amount { used, limit, unit: unit.into() });
+    assert_eq!(row(1234.5, 20000.0, "USD"), "$1,234.50 of $20,000.00");
+    assert_eq!(row(0.004, 5.0, "USD"), "$0.00 of $5.00");
+    assert_eq!(row(98765.4, 1_000_000.0, "credits"), "98,765 of 1,000,000 credits");
+    assert_eq!(row(2.5, 40.0, "credits"), "2.5 of 40 credits");
+    assert_eq!(row(12.0, 300.0, "EUR"), "12.00 EUR of 300.00 EUR");
 }
 
 #[test]

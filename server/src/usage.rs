@@ -1,7 +1,8 @@
 //! Project only the public quota fields. Never expose provider diagnostics,
-//! request IDs or arbitrary data from a status-line payload.
+//! request IDs, logins or arbitrary data from a provider reply.
 mod claude;
 mod codex;
+mod http;
 use crate::{Service, host, snapshot};
 use axum::{
     http::{HeaderMap, StatusCode, header},
@@ -13,6 +14,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 const MAX: u64 = 1024 * 1024;
+/// How long a credit price holds before it is read again, and how long to wait
+/// after a failed read.
+const RATE_FOR: Duration = Duration::from_secs(6 * 3600);
+const RATE_RETRY: Duration = Duration::from_secs(15 * 60);
 
 fn seconds(n: &Value) -> Option<i64> {
     n.as_i64().filter(|n| *n > 0)
@@ -25,6 +30,37 @@ fn window(label: &str, used: &Value, reset: &Value, duration: Option<i64>) -> Op
     Some(json!({"label":label,"used":used,"resets_at":seconds(reset),"duration_seconds":duration}))
 }
 
+/// A spend allowance: the meter shows the share used, capped at 100%, and
+/// `amounts` carry what was spent of what is allowed in each unit.
+fn spend(
+    label: &str,
+    fraction: f64,
+    reset: i64,
+    duration: i64,
+    amounts: &[Value],
+) -> Option<Value> {
+    if !fraction.is_finite() || fraction < 0.0 || duration <= 0 {
+        return None;
+    }
+    let used = (fraction * 100.0).min(100.0);
+    Some(json!({
+        "label": label, "used": used, "resets_at": seconds(&json!(reset)),
+        "duration_seconds": duration, "amounts": amounts,
+    }))
+}
+
+/// The end of the calendar month containing `now` in `zone`, and its length.
+fn monthly(now: i64, zone: &jiff::tz::TimeZone) -> Option<(i64, i64)> {
+    use jiff::ToSpan;
+    let today = jiff::Timestamp::from_second(now)
+        .ok()?
+        .to_zoned(zone.clone());
+    let start = today.first_of_month().ok()?.start_of_day().ok()?;
+    let end = start.checked_add(1.month()).ok()?;
+    let (start, end) = (start.timestamp().as_second(), end.timestamp().as_second());
+    Some((end, end - start))
+}
+
 fn account(provider: &str, windows: Vec<Value>, captured: Option<i64>) -> Option<Value> {
     (!windows.is_empty())
         .then(|| json!({"provider":provider,"label":"","windows":windows,"captured_at":captured}))
@@ -34,35 +70,89 @@ fn account(provider: &str, windows: Vec<Value>, captured: Option<i64>) -> Option
 struct Cache {
     last: Option<Instant>,
     codex: Option<Value>,
-    failed: bool,
+    claude: Option<Value>,
+    messages: Vec<&'static str>,
+    rate: Option<(f64, Instant)>,
+    rate_tried: Option<Instant>,
 }
 
 #[derive(Default)]
 pub(crate) struct Reader(Mutex<Cache>);
 
+impl Cache {
+    /// A credit price, read again once it is old and not retried too soon.
+    async fn rate(&mut self) -> Option<f64> {
+        let now = Instant::now();
+        let fresh = self
+            .rate
+            .filter(|(_, at)| now.duration_since(*at) < RATE_FOR);
+        let waiting = self
+            .rate_tried
+            .is_some_and(|at| now.duration_since(at) < RATE_RETRY);
+        if fresh.is_none() && !waiting {
+            self.rate_tried = Some(now);
+            if let Ok(Some(rate)) = codex::rate().await {
+                self.rate = Some((rate, now));
+            }
+        }
+        self.rate.map(|(rate, _)| rate)
+    }
+
+    async fn read_codex(&mut self) -> Option<&'static str> {
+        let Some(program) = host::executable("codex") else {
+            self.codex = None;
+            return None;
+        };
+        // Keep the last reading when a refresh fails.
+        let Ok(result) = codex::read(program).await else {
+            return Some("Could not refresh Codex usage from this host.");
+        };
+        let rate = if codex::meters(&result, None)
+            .iter()
+            .any(|m| m["amounts"].is_array())
+        {
+            self.rate().await
+        } else {
+            None
+        };
+        let now = jiff::Timestamp::now().as_second();
+        self.codex = account("codex", codex::meters(&result, rate), Some(now));
+        None
+    }
+
+    async fn read_claude(&mut self) -> Option<&'static str> {
+        match claude::read().await {
+            Ok(claude::Reading::Account(account)) => self.claude = Some(account),
+            Ok(claude::Reading::Missing) => self.claude = None,
+            Ok(claude::Reading::Expired) => {
+                self.claude = None;
+                return Some(
+                    "Claude Code's sign-in on this host has expired. Use Claude Code to renew it.",
+                );
+            }
+            Err(_) => return Some("Could not refresh Claude usage from this host."),
+        }
+        None
+    }
+}
+
 impl Reader {
-    async fn current(&self, force: bool) -> (Option<Value>, bool) {
+    async fn current(&self, force: bool) -> (Vec<Value>, Option<String>) {
         let requested = Instant::now();
         let mut cache = self.0.lock().await;
-        let ttl = Duration::from_secs(if cache.failed { 15 } else { 45 });
-        if let Some(last) = cache.last
-            && (requested <= last || (!force && requested.duration_since(last) < ttl))
-        {
-            return (cache.codex.clone(), cache.failed);
+        let ttl = Duration::from_secs(if cache.messages.is_empty() { 45 } else { 15 });
+        let reuse = cache.last.is_some_and(|last| {
+            requested <= last || (!force && requested.duration_since(last) < ttl)
+        });
+        if !reuse {
+            let codex = cache.read_codex().await;
+            let claude = cache.read_claude().await;
+            cache.messages = codex.into_iter().chain(claude).collect();
+            cache.last = Some(Instant::now());
         }
-        cache.failed = false;
-        if let Some(program) = host::executable("codex") {
-            match codex::read(program).await {
-                Ok(meters) => {
-                    cache.codex = account("codex", meters, Some(jiff::Timestamp::now().as_second()))
-                }
-                Err(_) => cache.failed = true,
-            }
-        } else {
-            cache.codex = None;
-        }
-        cache.last = Some(Instant::now());
-        (cache.codex.clone(), cache.failed)
+        let accounts = cache.codex.iter().chain(&cache.claude).cloned().collect();
+        let message = (!cache.messages.is_empty()).then(|| cache.messages.join(" "));
+        (accounts, message)
     }
 }
 
@@ -76,21 +166,52 @@ pub(crate) async fn get(service: &Service, headers: &HeaderMap) -> Result<Respon
             .split(',')
             .any(|p| p.trim().eq_ignore_ascii_case("no-cache"))
     });
-    let (codex, failed) = service.usage.current(refresh).await;
-    let root = service.root.clone();
-    let headers = headers.clone();
-    tokio::task::spawn_blocking(move || {
-        let accounts: Vec<_> = codex.into_iter().chain(claude::read(&root)).collect();
-        let message = failed.then_some("Could not refresh Codex usage from this host.");
-        snapshot::response(
-            json!({"accounts":accounts,"message":message})
-                .to_string()
-                .into_bytes(),
-            &headers,
-            snapshot::Representation::Legacy,
-        )
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    let (accounts, message) = service.usage.current(refresh).await;
+    snapshot::response(
+        json!({"accounts":accounts,"message":message})
+            .to_string()
+            .into_bytes(),
+        headers,
+        snapshot::Representation::Legacy,
+    )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_month_runs_from_its_first_midnight_to_the_next() {
+        let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let now = "2031-03-15T12:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        let (end, length) = monthly(now, &zone).unwrap();
+        let start = "2031-03-01T00:00:00+01:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        // March in Berlin loses an hour to daylight saving time.
+        assert_eq!(
+            end,
+            "2031-04-01T00:00:00+02:00"
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .as_second()
+        );
+        assert_eq!(length, end - start);
+        assert_eq!(length, 31 * 86400 - 3600);
+    }
+
+    #[test]
+    fn spend_caps_the_meter_but_keeps_the_amounts() {
+        let amounts = [json!({"used": 130.0, "limit": 100.0, "unit": "USD"})];
+        let over = spend("Monthly spend", 1.3, 2_000_000_000, 86400, &amounts).unwrap();
+        assert_eq!(over["used"], 100.0);
+        assert_eq!(over["amounts"][0]["used"], 130.0);
+        assert!(spend("Monthly spend", f64::NAN, 1, 1, &[]).is_none());
+        assert!(spend("Monthly spend", 0.5, 1, 0, &[]).is_none());
+    }
 }

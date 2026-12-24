@@ -143,9 +143,14 @@ from Tasks to Commands and two notification searches.
   It also moves to the middle of the draft, keeps Japanese composition
   active over three sizes, and commits it once. Very short windows can
   shrink the shortcut strip to keep the editor and Send reachable.
-- Run `python3 scripts/test-usage.py target/debug/collie artifacts/usage`.
-  The fixture serves a stale 99% quota, active five-hour windows and
-  a weekly limit. The dialog hides the expired percentage and shows
+- Build Collie Server, then run
+  `python3 scripts/test-usage.py target/debug/collie artifacts/usage`.
+  Loopback fixtures stand in for Claude's usage API and ChatGPT's thread
+  estimates, with throwaway logins and sample allowances. The proof checks
+  monthly spend in dollars and credits, a price read once and reused, an
+  expired Claude login that never reaches the API, and that tokens and
+  request IDs stay out of the response. The fixture serves a stale 99%
+  quota, active five-hour windows and a weekly limit. The dialog hides the expired percentage and shows
   remaining capacity and reset times. A separate timed run let an active
   limit expire with the dialog open. It disappeared on the local tick.
 - `COLLIE_STATUS_MOTION_PROOF=1` in demo mode covers notification
