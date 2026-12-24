@@ -18,10 +18,11 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     private var serviceRequested = false
 
     private var feeds = JSONObject()
+    private val preferences = activity.getPreferences(Activity.MODE_PRIVATE)
     private var delivery = "" to false
-    private val push = ColliePush(activity, emit) { ready ->
+    private var quiet: Boolean? = null
+    private val push = ColliePush(activity, emit) {
         if (CollieNotificationDelivery.isOwner(this)) {
-            emit(JSONObject().put("push", ready).toString())
             syncBackgroundConnection()
         }
     }
@@ -68,13 +69,19 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     private fun syncBackgroundConnection() {
         val shouldRun = CollieNotificationDelivery.serviceDemand(this, available, enabled, permission()) ?: return
         push.sync(feeds, shouldRun)
-        val next = (if (shouldRun) push.delivery(feeds) else "") to (shouldRun && push.canRetry)
+        val listener = preferences.getBoolean("listenerFallback", false)
+        val suppressReaders = !CollieAlertDeliveryState.needsListener(shouldRun, push.ready, listener)
+        if (quiet != suppressReaders) {
+            quiet = suppressReaders
+            emit(JSONObject().put("push", suppressReaders).toString())
+        }
+        val next = (if (shouldRun) JSONObject(push.delivery(feeds)).put("listener", listener).toString() else "") to (shouldRun && push.canRetry)
         if (next != delivery) {
             delivery = next
             emit(JSONObject().put("delivery", delivery.first).put("retryPush", delivery.second).toString())
         }
         val service = Intent(activity, CollieAlertService::class.java)
-        if (!shouldRun || push.ready) {
+        if (suppressReaders) {
             if (serviceRequested || CollieAlertService.running) activity.stopService(service)
             if (serviceRequested) activity.cancelCollieAlertServiceStart()
             serviceRequested = false
@@ -137,6 +144,14 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         val command = JSONObject(raw)
         when (command.optString("op")) {
             "pushResult" -> push.result(command)
+            "relayChoice" -> {
+                push.toggle(feeds, command)
+                syncBackgroundConnection()
+            }
+            "listenerFallback" -> {
+                preferences.edit().putBoolean("listenerFallback", command.getBoolean("value")).apply()
+                syncBackgroundConnection()
+            }
             "retryPush" -> {
                 push.retry()
                 syncBackgroundConnection()

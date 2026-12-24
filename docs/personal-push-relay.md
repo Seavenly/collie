@@ -1,67 +1,61 @@
-# Personal push relay plan
+# Personal push relay
 
-Proposed only. The [current Android setup](../android/PUSH.md) still uses direct
-FCM delivery from each HQ. The goal is to set up one sender at home and enroll
-additional personal machines during normal pairing.
+Use a private relay for personal machines that can reach it over HTTPS.
+Keep work profiles on their own direct sender or leave them in-app only.
+Enabling a personal route gives the relay timing and device routing metadata.
+Message text is encrypted by the originating server for the phone.
 
-## 1. Configure the home server once
+## Home
 
-Run a standalone relay under a separate service identity with a small persistent
-SQLite volume and a dedicated Firebase sender credential. Keep the real HTTPS
-origin in private runtime configuration outside the checkout. Use
-`https://push.example.invalid` in examples. Keep the origin, credentials and
-phone registrations out of source, APK resources, screenshots and diagnostics.
-Treat the public hostname as discoverable.
+The primary profile needs a [working direct sender](../android/PUSH.md#add-push-to-another-rex-server).
+Use a separate relay service with its own Firebase sender in the same project,
+persistent private storage and a trusted registrar public key. Configure the
+primary Rust service with COLLIE_PUSH_REGISTRAR pointing to an owner-only
+JSON file outside the checkout. Its fields are:
 
-Expose only the submission endpoint through the existing reverse proxy. Limit
-request sizes, request rates and timeouts there. Keep registration, token
-rotation and revocation private via the home HQ over the existing authenticated
-SSH connection. Keep Rex and HQ bound to their current private interfaces.
-The relay must accept only a fixed data-only envelope. It chooses the FCM
-destination from its own records and never accepts arbitrary Firebase messages.
+- `origin` - canonical HTTPS origin such as `https://push.example.invalid`, without a trailing slash
+- `epoch` - the relay's 32 lowercase hexadecimal generation identifier
+- `seed` - standard base64 encoding of the 32-byte Ed25519 registrar seed
 
-## 2. Pair personal machines
+Only Home holds the registrar seed. Restart the service after setup. Keep
+the origin, keys, device records and private deployment settings out of
+source, APK resources, logs and screenshots.
 
-1. The phone registers its current FCM token through the trusted home HQ. The
-   phone learns the public relay origin from that private configuration.
-2. During Add server, show a per-server **Use personal relay** choice. Require
-   explicit enrollment for each machine. Leave existing direct senders intact
-   and never enroll unrelated or work machines automatically.
-3. The new HQ generates a signing key locally. The phone binds its public key
-   to a single device route via home HQ, then gives the new HQ the relay
-   origin, route and its own per-server encryption binding over verified SSH.
-   Only the relay needs the Firebase sender credential. The new HQ needs
-   outbound HTTPS access to the relay, even while the phone sleeps.
-4. Verify reachability and authorization during setup. If home HQ is offline,
-   keep the terminal usable, show pending enrollment and retry on reconnect.
-   Rotate the phone token centrally without re-pairing each machine.
+## Additional personal machines
 
-## 3. Deliver and recover
+1. Install the Rust server and pair over verified SSH with server access.
+   Leave direct Firebase credentials unset on the secondary.
+2. Enable **Phone alerts** and open **Settings → Notifications**. Check
+   that Home reports **Direct push**. Turn on **Use personal relay** only
+   under the intended machine. Direct senders retain priority.
+3. Check for **Personal relay** and test with the app in the background.
+   A status reflects registration at the last check. It cannot confirm
+   Android displayed the alert. For **Relay pending**, check both server
+   connections, the network route from the secondary and the relay's TLS
+   certificate, then use **Retry push**.
 
-HQ encrypts the existing event locally and signs the submission, including the
-route, expiry and unique event ID. The relay checks authorization, freshness,
-size and replay protection before forwarding. The phone verifies the binding
-and deduplicates events before display. Log aggregate outcomes only.
+The secondary creates an owner-only relay.seed. Android forwards its public
+key and a random binding to Home. Home resolves its own registered phone
+token and signs a short-lived POST to /v1/enroll. The phone passes the
+origin, epoch and a separate encryption secret to the secondary. The
+secondary checks /health before pinning relay.json. Its relay.sqlite3 is
+separate from push.sqlite3. The secondary submits signed encrypted events
+to /v1/events without requiring Home to stay online during delivery.
+Retries use a stable delivery ID. Events expire after ten minutes.
 
-Give each server independent alert health. A failed registration must leave
-healthy registrations intact. Never silently start a persistent listener or
-switch relay. Offer the listener only by explicit choice. Retry transient
-failures with bounded backoff until the existing ten-minute expiry. Keep the
-in-app inbox available for missed events. Removing a server immediately blocks
-its binding locally. Show remote revocation as pending until acknowledged.
+Reopen Collie after a Firebase token change. Registrations renew on resume
+after a day and expire after 30 days. Turn off the switch while both hosts
+are connected to remove the sender and revoke its route. The phone drops
+the key locally and retries pending revocations through the original Home.
+A disconnected sender's local record can survive until expiry. Changing
+Home requires a fresh opt-in. To change a pinned relay, revoke first,
+stop the secondary, securely archive its relay files and enroll again.
 
-## 4. Roll out and verify
+## Rollback
 
-- Start with one secondary personal HQ. Keep the existing home sender on
-  direct delivery. Ensure each event has just one delivery path.
-- Test unknown senders, wrong routes, duplicate and expired events, revoked
-  keys, token refresh, relay downtime, restart and recovery. Verify the public
-  proxy cannot reach registration, management or terminal endpoints.
-- Check that the repository, build output and logs contain no real relay
-  configuration. Verify an unenrolled HQ sends nothing to the relay.
-- On a locked phone using cellular data, confirm one alert per event, correct
-  server navigation and no persistent listener. Check that a failing host
-  leaves other notifications working. Distinguish FCM acceptance from actual
-  display on the phone.
-- Roll back by disabling the route and explicitly restoring direct push on
-  hosts with sender credentials. Leave other hosts on in-app alerts.
+Turn off personal routes before rolling back. Restore the previous binary
+with the installer rollback command. Remove only the registrar setting to
+disable new enrollments on Home. Existing direct credentials and registry
+stay in place. Disable routes on the relay itself for immediate cutoff if
+Home is unavailable. The optional live listener displays an ongoing Android
+notification whenever push does not cover all connected servers.

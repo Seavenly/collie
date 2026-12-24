@@ -731,11 +731,11 @@ impl Worker {
     }
 
     #[cfg(all(target_os = "android", collie_webview))]
-    pub(crate) fn register_push(&self, registration: serde_json::Value) -> Result<bool> {
+    pub(crate) fn register_push(&self, registration: serde_json::Value) -> Result<serde_json::Value> {
         let response: serde_json::Value = self
             .client_for("")?
             .post_json("/v1/push/register", Some(registration))?;
-        Ok(response["registered"] == true)
+        Ok(response)
     }
 
     pub fn from_environment(wake: impl Fn() + Send + Sync + 'static) -> Result<Option<Self>> {

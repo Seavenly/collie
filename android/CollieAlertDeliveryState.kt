@@ -11,6 +11,13 @@ internal class CollieAlertDeliveryState {
     private val latestCompletion = mutableMapOf<String, String>()
 
     companion object {
+        fun needsListener(requested: Boolean, covered: Boolean, optedIn: Boolean) =
+            requested && !covered && optedIn
+
+        fun offerRelay(primary: Boolean, selected: Boolean, registrar: Boolean,
+                       connected: Boolean, pending: Boolean, direct: Boolean) =
+            !primary && (selected || (registrar && connected && !pending && !direct))
+
         const val ACTIVITY = "collie-attention"
         const val COMPLETIONS = "collie-completions"
 

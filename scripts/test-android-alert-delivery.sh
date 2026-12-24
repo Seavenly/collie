@@ -8,6 +8,20 @@ cat > "$stage/AlertDeliveryTest.kt" <<'KOTLIN'
 package dev.collie.prototype
 
 fun main() {
+    for (alerts in listOf(false, true)) for (covered in listOf(false, true)) {
+        check(!CollieAlertDeliveryState.needsListener(alerts, covered, false))
+        check(CollieAlertDeliveryState.needsListener(alerts, covered, true) == (alerts && !covered))
+    }
+    with(CollieAlertDeliveryState) {
+        check(offerRelay(false, false, true, true, false, false))
+        check(!offerRelay(true, false, true, true, false, false))
+        check(!offerRelay(false, false, false, true, false, false))
+        check(!offerRelay(false, false, true, false, false, false))
+        check(!offerRelay(false, false, true, true, true, false))
+        check(!offerRelay(false, false, true, true, false, true))
+        // Removal stays available when Home is offline.
+        check(offerRelay(false, true, false, false, false, false))
+    }
     // Blocked channels are independent of app-wide notification permission.
     fun blocked(vararg muted: String) = CollieAlertDeliveryState.blockedChannel { it in muted }
     check(blocked() == null)

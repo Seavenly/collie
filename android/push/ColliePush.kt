@@ -25,149 +25,212 @@ internal class ColliePush(
     private val changed: (Boolean) -> Unit,
 ) {
     private val app = activity.applicationContext
+    private var allEligible = false
     private var request = ""
     private var current = ""
-    private var labels = emptyMap<String, String>()
-    private var pending: JSONObject? = null
+    private var failure = ""
+    private var statuses = JSONObject()
+    private var home = false
     private var renewed = app.store().getLong("renewed", 0L)
+    private var lastTry = 0L
     var ready = false
         private set
 
-    private var failure = ""
-    private var failedServer: String? = null
+    private fun scope(feed: JSONObject) = feed.getString("scope")
+    private fun choice(feed: JSONObject) = "relay." + scope(feed)
+    private fun opted(feed: JSONObject) = app.store().getString(choice(feed), "").orEmpty()
 
-    // Keep diagnostics local. Never include tokens, endpoints or registration payloads.
     fun delivery(feeds: JSONObject): String {
-        if (ready) return "Push alerts active"
-        fun name(id: String) = feeds.optJSONObject(id)?.optString("label")?.takeIf { it.isNotBlank() }
-            ?: "This server"
-        val missing = feeds.keys().asSequence().firstOrNull { !feeds.getJSONObject(it).optBoolean("hq") }
-        val reason = when {
-            missing != null -> "${name(missing)} needs Collie Server for push."
-            request.isNotEmpty() -> "Setting up push…"
-            failedServer != null -> "${name(checkNotNull(failedServer))} could not register for push."
-            else -> failure.ifEmpty { "Push is unavailable." }
+        val rows = org.json.JSONArray()
+        for (id in feeds.keys().asSequence().sorted()) {
+            val feed = feeds.getJSONObject(id)
+            val selected = opted(feed).isNotEmpty()
+            val mode = when {
+                !feed.optBoolean("hq") -> "Needs Collie Server"
+                request.isNotEmpty() -> "Connecting…"
+                statuses.optString(id) == "direct" -> "Direct push"
+                statuses.optString(id) == "relay" -> "Personal relay"
+                selected -> "Relay pending"
+                else -> "In-app only"
+            }
+            rows.put(JSONObject().put("id", id).put("scope", scope(feed))
+                .put("name", feed.optString("label").ifBlank { if (id.isEmpty()) "Home" else "Server" })
+                .put("mode", mode).put("selected", selected)
+                .put("choice", CollieAlertDeliveryState.offerRelay(id.isEmpty(), selected, home,
+                    feed.optBoolean("hq"), request.isNotEmpty(), statuses.has(id))))
         }
-        return "Live listener · $reason"
+        val note = when {
+            app.store().getStringSet("revocations", emptySet()).orEmpty().isNotEmpty() -> "Removal pending. Reconnect Home to retry."
+            request.isNotEmpty() -> ""
+            else -> failure
+        }
+        return JSONObject().put("rows", rows).put("note", note).toString()
     }
 
-    val canRetry: Boolean get() = !ready && request.isEmpty() && current != "-" && failure.isNotEmpty()
+    val canRetry: Boolean get() = request.isEmpty() && (!ready || pendingRemovals().isNotEmpty())
 
-    fun retry() {
-        if (canRetry) current = ""
-    }
+    fun retry() { if (canRetry) { current = ""; renewed = 0L } }
 
-    fun close() {
-        request = ""
-        pending = null
-    }
+    fun close() { request = "" }
 
     fun resume() {
-        if (System.currentTimeMillis() - renewed > 86400000L || storeChanged()) current = ""
+        val now = System.currentTimeMillis()
+        if (now - lastTry > 60000 && (!ready || now - renewed > 86400000L || storeChanged() ||
+                pendingRemovals().isNotEmpty())) current = ""
     }
 
     private fun storeChanged() = app.store().getBoolean("refresh", false)
+    private fun pendingRemovals() = app.store().getStringSet("revocations", emptySet()).orEmpty().toMutableSet()
+
+    fun toggle(feeds: JSONObject, command: JSONObject) {
+        val id = command.getString("id")
+        val feed = feeds.optJSONObject(id) ?: return
+        if (id.isEmpty() || scope(feed) != command.getString("scope")) return
+        val edit = app.store().edit()
+        if (opted(feed).isNotEmpty()) edit.remove(choice(feed))
+        else {
+            if (!CollieAlertDeliveryState.offerRelay(false, false, home, feed.optBoolean("hq"),
+                    request.isNotEmpty(), statuses.has(id))) return
+            edit.putString(choice(feed), scope(feeds.optJSONObject("") ?: return))
+        }
+        edit.apply()
+        current = ""
+    }
+
+    private fun save(devices: JSONObject) {
+        val encoded = CollieCredentialCrypto.crypt("push", true, devices.toString().toByteArray()).encode()
+        check(app.store().edit().putString("devices", encoded).commit())
+    }
 
     fun sync(feeds: JSONObject, enabled: Boolean) {
         val servers = feeds.keys().asSequence().sorted().toList()
-        val eligible = enabled && servers.isNotEmpty() && servers.all { feeds.getJSONObject(it).optBoolean("hq") }
-        val key = if (eligible) servers.joinToString { it + "/" + feeds.getJSONObject(it).getString("scope") } else "-"
-        val nextLabels = if (eligible) servers.associateWith {
-            feeds.getJSONObject(it).optString("label")
-        } else emptyMap()
-        val renamed = labels != nextLabels
-        labels = nextLabels
-        if (current == key) {
-            // A rename leaves the binding and any in-flight registration intact.
-            if (renamed && ready) runCatching { updateLabels(app.devices()) }
-            return
-        }
+        val key = if (enabled) servers.joinToString { id ->
+            val feed = feeds.getJSONObject(id)
+            "$id/${scope(feed)}/${feed.optBoolean("hq")}/${opted(feed)}/${feed.optString("label")}"
+        } else "-"
+        if (current == key) return
         close()
-        failure = ""
-        failedServer = null
         current = key
-        val stored = runCatching { app.devices() }.getOrDefault(JSONObject())
-        val same = eligible && stored.length() == servers.size && servers.all {
-            stored.optJSONObject(it)?.optString("scope") == feeds.getJSONObject(it).getString("scope")
-        }
-        if (same && !storeChanged() && System.currentTimeMillis() - renewed in 0L..86400000L) {
-            runCatching { updateLabels(stored) }
-            ready = true
-            changed(true)
+        lastTry = System.currentTimeMillis()
+        failure = ""
+        ready = false
+        home = false
+        statuses = JSONObject()
+        val stored = runCatching { app.devices() }.getOrElse {
+            failure = "Unlock your phone and retry push."
+            changed(false)
             return
         }
-        if (!same) {
-            app.store().edit().remove("devices").apply()
-            ready = false
-            changed(false)
-            val remove = JSONObject()
-            for (server in stored.keys()) {
-                val device = stored.getJSONObject(server)
-                if (device.getString("scope") == feeds.optJSONObject(server)?.optString("scope")) {
-                    remove.put(server, JSONObject().put("scope", device.getString("scope")).put("registration",
-                        JSONObject().put("binding", device.getString("binding")).put("remove", true)))
-                }
+        val revoke = pendingRemovals()
+        val removals = JSONObject()
+        for (id in stored.keys().asSequence().toList()) {
+            val device = stored.getJSONObject(id)
+            val feed = feeds.optJSONObject(id)
+            val same = feed != null && scope(feed) == scope(device)
+            val registrar = device.optString("homeScope")
+            if (enabled && feed != null && same && opted(feed) == registrar) {
+                device.put("label", feed.optString("label"))
+                continue
             }
-            if (remove.length() > 0 && !eligible) emit(JSONObject().put("register", remove).toString())
+            stored.remove(id)
+            if (registrar.isNotEmpty()) revoke.add(registrar + ":" + device.getString("binding"))
+            if (same) removals.put(id, JSONObject().put("scope", scope(device)).put("registration",
+                JSONObject().put("binding", device.getString("binding")).put("remove", true)))
         }
-        if (!eligible) return
+        app.store().edit().putStringSet("revocations", revoke).apply()
+        for (entry in revoke) {
+            removals.put("remove:$entry", JSONObject().put("relay", true)
+                .put("homeScope", entry.substringBefore(':')).put("registration", JSONObject()
+                    .put("binding", entry.substringAfter(':')).put("remove", true)))
+        }
+        if (removals.length() > 0) emit(JSONObject().put("request", "remove").put("register", removals).toString())
+        if (!enabled) {
+            app.store().edit().remove("devices").remove("renewed").apply()
+            changed(false)
+            return
+        }
+        val eligible = servers.filter { feeds.getJSONObject(it).optBoolean("hq") }
+        allEligible = eligible.size == servers.size
+        for (id in eligible) {
+            val feed = feeds.getJSONObject(id)
+            if (!stored.has(id)) {
+                stored.put(id, JSONObject().put("scope", scope(feed)).put("label", feed.optString("label"))
+                    .put("binding", UUID.randomUUID().toString().replace("-", ""))
+                    .put("homeScope", opted(feed))
+                    .put("secret", ByteArray(32).also { SecureRandom().nextBytes(it) }.encode()))
+            }
+        }
+        if (runCatching { save(stored) }.isFailure) {
+            failure = "Could not save push settings."
+            changed(false)
+            return
+        }
+        if (eligible.isEmpty()) { changed(false); return }
+        if (!storeChanged() && lastTry - renewed in 0L..86400000L &&
+            eligible.all { stored.getJSONObject(it).optBoolean("active") }) {
+            for (id in eligible) statuses.put(id, if (opted(feeds.getJSONObject(id)).isEmpty()) "direct" else "relay")
+            home = stored.optJSONObject("")?.optBoolean("registrar") == true
+            ready = eligible.size == servers.size
+            changed(ready)
+            return
+        }
         val id = UUID.randomUUID().toString()
         request = id
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (request == id) finish(false, "Push registration timed out.")
-        }, 30000L + 12000L * servers.size)
+            if (request == id) finish("Push registration timed out.")
+        }, 30000L + 38000L * eligible.size)
+        changed(false)
         runCatching {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 if (request != id) return@addOnCompleteListener
                 val project = FirebaseApp.getInstance().options.projectId
                 if (!task.isSuccessful || project.isNullOrBlank()) {
-                    finish(false, "Could not get a Firebase token.")
+                    finish("Could not get a Firebase token.")
                     return@addOnCompleteListener
                 }
-                val devices = JSONObject()
                 val registrations = JSONObject()
-                for (server in servers) {
-                    val scope = feeds.getJSONObject(server).getString("scope")
-                    val device = stored.optJSONObject(server)?.takeIf { it.getString("scope") == scope }
-                        ?: JSONObject().put("scope", scope)
-                            .put("binding", UUID.randomUUID().toString().replace("-", ""))
-                            .put("secret", ByteArray(32).also { SecureRandom().nextBytes(it) }.encode())
-                    devices.put(server, device)
-                    val registration = JSONObject(pushRegistration(
-                        device::getString, task.result, project,
-                    ))
-                    registrations.put(server, JSONObject().put("scope", scope).put("registration", registration))
+                for (server in eligible) {
+                    val device = stored.getJSONObject(server)
+                    val registrar = device.optString("homeScope")
+                    val registration = JSONObject(pushRegistration(device::getString, task.result, project))
+                    registrations.put(server, JSONObject().put("scope", scope(device))
+                        .put("relay", registrar.isNotEmpty()).put("homeScope", registrar).put("registration", registration))
                 }
-                pending = devices
                 emit(JSONObject().put("request", id).put("register", registrations).toString())
             }
-        }.onFailure { finish(false, "Firebase is unavailable.") }
+        }.onFailure { finish("Firebase is unavailable.") }
     }
 
     fun result(command: JSONObject) {
+        val results = command.optJSONObject("results") ?: return
+        if (command.optString("request") == "remove") {
+            val pending = pendingRemovals()
+            pending.removeAll { results.optJSONObject("remove:$it")?.optBoolean("ok") == true }
+            app.store().edit().putStringSet("revocations", pending).apply()
+            changed(ready)
+            return
+        }
         if (request.isEmpty() || command.optString("request") != request) return
-        failedServer = if (command.isNull("failedServer")) null else command.getString("failedServer")
-        finish(command.optBoolean("ok"), "Push registration failed.")
+        runCatching {
+            val devices = app.devices()
+            for (server in devices.keys()) {
+                val device = devices.getJSONObject(server)
+                val result = results.optJSONObject(server)
+                val ok = result?.optBoolean("ok") == true
+                device.put("active", ok).put("registrar", result?.optBoolean("registrar") == true)
+                if (ok) statuses.put(server, if (device.optString("homeScope").isEmpty()) "direct" else "relay")
+            }
+            save(devices)
+            home = devices.optJSONObject("")?.optBoolean("registrar") == true
+            ready = allEligible && statuses.length() == devices.length() && devices.length() > 0
+            renewed = if (ready) System.currentTimeMillis() else 0L
+            app.store().edit().putLong("renewed", renewed).remove("refresh").apply()
+            finish("")
+        }.onFailure { finish("Could not save push registration.") }
     }
 
-    private fun updateLabels(devices: JSONObject) {
-        if (labels.all { (id, label) -> devices.optJSONObject(id)?.optString("label") == label }) return
-        app.store().edit().putString("devices", encryptedDevices(devices)).apply()
-    }
-
-    private fun encryptedDevices(devices: JSONObject): String {
-        for ((id, label) in labels) devices.getJSONObject(id).put("label", label)
-        return CollieCredentialCrypto.crypt("push", true, devices.toString().toByteArray()).encode()
-    }
-
-    private fun finish(success: Boolean, reason: String) {
-        failure = if (success) "Could not save push registration." else reason
-        ready = success && runCatching {
-            app.store().edit().putString("devices", encryptedDevices(checkNotNull(pending)))
-                .putLong("renewed", System.currentTimeMillis()).remove("refresh").commit()
-        }.getOrDefault(false)
-        if (!ready) app.store().edit().remove("devices").apply()
-        renewed = if (ready) System.currentTimeMillis() else 0L
+    private fun finish(reason: String) {
+        failure = reason
         close()
         changed(ready)
     }
@@ -195,6 +258,12 @@ class CollieMessaging : FirebaseMessagingService() {
             require('~' !in local && CollieNotificationDelivery.idPattern.matches(id))
             val active = devices().optJSONObject(server) ?: return
             if (active.optString("binding") == binding) {
+                // FCM may retry a previously accepted encrypted event.
+                val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest("$binding/$local/${payload.getLong("at")}".toByteArray()).encode()
+                val recent = store().getString("recent", "").orEmpty().split(',').filter { it.isNotEmpty() }
+                if (fingerprint in recent) return
+                store().edit().putString("recent", (recent.takeLast(63) + fingerprint).joinToString(",")).apply()
                 CollieNotificationDelivery.show(this, id, active.getString("scope"),
                     payload.getString("title"), active.optString("label"), payload)
             }

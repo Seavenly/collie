@@ -69,8 +69,8 @@ The original connection stays available and can be disconnected.
   `python3 scripts/collie-setup.py --install-server` to start the existing
   service or install [Rust Collie Server](#install-collie-server) on a new host.
   The setup code contains no credentials. Use `--install-hq` for a new
-  Python installation. For Phone alerts without an ongoing
-  listener notification, [configure push on every HQ host](android/PUSH.md#add-push-to-another-rex-server).
+  Python installation. For background alerts, use [direct push](android/PUSH.md#add-push-to-another-rex-server)
+  or opt personal hosts into the [private relay](docs/personal-push-relay.md).
   Pairing alone does not configure the sender.
 
 Collie keeps one list of agents, spaces, pinned tasks, alerts and archived

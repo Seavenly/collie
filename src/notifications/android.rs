@@ -5,13 +5,13 @@ use super::background_lease::{Access, Lease};
 use crate::{
     State,
     android_host::{alerts_enabled, set_alerts},
-    ssh::{HqForward, Identity, SshProfile},
     backend::{
         Backend, Session,
         catalog::{Read, Reader},
     },
     command_ui::CommandView,
     hq::{Attention, Worker},
+    ssh::{HqForward, Identity, SshProfile},
     ui::chrome_button,
 };
 use jni::{
@@ -202,6 +202,79 @@ fn inbox<R>(f: impl FnOnce(&mut Inbox) -> R) -> R {
     f(INBOX.lock().unwrap().get_or_insert_with(Inbox::default))
 }
 
+// Only relay opt-ins bound to the current home and remote profiles may
+// cross this boundary. Never give the home server the secondary's secret.
+fn register_devices(
+    connections: &Connections,
+    registrations: &serde_json::Map<String, Value>,
+) -> Value {
+    let send = |id: &str, scope: &Value, body: Value| -> Option<Value> {
+        let connection = connections.get(id)?;
+        if scope != &connection.scope {
+            return None;
+        }
+        connection._hq.as_ref()?.0.register_push(body).ok()
+    };
+    let mut results = json!({});
+    for (id, item) in registrations {
+        if item["relay"] == true {
+            continue;
+        }
+        if let Some(reply) = send(id, &item["scope"], item["registration"].clone())
+            && reply["registered"] == true
+        {
+            results[id] = json!({"ok":true,"registrar":reply["registrar"]==true});
+        }
+    }
+    for (id, item) in registrations {
+        if item["relay"] != true {
+            continue;
+        }
+        let reg = &item["registration"];
+        let binding = &reg["binding"];
+        let home_scope = &item["homeScope"];
+        if reg["remove"] == true {
+            let _ = send(id, &item["scope"], reg.clone());
+            if let Some(reply) = send(
+                "",
+                home_scope,
+                json!({"op":"enroll","remove":true,"binding":binding}),
+            ) && reply["registered"] == true
+            {
+                results[id] = json!({"ok":true});
+            }
+            continue;
+        }
+        let attempt = || -> Option<()> {
+            if results[""]["registrar"] != true || &registrations.get("")?["scope"] != home_scope {
+                return None;
+            }
+            let prepared = send(id, &item["scope"], json!({"op":"prepare"}))?;
+            let key = prepared["key"].as_str()?;
+            let home = &registrations.get("")?["registration"]["binding"];
+            let grant = send(
+                "",
+                home_scope,
+                json!({"op":"enroll","home":home,"binding":binding,"key":key}),
+            )?;
+            if grant["registered"] != true {
+                return None;
+            }
+            // A local opaque identifier replaces the phone token on a relay sender.
+            let activated = send(
+                id,
+                &item["scope"],
+                json!({"op":"activate","origin":grant["origin"],
+                "epoch":grant["epoch"],"key":key,"binding":binding,"secret":reg["secret"],
+                "project":reg["project"],"token":binding}),
+            )?;
+            (activated["registered"] == true && activated["mode"] == "relay").then_some(())
+        };
+        results[id] = json!({"ok":attempt().is_some()});
+    }
+    results
+}
+
 fn dispatch(data: Value) {
     let _ = crate::android_host::dispatch("dispatchCollieAlerts", &data.to_string());
 }
@@ -309,8 +382,12 @@ pub extern "system" fn Java_dev_collie_prototype_CollieAlertService_networkAvail
     let connections = background(|state| {
         let interest = crate::android_host::interest();
         let (_, attached) = state.service.as_ref()?;
-        if interest.visible || !interest.alerts || !state.connection.is_held()
-            || !env.is_same_object(attached.as_obj(), &service).unwrap_or(false)
+        if interest.visible
+            || !interest.alerts
+            || !state.connection.is_held()
+            || !env
+                .is_same_object(attached.as_obj(), &service)
+                .unwrap_or(false)
         {
             return None;
         }
@@ -371,26 +448,11 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
             let registrations = registrations.clone();
             let request = event["request"].clone();
             std::thread::spawn(move || {
-                let mut failed_server = None;
-                let ok = active.upgrade().is_some_and(|connections| {
-                    let mut ok = !registrations.is_empty();
-                    for (id, item) in registrations {
-                        let registered = connections.get(&id).is_some_and(|connection| {
-                            item["scope"] == connection.scope
-                                && connection._hq.as_ref().is_some_and(|(worker, _)| {
-                                    worker
-                                        .register_push(item["registration"].clone())
-                                        .unwrap_or(false)
-                                })
-                        });
-                        if !registered {
-                            failed_server.get_or_insert(id);
-                            ok = false;
-                        }
-                    }
-                    ok
-                });
-                dispatch(json!({"op":"pushResult","request":request,"ok":ok,"failedServer":failed_server}));
+                let result = active
+                    .upgrade()
+                    .map(|connections| register_devices(&connections, &registrations))
+                    .unwrap_or_default();
+                dispatch(json!({"op":"pushResult","request":request,"results":result}));
             });
         });
         return;
@@ -398,10 +460,15 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
     if let Some(delivery) = event["delivery"].as_str() {
         crate::android_host::update_current(env, activity, |_| {
             let wake = inbox(|i| {
-                i.delivery = Some((delivery.to_owned(), event["retryPush"].as_bool().unwrap_or(false)));
+                i.delivery = Some((
+                    delivery.to_owned(),
+                    event["retryPush"].as_bool().unwrap_or(false),
+                ));
                 i.wake.clone()
             });
-            if let Some(wake) = wake { wake(); }
+            if let Some(wake) = wake {
+                wake();
+            }
         });
         return;
     }
@@ -464,13 +531,70 @@ pub(crate) fn delivery_status(s: &State) -> Option<El> {
     if !s.command.desktop_alerts() || !s.desktop_alerts.permission || status.is_empty() {
         return None;
     }
-    Some(rune::col().w_full().gap(4.)
-        .child(crate::ui::label(status).w_full().wrap_anywhere().role("status"))
-        .children(retry.then(|| {
-            chrome_button("retry-push", "Retry push", false, |_, _| {
-                dispatch(json!({"op":"retryPush"}));
-            }).h(44.)
-        })))
+    let report = serde_json::from_str::<Value>(status).ok()?;
+    let mut section = rune::col().w_full().gap(6.);
+    for row in report["rows"].as_array().into_iter().flatten() {
+        let name = row["name"].as_str()?;
+        let mode = row["mode"].as_str()?;
+        section = section.child(
+            crate::ui::label(&format!("{name} · {mode}"))
+                .w_full()
+                .wrap_anywhere()
+                .role("status"),
+        );
+        if row["choice"] == true {
+            let id = row["id"].as_str()?.to_owned();
+            let scope = row["scope"].clone();
+            section = section.child(
+                crate::ui::controls::setting_switch(
+                    &format!("relay-{id}"),
+                    "Use personal relay",
+                    row["selected"] == true,
+                    move |_, _| dispatch(json!({"op":"relayChoice","id":id,"scope":scope})),
+                )
+                .label(format!("Use personal relay for {name}"))
+                .px(5.)
+                .w_full()
+                .justify_between()
+                .h(44.),
+            );
+        }
+    }
+    if let Some(note) = report["note"].as_str().filter(|v| !v.is_empty()) {
+        section = section.child(
+            crate::ui::label(note)
+                .w_full()
+                .wrap_anywhere()
+                .role("status"),
+        );
+    }
+    let listener = report["listener"] == true;
+    Some(
+        section
+            .children(retry.then(|| {
+                chrome_button("retry-push", "Retry push", false, |_, _| {
+                    dispatch(json!({"op":"retryPush"}));
+                })
+                .h(44.)
+            }))
+            .child(
+                crate::ui::controls::setting_switch(
+                    "listener-fallback",
+                    "Live listener fallback",
+                    listener,
+                    move |_, _| dispatch(json!({"op":"listenerFallback","value":!listener})),
+                )
+                .px(5.)
+                .w_full()
+                .justify_between()
+                .h(44.),
+            )
+            .child(
+                crate::ui::label("Keeps a notification visible when push is unavailable.")
+                    .w_full()
+                    .wrap_anywhere(),
+            ),
+    )
 }
 
 pub(crate) fn controls(s: &State) -> Option<El> {
@@ -492,7 +616,7 @@ pub(crate) fn controls(s: &State) -> Option<El> {
         .h(44.0)
         .press_on_return()
         .checked(enabled)
-        .help("Get completion alerts and keep listening while Collie is in the background"),
+        .help("Get background alerts from registered servers"),
     )
 }
 
@@ -571,7 +695,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     });
     let changed = permission.is_some_and(|(allowed, blocked)| {
         let previous = std::mem::replace(&mut s.blocked_alert_channel, blocked);
-        std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed || previous != blocked
+        std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed
+            || previous != blocked
     }) || delivery_changed;
     if let Some((id, scope, reply)) = activation {
         let server = crate::server_id::server_of(&id);

@@ -66,16 +66,16 @@ The bridge is a one-time upgrade. Future releases go to the app feed only.
 ## Collie Server and legacy HQ setup
 
 Follow [Add push to another Rex server](#add-push-to-another-rex-server)
-for the first host and each additional host. Set `COLLIE_FCM_CREDENTIALS`
+for direct delivery. For additional personal hosts see the [relay guide](../docs/personal-push-relay.md). Set `COLLIE_FCM_CREDENTIALS`
 to the service account file in the host service environment. Collie Server
 also recognizes `RUNE_REX_FCM_CREDENTIALS` for older installations. With
-neither setting, the server leaves push disabled. The Rust service reuses
+neither setting, push requires explicit relay enrollment. The Rust service reuses
 the HQ device registry and runs the sender itself. Keep the Python packages
 below for standalone HQ and rollback.
 
 Registration travels over the existing authenticated server connection. The
 sender requests FCM validation before accepting a registration. A server
-without support or a failed registration keeps the phone on live alerts.
+without a successful registration defaults to in-app alerts.
 The server stores token and key material in a private push.sqlite3 file.
 Protect this file and backups like credentials. Google receives routing
 metadata, a random binding and encrypted data. Titles and event IDs are
@@ -97,11 +97,10 @@ login or SSH key goes to Firebase.
 
 ## Add push to another Rex server
 
-Run this checklist on **each host** that supplies phone alerts. The sender
+Run this checklist on each **direct sender**. The sender
 runs in Collie Server. Pairing with `collie-setup.py --install-server` checks
-server access. Firebase setup and delivery checks are separate. A single
-host without a working sender keeps the phone on the shared
-foreground listener even when another host sends successfully.
+server access. Firebase setup and delivery checks are separate. For a personal server without Firebase credentials, use the
+[personal relay](../docs/personal-push-relay.md).
 
 1. Use the **existing Android app's Firebase project**. Confirm the Firebase
    Cloud Messaging API is enabled. Give this host a dedicated service account
@@ -214,10 +213,10 @@ PY
 ## Why the live listener appears
 
 With Phone alerts enabled, open **Settings → Notifications** to see the
-delivery mode. Push registration must succeed for every active alert feed.
-While registration is pending, or if one server lacks Collie Server or rejects
-registration, Collie uses a shared foreground listener. Android shows the
-ongoing listener notification until push takes over or alerts are disabled.
+delivery mode for each server. A failed registration leaves other senders
+working. **Live listener fallback** is off by default. Enable it only if
+you want an ongoing Android notification and live connections while any
+active server lacks push coverage.
 
 If the status names a server, check its Collie Server connection in **Servers**.
 **Retry push** retries a failed registration without disconnecting the
@@ -228,7 +227,7 @@ registration on one host cannot confirm readiness on the other hosts.
 
 Use a disposable Rex terminal on a host running Collie Server. Install a
 development build without Firebase, connect to that host, and enable
-**Phone alerts**. Grant notification permission. Check for the ongoing
+**Phone alerts**. Grant notification permission and enable **Live listener fallback**. Check for the ongoing
 listener notification before starting.
 
 1. With Collie open, run `collie-hq ask --notify "Foreground check?"`
