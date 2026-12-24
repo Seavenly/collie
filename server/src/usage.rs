@@ -2,7 +2,10 @@
 //! request IDs, logins or arbitrary data from a provider reply.
 mod claude;
 mod codex;
+mod history;
 mod http;
+mod store;
+mod transcripts;
 use crate::{Service, host, snapshot};
 use axum::{
     http::{HeaderMap, StatusCode, header},
@@ -90,7 +93,11 @@ struct Cache {
 }
 
 #[derive(Default)]
-pub(crate) struct Reader(Mutex<Cache>);
+pub(crate) struct Reader {
+    cache: Mutex<Cache>,
+    /// Held while the history is collected, so rounds never overlap.
+    collecting: std::sync::Arc<Mutex<()>>,
+}
 
 /// How long to leave the Claude account API alone after it limits Collie.
 const CLAUDE_QUIET: Duration = Duration::from_secs(5 * 60);
@@ -147,6 +154,12 @@ impl Codex {
         };
         let now = jiff::Timestamp::now().as_second();
         self.account = account("codex", codex::meters(&result, rate), Some(now));
+        let key = tokio::task::spawn_blocking(history::codex_account)
+            .await
+            .unwrap_or_default();
+        if let Some(account) = &mut self.account {
+            account["account"] = json!(key);
+        }
         None
     }
 }
@@ -159,7 +172,13 @@ impl Claude {
             return Some(LIMITED);
         }
         match claude::read().await {
-            Ok(claude::Reading::Account(account)) => self.account = Some(account),
+            Ok(claude::Reading::Account(mut account)) => {
+                let key = tokio::task::spawn_blocking(history::claude_account)
+                    .await
+                    .unwrap_or_default();
+                account["account"] = json!(key);
+                self.account = Some(account);
+            }
             Ok(claude::Reading::Missing) => self.account = None,
             Ok(claude::Reading::Expired) => {
                 self.account = None;
@@ -182,9 +201,13 @@ impl Claude {
 }
 
 impl Reader {
-    async fn current(&self, force: bool) -> (Vec<Value>, Option<String>) {
+    async fn current(
+        &self,
+        root: &std::path::Path,
+        force: bool,
+    ) -> (Vec<Value>, Option<String>, Option<f64>) {
         let requested = Instant::now();
-        let mut cache = self.0.lock().await;
+        let mut cache = self.cache.lock().await;
         let ttl = Duration::from_secs(if cache.messages.is_empty() { 45 } else { 15 });
         let reuse = cache.last.is_some_and(|last| {
             requested <= last || (!force && requested.duration_since(last) < ttl)
@@ -195,6 +218,22 @@ impl Reader {
             let (codex, claude) = tokio::join!(codex.read(), claude.read());
             cache.messages = codex.into_iter().chain(claude).collect();
             cache.last = Some(Instant::now());
+            let fresh: Vec<_> = [
+                (codex.is_none(), "codex", &cache.codex.account),
+                (claude.is_none(), "claude", &cache.claude.account),
+            ]
+            .into_iter()
+            .filter_map(|(ok, provider, account)| Some((provider, account.clone().filter(|_| ok)?)))
+            .collect();
+            let root = root.to_owned();
+            let _ = tokio::task::spawn_blocking(move || {
+                for (provider, account) in fresh {
+                    if let Err(error) = history::record(&root, provider, &account) {
+                        eprintln!("Usage history: could not record {provider} spend: {error:#}");
+                    }
+                }
+            })
+            .await;
         }
         let accounts = cache
             .codex
@@ -204,11 +243,51 @@ impl Reader {
             .cloned()
             .collect();
         let message = (!cache.messages.is_empty()).then(|| cache.messages.join(" "));
-        (accounts, message)
+        (accounts, message, cache.codex.rate.map(|(rate, _)| rate))
+    }
+
+    /// Collect the history now, unless a round is already running. Waits at
+    /// most `wait`; a slower round finishes in the background.
+    async fn collect(&self, root: std::sync::Arc<std::path::PathBuf>, wait: Option<Duration>) {
+        let Ok(guard) = self.collecting.clone().try_lock_owned() else {
+            return;
+        };
+        let round = tokio::spawn(async move {
+            history::collect(root.as_ref().clone()).await;
+            drop(guard);
+        });
+        match wait {
+            Some(wait) => drop(tokio::time::timeout(wait, round).await),
+            None => drop(round.await),
+        }
     }
 }
 
-pub(crate) async fn get(service: &Service, headers: &HeaderMap) -> Result<Response, StatusCode> {
+/// Collect the history in the background while the server runs, and record
+/// the accounts' spend about once a day even when nobody opens the dialog.
+pub(crate) fn start(service: Service) {
+    tokio::spawn(async move {
+        // Let startup settle before the first round.
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        loop {
+            service.usage.collect(service.root.clone(), None).await;
+            let root = service.root.clone();
+            let due = tokio::task::spawn_blocking(move || history::reading_due(&root))
+                .await
+                .unwrap_or(false);
+            if due {
+                service.usage.current(&service.root, true).await;
+            }
+            tokio::time::sleep(history::EVERY).await;
+        }
+    });
+}
+
+pub(crate) async fn get(
+    service: &Service,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, StatusCode> {
     if !snapshot::authorized(headers, &service.authorization) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -218,9 +297,41 @@ pub(crate) async fn get(service: &Service, headers: &HeaderMap) -> Result<Respon
             .split(',')
             .any(|p| p.trim().eq_ignore_ascii_case("no-cache"))
     });
-    let (accounts, message) = service.usage.current(refresh).await;
+    let status = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, _)| key == "status");
+    if status {
+        let root = service.root.clone();
+        let problems = tokio::task::spawn_blocking(move || history::problems(&root))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return snapshot::response(
+            json!({"problems": problems}).to_string().into_bytes(),
+            headers,
+            snapshot::Representation::Legacy,
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    let month = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .find(|(key, _)| key == "month")
+        .map(|(_, value)| history::parse_month(&value).ok_or(StatusCode::BAD_REQUEST))
+        .transpose()?
+        .unwrap_or_else(history::this_month);
+    if refresh {
+        service
+            .usage
+            .collect(service.root.clone(), Some(Duration::from_secs(8)))
+            .await;
+    }
+    let (accounts, message, credit) = service.usage.current(&service.root, refresh).await;
+    let root = service.root.clone();
+    let history = tokio::task::spawn_blocking(move || history::month(&root, &month, credit))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .inspect_err(|error| eprintln!("Usage history unavailable: {error:#}"))
+        .ok();
     snapshot::response(
-        json!({"accounts":accounts,"message":message})
+        json!({"accounts":accounts,"message":message,"history":history})
             .to_string()
             .into_bytes(),
         headers,

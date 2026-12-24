@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the local HQ usage route and shared Collie usage dialog.
+"""Verify the local HQ usage route, its history, and the shared usage dialog.
 
 Claude and ChatGPT account APIs are simulated on loopback, and Codex is a
 fixture program. Logins are throwaway files, so no real account is read. All
@@ -21,6 +21,31 @@ from urllib.request import Request, urlopen
 CLAUDE_TOKEN = "fixture-claude-token"
 CHATGPT_TOKEN = "fixture-chatgpt-token"
 THREAD = "00000000-0000-4000-8000-00000000c0de"
+CLAUDE_SESSION = "00000000-0000-4000-8000-0000000c1a0d"
+
+
+def collie_sessions(state):
+    """Record one Codex and one Claude session as Collie's own."""
+    import sqlite3
+    db = sqlite3.connect(state / "attention.sqlite3")
+    for provider, agent, title in (("codex", THREAD, "Fixture task"), ("claude", CLAUDE_SESSION, "Fixture review")):
+        db.execute(
+            "INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (f"{provider}-fixture", provider, agent, "session-fixture", "block-fixture", "/fixture/web-app", title))
+    db.commit()
+    db.close()
+
+
+def claude_reply(log, message, output):
+    """Append one Claude Code reply, written as two records as Claude Code does."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    record = {"type": "assistant", "timestamp": at, "effort": "high", "sessionId": CLAUDE_SESSION,
+              "message": {"id": message, "model": "claude-sonnet-5-5", "role": "assistant",
+                          "content": [{"type": "text", "text": "private reply text"}],
+                          "usage": {"input_tokens": 1200, "output_tokens": output,
+                                    "cache_read_input_tokens": 40000, "cache_creation_input_tokens": 800}}}
+    with log.open("a") as file:
+        file.write(json.dumps(record) + "\n" + json.dumps(record) + "\n")
 
 
 def provider_api(reset, weekly, calls, limited):
@@ -83,27 +108,49 @@ def prove(root, binary, output):
     codex.write_text(f"""#!{sys.executable}
 import json
 import sys
+import time
 from pathlib import Path
-usage = Path(__file__).with_name("used")
-used = int(usage.read_text()) if usage.exists() else 41
-if used == 43:
-    # The next refresh fails once, with a previous meter still available.
-    usage.write_text("-1")
-elif used == -1:
-    usage.write_text("44")
-    sys.exit(1)
+here = Path(__file__).parent
+usage = here / "used"
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
-hello = json.loads(input())
-assert hello["method"] == "initialize"
-print(json.dumps({{"id": hello["id"], "result": {{}}}}), flush=True)
-assert json.loads(input())["method"] == "initialized"
-read = json.loads(input())
-assert read["method"] == "account/rateLimits/read"
-print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
-    "primary": {{"usedPercent": used, "windowDurationMins": 300, "resetsAt": {reset}}},
-    "secondary": {{"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": {expired}}},
-    "individualLimit": {{"unit": "credit", "limit": "2000", "used": "500", "resetsAt": {credits_reset}}},
-}}}}}}), flush=True)
+
+def reply(request, result):
+    print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if method == "initialize":
+        reply(request, {{}})
+    elif method == "account/rateLimits/read":
+        used = int(usage.read_text()) if usage.exists() else 41
+        if used == 43:
+            # The next refresh fails once, with a previous meter still available.
+            usage.write_text("-1")
+        elif used == -1:
+            usage.write_text("44")
+            sys.exit(1)
+        reply(request, {{"rateLimits": {{
+            "primary": {{"usedPercent": used, "windowDurationMins": 300, "resetsAt": {reset}}},
+            "secondary": {{"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": {expired}}},
+            "individualLimit": {{"unit": "credit", "limit": "2000", "used": "500", "resetsAt": {credits_reset}}},
+        }}}})
+    elif method == "account/usage/read":
+        thread = (request.get("params") or {{}}).get("threadId")
+        if thread is None:
+            today = time.strftime("%Y-%m-%d")
+            reply(request, {{"summary": {{}}, "dailyUsageBuckets": [{{"startDate": today, "tokens": 5000000}}]}})
+            continue
+        # Codex reports a thread's usage so far; it grows with each turn.
+        turns = here / "turns"
+        n = int(turns.read_text()) if turns.exists() else 1
+        reply(request, {{"summary": {{}}, "threadUsage": {{
+            "threadId": thread, "estimatedUsageCreditsMicros": n * 2_000_000, "groups": [{{
+                "model": "gpt-fixture", "reasoningEffort": "high", "speed": "standard",
+                "inputTokens": n * 3000, "cachedInputTokens": n * 2000, "netNewInputTokens": n * 1000,
+                "outputTokens": n * 100, "totalTokens": n * 3100, "estimatedUsageCreditsMicros": n * 2_000_000,
+            }}],
+        }}}})
 """)
     codex.chmod(0o700)
     config = root / "claude"
@@ -160,6 +207,7 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
             assert address.startswith("127.0.0.1:"), address
             origin = f"http://{address}"
             token_path = root / "state" / "collie-hq" / "token"
+            collie_sessions(root / "state" / "collie-hq")
             try:
                 urlopen(origin + "/v1/usage", timeout=3)
             except HTTPError as error:
@@ -199,6 +247,19 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
             request.add_header("Cache-Control", "no-cache")
             with urlopen(request, timeout=10) as response:
                 assert json.load(response)["accounts"][0]["windows"][0]["used"] == 42, "Refresh served stale usage"
+            # That refresh began counting this host's Collie sessions. Replies
+            # from then on are counted; one written as two records counts once.
+            time.sleep(1.1)
+            project = config / "projects" / "-fixture-web-app"
+            project.mkdir(parents=True)
+            claude_log = project / f"{CLAUDE_SESSION}.jsonl"
+            claude_reply(claude_log, "msg-1", 300)
+            subagents = project / CLAUDE_SESSION / "subagents"
+            subagents.mkdir(parents=True)
+            claude_reply(subagents / "agent-a1.jsonl", "msg-2", 100)
+            (root / "turns").write_text("2")
+            rollout = sessions / f"rollout-2031-01-02T09-00-00-{THREAD}.jsonl"
+            os.utime(rollout, (time.time() + 5, time.time() + 5))
             # The credit price is read once and reused, not on every refresh.
             assert calls.count("/backend-api/wham/usage/thread_usage/query") == 1, calls
             assert calls.count("/api/oauth/usage") == 2, calls
@@ -216,8 +277,51 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
             with urlopen(request, timeout=10) as response:
                 data = json.load(response)
             assert data["message"] is None and data["accounts"][0]["windows"][0]["used"] == 41, data
-            (root / "used").write_text("43")
             print("PASS HQ reads account limits and spend from provider APIs and limits the response to meter fields")
+            with urlopen(request, timeout=20) as response:
+                data = json.load(response)
+            history = {p["provider"]: p for p in data["history"]["providers"]}
+            today = time.strftime("%Y-%m-%d")
+            assert data["history"]["month"] == today[:7], data["history"]
+            codex_history, claude_history = history["codex"], history["claude"]
+            assert codex_history["problem"] is None and claude_history["problem"] is None, history
+            # The thread was new to Collie, so all of its use counts: two turns.
+            assert codex_history["days"] == [{"day": today, "input": 2000, "cached": 4000, "cache_write": 0, "output": 200}], codex_history
+            assert codex_history["models"][0]["label"] == "gpt-fixture" and codex_history["models"][0]["cost"] == 4_000_000
+            # Four credits at the account's own price of $0.25 a credit.
+            assert abs(codex_history["models"][0]["usd"] - 1.0) < 1e-9, codex_history["models"]
+            assert codex_history["tasks"][0]["title"] == "Fixture task" and codex_history["tasks"][0]["repo"] == "web-app"
+            assert codex_history["accounts"][0]["tokens"] == 5_000_000, codex_history["accounts"]
+            spend = codex_history["accounts"][0]["spend"][0]
+            assert (spend["used"], spend["limit"], spend["unit"], spend["usd"]) == (500.0, 2000.0, "credits", 125.0), spend
+            assert claude_history["days"] == [{"day": today, "input": 2400, "cached": 80000, "cache_write": 1600, "output": 400}], claude_history
+            assert claude_history["models"][0]["label"] == "Sonnet 5.5" and claude_history["models"][0]["effort"] == "high"
+            assert claude_history["tasks"][0]["title"] == "Fixture review" and claude_history["tasks"][0]["sessions"] == 1
+            # Claude reports no account total, so what ran outside Collie is unknown.
+            assert all(a["tokens"] is None for a in claude_history["accounts"]), claude_history["accounts"]
+            text = json.dumps(data)
+            for private in ("private reply text", "fixture-account", "/fixture/web-app", str(config)):
+                assert private not in text, private
+            stored = subprocess.run(["sqlite3", str(root / "state" / "collie-hq" / "usage.sqlite3"), ".dump"],
+                                    capture_output=True, text=True, check=True).stdout
+            assert "private reply text" not in stored and "fixture-account" not in stored
+            print("PASS HQ counts what Collie's own sessions used, by day, model and task, and keeps only numbers")
+            # A Claude Code release that changes its session format stops the
+            # count rather than miscounting, and says so.
+            with (subagents / "agent-a1.jsonl").open("a") as file:
+                file.write(json.dumps({"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                       "message": {"id": "msg-3", "model": "claude-sonnet-5-5", "tokens": {"in": 5}}}) + "\n")
+            with urlopen(request, timeout=20) as response:
+                data = json.load(response)
+            claude_history = next(p for p in data["history"]["providers"] if p["provider"] == "claude")
+            assert claude_history["problem"] == "format", claude_history
+            assert claude_history["days"][0]["output"] == 400, "An unreadable reply changed the count"
+            status = Request(origin + "/v1/usage?status=1", headers={
+                "Authorization": f"Bearer {token_path.read_text().strip()}"})
+            with urlopen(status, timeout=10) as response:
+                assert json.load(response) == {"problems": [{"provider": "claude", "problem": "format"}]}
+            print("PASS HQ reports a changed session format instead of miscounting")
+            (root / "used").write_text("43")
             subprocess.run([str(binary), "--proof", str(output)], env=dict(
                 env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="1",
                 COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),

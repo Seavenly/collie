@@ -780,7 +780,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
         .children((touch && !s.compact_layout).then(|| {
             row().key("inspector-device-tools").h(44.0).items_center().px(8.0).fill(color(theme::CHROME))
                 .child(label("Details").grow(1.0).min_w(0.0))
-                .child(crate::usage_ui::button())
+                .child(crate::usage_ui::button(s))
         }))
         .children((hq || !touch).then_some(header))
         .child(divider().key("inspector-rule"));

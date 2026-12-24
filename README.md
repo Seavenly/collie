@@ -88,7 +88,8 @@ primary Collie Server. Today, Review and Epic use that source. Disconnecting it 
 those feeds unavailable until you reconnect or choose another primary.
 An alert for a daily brief on another server stays in Notifications.
 Make its server primary to open the brief.
-Usage is shown separately per server so a shared subscription is counted once.
+In **Usage**, **All hosts** adds the servers together and counts an account
+seen from several of them once; each server also has its own tab.
 
 The original socket, SSH bundle or Android profile and existing task keys stay
 in place. Collie remembers enabled connections and the selected terminal on
@@ -812,8 +813,43 @@ limits come from the Codex app server on that host. Claude limits come
 from the account usage API that Claude Code's `/usage` reads, using
 Claude Code's own sign-in on the host. Plans with a monthly allowance
 show **Monthly spend**: the amount spent of the amount allowed, in dollars
-and, for Codex, credits. See
+and, for Codex, credits, and where the month ends at its current pace.
+Plans without one show their rolling **Limits** instead. See
 [Android account limits](android/README.md#account-limits) for details.
+
+### Usage history
+
+Below the limits, Usage shows a month at a time: tokens by day, tokens
+by kind, use by model and effort, and the top Collie tasks. Use the
+arrows beside the month to go back. **Spend by month** charts each
+account's billed spend.
+
+Spend and limits come from each provider's account. Tokens, models and
+tasks come only from the sessions Collie started, counted from the day
+Collie Server first collects them on a host; nothing earlier is filled
+in. Collie Server checks those sessions every 15 minutes and on
+**Refresh**, and records each account's spend at least once a day.
+
+- **Codex**: Collie asks the Codex app server what each of its threads
+  used and counts the change since the last check. The account's own
+  daily total shows the rest as **Outside Collie**.
+- **Claude**: Collie reads the model, effort and token counts of each
+  reply in its sessions' logs, including subagents, and counts each
+  reply once. Claude reports no account total, so nothing outside
+  Collie is shown.
+
+Input counts uncached input; cached input and cache writes are listed
+separately. On accounts billed by spend, model and task costs are
+estimates in dollars: Codex credits at the account's own credit price,
+and Claude's public list prices, scaled down to the month's spend when
+they add up to more. Other accounts show each model's and task's share
+of the month's cost. The history keeps numbers only, in `usage.sqlite3`
+beside the server's database: never prompts, replies or credentials.
+
+When a host can't collect a provider's sessions, for example after its
+session format changes, Usage says from when its data is missing and
+the **Usage** button shows a small amber mark. Spend and limits stay
+current meanwhile.
 
 <a id="collie-server-preview"></a>
 

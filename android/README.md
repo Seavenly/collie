@@ -214,8 +214,8 @@ the right drawer and tap **Usage**. If **Terminal info** is the only
 section, it opens automatically. Tap it to collapse or expand the space,
 working directory and program reports.
 
-When several servers provide HQ, select a server in **Usage** to see
-its accounts. On a terminal-only connection or a disconnected host,
+When several servers provide HQ, **All hosts** adds them together;
+select a server in **Usage** to see its accounts alone. On a terminal-only connection or a disconnected host,
 **Server settings** opens that host directly. Back returns to its Usage
 view, where Collie checks for account data again if HQ is available.
 
@@ -228,6 +228,10 @@ Each active window shows the percentage used and left, a countdown and
 the reset date and time. Times use the device time zone when available.
 A UTC label identifies the fallback. When a reset passes, tap **Refresh**
 to request a more recent limit. The countdown updates locally.
+
+On a phone, **Codex** and **Claude** below the month switch between the
+providers. Each shows its month of usage history; see
+[Usage history](../README.md#usage-history) for where it comes from.
 The bar shows the percentage used. Its tick marks how much of
 the quota window has elapsed, so you can see how usage compares with an
 even pace. The tick appears on active windows with a known duration and reset.

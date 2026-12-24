@@ -96,6 +96,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
     brief::start(service.root.clone());
     terminal::hooks::briefs::start(service.root.clone(), feed.clone());
     today::start(service.clone());
+    usage::start(service.clone());
     clipboard::start(service.root.clone());
     waits::start(service.root.clone(), feed.clone(), service.waits.clone());
     Ok(Router::new()
@@ -214,7 +215,9 @@ async fn dispatch(
             | "/v1/worktree/diff") => {
                 return diff::get(&service, path, query, request.headers()).await;
             }
-            "/v1/usage" => return usage::get(&service, request.headers()).await,
+            "/v1/usage" => {
+                return usage::get(&service, request.headers(), request.uri().query()).await;
+            }
             "/v1/attention" => {
                 let live = url::form_urlencoded::parse(query.as_bytes())
                     .filter(|(k, v)| k == "scope" && !v.is_empty())

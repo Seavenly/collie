@@ -1820,7 +1820,7 @@ fn app(
             narrow_header,
         )))
         .children((!touch_controls && !compact_header).then(|| {
-            crate::usage_ui::button().h(28.0).help("Check agent account limits")
+            crate::usage_ui::button(s).h(28.0).help("Check agent account limits")
         }))
         .child(header_action(
             crate::command_ui::finder_button().preserve_focus_on_press(cfg!(target_os = "android")),
@@ -2084,7 +2084,7 @@ fn touch_workspace(
                     }))
                     .children(notifications_in_drawer.then(|| crate::notifications::toolbar(s, true)).flatten())
                     .children(usage.then(|| {
-                        crate::usage_ui::button().h(close_size).min_w(close_size)
+                        crate::usage_ui::button(s).h(close_size).min_w(close_size)
                             .px(if tight { 4. } else { 8. })
                     }));
                 if tight {

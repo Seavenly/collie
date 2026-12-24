@@ -1,4 +1,4 @@
-use super::{MAX, http, seconds, spend, window};
+use super::{MAX, http, seconds, spend, store::Tokens, window};
 use crate::host;
 use anyhow::{Context, Result, ensure};
 use axum::http::Method;
@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout, Command},
 };
 use zeroize::Zeroizing;
 
@@ -152,34 +152,88 @@ impl std::fmt::Display for Slow {
 }
 impl std::error::Error for Slow {}
 
+/// One `codex app-server` for a round of requests, stopped when dropped.
+pub(super) struct AppServer {
+    process: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next: i64,
+}
+
+impl AppServer {
+    pub(super) async fn start(program: PathBuf) -> Result<Self> {
+        let mut process = Command::new(program)
+            .args([
+                "app-server",
+                "--listen",
+                "stdio://",
+                "-c",
+                "features.daemon_auto_start=false",
+            ])
+            .current_dir(host::home()?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdin = process.stdin.take().context("Missing Codex input")?;
+        let stdout = BufReader::new(process.stdout.take().context("Missing Codex output")?);
+        let mut server = Self {
+            process,
+            stdin,
+            stdout,
+            next: 1,
+        };
+        let init = json!({"clientInfo":{"name":"collie","version":"1.0"}});
+        server
+            .request("initialize", Some(init), START)
+            .await
+            .context("Codex did not start its app server")?;
+        server
+            .stdin
+            .write_all(b"{\"method\":\"initialized\"}\n")
+            .await?;
+        Ok(server)
+    }
+
+    pub(super) async fn request(
+        &mut self,
+        method: &str,
+        params: Option<Value>,
+        wait: Duration,
+    ) -> Result<Value> {
+        let id = self.next;
+        self.next += 1;
+        let mut message = json!({"method": method, "id": id});
+        if let Some(params) = params {
+            message["params"] = params;
+        }
+        let Self { stdin, stdout, .. } = self;
+        tokio::time::timeout(wait, async {
+            stdin.write_all(format!("{message}\n").as_bytes()).await?;
+            receive(stdout, id).await
+        })
+        .await
+        .map_err(|_| Slow)?
+    }
+
+    pub(super) async fn stop(mut self) {
+        let _ = self.process.kill().await;
+    }
+}
+
 pub(super) async fn read(program: PathBuf) -> Result<Value> {
-    let mut process = Command::new(program)
-        .args([
-            "app-server",
-            "--listen",
-            "stdio://",
-            "-c",
-            "features.daemon_auto_start=false",
-        ])
-        .current_dir(host::home()?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
-    let mut stdin = process.stdin.take().context("Missing Codex input")?;
-    let mut stdout = BufReader::new(process.stdout.take().context("Missing Codex output")?);
-    let result=tokio::time::timeout(START,async{
-        let init=json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"collie","version":"1.0"}}});
-        stdin.write_all(format!("{init}\n").as_bytes()).await?;
-        receive(&mut stdout,1).await.context("Codex did not start its app server")?;
-        stdin.write_all(br#"{"method":"initialized"}
-{"method":"account/rateLimits/read","id":2}
-"#).await?;
-        receive(&mut stdout,2).await.context("Codex did not report its limits")
-    }).await;
-    let _ = process.kill().await;
-    result.map_err(|_| Slow)?
+    let started = tokio::time::Instant::now();
+    let mut server = tokio::time::timeout(START, AppServer::start(program))
+        .await
+        .map_err(|_| Slow)??;
+    let left = START.saturating_sub(started.elapsed());
+    let result = server
+        .request("account/rateLimits/read", None, left)
+        .await
+        .context("Codex did not report its limits");
+    server.stop().await;
+    result
 }
 
 fn codex_home() -> Result<PathBuf> {
@@ -302,6 +356,141 @@ pub(super) async fn rate() -> Result<Option<f64>> {
     })
     .await?;
     Ok(ratio(&estimate))
+}
+
+/// The signed-in account's ID, for counting an account once across hosts.
+pub(super) fn account_id() -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Login {
+        tokens: Option<Account>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Account {
+        account_id: Option<String>,
+    }
+    let raw = read_limited(&codex_home().ok()?.join("auth.json")).ok()?;
+    serde_json::from_slice::<Login>(&raw)
+        .ok()?
+        .tokens?
+        .account_id
+}
+
+/// Each usage group of a thread so far: (model, effort, speed) and its tokens,
+/// with input split into uncached and cached. Cost is in credit millionths.
+pub(super) fn thread_groups(result: &Value) -> Option<Vec<((String, String, String), Tokens)>> {
+    let usage = result["threadUsage"].as_object()?;
+    let groups = usage.get("groups")?.as_array()?;
+    let count = |value: &Value| value.as_i64().filter(|n| *n >= 0).unwrap_or(0);
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect::<String>()
+    };
+    Some(
+        groups
+            .iter()
+            .map(|group| {
+                let cached = count(&group["cachedInputTokens"]);
+                let input = match group["netNewInputTokens"].as_i64() {
+                    Some(n) if n >= 0 => n,
+                    _ => (count(&group["inputTokens"]) - cached).max(0),
+                };
+                let key = (
+                    text(&group["model"]),
+                    text(&group["reasoningEffort"]),
+                    text(&group["speed"]),
+                );
+                let tokens = Tokens {
+                    input,
+                    cached,
+                    cache_write: 0,
+                    output: count(&group["outputTokens"]),
+                    cost: count(&group["estimatedUsageCreditsMicros"]),
+                };
+                (key, tokens)
+            })
+            .collect(),
+    )
+}
+
+/// Account-wide tokens by day, from `account/usage/read`.
+pub(super) fn daily_tokens(result: &Value) -> Vec<(String, i64)> {
+    result["dailyUsageBuckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|bucket| {
+            let day = bucket["startDate"].as_str()?.get(..10)?;
+            jiff::civil::Date::strptime("%Y-%m-%d", day).ok()?;
+            Some((
+                day.to_owned(),
+                bucket["tokens"].as_i64().filter(|n| *n >= 0)?,
+            ))
+        })
+        .collect()
+}
+
+pub(super) struct Rollout {
+    pub modified: i64,
+    /// When the thread began, from the rollout's name, in local time.
+    pub started: Option<i64>,
+}
+
+/// Rollout files for the given threads, found by walking Codex's sessions.
+pub(super) fn rollouts(
+    threads: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, Rollout> {
+    let mut found = std::collections::HashMap::new();
+    let Ok(home) = codex_home() else {
+        return found;
+    };
+    let mut directories = vec![home.join("sessions")];
+    while let Some(directory) = directories.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(stem) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("rollout-"))
+                .and_then(|n| n.strip_suffix(".jsonl"))
+            else {
+                continue;
+            };
+            if stem.len() < 37 {
+                continue;
+            }
+            let id = &stem[stem.len() - 36..];
+            if !threads.contains(id) {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            let started =
+                jiff::civil::DateTime::strptime("%Y-%m-%dT%H-%M-%S", &stem[..stem.len() - 37])
+                    .ok()
+                    .and_then(|at| at.to_zoned(jiff::tz::TimeZone::system()).ok())
+                    .map(|at| at.timestamp().as_second());
+            found.insert(id.to_owned(), Rollout { modified, started });
+        }
+    }
+    found
 }
 
 #[cfg(test)]

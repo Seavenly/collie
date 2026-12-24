@@ -77,7 +77,7 @@ Rust dependencies and runs without Android or a connected device.
 | `python3 scripts/test-terminal-exit.py target/debug/collie --unfold` | Restore a 59 × 29 terminal without an owner. Record every live PTY resize and compare the sequence of column changes with usable cells before typing, on the inner display, with the keyboard open and back on the cover. |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --pan` | Shared-grid ownership, panning, cursor tracking, Resize here and focus changes |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --search` | Find with the real scrollback, match visibility after resize, arrow direction, drafts and Back |
-| `python3 scripts/test-usage.py target/debug/collie artifacts/usage` | Simulated account limits served through HQ and rendered from folded Details, docked Details and Commands |
+| `python3 scripts/test-usage.py target/debug/collie artifacts/usage` | Simulated account limits and usage history served through HQ and rendered from folded Details, docked Details and Commands, with both cards aligned on desktop |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --menu` | Desktop and touch clipboard actions, Unicode, exact selected text, terminal ownership, Cancel and Back |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --ime` | Real PTY input, Shift and Ctrl keys, draft focus, composition, subprocess restart and isolation between endpoints |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --touch-flick` | Vertical flicks in a full-screen terminal program |

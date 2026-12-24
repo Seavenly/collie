@@ -113,6 +113,7 @@ pub struct State {
     decisions: Option<decisions::Dialog>,
     catch_up: Option<catch_up::Dialog>,
     usage: Option<usage_ui::Dialog>,
+    usage_watch: usage_ui::Watch,
     archive_undo: Option<notifications::ArchiveUndo>,
     close_focus: Option<CloseFocus>,
     wait_target: Option<Target>,
@@ -1729,6 +1730,7 @@ fn init() -> State {
         decisions: None,
         catch_up: None,
         usage: None,
+        usage_watch: Default::default(),
         archive_undo: None,
         close_focus: None,
         wait_target: None,
@@ -2273,6 +2275,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     catch_up::observe(s);
     changed |= decisions::poll(s, tx);
     changed |= usage_ui::poll(s, tx);
+    changed |= usage_ui::watch(s, tx);
     #[cfg(collie_webview)]
     {
         changed |= notifications::system::poll(s, tx);

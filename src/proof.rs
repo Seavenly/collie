@@ -1817,11 +1817,11 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     loop {
         step(rt);
         let tree = rt.accessibility_json().to_string();
-        if ["Codex", "Claude", "41% used", "63% used", "Resets in", "Even usage pace: 20%"]
+        if ["Codex", "Claude", "41% used", "Resets in", "Even usage pace: 20%", "Fixture task"]
             .iter().all(|item| tree.contains(item)) {
             break;
         }
-        ensure!(Instant::now() < deadline, "Usage did not render both providers");
+        ensure!(Instant::now() < deadline, "Usage did not render Codex and its history");
         std::thread::sleep(Duration::from_millis(20));
     }
     // A terminal may reconnect underneath a still-valid HQ dialog.
@@ -1840,11 +1840,26 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let usage = rt.accessibility_json().to_string();
     ensure!(!usage.contains("99% used"), "An expired window still looks active");
     for expected in [
-        "59% left", "99.9% used · 0.1% left", "Reset passed", "6d 13h", "Resets in", "Monthly spend",
-        "$125.00 of $500.00 · 500 of 2,000 credits", "$12.34 of $50.00",
+        "59% left", "Reset passed", "Resets in", "Monthly spend",
+        "$125.00 of $500.00 · 500 of 2,000 credits", "Tokens by day", "By model and effort",
+        "gpt-fixture · high", "Top Collie tasks", "web-app · 1 session", "Outside Collie",
     ] {
-        ensure!(usage.contains(expected), "Missing usage detail {expected}");
+        ensure!(usage.contains(expected), "Missing Codex usage detail {expected}");
     }
+    // A phone shows one provider at a time.
+    tap(rt, "usage-provider/Claude")?;
+    step(rt);
+    let usage = rt.accessibility_json().to_string();
+    for expected in [
+        "63% used", "99.9% used · 0.1% left", "6d 13h", "$12.34 of $50.00", "Sonnet 5.5 · high",
+        "Fixture review", "not reported by this provider",
+    ] {
+        ensure!(usage.contains(expected), "Missing Claude usage detail {expected}");
+    }
+    ensure!(usage.contains("Its session format changed"), "Missing the collection warning");
+    screenshot(rt, &dir.join("folded-agent-usage-claude.png"))?;
+    tap(rt, "usage-provider/Codex")?;
+
     rt.set_viewport((195.0, 460.0), 1.0);
     step(rt);
     visible_controls(rt, &["usage-refresh", "usage-close"])?;
@@ -1900,6 +1915,9 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "usage-close")?;
     visible_controls(rt, &["show-agent-usage"])?;
     ensure!(rt.find("usage-dialog").is_none());
+    // Usage keeps a quiet mark while some usage can't be collected.
+    ensure!(rt.find("show-agent-usage/problem").is_some(), "Usage has no collection warning mark");
+    ensure!(rt.accessibility_json().to_string().contains("Some usage couldn’t be collected"));
     android_back(rt);
     rt.set_viewport((932.0, 650.0), 1.0);
     step(rt);
@@ -1934,6 +1952,20 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     screenshot(rt, &dir.join("desktop-agent-usage.png"))?;
+    // A wide window shows both providers, each section level with its
+    // counterpart.
+    for section in 0..6 {
+        let codex = rt.presented(&format!("usage-section/Codex/{section}"));
+        let claude = rt.presented(&format!("usage-section/Claude/{section}"));
+        let (Some((codex, _)), Some((claude, _))) = (codex, claude) else {
+            anyhow::bail!("Usage section {section} is missing from a card");
+        };
+        ensure!((codex[1] - claude[1]).abs() <= 0.5, "Usage section {section} starts unevenly: {codex:?} {claude:?}");
+    }
+    ensure!(rt.find("usage-spend").is_some(), "Spend by month is missing");
+    rt.key(Key::End.into());
+    step(rt);
+    screenshot(rt, &dir.join("desktop-agent-usage-end.png"))?;
     // A new HQ connection can have different provider accounts under the
     // same server ID. Do not accept a late reading from the previous one.
     let replacement = collie::hq::Worker::from_environment(|| {})?.context("Replacement HQ")?;
