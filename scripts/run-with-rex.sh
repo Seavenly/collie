@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Use the Mac Rex client's existing SSH socket for both the terminal and HQ.
+# Use an existing Rex Unix socket for both the terminal and Collie Server.
 set -euo pipefail
 # Collie was called Rune Rex: honour settings under the old names.
 for old in $(compgen -e); do
@@ -11,7 +11,7 @@ for old in $(compgen -e); do
   [[ -n ${!new+set} ]] || export "$new=${!old}"
 done
 cd "$(dirname "$0")/.."
-socket=${COLLIE_SOCKET:?Set COLLIE_SOCKET to the Rex SSH socket on this Mac}
+socket=${COLLIE_SOCKET:?Set COLLIE_SOCKET to the Rex Unix socket on this Mac}
 export COLLIE_HQ_TOKEN_FILE=${COLLIE_HQ_TOKEN_FILE:-"$PWD/hq.token"}
 client=${COLLIE_CLIENT:-"$PWD/rex"}
 desktop=${COLLIE_BINARY:-"$PWD/collie"}

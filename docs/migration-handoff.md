@@ -31,13 +31,13 @@ edits and existing profiles intact.
 - Rex carries terminal traffic independently. The shared embedded SSH client
   opens separate connections for Rex and Collie Server. Attention and workspace
   subscriptions use versioned WebSockets. HTTP handles actions, initial reads
-  and fallback. Native Rex clients still work. OpenSSH is reserved for explicit
-  desktop aliases. Preserve prior installations for rollback. Builds after
+  and fallback. Native Rex clients still work. Desktop uses a local Rex socket or
+  pinned Collie SSH. Preserve prior installations for rollback. Builds after
   server 0.1.3 preview 1 use the native CLI and hooks without the HQ worker.
 - Android 0.2.255 passed the foreground completion and background tap-through
   checks on a phone. The 0.2.253 speculative SSH login was removed after
   four unsuccessful phone handoffs. Network transition delays remain.
-- Linux fixtures passed with both desktop SSH modes, recovery on the same
+- Linux fixtures passed with embedded desktop SSH, recovery on the same
   terminal, host trust checks, preview forwarding and installer rollback.
   They cannot validate native signing, launchd, sleep or notification clicks.
 - The owner confirmed Rust Collie Server running on mgmt on December 24.
@@ -61,8 +61,7 @@ open "$TEST_APP"
 
 Quit the old client first to avoid competing notification handlers. Keep live
 Rex sessions intact. If the old app is absent or uses a different mode, see
-[client setup](../README.md) and test the existing OpenSSH alias and pinned
-Collie SSH profile separately. Pin a verified fingerprint. Use the Mac's own
+[client setup](../README.md) and package a pinned Collie SSH profile. Pin a verified fingerprint. Use the Mac's own
 key, and keep tokens outside the bundle. Never paste keys or tokens in logs.
 
 1. Launch from Finder. Check a disposable terminal, Activity, Today, Review

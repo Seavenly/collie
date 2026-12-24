@@ -316,7 +316,7 @@ pub(super) fn reconnect(s: &mut State, tx: &mut Tx) {
         }
         return;
     }
-    if let Some(tunnel) = &mut s.bundle_tunnel {
+    if let Some(tunnel) = &mut s.rex_forward {
         tunnel.retry_now();
     }
     if s.worker.is_some() {
@@ -356,7 +356,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
             Connection::Online(version) if !s.demo => fields.push(("Rex", version.clone())),
             Connection::Offline(error) if servers::is_enabled(s, server_id) => {
                 let message = if server_id.is_empty() {
-                    s.ssh_error.as_ref().unwrap_or(error)
+                    s.local_rex_error.as_ref().unwrap_or(error)
                 } else {
                     error
                 };
@@ -405,11 +405,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
             if config.host.is_empty() {
                 fields.push(("Rex socket", config.socket));
             } else {
-                let host = if config.user.is_empty() {
-                    config.host
-                } else {
-                    format!("{}@{} · port {}", config.user, config.host, config.port)
-                };
+                let host = format!("{}@{} · port {}", config.user, config.host, config.port);
                 fields.push(("SSH destination", host));
                 fields.push(("Host Rex socket", config.socket));
             }
@@ -417,10 +413,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
     } else if let Some(socket) = collie::legacy::var("COLLIE_SOCKET") {
         fields.push(("Rex socket", socket));
     } else if let Some(bundle) = &s.bundle {
-        if let Some((host, socket)) = bundle.ssh_destination() {
-            fields.push(("SSH destination", host.into()));
-            fields.push(("Host Rex socket", socket.into()));
-        } else if let Some(socket) = &bundle.socket {
+        if let Some(socket) = &bundle.socket {
             fields.push(("Rex socket", socket.clone()));
         }
     } else {
@@ -458,9 +451,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
         } else if s.hq_worker.is_some() && s.attention_loaded {
             "Connected".into()
         } else if s.hq_worker.is_some()
-            || s.bundle_tunnel
-                .as_ref()
-                .is_some_and(|tunnel| tunnel.carries_hq())
+            || s.rex_forward.is_some()
         {
             "Connecting".into()
         } else {

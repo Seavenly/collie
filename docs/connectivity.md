@@ -16,7 +16,7 @@ python3 scripts/test-rex-preview.py
 ```
 
 The preview fixture runs a loopback HTTP server inside a disposable Rex
-terminal. It forwards the same app through OpenSSH and embedded SSH, switches
+terminal. It forwards the same app through two embedded SSH connections, switches
 focus to a second Rex server mid-request and checks each original listener
 with another request. Stopping one preview leaves the other usable. Losing
 the originating Rex connection closes the remaining listener. Open a new
@@ -205,17 +205,15 @@ show Firebase accepted completions during the test. The phone observations
 confirm what was displayed. Permission changes and fallback delivery still
 need separate checks.
 
-## Checks before retiring compatibility paths
+## Device checks
 
-Keep the Python rollback installation and existing OpenSSH profiles available
-until the following checks pass on their target hosts. Use a test account and
-disposable Rex sessions. Record the app and server versions, OS version,
+Use a test account and disposable Rex sessions. Record the app and server versions, OS version,
 network transition, time to the first successful keystroke and time to fresh
 attention. Keep tokens, keys, user content and setup codes out of test logs.
 
 - On a Mac, install the release with the [server installer](../README.md#install-collie-server).
   Verify launchd starts it at login. Connect with a pinned Collie SSH profile
-  and an existing OpenSSH alias. Open a terminal, a forwarded web preview
+  or a local Rex socket. Open a terminal, a forwarded web preview
   and Review. Sleep and wake the Mac, then confirm the same terminal accepts
   input, the preview reloads and Review catches up. Check notification clicks
   with Collie focused and hidden. Verify a changed host key stops the connection.
@@ -279,7 +277,7 @@ python3 scripts/test-rex-launch.py --server-preflight "${CARGO_TARGET_DIR:-serve
 
 ### Packaged desktop connections
 
-Build both executables and exercise each package against disposable Rex,
+Build both executables and exercise the pinned package against disposable Rex,
 Collie Server and sshd processes. Run these commands from the Collie repository root.
 
 ```sh
@@ -288,8 +286,13 @@ cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
 server_bin="${CARGO_TARGET_DIR:-server/target}/debug/collie-server"
 desktop_bin="${CARGO_TARGET_DIR:-target}/debug/collie"
 python3 scripts/test-rex-launch.py --pinned-bundle "$server_bin" "$desktop_bin"
-python3 scripts/test-rex-launch.py --openssh-bundle "$server_bin" "$desktop_bin"
+COLLIE_TEST_SSH_PANES=1 COLLIE_TEST_SSH_REPORT=1 python3 scripts/test-rex-launch.py "$desktop_bin"
 ```
+
+The second command exercises the local Rex socket with a test HTTP server.
+It interrupts the Rex CLI forward and checks that the cached workspace and
+live terminal survive. On Linux with sshd and ssh-keygen, it also checks that
+the selected split pane and a report survive an embedded SSH reconnect.
 
 The pinned check also runs `scripts/run-mac.sh --collie-ssh` against the
 prebuilt desktop binary. It substitutes only the bootstrap and build steps
@@ -297,14 +300,12 @@ in the source launcher. It starts with stale demo, socket and URL settings,
 restores a missing token file and uses **Retry now** to load attention
 without changing the Rex connection.
 
-Both Linux checks passed with a release server and debug desktop build.
-Each upgraded the app, dropped the SSH relay and verified input on the
+The Linux check passed with a release server and debug desktop build.
+It upgraded the app, dropped the SSH relay and verified input on the
 original terminal after recovery. The pinned package rejected a private
 setup code and a mismatched fingerprint, kept the token outside the app,
 and opened separate SSH connections for Rex and Collie Server despite
-stale socket, URL and token paths in the launch environment. The OpenSSH
-package used a host alias and a custom config, handled terminal-only startup
-and surfaced an untrusted host key before starting Rex. Linux substitutes
+stale socket, URL and token paths in the launch environment. Linux substitutes
 the platform and signing commands during assembly. Verify signing, Finder
 launch and the real login environment separately on macOS.
 

@@ -78,7 +78,7 @@ class Releases(unittest.TestCase):
         old = self.root / "Old.app"
         settings = Path("Contents/Resources/collie.json")
         (old / settings).parent.mkdir(parents=True)
-        original = {"ssh": {"host": "my-alias"}}
+        original = {"demo": False, "socket": "/tmp/rex.sock"}
         (old / settings).write_text(json.dumps(original))
         self.tool("uname", "echo Darwin")
         self.tool("security", "exit 1")
@@ -93,8 +93,13 @@ class Releases(unittest.TestCase):
         self.assertFalse(dest.exists())
         self.tool("security", """echo '1) "Test"'""")
         subprocess.run(command, check=True, env=env, stdout=subprocess.DEVNULL)
-        self.assertEqual(json.loads((dest / settings).read_text())["ssh"]["host"], "my-alias")
+        self.assertEqual(json.loads((dest / settings).read_text()), original)
         self.assertEqual(json.loads((old / settings).read_text()), original)
+        (old / settings).write_text(json.dumps({"ssh": {"host": "my-alias"}}))
+        failure = subprocess.run(command, capture_output=True, env=env)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn(b"--collie-ssh or --socket", failure.stderr)
+        self.assertEqual(json.loads((dest / settings).read_text()), original)
         calls = Path(env["LOG"]).read_text()
         self.assertIn("--force --sign Test", calls)
         self.assertIn("--verify --strict", calls)

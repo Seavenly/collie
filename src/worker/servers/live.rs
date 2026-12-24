@@ -984,17 +984,14 @@ async fn isolated_ssh_web_preview() -> Result<()> {
         };
         let (profile, identity) = crate::ssh::preview_fixture(&fixture.socket)?;
         let mut previews = Vec::new();
-        for source in [Source::Unix(fixture.socket.clone()), Source::Ssh(profile, identity)] {
+        for _ in 0..2 {
+            let source = Source::Ssh(profile.clone(), identity.clone());
             let worker = Worker::empty(|| {}, Some(target.clone()));
-            let ssh = match &source {
-                Source::Unix(_) => Some(("fixture".into(), Some(std::env::var("COLLIE_PREVIEW_CONFIG")?.into()))),
-                Source::Ssh(..) => None,
-            };
             worker.add(source, "", None)?;
             worker.add_unix("other", other.socket.clone(), Some(routing::qualify_target("other", other_target.clone())))?;
             wait(&worker, |s| s.catalog_loaded && matches!(s.connection, Connection::Online(_))).await?;
             let (reply, result) = oneshot::channel();
-            let request = forward::Request { port, ssh };
+            let request = forward::Request { port };
             worker.send(Command::Forward { target: target.clone(), request, reply })?;
             let lease = result.await?.map_err(anyhow::Error::msg)?;
             finish(begin(lease.port).await?).await?;
@@ -1009,7 +1006,7 @@ async fn isolated_ssh_web_preview() -> Result<()> {
             finish(pending).await?;
             finish(begin(lease.port).await?).await?;
         }
-        // Stopping the OpenSSH listener leaves the embedded preview intact.
+        // Closing one preview must leave the other usable.
         let (_worker, stopped) = previews.remove(0);
         let stopped_port = stopped.port;
         drop(stopped);

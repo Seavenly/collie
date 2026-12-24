@@ -3,7 +3,7 @@
 #[cfg(not(target_os = "android"))]
 pub(crate) mod desktop;
 use crate::ssh::HqForward;
-use crate::{Connection, State, Target, Tx, Waker, Worker, bundle, hq, server_id};
+use crate::{Connection, State, Target, Waker, Worker, bundle, hq, server_id};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -103,7 +103,6 @@ struct Live {
     #[cfg(not(target_os = "android"))]
     forward: Option<HqForward>,
     hq: Option<hq::Worker>,
-    tunnel: Option<bundle::Tunnel>,
     error: Option<String>,
 }
 
@@ -162,14 +161,6 @@ pub(crate) struct Manager {
 }
 
 impl Config {
-    #[cfg(not(target_os = "android"))]
-    pub(crate) fn openssh_alias(&self) -> Option<&str> {
-        // Never forward a pinned or partially configured device profile to
-        // the system SSH client, even if its endpoint changes during recovery.
-        (!self.host.is_empty() && self.user.is_empty() && self.fingerprint.is_empty())
-            .then_some(self.host.as_str())
-    }
-
     pub(crate) fn ssh_profile(&self) -> Result<crate::ssh::SshProfile> {
         ensure!(!self.host.is_empty() && !self.user.trim().is_empty(), "Enter an SSH host and user");
         let port = self.port.parse::<u16>().context("Enter a valid SSH port")?;
@@ -184,8 +175,6 @@ impl Config {
     fn address(&self) -> String {
         if self.host.is_empty() {
             self.socket.clone()
-        } else if self.user.is_empty() {
-            self.host.clone()
         } else {
             format!("{}@{}", self.user, self.host)
         }
@@ -255,7 +244,7 @@ impl Config {
         }
         #[cfg(not(target_os = "android"))]
         {
-            if !self.fingerprint.is_empty() || !self.user.is_empty() {
+            if !self.host.is_empty() || !self.fingerprint.is_empty() || !self.user.is_empty() {
                 self.ssh_profile()?;
             }
             ensure!(self.hq_token.is_empty(), "Use a Collie Server token file");
@@ -523,7 +512,7 @@ pub(crate) fn list(s: &State) -> Vec<Server> {
                     .and_then(|l| l.error.clone())
                     .or_else(|| {
                         if id.is_empty() {
-                            mgr.load_error.clone().or_else(|| s.ssh_error.clone())
+                            mgr.load_error.clone().or_else(|| s.local_rex_error.clone())
                         } else {
                             None
                         }
@@ -590,19 +579,9 @@ fn desktop_home(s: &State) -> Config {
     }
     let socket = crate::legacy::var("COLLIE_SOCKET");
     let bundle = s.bundle.as_ref().filter(|_| socket.is_none());
-    let (host, remote) = bundle
-        .and_then(bundle::Bundle::ssh_destination)
-        .unwrap_or_default();
     Config {
-        name: if host.is_empty() {
-            "Local".into()
-        } else {
-            host.into()
-        },
-        host: host.into(),
-        socket: socket
-            .or_else(|| bundle?.socket.clone())
-            .unwrap_or_else(|| remote.into()),
+        name: "Local".into(),
+        socket: socket.or_else(|| bundle?.socket.clone()).unwrap_or_default(),
         hq_url: crate::legacy::var("COLLIE_HQ_URL").unwrap_or_default(),
         hq_port: bundle
             .and_then(bundle::Bundle::hq_port)
@@ -699,7 +678,7 @@ fn attach(s: &mut State, id: &str, checked: Option<HqForward>) -> Result<()> {
     #[cfg(not(target_os = "android"))]
     {
         let wake = s.servers.wake.clone().context("Client is starting")?;
-        if !cfg.fingerprint.is_empty() {
+        if !cfg.host.is_empty() {
             return desktop::attach(s, id, &cfg, checked);
         }
         if id.is_empty() {
@@ -713,25 +692,11 @@ fn attach(s: &mut State, id: &str, checked: Option<HqForward>) -> Result<()> {
             crate::setup_desktop_connection(s, wake);
             return Ok(());
         }
-        let mut live = Live::default();
-        let socket = if cfg.host.is_empty() {
-            cfg.socket.clone()
-        } else {
-            let tunnel = bundle::Tunnel::new(
-                bundle::Bundle::additional(s.bundle.as_ref(), &cfg)?,
-                wake.clone(),
-                true,
-            )?
-            .context("Missing SSH configuration")?;
-            let socket = tunnel.socket().context("Missing SSH socket")?.to_owned();
-            live.tunnel = Some(tunnel);
-            socket
-        };
         s.worker
             .as_ref()
             .context("Rex unavailable")?
-            .add_unix(id, socket, None)?;
-        s.servers.live.insert(id.into(), live);
+            .add_unix(id, cfg.socket.clone(), None)?;
+        s.servers.live.insert(id.into(), Live::default());
         let reader = local_reader(s, &cfg)?;
         s.servers.live.get_mut(id).unwrap().hq = reader;
     }
@@ -752,6 +717,19 @@ pub(crate) fn home_hq(s: &mut State, worker: Option<hq::Worker>, wake: Waker) {
     s.servers.home_hq = worker;
     if !s.servers.joining {
         rebuild(s);
+    }
+}
+
+// A temporary loss of the local Rex forward doesn't change the workspace.
+// Keep cached attention and the current view until the same server returns.
+pub(crate) fn interrupt_home_forward(s: &mut State, message: String) {
+    s.servers.home_hq = None;
+    home_hq_error(s, message);
+    if multiple(s) {
+        rebuild(s);
+    } else {
+        s.servers.reader = None;
+        s.hq_worker = None;
     }
 }
 
@@ -821,55 +799,6 @@ fn rebuild(s: &mut State) {
     }
 }
 
-pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    if !s.servers.live.values().any(|l| l.tunnel.is_some()) {
-        return false;
-    }
-    let Some(worker) = &s.worker else {
-        return false;
-    };
-    let statuses = worker.server_statuses();
-    let mut changed = false;
-    let mut refresh = false;
-    for (id, live) in &mut s.servers.live {
-        let Some(tunnel) = &mut live.tunnel else {
-            continue;
-        };
-        let online = statuses
-            .iter()
-            .any(|m| m.id == *id && matches!(m.connection, Connection::Online(_)));
-        let Some(update) = tunnel.poll(online, tx) else {
-            continue;
-        };
-        changed = true;
-        refresh |= live.hq.take().is_some();
-        match update {
-            bundle::Update::Ready(hq) => {
-                live.error = None;
-                tunnel.retry_now();
-                if !online {
-                    let _ = worker.reconnect_server(id);
-                }
-                if let Some((origin, token)) = hq {
-                    let wake = tunnel.wake.clone();
-                    match hq::Worker::start(&origin, &token, move || wake()) {
-                        Ok(worker) => {
-                            live.hq = Some(worker);
-                            refresh = true;
-                        }
-                        Err(err) => live.error = Some(err.to_string()),
-                    }
-                }
-            }
-            bundle::Update::Unavailable(message) => live.error = Some(message),
-        }
-    }
-    if refresh {
-        rebuild(s);
-    }
-    changed
-}
-
 fn detach(s: &mut State, id: &str) {
     if s.demo {
         return;
@@ -888,8 +817,8 @@ fn detach(s: &mut State, id: &str) {
     crate::android_connection::detach(s, id);
     if id.is_empty() {
         s.servers.home_hq = None;
-        s.bundle_tunnel = None;
-        s.ssh_error = None;
+        s.rex_forward = None;
+        s.local_rex_error = None;
     }
     s.servers.live.remove(id);
 }
@@ -1056,7 +985,6 @@ pub(crate) fn save_checked(
         // Local and pinned profiles own separate transports. A server
         // port or credential edit must leave the Rex session in place.
         if old.enabled
-            && (cfg.host.is_empty() || !cfg.fingerprint.is_empty())
             && s.worker.as_ref().and_then(|w| w.server_status(id)).is_some()
         {
             #[cfg(not(target_os = "android"))]
@@ -1109,6 +1037,9 @@ pub(crate) fn demo(s: &mut State) {
     s.servers.home = Config {
         name: "VM".into(),
         host: "vm".into(),
+        user: "demo".into(),
+        port: "22".into(),
+        fingerprint: "SHA256:demo".into(),
         hq_port: "7800".into(),
         ..Default::default()
     };
@@ -1119,6 +1050,9 @@ pub(crate) fn demo(s: &mut State) {
         config: Config {
             name: "Mac".into(),
             host: "mac".into(),
+            user: "demo".into(),
+            port: "22".into(),
+            fingerprint: "SHA256:demo".into(),
             socket: "/tmp/rex.sock".into(),
             token_file: "/tmp/demo.token".into(),
             hq_port: "7800".into(),
@@ -1176,13 +1110,8 @@ pub(crate) fn resume(s: &mut State) {
         // Android wakes Rex directly in its network callback, even before
         // the next UI poll. Desktop receives the transition through Rune.
         crate::worker::resume_connections();
-        if let Some(tunnel) = &mut s.bundle_tunnel {
+        if let Some(tunnel) = &mut s.rex_forward {
             tunnel.retry_now();
-        }
-        for live in s.servers.live.values_mut() {
-            if let Some(tunnel) = &mut live.tunnel {
-                tunnel.retry_now();
-            }
         }
     }
     if let Some(worker) = &s.hq_worker {
@@ -1230,16 +1159,13 @@ fn restore_hq(s: &mut State, id: &str) -> Result<()> {
     #[cfg(target_os = "android")]
     let reader = crate::android_connection::restore_hq(s, id, &config)?;
     #[cfg(not(target_os = "android"))]
-    let reader = if !config.fingerprint.is_empty() {
+    let reader = if !config.host.is_empty() {
         desktop::restore(s, id, &config)?
     } else {
         let wake = s.servers.wake.clone().context("Client is starting")?;
-        let tunnel = if id.is_empty() {
-            s.bundle_tunnel.as_ref()
-        } else {
-            live.tunnel.as_ref()
-        };
-        if let Some((url, path)) = tunnel.and_then(bundle::Tunnel::hq_endpoint) {
+        if let Some((url, path)) = s.rex_forward.as_ref()
+            .filter(|_| id.is_empty()).and_then(bundle::RexForward::hq_endpoint)
+        {
             Some(hq::Worker::start(url, path, move || wake())?)
         } else if config.hq_url.is_empty() {
             None
@@ -1277,11 +1203,9 @@ fn restart(s: &mut State, id: &str, action: Restart) -> Result<()> {
         return Ok(());
     }
     if id.is_empty() {
-        if let Some(t) = &mut s.bundle_tunnel {
+        if let Some(t) = &mut s.rex_forward {
             t.retry_now();
         }
-    } else if let Some(t) = s.servers.live.get_mut(id).and_then(|l| l.tunnel.as_mut()) {
-        t.retry_now();
     }
     let attached = s
         .worker
@@ -1292,7 +1216,7 @@ fn restart(s: &mut State, id: &str, action: Restart) -> Result<()> {
         && s.servers
             .live
             .get(id)
-            .is_some_and(|l| l.error.is_some() && l.tunnel.is_none())
+            .is_some_and(|l| l.error.is_some())
     {
         detach(s, id);
         connect(s, id, None);
@@ -1340,20 +1264,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_explicit_aliases_can_use_system_ssh() {
-        let mut cfg = Config::default();
-        assert!(cfg.openssh_alias().is_none());
-        cfg.host = "office".into();
-        assert_eq!(cfg.openssh_alias(), Some("office"));
-        for (user, pin) in [("dev", ""), ("", "SHA256:pin"), ("dev", "SHA256:pin")] {
-            cfg.user = user.into();
-            cfg.fingerprint = pin.into();
-            assert!(cfg.openssh_alias().is_none());
-            assert!(bundle::Bundle::additional(None, &cfg).is_err());
-        }
-    }
-
-    #[test]
     fn desktop_settings_never_serialize_a_token() {
         let cfg = Config {
             hq_token: "a".repeat(64),
@@ -1388,6 +1298,11 @@ mod tests {
         assert!(cfg.validate().is_err());
         cfg.hq_url.clear();
         cfg.hq_port = "7100".into();
+        assert!(cfg.validate().is_err());
+        cfg.user = "dev".into();
+        cfg.port = "22".into();
+        assert!(cfg.validate().is_err());
+        cfg.fingerprint = "SHA256:fixture".into();
         cfg.validate().unwrap();
         cfg.host = "-oOption".into();
         assert!(cfg.validate().is_err());

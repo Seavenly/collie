@@ -54,15 +54,8 @@ The original connection stays available and can be disconnected.
   details. Verify the host fingerprint against a trusted copy before saving.
   **Auto-connect Collie Server** reads the token over SSH. For terminals alone, turn it off
   and leave both Collie Server fields blank. Collie checks the connection before saving.
-- Choose **Local or OpenSSH** for a local Unix socket or an existing SSH alias.
-  Enter the absolute Rex socket path. Leave the host empty for local access.
-  For aliases, check that SSH works without a password prompt and that the
-  host key is already trusted. Existing desktop profiles keep their transport.
-  Only aliases use system SSH. Pinned profiles use embedded SSH for Rex,
-  Collie Server and previews, including during recovery.
-- For agent features with **Local or OpenSSH**, add the matching Collie Server connection.
-  For SSH use its remote
-  loopback port. For local connections use an origin such as
+- Choose **Local socket** for a local Unix socket. Enter the absolute Rex
+  socket path. For agent features, use a Collie Server URL such as
   `http://127.0.0.1:8765`. Specify the absolute path to the token file on
   the client. Both Collie Server fields can stay blank for terminal access.
 - Android uses the phone's SSH key and the host's fingerprint. Follow
@@ -70,9 +63,9 @@ The original connection stays available and can be disconnected.
   retrieve Collie Server credentials over verified SSH by default. On the Rex server, run
   `python3 scripts/collie-setup.py --install-server` to start the existing
   service or install [Rust Collie Server](#install-collie-server) on a new host.
-  The setup code contains no credentials. Use `--install-hq` for a new
-  Python installation. For background alerts, use [direct push](android/PUSH.md#add-push-to-another-rex-server)
-  or opt personal hosts into the [private relay](docs/personal-push-relay.md).
+  The setup code contains no credentials. For background alerts, use
+  [direct push](android/PUSH.md#add-push-to-another-rex-server) or opt
+  personal hosts into the [private relay](docs/personal-push-relay.md).
   Pairing alone does not configure the sender.
 
 Collie keeps one list of agents, spaces, pinned tasks, alerts and archived
@@ -108,36 +101,30 @@ connection gets its own identity and cannot inherit the old host's drafts.
 ## Run on your MacBook
 
 Prerequisites: Apple's Command Line Tools (`xcode-select --install`),
-[Rustup](https://rustup.rs), and an existing SSH connection to the Rex host.
+[Rustup](https://rustup.rs), and access to the Rex host.
 No Rex installation is needed on the Mac. To run the Rex server on the Mac
 itself instead, see [Run Rex on the same Mac](#run-rex-on-the-same-mac).
 
 ### Set up a second Mac
 
-From the Collie repository root, use the SSH host or
-alias you already use to reach your Rex server. The first SSH command
-lets you establish trust or unlock your key interactively. Finder launches
-use the noninteractive SSH configuration verified by the second command.
+From the repository root, launch `./scripts/run-mac.sh --demo`. Under
+**Servers → Add server**, copy the Mac's SSH public key and authorize it
+on the Rex host. Run `python3 scripts/collie-setup.py` on the host, verify
+the fingerprint independently and save the public setup line as
+`~/.config/collie/setup.txt` on the Mac.
+
+For agent features, copy the server token over a trusted connection.
+The example uses the default state directory and assumes you have
+SSH access to your server account for the copy.
 
 ```sh
 REX_HOST='your-rex-ssh-host'
-ssh "$REX_HOST" exit
-REX_SOCKET=$(ssh -o BatchMode=yes "$REX_HOST" \
-  'socket=/run/user/$(id -u)/rex/server.sock; test -S "$socket" && printf "%s\n" "$socket"')
-```
-
-If your Rex server uses a custom socket, set `REX_SOCKET` to that path on the
-server. For agent management and Review, copy the host's HQ token to the Mac
-over SSH. The commands below use the default HQ state directory. If the host
-uses a custom state directory, use its token path in the `scp` command.
-
-```sh
 HQ_TOKEN="$HOME/.config/collie/hq.token"
 mkdir -p -m 700 "$HOME/.config/collie"
 (umask 077; scp "$REX_HOST:.local/state/collie-hq/token" "$HQ_TOKEN")
 chmod 600 "$HQ_TOKEN"
 COLLIE_APP="$HOME/Applications/Collie Work.app"
-./scripts/package-mac.sh --ssh "$REX_HOST" --remote-socket "$REX_SOCKET" \
+./scripts/package-mac.sh --collie-ssh "$HOME/.config/collie/setup.txt" \
   --hq-token "$HQ_TOKEN" --output "$COLLIE_APP"
 ```
 
@@ -258,24 +245,6 @@ different port. Append `-- --check-connection` for a connection test.
 If the token file is unavailable, Rex still opens. Restore the file and
 choose **Retry now** in the server settings.
 
-For an existing **OpenSSH** alias, run the following command.
-
-```sh
-./scripts/run-mac.sh --ssh YOUR_SSH_HOST
-```
-
-This mode forwards a private Unix socket through your existing SSH
-configuration. The app uses the forwarded socket for its own WebSocket
-connection to Rex. The launcher closes its SSH tunnel when the app quits.
-Rex sessions keep running in either mode.
-
-The default remote socket is `/run/user/1000/rex/server.sock`, matching the
-server used during development. Override it when necessary:
-
-```sh
-./scripts/run-mac.sh --ssh YOUR_SSH_HOST --remote-socket /absolute/path/server.sock
-```
-
 Other modes:
 
 ```sh
@@ -358,20 +327,8 @@ stays offline. Restore the app from a known good copy or rebuild it with
 the verified setup file, then reopen it. Both the app and `--from-app` look
 for the older `rune-rex.json` only when the `collie.json` entry is absent.
 
-For an existing SSH destination or host alias, use `--ssh`. OpenSSH uses the Mac's SSH config,
-agent or key, and known hosts. Confirm the host and finish SSH setup from a
-terminal before launching the app.
-
-```sh
-./scripts/package-mac.sh --ssh YOUR_SSH_HOST \
-  --remote-socket /run/user/1000/rex/server.sock \
-  --hq-token "$HOME/.config/collie/hq.token"
-```
-
-Use `--remote-socket` for the Unix socket on that Rex host. Omit `--hq-token`
-for a terminal-only app. The direct SSH bundle opens both forwards itself
-and reconnects when SSH drops. Each launch gets a private Unix socket and an
-independent loopback HQ port. It can run with Rex.app closed.
+Older bundles configured with a system SSH alias must be repackaged with
+`--collie-ssh`. Collie does not import aliases or system SSH credentials.
 
 ## Try it
 
@@ -796,8 +753,7 @@ in the terminal or under **Servers** to skip the wait for that server. A
 late retry leaves a recovered session intact. **Reconnect** in connection
 details deliberately restarts the connection. **Catalog delayed** means
 Collie is retrying the session list. An attached terminal stays usable while its Rex control connection is
-healthy. If the OpenSSH tunnel from `scripts/run-mac.sh --ssh` itself exits,
-quit and rerun that launcher to establish a new tunnel.
+healthy.
 
 ## Agent usage
 
@@ -1009,11 +965,11 @@ on the Mac. Point the app to it when starting the port forward.
 
 ```sh
 export COLLIE_HQ_TOKEN_FILE="$HOME/.config/collie/hq.token"
-./scripts/run-mac.sh --ssh YOUR_SSH_HOST --hq-port 8765
+./scripts/run-mac.sh --collie-ssh "$HOME/.config/collie/setup.txt" --hq-port 8765
 ```
 
-If you already connected to the host in Rex.app, `scripts/run-with-rex.sh`
-can reuse its SSH socket and bring up the HQ port with the Rex CLI. Set
+If you already have a local Rex socket, `scripts/run-with-rex.sh`
+can reuse it and bring up the HQ port with the Rex CLI. Set
 `COLLIE_SOCKET` to the socket and, when running from a source tree, set
 `COLLIE_CLIENT` and `COLLIE_BINARY` to the two executable paths.
 Each launch picks a free local HQ port. Set `COLLIE_LOCAL_HQ_PORT` to use a

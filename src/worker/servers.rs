@@ -385,10 +385,6 @@ impl Worker {
         Some((at.elapsed(), count))
     }
 
-    pub fn has_servers(&self) -> bool {
-        !self.servers.lock().unwrap().entries.is_empty()
-    }
-
     pub fn server_statuses(&self) -> Vec<ServerStatus> {
         self.servers
             .lock()

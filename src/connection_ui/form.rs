@@ -70,11 +70,11 @@ impl Form {
         let read = |edit: &TextEdit| edit.text.trim().to_owned();
         let mut cfg = Config {
             name: read(&self.name),
-            host: read(&self.host),
             socket: read(&self.socket),
             ..Config::default()
         };
         if embedded {
+            cfg.host = read(&self.host);
             cfg.user = read(&self.user);
             cfg.port = read(&self.port);
             cfg.fingerprint = read(&self.fingerprint);
@@ -85,11 +85,7 @@ impl Form {
             cfg.hq_port = read(&self.hq_port);
             cfg.hq_token = read(&self.hq_token);
         } else {
-            if cfg.host.is_empty() {
-                cfg.hq_url = read(&self.hq_url)
-            } else {
-                cfg.hq_port = read(&self.hq_port)
-            }
+            cfg.hq_url = read(&self.hq_url);
             cfg.token_file = read(&self.token_file);
         }
         cfg
@@ -180,7 +176,7 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
     if s.connection_details.device.is_none() && !form.editing {
         body = body.child(super::setup::actions(compact,
             Some(chrome_button("server-embedded", "Collie SSH", embedded, |s, _| set_embedded(s, true))),
-            Some(chrome_button("server-system", "Local or OpenSSH", !embedded, |s, _| set_embedded(s, false))),
+            Some(chrome_button("server-local", "Local socket", !embedded, |s, _| set_embedded(s, false))),
         ).key("server-transport"));
     }
     if embedded && !form.editing {
@@ -230,8 +226,6 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
                 form.user.text, form.host.text, form.port.text
             ));
             endpoint.push(form.fingerprint.text.clone());
-        } else if !form.host.text.is_empty() {
-            endpoint.push(form.host.text.clone());
         }
         endpoint.push(form.socket.text.clone());
         body = body
@@ -271,16 +265,6 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
                 &form.fingerprint,
                 |f| &mut f.fingerprint,
             ));
-    } else {
-        body = body
-            .child(field("server-host", "SSH host or alias", &form.host, |f| {
-                &mut f.host
-            }))
-            .child(
-                label("Leave blank for a local socket.")
-                    .w_full()
-                    .wrap_anywhere(),
-            );
     }
     if !form.editing {
         body = body.child(field(
@@ -312,7 +296,7 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
     body = body
         .children((!embedded).then(divider))
         .child(label(hint).key("manual-hq-hint").w_full().wrap_anywhere());
-    if embedded || !form.host.text.trim().is_empty() {
+    if embedded {
         body = body.child(field("server-hq-port", "Collie Server port", &form.hq_port, |f| {
             &mut f.hq_port
         }));
@@ -344,7 +328,7 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
 fn set_embedded(s: &mut State, embedded: bool) {
     let Some(form) = &mut s.connection_details.form else { return };
     if form.embedded == embedded || form.editing || form.checking() { return; }
-    // Never reinterpret a pasted pinned host as an OpenSSH alias.
+    // Only the display name and style are shared between transports.
     let mut next = Form::new(None);
     next.embedded = embedded;
     next.name = TextEdit::new(form.name.text.clone());

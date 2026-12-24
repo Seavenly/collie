@@ -45,7 +45,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     desktop(&mut rt, dir)?;
-    rt.update(|s, _| s.ssh_error = Some("Collie Server unavailable. Check the server connection.".into()));
+    rt.update(|s, _| s.local_rex_error = Some("Collie Server unavailable. Check the server connection.".into()));
     step(&mut rt);
     screenshot(&mut rt, &dir.join("server-warning-desktop.png"))?;
     let warning_shown = |rt: &Runtime<State>| rt.elements().iter().any(|node| {
@@ -53,12 +53,12 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             && node.help.as_deref().is_some_and(|help| help.contains("Warning on VM"))
     });
     ensure!(warning_shown(&rt));
-    rt.update(|s, _| s.ssh_error = None);
+    rt.update(|s, _| s.local_rex_error = None);
     step(&mut rt);
     ensure!(!warning_shown(&rt) && rt.elements().iter().any(|node|
         node.key.as_deref() == Some("connection-status-text")
             && node.text.as_deref() == Some("2 online") && !node.text_cut));
-    rt.update(|s, _| s.ssh_error = Some("Collie Server unavailable. Check the server connection.".into()));
+    rt.update(|s, _| s.local_rex_error = Some("Collie Server unavailable. Check the server connection.".into()));
     rt.set_viewport((390., 780.), 1.);
     step(&mut rt);
     tap(&mut rt, "mobile-details")?;
@@ -152,7 +152,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     tap(&mut rt, "server-settings/")?;
     visible_controls(&rt, &["server-retry"])?;
     tap(&mut rt, "connection-close")?;
-    rt.update(|s, _| s.ssh_error = None);
+    rt.update(|s, _| s.local_rex_error = None);
     offline(&mut rt, dir)?;
     mobile(&mut rt, dir)
 }
@@ -253,9 +253,11 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(servers::name(&rt.state, "mac") == Some("MacBook"));
     tap(rt, "server-back")?;
     tap(rt, "server-add")?;
-    visible_controls(rt, &["server-embedded", "server-system", "server-paste", "server-key"])?;
+    visible_controls(rt, &["server-embedded", "server-local", "server-paste", "server-key"])?;
     screenshot(rt, &dir.join("servers-embedded.png"))?;
-    tap(rt, "server-system")?;
+    tap(rt, "server-local")?;
+    ensure!(rt.find("server-host").is_none());
+    visible_controls(rt, &["server-socket", "server-hq-url"])?;
     ensure!(rt.find("server-paste").is_none());
     screenshot(rt, &dir.join("servers-add.png"))?;
     tap(rt, "server-name")?;

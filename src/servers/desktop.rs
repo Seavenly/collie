@@ -1,4 +1,4 @@
-//! Pinned profiles use Collie's device key. Unpinned aliases stay with OpenSSH.
+//! Remote profiles use Collie's device key and a pinned host fingerprint.
 use super::*;
 use crate::ssh::{Identity, SshProfile};
 use std::io::Write;

@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC_FILES = ("Cargo.toml", "assets/Collie.icns", "scripts/package-mac.sh",
-             "scripts/run-with-rex.sh", "scripts/forward-ssh.sh", "scripts/signing-identity-mac.sh")
+             "scripts/run-with-rex.sh", "scripts/signing-identity-mac.sh")
 
 
 def package(binary, output, version, host, revision):

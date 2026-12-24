@@ -777,7 +777,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if std::env::var_os("COLLIE_BUNDLE_PROOF").is_some() {
         wait(&mut rt, |s| {
             s.attention_loaded
-                && s.bundle_tunnel
+                && s.rex_forward
                     .as_ref()
                     .is_some_and(|tunnel| tunnel.generation > 0)
                 && s.epic.worker.is_some()
@@ -967,7 +967,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         wait(&mut rt, |s| {
             s.hq_worker.is_some()
                 && s.hq_error.is_none()
-                && s.bundle_tunnel
+                && s.rex_forward
                     .as_ref()
                     .is_some_and(|tunnel| tunnel.generation >= 2)
         })
@@ -6077,7 +6077,6 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
 }
 
 fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
-    let start = Instant::now();
     if mode == "invalid-settings" {
         for retry in [false, true] {
             if retry {
@@ -6087,7 +6086,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
             ensure!(
                 rt.state.worker.as_ref().is_none_or(|w| w.server_status("").is_none())
                     && rt.state.hq_worker.is_none()
-                    && rt.state.bundle_tunnel.is_none(),
+                    && rt.state.rex_forward.is_none(),
                 "Invalid settings opened a connection"
             );
             ensure!(
@@ -6098,28 +6097,9 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         }
         return Ok(());
     }
-    if mode == "untrusted" {
-        while start.elapsed() < Duration::from_secs(9) {
-            step(rt);
-            if let Connection::Offline(error) = &rt.state.snapshot.connection {
-                ensure!(
-                    error.to_lowercase().contains("host key"),
-                    "Expected an SSH host key error: {error}"
-                );
-                ensure!(
-                    rt.state.worker.as_ref().is_none_or(|w| w.server_status("").is_none()),
-                    "Collie started a Rex connection through an untrusted SSH host"
-                );
-                println!("PASS: the bundle respects SSH host key trust and surfaces the failure");
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        anyhow::bail!("A connection to an untrusted SSH host should have failed");
-    }
     let terminal_ready = |s: &State| {
         matches!(s.snapshot.connection, Connection::Online(_))
-            && s.ssh_error.is_none()
+            && s.local_rex_error.is_none()
             && s.snapshot
                 .frame
                 .as_ref()
@@ -6191,38 +6171,37 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     }
     let target = peer.as_ref().unwrap_or(&primary);
     let epoch = rt.state.snapshot.connection_epoch;
-    let embedded = rt.state.bundle.as_ref().is_some_and(|b| b.collie_ssh.is_some());
-    if embedded {
-        ensure!(rt.state.bundle_tunnel.is_none(), "Unexpected OpenSSH fallback");
-        std::fs::write(dir.join("ssh-ready"), "embedded")?;
-    } else {
-        let socket = rt.state.bundle_tunnel.as_ref().and_then(|tunnel| tunnel.socket())
-            .context("No SSH socket")?;
-        std::fs::write(dir.join("ssh-ready"), socket)?;
-    }
+    ensure!(rt.state.rex_forward.is_none(), "Unexpected Rex CLI forward");
+    std::fs::write(dir.join("ssh-ready"), "embedded")?;
     if mode == "restart" {
         let deadline = Instant::now() + Duration::from_secs(14);
         loop {
             step(rt);
             if ready(&rt.state)
                 && rt.state.snapshot.connection_epoch > epoch
-                && (embedded || rt.state.bundle_tunnel.as_ref()
-                    .is_some_and(|tunnel| tunnel.generation >= 2))
                 && rt.state.snapshot.selected.as_ref() == Some(target)
             {
                 break;
             }
             ensure!(
                 Instant::now() < deadline,
-                "A direct SSH bundle did not reconnect to the same live terminal and HQ"
+                "An embedded SSH bundle did not reconnect to the same live terminal and HQ"
             );
             std::thread::sleep(Duration::from_millis(25));
         }
     }
-    command(rt, "TERMINAL_ON_BUNDLE_SSH")?;
+    // Source and packaged checks share a live session. Distinct input proves
+    // the reconnect delivered the new command to the intended pane.
+    let marker = match (peer.is_some(), original_epoch.is_some(), mode) {
+        (true, _, _) => SSH_PEER_INPUT,
+        (_, true, _) => "SSH_RESTORED_TOKEN",
+        (_, _, "terminal-only") => "SSH_TERMINAL_ONLY",
+        _ => "TERMINAL_ON_BUNDLE_SSH",
+    };
+    command(rt, marker)?;
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
-            &frame.target == target && frame.contents().contains("TERMINAL_ON_BUNDLE_SSH")
+            &frame.target == target && frame.contents().contains(marker)
         })
     })?;
     if let Some(peer) = &peer {
@@ -6324,6 +6303,8 @@ fn prove_ssh_peer_before_drop(
     screenshot(rt, &dir.join("split-before-ssh-drop.png"))
 }
 
+const SSH_PEER_INPUT: &str = "SSH_PEER_AFTER_DROP";
+
 fn prove_ssh_peer_after_drop(
     rt: &mut Runtime<State>,
     dir: &Path,
@@ -6355,7 +6336,7 @@ fn prove_ssh_peer_after_drop(
             output.as_ref().is_ok_and(|frame| {
                 frame.contents().contains("BUNDLE_TERMINAL_READY")
                     && !frame.contents().contains("SSH_PEER_BEFORE_DROP")
-                    && !frame.contents().contains("TERMINAL_ON_BUNDLE_SSH")
+                    && !frame.contents().contains(SSH_PEER_INPUT)
             })
         })
     })
@@ -6408,11 +6389,7 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
         copied
             .lines()
             .any(|line| line.strip_prefix("Collie: ") == Some(crate::CLIENT_VERSION))
-            && if rt.state.bundle.as_ref().is_some_and(|b| b.collie_ssh.is_some()) {
-                copied.contains("@127.0.0.1 · port ")
-            } else {
-                copied.contains("SSH destination: fixture")
-            }
+            && copied.contains("@127.0.0.1 · port ")
             && copied.contains("Host Rex socket:")
             && copied.contains(expected)
             && copied.contains(&before.block)
@@ -6428,7 +6405,7 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
     ensure!(
         !copied.contains(&"a".repeat(64))
             && !copied.contains("fixture token")
-            && !copied.contains("OpenSSH restart"),
+            && !copied.contains("device_ed25519"),
         "Connection details exposed credential data or identity configuration paths"
     );
     screenshot(rt, &dir.join("connection-details.png"))?;

@@ -6,26 +6,21 @@ usage() {
   cat <<USAGE
 Usage: $0 --socket PATH [--hq-token FILE --rex-cli PATH] [--hq-port PORT]
           [--binary PATH] [--output PATH.app]
-       $0 --ssh HOST [--remote-socket PATH] [--ssh-config FILE]
-          [--hq-token FILE] [--hq-port PORT] [--binary PATH] [--output PATH.app]
        $0 --collie-ssh SETUP_FILE [--hq-token FILE] [--hq-port PORT]
           [--binary PATH] [--output PATH.app]
        $0 --demo [--binary PATH] [--output PATH.app]
        $0 --from-app OLD.app [--binary PATH] [--output PATH.app]
 
-Use a connected Rex socket, a local Unix socket, or an existing SSH host or alias.
+Use a local Rex socket or embedded SSH.
 For embedded SSH use the public setup code from collie-setup.py without --include-hq.
 Use --from-app to keep an existing bundle's connection settings in a new version.
 USAGE
 }
-socket='' pinned='' ssh_host='' ssh_config='' remote_socket='' token='' client='' output='' binary='' demo='' previous='' port=8765 custom_port=''
+socket='' pinned='' token='' client='' output='' binary='' demo='' previous='' port=8765 custom_port=''
 while (($#)); do
   case "$1" in
     --socket) socket=${2:?Missing Unix socket path}; shift 2 ;;
     --collie-ssh) pinned=${2:?Missing public Collie setup file}; shift 2 ;;
-    --ssh) ssh_host=${2:?Missing SSH host}; shift 2 ;;
-    --ssh-config) ssh_config=${2:?Missing SSH config path}; shift 2 ;;
-    --remote-socket) remote_socket=${2:?Missing remote Rex socket path}; shift 2 ;;
     --hq-token) token=${2:?Missing HQ token file}; shift 2 ;;
     --rex-cli) client=${2:?Missing Rex CLI path}; shift 2 ;;
     --hq-port) port=${2:?Missing HQ port}; custom_port=1; shift 2 ;;
@@ -39,7 +34,7 @@ while (($#)); do
 done
 [[ "$(uname -s)" == Darwin ]] || { echo "Build the app bundle on your Mac." >&2; exit 69; }
 if [[ -n "$previous" ]]; then
-  [[ -z "$socket$pinned$ssh_host$ssh_config$remote_socket$token$client$demo$custom_port" ]] ||
+  [[ -z "$socket$pinned$token$client$demo$custom_port" ]] ||
     { echo "Use --from-app by itself for connection settings." >&2; exit 64; }
   exec python3 - "$source_dir/scripts/package-mac.sh" "$previous" "$binary" "$output" <<'PYTHON'
 import json
@@ -80,10 +75,12 @@ def include(flag, value, optional=False):
         invalid()
     args.extend((flag, value))
 
-demo, local, ssh, hq = (data.get(key) for key in ("demo", "socket", "ssh", "hq"))
+if "ssh" in data:
+    sys.exit("Repackage this app with --collie-ssh or --socket.")
+demo, local, hq = (data.get(key) for key in ("demo", "socket", "hq"))
 pinned = data.get("collie_ssh")
 if (demo is not None and not isinstance(demo, bool)
-        or sum((demo is True, local is not None, ssh is not None, pinned is not None)) != 1):
+        or sum((demo is True, local is not None, pinned is not None)) != 1):
     invalid()
 if demo:
     if hq is not None:
@@ -95,12 +92,6 @@ elif pinned is not None:
     if not isinstance(pinned, str):
         invalid()
     include("--collie-ssh", "-")
-else:
-    if not isinstance(ssh, dict):
-        invalid()
-    include("--ssh", ssh.get("host"))
-    include("--remote-socket", ssh.get("socket"), optional=True)
-    include("--ssh-config", ssh.get("config"), optional=True)
 if hq is not None:
     if not isinstance(hq, dict):
         invalid()
@@ -121,22 +112,12 @@ os.execv(script, args)
 PYTHON
 fi
 if [[ -n "$demo" ]]; then
-  [[ -z "$socket$pinned$ssh_host$ssh_config$remote_socket$token$client" ]] || { usage >&2; exit 64; }
+  [[ -z "$socket$pinned$token$client" ]] || { usage >&2; exit 64; }
 elif [[ -n "$pinned" ]]; then
-  [[ -z "$ssh_host$socket$client$remote_socket$ssh_config" ]] || { usage >&2; exit 64; }
+  [[ -z "$socket$client" ]] || { usage >&2; exit 64; }
   [[ -z "$token" || ( "$token" == /* && -r "$token" ) ]] ||
     { echo "Use a readable, absolute Mac token path." >&2; exit 64; }
-elif [[ -n "$ssh_host" ]]; then
-  [[ -z "$socket$client" && "$ssh_host" != -* && "$ssh_host" != *[[:space:]]* ]] || { usage >&2; exit 64; }
-  remote_socket=${remote_socket:-/run/user/1000/rex/server.sock}
-  [[ "$remote_socket" == /* && "$remote_socket" != *:* ]] ||
-    { echo "Use an absolute remote Rex socket path without a colon." >&2; exit 64; }
-  [[ -z "$ssh_config" || ( "$ssh_config" == /* && -r "$ssh_config" ) ]] ||
-    { echo "Use a readable, absolute SSH config path." >&2; exit 64; }
-  [[ -z "$token" || ( "$token" == /* && -r "$token" ) ]] ||
-    { echo "Use a readable, absolute Mac HQ token path." >&2; exit 64; }
 else
-  [[ -z "$ssh_config$remote_socket" ]] || { usage >&2; exit 64; }
   [[ "$socket" == /* ]] || { echo "Use an absolute Unix socket path." >&2; exit 64; }
   if [[ -n "$token" || -n "$client" ]]; then
     [[ "$token" == /* && -r "$token" && "$client" == /* && -x "$client" ]] ||
@@ -184,10 +165,9 @@ contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/scripts"
 install -m 755 "$binary" "$contents/MacOS/collie"
 install -m 755 "$source_dir/scripts/run-with-rex.sh" "$contents/Resources/scripts/run-with-rex.sh"
-install -m 755 "$source_dir/scripts/forward-ssh.sh" "$contents/Resources/scripts/forward-ssh.sh"
 # Built from assets/icon.png by scripts/make-icon.sh.
 install -m 644 "$source_dir/assets/Collie.icns" "$contents/Resources/Collie.icns"
-python3 - "$contents" "$version" "$socket" "$token" "$client" "$port" "$demo" "$ssh_host" "$ssh_config" "$remote_socket" "$pinned" 3<&0 <<'PY'
+python3 - "$contents" "$version" "$socket" "$token" "$client" "$port" "$demo" "$pinned" 3<&0 <<'PY'
 import json
 import os
 import subprocess
@@ -195,7 +175,7 @@ from pathlib import Path
 import plistlib
 import sys
 
-contents, version, socket, token, client, port, demo, ssh_host, ssh_config, remote_socket, pinned = sys.argv[1:]
+contents, version, socket, token, client, port, demo, pinned = sys.argv[1:]
 contents = Path(contents)
 info = {
     "CFBundleDevelopmentRegion": "en",
@@ -223,10 +203,6 @@ info = {
 settings = {"demo": bool(demo)}
 if socket:
     settings["socket"] = socket
-if ssh_host:
-    settings["ssh"] = {"host": ssh_host, "socket": remote_socket}
-    if ssh_config:
-        settings["ssh"]["config"] = ssh_config
 if pinned:
     # The app shares setup validation with Android. Only its public
     # projection may enter the bundle, never the supplied text itself.

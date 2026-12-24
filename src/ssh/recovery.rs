@@ -142,7 +142,6 @@ async fn download(
         target: target.clone(),
         request: forward::Request {
             port: env::var("COLLIE_PREVIEW_PORT")?.parse()?,
-            ssh: None,
         },
         reply,
     })?;

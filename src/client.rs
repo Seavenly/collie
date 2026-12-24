@@ -80,8 +80,8 @@ pub struct State {
     #[cfg(not(target_os = "android"))]
     bundle_error: Option<String>,
     servers: servers::Manager,
-    bundle_tunnel: Option<bundle::Tunnel>,
-    ssh_error: Option<String>,
+    rex_forward: Option<bundle::RexForward>,
+    local_rex_error: Option<String>,
     connection_details: connection_ui::View,
     attention: hq::Attention,
     archive: Arc<hq::archive::Archive>,
@@ -499,7 +499,7 @@ impl State {
 
     fn send(&mut self, command: Command) -> bool {
         if self.demo {
-            self.notice = "Demo mode - launch with an SSH host to use your Rex server.".into();
+            self.notice = "Demo mode - connect with Collie SSH or a local Rex socket.".into();
             return false;
         }
         let terminal_input = matches!(
@@ -1618,10 +1618,7 @@ impl State {
         self.hq_worker.is_some()
             || self.hq_error.is_some()
             || self.last_hq_read.is_some()
-            || self
-                .bundle_tunnel
-                .as_ref()
-                .is_some_and(|tunnel| tunnel.carries_hq())
+            || self.rex_forward.is_some()
     }
 
     fn last_attention_read(&self) -> Option<u64> {
@@ -1700,8 +1697,8 @@ fn init() -> State {
         #[cfg(not(target_os = "android"))]
         bundle_error: (!notice.is_empty()).then(|| notice.clone()),
         servers: Default::default(),
-        bundle_tunnel: None,
-        ssh_error: None,
+        rex_forward: None,
+        local_rex_error: None,
         connection_details: connection_ui::View::default(),
         attention: hq::Attention::default(),
         archive: Arc::default(),
@@ -1856,29 +1853,14 @@ fn setup_desktop_connection(s: &mut State, waker: Waker) {
         .or_else(|| s.bundle.as_ref()?.socket.clone());
     let use_bundle_hq =
         configured_socket.is_none() && collie::legacy::var_os("COLLIE_HQ_URL").is_none();
-    if configured_socket.is_none()
-        && let Some(bundle) = s.bundle.clone()
-    {
-        match bundle::Tunnel::new(bundle, waker.clone(), use_bundle_hq) {
-            Ok(Some(tunnel)) => {
-                if tunnel.direct_ssh() {
-                    s.snapshot.connection = Connection::Connecting;
-                    s.ssh_error = Some("Opening the SSH connection…".into());
-                }
-                s.bundle_tunnel = Some(tunnel);
-            }
-            Ok(None) => {}
-            Err(error) => s.notice = error.to_string(),
-        }
+    if use_bundle_hq && let Some(bundle) = s.bundle.clone() {
+        s.rex_forward = bundle::RexForward::new(bundle, waker.clone());
     }
-    if s.bundle_tunnel
-        .as_ref()
-        .is_none_or(|tunnel| !tunnel.direct_ssh())
-    {
-        match socket {
-            Some(socket) => start_rex(s, socket, waker.clone()),
-            None => s.snapshot.connection = Connection::Offline("No server configured. Open a configured Collie app, run scripts/run-mac.sh --ssh <ssh-host>, or set COLLIE_SOCKET to a local Rex Unix socket.".into()),
-        }
+    match socket {
+        Some(socket) => start_rex(s, socket, waker.clone()),
+        None => s.snapshot.connection = Connection::Offline(
+            "No server configured. Choose Collie SSH or set COLLIE_SOCKET to a local Rex socket.".into(),
+        ),
     }
     if !use_bundle_hq {
         let hq_wake = waker.clone();
@@ -1892,7 +1874,7 @@ fn start_rex(s: &mut State, socket: String, wake: Waker) {
     }
     if let Some(worker) = &s.worker {
         if let Err(error) = worker.add_unix("", socket, None) {
-            s.ssh_error = Some(error.to_string());
+            s.local_rex_error = Some(error.to_string());
         }
     } else {
         s.worker = Some(Worker::start_for(socket, s.command.last_target(), move || wake()));
@@ -1937,8 +1919,8 @@ fn install_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: 
     }
 }
 
-fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
-    let Some(tunnel) = &mut s.bundle_tunnel else {
+fn poll_rex_forward(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(tunnel) = &mut s.rex_forward else {
         return false;
     };
     let home = s.worker.as_ref().and_then(|w| w.server_status(""));
@@ -1946,50 +1928,25 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
     let Some(update) = tunnel.poll(rex_online, tx) else {
         return false;
     };
-    let direct = tunnel.direct_ssh();
-    let mut reconnect = false;
-    let mut first_socket = None;
     match update {
-        bundle::Update::Ready(hq) => {
-            if direct {
-                s.ssh_error = None;
-                if home.is_none() {
-                    first_socket = tunnel
-                        .socket()
-                        .map(|socket| (socket.to_owned(), tunnel.wake.clone()));
-                } else {
-                    reconnect = !rex_online;
-                }
-            }
+        bundle::Update::Ready((origin, token)) => {
             let wake = tunnel.wake.clone();
             tunnel.retry_now();
-            if let Some((origin, token)) = hq {
-                let attention_wake = wake.clone();
-                let worker = hq::Worker::start(&origin, &token, move || attention_wake());
-                if worker.is_err() && !direct {
-                    tunnel.failed();
-                    tx.wake_after(std::time::Duration::from_secs(1));
-                }
-                setup_hq(s, worker.map(Some), wake);
+            let attention_wake = wake.clone();
+            let worker = hq::Worker::start(&origin, &token, move || attention_wake());
+            if worker.is_err() {
+                tunnel.failed();
+                tx.wake_after(std::time::Duration::from_secs(1));
             }
+            setup_hq(s, worker.map(Some), wake);
         }
         bundle::Update::Unavailable(message) => {
-            if direct {
-                s.ssh_error = Some(message.clone());
-                if s.worker.as_ref().is_none_or(|w| !w.has_servers()) {
-                    s.snapshot.connection = Connection::Offline(message.clone());
-                }
-            }
-            if !tunnel.carries_hq() {
-                return true;
-            }
             s.last_hq_read = s
                 .hq_worker
                 .as_ref()
                 .and_then(hq::Worker::last_read)
                 .or(s.last_hq_read);
-            let wake = tunnel.wake.clone();
-            servers::home_hq(s, None, wake);
+            servers::interrupt_home_forward(s, message);
             if servers::multiple(s) {
                 return true;
             }
@@ -1998,7 +1955,6 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
             }
             s.wait_clock.set_reader(None);
             s.wait_branch.interrupted();
-            s.hq_error = Some(message);
             s.command.stop_hq_readers();
             s.review.replace_reader(None);
             s.epic.replace_reader(None);
@@ -2024,11 +1980,6 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
         }
-    }
-    if let Some((socket, wake)) = first_socket {
-        start_rex(s, socket, wake);
-    } else if reconnect && let Some(w) = &s.worker {
-        let _ = w.reconnect_server("");
     }
     true
 }
@@ -2196,15 +2147,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let mut reorder = false;
     if let Some(update) = s.worker.as_ref().and_then(|w| w.next_update(s.revision)) {
         s.revision = update.revision;
-        let mut snapshot = update.snapshot;
-        // OpenSSH creates the first Rex endpoint asynchronously. Until then
-        // the empty pool has no connection state of its own to report.
-        if matches!(snapshot.connection, Connection::Offline(_))
-            && s.bundle_tunnel.as_ref().is_some_and(|t| t.direct_ssh())
-            && s.worker.as_ref().is_some_and(|w| !w.has_servers())
-        {
-            snapshot.connection = s.snapshot.connection.clone();
-        }
+        let snapshot = update.snapshot;
         let hidden_output = update.only_terminal_output
             && s.command_terminal_hidden()
             && s.selecting.is_none()
@@ -2227,10 +2170,9 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
     changed |= terminal::composer::poll(s, tx);
-    changed |= poll_bundle_tunnel(s, tx);
+    changed |= poll_rex_forward(s, tx);
     #[cfg(not(target_os = "android"))]
     { changed |= connection_ui::poll_check(s, tx); }
-    changed |= servers::poll(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
         match update {
             Ok(attention) => {
