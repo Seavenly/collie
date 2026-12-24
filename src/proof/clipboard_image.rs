@@ -82,7 +82,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
         "The standard paste arrived after its terminal was left"
     );
 
-    let png = ClipboardImage::from_png(fs::read(image)?).context("PNG fixture")?;
+    let png = ClipboardImage::from_png(fs::read(&image)?).context("PNG fixture")?;
     clipboard.set_content(ClipboardContent::default().with_image(png));
     rt.key(terminal_control_key('v'));
     wait(rt, |s| {
@@ -215,6 +215,49 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
     screenshot(rt, &dir.join("clipboard-hq-unavailable.png"))?;
     rt.update(|s, _| s.hq_worker = hq.take());
     step(rt);
+    // Android can restore focus to the terminal instead of the draft as
+    // the picker closes. The same, unchanged visit must still get the image.
+    rt.set_touch_controls(true);
+    rt.set_viewport((412., 800.), 1.);
+    step(rt);
+    tap(rt, "compact-terminal-input")?;
+    tap(rt, "composer-attach-image")?;
+    ensure!(rt.file_dialog().is_some(), "Missing composer picker");
+    let count = || {
+        fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("collie-image-"))
+            .count()
+    };
+    let before = count();
+    fs::remove_file(gate.with_extension("ready"))?;
+    fs::remove_file(gate.with_extension("release"))?;
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
+        "test.png",
+        fs::read(&image)?,
+    )))?;
+    wait(rt, |_| gate.with_extension("ready").is_file())?;
+    rt.update(|_, tx| tx.focus("terminal", false));
+    step(rt);
+    ensure!(
+        super::focused(rt, "terminal"),
+        "Picker must return to the terminal"
+    );
+    fs::write(gate.with_extension("release"), "continue")?;
+    wait(rt, |_| count() > before)?;
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame
+                .contents()
+                .replace('\n', "")
+                .matches("collie-image-")
+                .count()
+                == first_path_count + 2
+        })
+    })
+    .context("Picker lost the uploaded image after focus returned to the terminal")?;
+    screenshot(rt, &dir.join("composer-picker-return.png"))?;
     println!(
         "PASS Ctrl-V preserves ordinary input and stages an image without blocking or redirecting terminal input"
     );

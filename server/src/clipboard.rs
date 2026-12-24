@@ -4,11 +4,12 @@ use crate::{Service, commands, rex, snapshot};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
-    body::to_bytes,
+    body::Body,
     extract::Request,
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures_util::StreamExt;
 use rustix::{
     fs::{self, AtFlags, Mode, OFlags},
     io::Errno,
@@ -188,16 +189,32 @@ async fn upload(root: Arc<PathBuf>, request: Request) -> Result<PathBuf> {
         process.is_object() && process["last_exit"].is_null(),
         "The Rex terminal has exited."
     );
-    let incomplete = "The clipboard image transfer was incomplete.";
+    // Keep accepting a progressing cellular upload, but bound both idle
+    // time and total time holding one of the three upload slots.
     let data = tokio::time::timeout(
-        Duration::from_secs(5),
-        to_bytes(request.into_body(), length),
+        Duration::from_secs(120),
+        read_image(request.into_body(), length, Duration::from_secs(15)),
     )
     .await
-    .context(incomplete)?
-    .context(incomplete)?;
-    ensure!(data.len() == length, incomplete);
+    .context("Image upload took too long. Try a smaller image.")??;
     tokio::task::spawn_blocking(move || save(&root, &data)).await?
+}
+
+async fn read_image(body: Body, length: usize, idle: Duration) -> Result<Vec<u8>> {
+    let mut stream = body.into_data_stream();
+    let mut data = Vec::new();
+    let incomplete = "The clipboard image transfer was incomplete.";
+    loop {
+        let next = tokio::time::timeout(idle, stream.next())
+            .await
+            .context("Image upload stalled. Check the connection and try again.")?;
+        let Some(chunk) = next else { break };
+        let chunk = chunk.context(incomplete)?;
+        ensure!(chunk.len() <= length - data.len(), INVALID);
+        data.extend_from_slice(&chunk);
+    }
+    ensure!(data.len() == length, incomplete);
+    Ok(data)
 }
 
 pub(super) async fn handle(service: &Service, request: Request) -> Result<Response, StatusCode> {
@@ -222,6 +239,28 @@ mod tests {
         os::unix::fs::{PermissionsExt, symlink},
         time::SystemTime,
     };
+
+    #[tokio::test]
+    async fn image_upload_limits_idle_time_and_declared_size() {
+        let idle = Duration::from_secs(1);
+        let chunks = futures_util::stream::iter([Ok::<_, std::io::Error>("ab"), Ok("c")]);
+        assert_eq!(
+            read_image(Body::from_stream(chunks), 3, idle)
+                .await
+                .unwrap(),
+            b"abc"
+        );
+        assert!(read_image(Body::from("ab"), 3, idle).await.is_err());
+        assert!(read_image(Body::from("abcd"), 3, idle).await.is_err());
+        let stalled = futures_util::stream::pending::<std::io::Result<String>>();
+        assert!(
+            read_image(Body::from_stream(stalled), 3, Duration::from_millis(10))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("stalled")
+        );
+    }
 
     #[tokio::test]
     async fn startup_expires_only_owned_images_without_an_upload() {

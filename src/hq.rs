@@ -1431,7 +1431,9 @@ impl ImageDestination {
             .agent
             .post(format!("{}/v1/terminals/clipboard-image", client.origin))
             .config()
-            .timeout_global(Some(Duration::from_secs(9)))
+            // Allow the server's two-minute upload window plus setup and response.
+            .timeout_global(Some(Duration::from_secs(135)))
+            .timeout_recv_response(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
             .build()
             .query("session", target.session.as_str())

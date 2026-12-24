@@ -16,7 +16,7 @@ pub(crate) struct Paste {
 struct Pending {
     visit: RoutedTerminal,
     revision: u64,
-    from_draft: bool,
+    from_picker: bool,
     reply: oneshot::Receiver<Result<String, String>>,
 }
 
@@ -27,7 +27,10 @@ impl Paste {
 }
 
 pub(super) fn pending_for(s: &State, target: &collie::backend::Target) -> bool {
-    s.clipboard_image.pending.as_ref().is_some_and(|pending| pending.visit.target() == target)
+    s.clipboard_image
+        .pending
+        .as_ref()
+        .is_some_and(|pending| pending.visit.target() == target)
 }
 
 pub(crate) fn uploading_here(s: &State) -> bool {
@@ -72,9 +75,6 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let options =
         rune::FileDialogOptions::new().filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
     tx.pick_file(options, move |s: &mut State, result, tx| {
-        if !visit.current(s) || s.terminal_interaction_revision != revision {
-            return;
-        }
         let file = match result {
             Ok(Some(file)) => file,
             Ok(None) => return,
@@ -87,18 +87,33 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
                 return;
             }
         };
+        if !visit.current(s) || s.terminal_interaction_revision != revision {
+            navigation::set_feedback(s, "Terminal changed. Select the image again.".into(), tx);
+            return;
+        }
         if matches!(&visit, RoutedTerminal::Main(_)) && !hq_available(s, visit.target()) {
             if super::file_upload::uploading(s) {
                 navigation::set_feedback(s, "A file is already being uploaded to Rex.".into(), tx);
             } else if super::input_target(s).as_ref() == Some(visit.target()) {
                 super::file_upload::upload(s, visit.target().clone(), file, tx);
             } else {
-                navigation::set_feedback(s, "Reconnect the terminal to attach an image.".into(), tx);
+                navigation::set_feedback(
+                    s,
+                    "Reconnect the terminal to attach an image.".into(),
+                    tx,
+                );
             }
             return;
         }
-        tx.focus_when_shown(if from_draft { "compact-terminal-input" } else { visit.focus() }, false);
-        stage_image(s, visit, revision, from_draft, tx, move || read_image(file));
+        tx.focus_when_shown(
+            if from_draft {
+                "compact-terminal-input"
+            } else {
+                visit.focus()
+            },
+            false,
+        );
+        stage_image(s, visit, revision, true, tx, move || read_image(file));
     });
 }
 
@@ -161,7 +176,7 @@ fn stage_image(
     s: &mut State,
     visit: RoutedTerminal,
     revision: u64,
-    from_draft: bool,
+    from_picker: bool,
     tx: &mut Tx,
     load: impl FnOnce() -> Result<ClipboardImage, String> + Send + 'static,
 ) {
@@ -169,19 +184,11 @@ fn stage_image(
         return;
     }
     if s.clipboard_image.pending.is_some() {
-        navigation::set_feedback(
-            s,
-            "An image is already being saved on Rex.".into(),
-            tx,
-        );
+        navigation::set_feedback(s, "An image is already being saved on Rex.".into(), tx);
         return;
     }
     let Some((worker, wake)) = s.hq_worker.as_ref().zip(s.clipboard_image.wake.as_ref()) else {
-        navigation::set_feedback(
-            s,
-            "Connect to Collie Server to paste an image.".into(),
-            tx,
-        );
+        navigation::set_feedback(s, "Connect to Collie Server to paste an image.".into(), tx);
         return;
     };
     let destination = worker.image_destination();
@@ -204,15 +211,13 @@ fn stage_image(
             s.clipboard_image.pending = Some(Pending {
                 visit,
                 revision,
-                from_draft,
+                from_picker,
                 reply,
             })
         }
-        Err(error) => navigation::set_feedback(
-            s,
-            format!("Could not start saving the image. {error}"),
-            tx,
-        ),
+        Err(error) => {
+            navigation::set_feedback(s, format!("Could not start saving the image. {error}"), tx)
+        }
     }
 }
 
@@ -223,9 +228,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let result = match pending.reply.try_recv() {
         Ok(result) => result,
         Err(oneshot::error::TryRecvError::Empty) => return false,
-        Err(oneshot::error::TryRecvError::Closed) => {
-            Err("The image upload ended early.".into())
-        }
+        Err(oneshot::error::TryRecvError::Closed) => Err("The image upload ended early.".into()),
     };
     let was_visible = uploading_here(s);
     let pending = s
@@ -233,18 +236,26 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .pending
         .take()
         .expect("clipboard image request");
-    let expected = if pending.from_draft { "compact-terminal-input" } else { pending.visit.focus() };
-    if !pending.visit.current(s) || tx.focused() != Some(expected) {
+    if !pending.visit.current(s) {
+        if pending.from_picker {
+            navigation::set_feedback(s, "Terminal changed. Image not attached.".into(), tx);
+            return true;
+        }
         return was_visible;
     }
-    if s.terminal_interaction_revision != pending.revision {
-        if result.is_ok() {
-            navigation::set_feedback(
-                s,
-                "Image saved on Rex. Terminal input changed while it was uploading.".into(),
-                tx,
-            );
-        }
+    // Android can return focus to either input surface of this visit.
+    // Ordinary clipboard pastes still require the original terminal focus.
+    let focused = tx.focused() == Some(pending.visit.focus())
+        || (pending.from_picker && tx.focused() == Some("compact-terminal-input"));
+    if !pending.from_picker && !focused {
+        return was_visible;
+    }
+    if result.is_ok() && (!focused || s.terminal_interaction_revision != pending.revision) {
+        navigation::set_feedback(
+            s,
+            "Terminal input changed. Image saved on Rex but not attached.".into(),
+            tx,
+        );
         return true;
     }
     match result {
@@ -257,13 +268,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     let destination = navigation::upload_destination(s, pending.visit.target());
                     navigation::confirm_upload(s, &destination, tx);
                 }
+            } else {
+                navigation::set_feedback(
+                    s,
+                    "Image saved on Rex but not attached. Retry after reconnecting.".into(),
+                    tx,
+                );
             }
         }
-        Err(error) => navigation::set_feedback(
-            s,
-            format!("Could not attach the image. {error}"),
-            tx,
-        ),
+        Err(error) => {
+            navigation::set_feedback(s, format!("Could not attach the image. {error}"), tx)
+        }
     }
     true
 }
