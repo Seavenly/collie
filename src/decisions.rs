@@ -1,4 +1,5 @@
 //! One inbox across hosts. Keep drafts bound to the exact question revision.
+mod reading;
 use crate::{
     State, theme,
     ui::{
@@ -243,9 +244,9 @@ fn jump(s: &mut State, tx: &mut Tx) {
 }
 fn question_title(value: &str) -> El {
     text(value)
-        .font(font(17., 600.))
+        .font(font(18., 650.).lh(23.))
         .color(color(theme::TEXT))
-        .wrap()
+        .wrap_anywhere()
 }
 
 fn paragraph(value: &str) -> El {
@@ -286,11 +287,13 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     let items = queue(s);
     let pos = items.iter().position(|q| Some(*q) == d.item.as_ref());
     let busy = d.posting.is_some() || d.saved;
+    let short = bounds[3] < 500.;
     let mut head = row()
         .w_full()
         .items_center()
         .gap(6.)
-        .padding(10.)
+        .px(10.)
+        .py(if short { 4. } else { 10. })
         .shrink_by(0.)
         .child(
             text(if bounds[2] < 540. {
@@ -336,8 +339,17 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     head = head.child(chrome_button(CLOSE, "Close", false, close).h(if touch { 44. } else { 30. }));
     let mut discussion = false;
     let mut tabs = col().w_full().shrink_by(0.);
-    let mut body = col().w_full().gap(12.).padding(18.).shrink_by(0.);
-    let mut foot = col().w_full().gap(8.).padding(12.).shrink_by(0.);
+    let mut body = col()
+        .w_full()
+        .gap(if short { 6. } else { 12. })
+        .padding(if short { 10. } else { 18. })
+        .shrink_by(0.);
+    let mut foot = col()
+        .w_full()
+        .gap(if short { 4. } else { 8. })
+        .px(12.)
+        .py(if short { 6. } else { 12. })
+        .shrink_by(0.);
     let mut buttons = row()
         .w_full()
         .items_center()
@@ -424,7 +436,11 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     == q.body.trim()
         });
         if !discussion && !repeated {
-            body = body.child(question_title(&q.body));
+            let mut title = question_title(&q.body);
+            if short {
+                title = title.font(font(16., 650.).lh(20.));
+            }
+            body = body.child(title);
         }
         let editable = q.decision().is_some() && !waiting(q) && pos.is_some() && !busy;
         if let Some(thread) = q.decision().filter(|v| !v.messages.is_empty()) {
@@ -490,7 +506,11 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                                 .font(type_scale::emphasis())
                                 .color(color(if user { theme::MUTED } else { theme::LINK })),
                         )
-                        .child(paragraph(&msg.text));
+                        .child(if user {
+                            paragraph(&msg.text)
+                        } else {
+                            reading::prose(&msg.text)
+                        });
                     if !msg.changes.is_empty() {
                         entry =
                             entry.child(caption(&format!("Updated · {}", msg.changes.join(" · "))));
@@ -500,7 +520,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             }
         }
         if !discussion && let Some(info) = &q.details {
-            if !info.context.is_empty() {
+            if q.decision().is_none() && !info.context.is_empty() {
                 body = body.child(paragraph(&info.context));
             }
             for (i, group) in info.groups.iter().enumerate() {
@@ -521,45 +541,33 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     section = section
                         .child(heading.child(question_title(&group.heading).grow(1.).min_w(0.)));
                 }
+                if q.decision().is_some() {
+                    if !group.options.is_empty() {
+                        let mut options = col().w_full().gap(5.);
+                        for (j, opt) in group.options.iter().enumerate() {
+                            options = options.child(reading::choice(
+                                &format!("decision-option-{i}-{j}"),
+                                opt,
+                                d,
+                                editable,
+                                small,
+                            ));
+                        }
+                        body = body.child(section.child(options));
+                    }
+                    continue;
+                }
                 let mut choices = col().w_full().px(14.).radius(7.).fill(color(theme::PANEL));
                 for (j, opt) in group.options.iter().enumerate() {
                     if j > 0 {
                         choices = choices.child(divider());
                     }
-                    let answer = format!("{} - {}", opt.label, opt.text);
-                    let mut label = col().gap(3.);
-                    if editable {
-                        let selected = d.draft.text == answer;
-                        label = label.child(
-                            chrome_button(
-                                &format!("decision-option-{i}-{j}"),
-                                &opt.label,
-                                selected,
-                                move |s, tx| {
-                                    if let Some(d) = &mut s.decisions {
-                                        d.draft = TextEdit::new(&answer);
-                                        d.dismiss = false;
-                                        d.error = None;
-                                        tx.focus_when_shown(FIELD, true);
-                                    }
-                                },
-                            )
-                            .h(34.)
-                            .min_w(40.)
-                            .fill(color(if selected {
-                                theme::SELECTED
-                            } else {
-                                theme::FIELD
-                            })),
-                        );
-                    } else {
-                        label = label.child(
-                            text(&opt.label)
-                                .font(type_scale::title())
-                                .color(color(theme::TEXT))
-                                .wrap(),
-                        );
-                    }
+                    let mut label = col().gap(3.).child(
+                        text(&opt.label)
+                            .font(type_scale::title())
+                            .color(color(theme::TEXT))
+                            .wrap_anywhere(),
+                    );
                     if opt.recommended {
                         label = label.child(
                             text("Recommended")
@@ -571,13 +579,13 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                         .font(font(14., 400.))
                         .color(color(theme::PROSE))
                         .wrap();
-                    let choice = if small && !editable {
+                    let choice = if small {
                         col().gap(4.).child(label).child(description)
                     } else {
                         row()
                             .gap(14.)
                             .items_center()
-                            .child(label.w(if editable { 104. } else { 178. }).shrink_by(0.))
+                            .child(label.w(178.).shrink_by(0.))
                             .child(description.grow(1.).min_w(0.))
                     };
                     choices = choices.child(choice.w_full().py(10.));
@@ -586,6 +594,20 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     section = section.child(choices);
                 }
                 body = body.child(section);
+            }
+            if q.decision().is_some() && !info.context.is_empty() {
+                body = body.child(
+                    col()
+                        .w_full()
+                        .gap(7.)
+                        .pt(3.)
+                        .child(
+                            text("Context")
+                                .font(type_scale::section())
+                                .color(color(theme::TEXT)),
+                        )
+                        .child(reading::prose(&info.context)),
+                );
             }
             if let Some(rec) = &info.recommendation {
                 body = body.child(paragraph(rec))
@@ -621,10 +643,11 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 ));
             }
             if editable {
-                let height = if bounds[3] < 500. { 46. } else { 68. };
+                let height = if short { 46. } else { 68. };
                 let field = text_input(&d.draft, font(15., 400.))
                     .key(FIELD)
                     .label("Answer or follow-up")
+                    .placeholder("Write an answer or ask a follow-up…", color(theme::MUTED))
                     .w_full()
                     .min_w(0.)
                     .min_h(height)

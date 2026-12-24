@@ -159,6 +159,34 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     expect_element(rt, "decision-field")?;
     ensure!(rect(rt)? == prior);
+    // Dense legacy context should not push the choices out of view.
+    let initial = rt.state.attention.questions[0].clone();
+    rt.update(|s, _| {
+        let q = &mut s.attention.questions[0];
+        q.body = "Apply all seven changes to the retry policy?".into();
+        q.details.as_mut().unwrap().context = concat!(
+            "Plan: Q1 keep the first attempt; Q2 cap retries; Q3 log failures; ",
+            "Q4 notify the owner; Q5 update tests; Q6 check metrics; Q7 enable alerts.\n",
+            "Affected jobs: 2 production (#101 #102) and 1 staging (#103).\n",
+            "- Verify the next scheduled run."
+        ).into();
+    });
+    step(rt);
+    visible_controls(rt, &["decision-option-0-0", "decision-option-0-1"])?;
+    let elements = rt.elements();
+    for expected in ["Q1", "Q7", "#101 #102", "#103", "Verify the next scheduled run."] {
+        ensure!(elements.iter().any(|el| el.text.as_deref() == Some(expected)),
+            "Missing decision detail {expected}");
+    }
+    screenshot(rt, &dir.join("decision-dense.png"))?;
+    rt.set_viewport((510., 430.), 1.);
+    step(rt);
+    visible_controls(rt, &["decision-field", "decision-ask", "decision-send"])?;
+    screenshot(rt, &dir.join("decision-dense-small.png"))?;
+    visible_controls(rt, &["decision-option-0-0", "decision-option-0-1"])?;
+    rt.set_viewport((1040., 640.), 1.);
+    rt.update(|s, _| s.attention.questions[0] = initial);
+    step(rt);
     tap(rt, "decision-option-0-0")?;
     screenshot(rt, &dir.join("decisions.png"))?;
     tap(rt, "decision-list")?;

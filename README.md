@@ -1092,8 +1092,10 @@ Choose **Decision inbox** from the palette, press **Command-Shift-I** on
 Mac or use the optional **Ctrl-A** then **Shift-D** prefix. The inbox spans
 connected hosts. Ready requests come first, with blocking decisions prioritized
 within each group. The position counter includes requests waiting on agents. **J** and **K** switch
-requests outside the editor. **All** shows the full queue. Select an option to draft an editable answer
-or write your own. **Ask follow-up** saves immediately and moves the request
+requests outside the editor. **All** shows the full queue. Select anywhere on an option row to draft an editable answer
+or write your own. The question and choices appear together, followed by
+context. For longer context or replies, start each point on a new line
+with `- `. Keep paths and lists of IDs on their own lines. **Ask follow-up** saves immediately and moves the request
 behind ready items while keeping the conversation in view. **Discussion**
 shows messages in order and marks changed fields. **Choices** shows the
 current question, context, options and recommendation. Both views share
