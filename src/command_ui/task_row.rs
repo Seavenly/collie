@@ -433,7 +433,7 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
         target,
         first,
         rune::icon(&REPLY_ICON, size)
-            .color(color(theme::ERROR_TEXT))
+            .color(color(Group::NeedsYou.tone()))
             .shrink_by(0.0),
         &label,
         &format!("{label}\n{}", first.body),
