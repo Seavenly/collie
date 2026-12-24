@@ -23,8 +23,9 @@ CHATGPT_TOKEN = "fixture-chatgpt-token"
 THREAD = "00000000-0000-4000-8000-00000000c0de"
 
 
-def provider_api(reset, weekly, calls):
-    """Answer the two account API calls Collie Server makes, and check them."""
+def provider_api(reset, weekly, calls, limited):
+    """Answer the two account API calls Collie Server makes, and check them.
+    While `limited` is set, the Claude account API refuses with 429."""
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -45,6 +46,8 @@ def provider_api(reset, weekly, calls):
             if self.headers["Authorization"] != f"Bearer {CLAUDE_TOKEN}":
                 return self.reply(401, {})
             assert self.headers["anthropic-beta"].startswith("oauth-"), self.headers
+            if limited.is_set():
+                return self.reply(429, {"error": {"type": "rate_limit_error"}})
             self.reply(200, {
                 "five_hour": {"utilization": 63, "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset))},
                 "seven_day": {"utilization": 99.9, "resets_at": weekly},
@@ -117,7 +120,8 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
         "access_token": CHATGPT_TOKEN, "account_id": "fixture-account", "refresh_token": "never-sent",
     }}))
     calls = []
-    api = provider_api(reset, weekly, calls)
+    limited = threading.Event()
+    api = provider_api(reset, weekly, calls, limited)
     api_origin = f"http://127.0.0.1:{api.server_address[1]}"
     settings_file = config / "settings.json"
     env = dict(
@@ -218,6 +222,21 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
                 env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="1",
                 COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
             ), check=True, timeout=30)
+            # When Claude's account API limits Collie, keep the last reading
+            # and leave the API alone for a while, even on a manual refresh.
+            limited.set()
+            with urlopen(request, timeout=10) as response:
+                data = json.load(response)
+            assert [account["provider"] for account in data["accounts"]] == ["codex", "claude"], data
+            assert data["accounts"][1]["windows"][0]["used"] == 63, data
+            assert "Claude is limiting usage checks" in data["message"], data
+            asked = calls.count("/api/oauth/usage")
+            limited.clear()
+            with urlopen(request, timeout=10) as response:
+                again = json.load(response)
+            assert "Claude is limiting usage checks" in again["message"], again
+            assert calls.count("/api/oauth/usage") == asked, "Refresh ignored Claude's rate limit"
+            print("PASS HQ keeps the last Claude reading and backs off when the account API limits it")
         finally:
             service.terminate()
             service.wait(timeout=5)

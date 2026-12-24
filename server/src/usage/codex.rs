@@ -139,6 +139,19 @@ async fn receive(stdout: &mut BufReader<ChildStdout>, id: i64) -> Result<Value> 
     }
 }
 
+/// A cold `codex app-server` usually answers within a second or two, but it
+/// can stall for several seconds while the host is busy.
+const START: Duration = Duration::from_secs(20);
+
+#[derive(Debug)]
+pub(super) struct Slow;
+impl std::fmt::Display for Slow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Codex did not report its limits within {START:?}")
+    }
+}
+impl std::error::Error for Slow {}
+
 pub(super) async fn read(program: PathBuf) -> Result<Value> {
     let mut process = Command::new(program)
         .args([
@@ -156,17 +169,17 @@ pub(super) async fn read(program: PathBuf) -> Result<Value> {
         .spawn()?;
     let mut stdin = process.stdin.take().context("Missing Codex input")?;
     let mut stdout = BufReader::new(process.stdout.take().context("Missing Codex output")?);
-    let result=tokio::time::timeout(Duration::from_secs(7),async{
+    let result=tokio::time::timeout(START,async{
         let init=json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"collie","version":"1.0"}}});
         stdin.write_all(format!("{init}\n").as_bytes()).await?;
-        receive(&mut stdout,1).await?;
+        receive(&mut stdout,1).await.context("Codex did not start its app server")?;
         stdin.write_all(br#"{"method":"initialized"}
 {"method":"account/rateLimits/read","id":2}
 "#).await?;
-        receive(&mut stdout,2).await
+        receive(&mut stdout,2).await.context("Codex did not report its limits")
     }).await;
     let _ = process.kill().await;
-    result?
+    result.map_err(|_| Slow)?
 }
 
 fn codex_home() -> Result<PathBuf> {

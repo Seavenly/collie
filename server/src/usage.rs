@@ -67,19 +67,35 @@ fn account(provider: &str, windows: Vec<Value>, captured: Option<i64>) -> Option
 }
 
 #[derive(Default)]
-struct Cache {
-    last: Option<Instant>,
-    codex: Option<Value>,
-    claude: Option<Value>,
-    messages: Vec<&'static str>,
+struct Codex {
+    account: Option<Value>,
     rate: Option<(f64, Instant)>,
     rate_tried: Option<Instant>,
 }
 
 #[derive(Default)]
+struct Claude {
+    account: Option<Value>,
+    /// After the account API asks Collie to slow down, keep the last reading
+    /// and leave the API alone until this time, even on a manual refresh.
+    quiet_until: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Cache {
+    last: Option<Instant>,
+    codex: Codex,
+    claude: Claude,
+    messages: Vec<&'static str>,
+}
+
+#[derive(Default)]
 pub(crate) struct Reader(Mutex<Cache>);
 
-impl Cache {
+/// How long to leave the Claude account API alone after it limits Collie.
+const CLAUDE_QUIET: Duration = Duration::from_secs(5 * 60);
+
+impl Codex {
     /// A credit price, read again once it is old and not retried too soon.
     async fn rate(&mut self) -> Option<f64> {
         let now = Instant::now();
@@ -91,21 +107,35 @@ impl Cache {
             .is_some_and(|at| now.duration_since(at) < RATE_RETRY);
         if fresh.is_none() && !waiting {
             self.rate_tried = Some(now);
-            if let Ok(Some(rate)) = codex::rate().await {
-                self.rate = Some((rate, now));
+            match codex::rate().await {
+                Ok(Some(rate)) => self.rate = Some((rate, now)),
+                Ok(None) => {}
+                Err(error) => eprintln!("Codex credit price unavailable: {error:#}"),
             }
         }
         self.rate.map(|(rate, _)| rate)
     }
 
-    async fn read_codex(&mut self) -> Option<&'static str> {
+    async fn read(&mut self) -> Option<&'static str> {
         let Some(program) = host::executable("codex") else {
-            self.codex = None;
+            self.account = None;
             return None;
         };
         // Keep the last reading when a refresh fails.
-        let Ok(result) = codex::read(program).await else {
-            return Some("Could not refresh Codex usage from this host.");
+        let started = Instant::now();
+        let result = match codex::read(program).await {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!(
+                    "Codex usage failed after {:.1?}: {error:#}",
+                    started.elapsed()
+                );
+                return Some(if error.is::<codex::Slow>() {
+                    "Codex took too long to report usage on this host. Refresh to try again."
+                } else {
+                    "Could not refresh Codex usage from this host."
+                });
+            }
         };
         let rate = if codex::meters(&result, None)
             .iter()
@@ -116,21 +146,36 @@ impl Cache {
             None
         };
         let now = jiff::Timestamp::now().as_second();
-        self.codex = account("codex", codex::meters(&result, rate), Some(now));
+        self.account = account("codex", codex::meters(&result, rate), Some(now));
         None
     }
+}
 
-    async fn read_claude(&mut self) -> Option<&'static str> {
+impl Claude {
+    async fn read(&mut self) -> Option<&'static str> {
+        const LIMITED: &str =
+            "Claude is limiting usage checks. Collie will check again in a few minutes.";
+        if self.quiet_until.is_some_and(|until| Instant::now() < until) {
+            return Some(LIMITED);
+        }
         match claude::read().await {
-            Ok(claude::Reading::Account(account)) => self.claude = Some(account),
-            Ok(claude::Reading::Missing) => self.claude = None,
+            Ok(claude::Reading::Account(account)) => self.account = Some(account),
+            Ok(claude::Reading::Missing) => self.account = None,
             Ok(claude::Reading::Expired) => {
-                self.claude = None;
+                self.account = None;
                 return Some(
                     "Claude Code's sign-in on this host has expired. Use Claude Code to renew it.",
                 );
             }
-            Err(_) => return Some("Could not refresh Claude usage from this host."),
+            Ok(claude::Reading::Limited) => {
+                eprintln!("Claude usage: the account API limited Collie; pausing checks");
+                self.quiet_until = Some(Instant::now() + CLAUDE_QUIET);
+                return Some(LIMITED);
+            }
+            Err(error) => {
+                eprintln!("Claude usage failed: {error:#}");
+                return Some("Could not refresh Claude usage from this host.");
+            }
         }
         None
     }
@@ -145,12 +190,19 @@ impl Reader {
             requested <= last || (!force && requested.duration_since(last) < ttl)
         });
         if !reuse {
-            let codex = cache.read_codex().await;
-            let claude = cache.read_claude().await;
+            // A slow provider must not hold up the other one.
+            let Cache { codex, claude, .. } = &mut *cache;
+            let (codex, claude) = tokio::join!(codex.read(), claude.read());
             cache.messages = codex.into_iter().chain(claude).collect();
             cache.last = Some(Instant::now());
         }
-        let accounts = cache.codex.iter().chain(&cache.claude).cloned().collect();
+        let accounts = cache
+            .codex
+            .account
+            .iter()
+            .chain(&cache.claude.account)
+            .cloned()
+            .collect();
         let message = (!cache.messages.is_empty()).then(|| cache.messages.join(" "));
         (accounts, message)
     }

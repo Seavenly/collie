@@ -177,6 +177,8 @@ pub(super) enum Reading {
     Account(Value),
     Missing,
     Expired,
+    /// The account API asked Collie to slow down.
+    Limited,
 }
 
 pub(super) async fn read() -> Result<Reading> {
@@ -205,6 +207,13 @@ pub(super) async fn read() -> Result<Reading> {
                 .is_some_and(|s| s.0 == 401) =>
         {
             return Ok(Reading::Expired);
+        }
+        Err(error)
+            if error
+                .downcast_ref::<http::Status>()
+                .is_some_and(|s| s.0 == 429) =>
+        {
+            return Ok(Reading::Limited);
         }
         Err(error) => bail!(error),
     };
