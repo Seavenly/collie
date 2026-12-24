@@ -220,6 +220,72 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "terminal")?;
     let prior = rect(rt)?;
+    // The older blocking request is in the same space, but on a different agent.
+    let saved = rt.state.attention.questions.clone();
+    rt.update(|s, _| {
+        let mut remote = s.attention.questions[0].clone();
+        remote.id = "rollout".into();
+        remote.agent = Some("test".into());
+        remote.target = s.attention.questions[1].target.clone();
+        remote.body = "Should we pause the rollout until monitoring is live?".into();
+        remote.details = Some(serde_json::from_value(json!({
+            "context":"The first batch is live. Alerts for failed deployments are still being configured.",
+            "groups":[{"heading":"","options":[
+                {"label":"A","text":"Pause until alerts are active.","recommended":true},
+                {"label":"B","text":"Continue with manual checks.","recommended":false}
+            ]}],
+            "decision":{"state":"open","revision":1,"blocking":true,"messages":[]}
+        })).unwrap());
+        let mut local = s.attention.questions[0].clone();
+        local.created = 10;
+        local.details.as_mut().unwrap().decision.as_mut().unwrap().blocking = false;
+        let mut next = local.clone();
+        next.id = "retry".into();
+        next.created = 20;
+        next.body = "Should we keep retrying after the first alert?".into();
+        next.details.as_mut().unwrap().groups.clear();
+        s.attention.questions = vec![remote, next, local];
+    });
+    let check_scope = |rt: &Runtime<State>, id: &str, scope: &str| -> Result<()> {
+        let key = format!("decision-scope-{id}");
+        ensure!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&key)
+            && e.text.as_deref() == Some(scope) && e.visible[2] > 0.),
+            "Expected {scope} on {id}");
+        Ok(())
+    };
+    rt.key(terminal_prefix_chord());
+    rt.key(Key::Text("i".into()).into());
+    step(rt);
+    check_scope(rt, "question", "This session")?;
+    screenshot(rt, &dir.join("inbox-current.png"))?;
+    tap(rt, "decision-next")?;
+    check_scope(rt, "retry", "This session")?;
+    tap(rt, "decision-next")?;
+    check_scope(rt, "rollout", "Other session")?;
+    visible_controls(rt, &["decision-field", "decision-send"])?;
+    screenshot(rt, &dir.join("inbox-other.png"))?;
+    tap(rt, "decision-list")?;
+    let y = |id: &str| {
+        rt.find(&format!("choose-{id}")).map(|point| point.1).context("Missing inbox row")
+    };
+    ensure!(y("question")? < y("retry")? && y("retry")? < y("rollout")?);
+    screenshot(rt, &dir.join("inbox-all.png"))?;
+    tap(rt, "choose-retry")?;
+    tap(rt, "decision-prev")?;
+    check_scope(rt, "question", "This session")?;
+    tap(rt, "decision-close")?;
+    rt.update(|s, tx| {
+        s.attention.questions.retain(|q| q.id != "retry");
+        let local = &mut s.attention.questions[1];
+        local.details.as_mut().unwrap().decision.as_mut().unwrap().state = "follow_up".into();
+        crate::decisions::open(s, tx);
+    });
+    step(rt);
+    check_scope(rt, "rollout", "Other session")?;
+    tap(rt, "decision-close")?;
+    rt.update(|s, _| s.attention.questions = saved);
+    step(rt);
+    tap(rt, "terminal")?;
     rt.key(terminal_prefix_chord());
     rt.key(Key::Text("i".into()).into());
     step(rt);

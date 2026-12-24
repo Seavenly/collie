@@ -1100,8 +1100,11 @@ and tests together. See [repository guidance](AGENTS.md#agent-facing-behavior).
 
 Choose **Decision inbox** from the palette, press **Command-Shift-I** on
 Mac or use the optional **Ctrl-A** then **I** prefix. The inbox spans
-connected hosts. Ready requests come first, with blocking decisions prioritized
-within each group. The position counter includes requests waiting on agents. **J** and **K** switch
+connected hosts. Ready requests from the focused session come first, followed
+by other ready requests, then items waiting on agents. Within each group,
+blocking requests come first, then the oldest requests. **This session** and
+**Other session** identify where each request belongs, including in **All**.
+The position counter includes requests waiting on agents. **J** and **K** switch
 requests outside the editor. **All** shows the full queue. Select anywhere on an option row to draft an editable answer
 or write your own. The question and choices appear together, followed by
 context. For longer context or replies, start each point on a new line

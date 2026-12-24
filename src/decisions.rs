@@ -46,6 +46,13 @@ pub(super) struct Dialog {
 fn waiting(q: &Question) -> bool {
     q.decision().is_some_and(|d| d.state != "open")
 }
+fn current_session(s: &State, q: &Question) -> bool {
+    s.snapshot.selected.as_ref() == Some(&q.target)
+        && q.agent.as_ref().is_none_or(|id| {
+            s.active_terminal_agent(&q.target).is_some_and(|agent| &agent.id == id)
+        })
+}
+
 fn queue(s: &State) -> Vec<&Question> {
     let mut items: Vec<_> = s
         .attention
@@ -54,8 +61,11 @@ fn queue(s: &State) -> Vec<&Question> {
         .filter(|q| q.kind != "reply")
         .collect();
     items.sort_by_key(|q| {
+        // Only promote actionable requests. Saved replies stay behind all ready work.
+        let pending = waiting(q);
         (
-            waiting(q),
+            pending,
+            !pending && !current_session(s, q),
             !q.decision().is_some_and(|d| d.blocking),
             q.created,
             &q.id,
@@ -261,16 +271,18 @@ fn caption(value: &str) -> El {
         .color(color(theme::MUTED))
         .wrap()
 }
-fn origin(s: &State, q: &Question) -> String {
+fn origin(s: &State, q: &Question, width: f32) -> El {
     let owner = s
         .attention
         .agents
         .iter()
         .find(|a| Some(&a.id) == q.agent.as_ref() && a.target == q.target);
-    let title = owner.map_or_else(
-        || q.target.session.clone(),
-        |a| format!("{} · {}", a.provider.name(), a.title),
-    );
+    let title = owner
+        .map(|a| a.title.as_str())
+        .filter(|name| !name.is_empty())
+        .or_else(|| terminal_for(s, &q.target).map(|block| block.display_name()))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&q.target.session);
     let status = match q.decision() {
         None if q.kind == "approval" => "Approval in terminal",
         None => "In terminal",
@@ -279,7 +291,56 @@ fn origin(s: &State, q: &Question) -> String {
         Some(v) if v.blocking => "Blocking",
         _ => "Open",
     };
-    format!("{title}   /   {status}")
+    let (scope, tone) = if current_session(s, q) {
+        ("This session", theme::LINK)
+    } else {
+        ("Other session", theme::WORKING)
+    };
+    let detail = match owner {
+        Some(a) => format!("{} · {status}", a.provider.name()),
+        None => status.to_owned(),
+    };
+    let mut line = row()
+        .items_center()
+        .gap(8.)
+        .help(format!("{scope} · {title} · {detail}"))
+        .child(
+            text(scope)
+                .key(format!("decision-scope-{}", q.id))
+                .font(type_scale::emphasis())
+                .color(color(tone))
+                .fill(color(theme::PANEL))
+                .px(7.)
+                .py(3.)
+                .radius(5.)
+                .shrink_by(0.),
+        )
+        .child(
+            text(title)
+                .font(type_scale::section())
+                .color(color(theme::TEXT))
+                .min_w(0.)
+                .grow(1.)
+                .truncate(),
+        );
+    if width >= 440. {
+        let summary = if width >= 640. {
+            detail.as_str()
+        } else if waiting(q) {
+            "Waiting"
+        } else if q.kind == "approval" {
+            "Approval"
+        } else {
+            status
+        };
+        line = line.child(
+            text(summary)
+                .font(type_scale::control())
+                .color(color(theme::MUTED))
+                .shrink_by(0.),
+        );
+    }
+    line
 }
 
 pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
@@ -361,7 +422,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                             .w_full()
                             .items_center()
                             .gap(8.)
-                            .child(caption(&origin(s, q)).grow(1.).min_w(0.))
+                            .child(origin(s, q, bounds[2] - 80.).grow(1.).min_w(0.))
                             .child(chrome_button(
                                 &format!("choose-{id}"),
                                 "View",
@@ -386,18 +447,14 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             q.decision().map_or(0, |v| v.revision)
         );
         discussion = !d.choices && q.decision().is_some_and(|v| !v.messages.is_empty());
+        // Keep the destination visible while reading long choices or a discussion.
+        tabs = tabs.child(
+            origin(s, q, bounds[2])
+                .w_full()
+                .px(if short { 10. } else { 18. })
+                .pt(if short { 4. } else { 10. }),
+        );
         if discussion {
-            if !small {
-                tabs = tabs.child(
-                    text(origin(s, q))
-                        .key("decision-thread-origin")
-                        .font(type_scale::control())
-                        .color(color(theme::MUTED))
-                        .truncate()
-                        .px(18.)
-                        .pt(10.),
-                );
-            }
             tabs = tabs.child(
                 text(&q.body)
                     .key("decision-current-question")
@@ -407,8 +464,6 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     .px(18.)
                     .pt(8.),
             );
-        } else {
-            body = body.child(caption(&origin(s, q)));
         }
         // Claude joins the group headings into the body. Preserve any distinct preamble.
         let repeated = q.details.as_ref().is_some_and(|info| {
