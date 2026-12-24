@@ -59,7 +59,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
             .unwrap()
     };
     let auth = "Bearer test";
-    let mut service = Service {
+    let service = Service {
         root: Arc::new(root.path().to_owned()),
         github: Default::default(),
         authorization: HeaderValue::from_static(auth),
@@ -76,7 +76,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
         review_terminals: Default::default(),
         waits: Default::default(),
         today: Default::default(),
-        push: None,
+        push: Default::default(),
     };
     assert_eq!(
         handle(&service, request(auth, registration()))
@@ -84,7 +84,29 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
             .unwrap_err(),
         StatusCode::NOT_FOUND
     );
-    service.push = Some(Arc::new(push));
+    let prepare = json!({"op":"prepare"});
+    assert_eq!(
+        handle(&service, request("Bearer wrong", prepare.clone()))
+            .await
+            .unwrap_err(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(!root.path().join("relay.seed").exists());
+    assert_eq!(
+        handle(&service, request(auth, prepare))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let key = relay::prepare(root.path())?;
+    let bad = json!({"op":"activate","origin":"https://fixture.invalid","epoch":"a".repeat(32),"project":"fixture","key":key});
+    assert_eq!(
+        handle(&service, request(auth, bad)).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(!root.path().join("relay.json").exists());
+    assert!(service.push.set(Arc::new(push)).is_ok());
     assert_eq!(
         handle(&service, request("Bearer wrong", registration()))
             .await
@@ -109,7 +131,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     assert_eq!(fake.sent.lock().unwrap()[0]["validate_only"], true);
-    let push = service.push.unwrap();
+    let push = service.push.get().unwrap().clone();
     assert_eq!(
         push.registry.metadata()?.permissions().mode() & 0o777,
         0o600
@@ -258,4 +280,58 @@ async fn load_disposable_service_account_without_sending() -> Result<()> {
     std::fs::write(file.path(), serde_json::to_vec(&config)?)?;
     assert!(fcm::Firebase::load(file.path()).is_err());
     Ok(())
+}
+
+#[tokio::test]
+async fn relay_pins_private_sender_and_keeps_direct_registry_separate() -> Result<()> {
+    let dir = state()?;
+    let root = dir.path();
+    database::initialize(root)?;
+    let key = relay::prepare(root)?;
+    assert_eq!(key, relay::prepare(root)?);
+    let mut cfg = json!({"key":key,"epoch":"b".repeat(32),"origin":"https://relay.invalid","project":"fixture"});
+    for bad in [
+        "http://relay.invalid",
+        "https://user@relay.invalid",
+        "https://relay.invalid/path",
+    ] {
+        let mut attempt = cfg.clone();
+        attempt["origin"] = bad.into();
+        assert!(relay::Relay::candidate(root, &attempt).is_err());
+    }
+    let (_, pin) = relay::Relay::candidate(root, &cfg)?;
+    relay::Relay::pin(root, pin.clone())?;
+    relay::Relay::pin(root, pin)?;
+    assert_eq!(relay::Relay::load(root)?.0, "fixture");
+    cfg["origin"] = "https://other.invalid".into();
+    assert!(relay::Relay::candidate(root, &cfg).is_err());
+    let (push, _) = Push::open_mode(root, "fixture".into(), Fake::default(), true)?;
+    let mut reg = registration();
+    reg["token"] = reg["binding"].clone();
+    assert!(push.register(reg.clone()).await.is_err());
+    reg["op"] = "activate".into();
+    push.register(reg.clone()).await?;
+    assert!(devices::destination(&push.registry, &"a".repeat(32), now())?.is_some());
+    reg["remove"] = true.into();
+    push.register(reg).await?;
+    assert!(devices::active(&push.registry, now())?.is_empty());
+    std::fs::set_permissions(
+        root.join("relay.seed"),
+        std::fs::Permissions::from_mode(0o644),
+    )?;
+    assert!(relay::prepare(root).is_err());
+    Ok(())
+}
+
+#[test]
+fn relay_retries_preserve_identity_without_exposing_task() {
+    let first = relay::event("one", "done-private", 42, &json!("encrypted"));
+    let retry = relay::event("one", "done-private", 43, &json!("different"));
+    assert_eq!(first["id"], retry["id"]);
+    assert_ne!(
+        first["id"],
+        relay::event("two", "done-private", 42, &Value::Null)["id"]
+    );
+    assert_eq!(first["expires"], 42 + TTL);
+    assert!(!first.to_string().contains("private"));
 }
