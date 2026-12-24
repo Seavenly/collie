@@ -894,6 +894,7 @@ impl AgentBadge {
 
 #[derive(Clone, Copy, Default)]
 struct Questions<'a> {
+    terminal_request: Option<&'a hq::Question>,
     oldest: Option<&'a hq::Question>,
     oldest_question: Option<&'a hq::Question>,
     latest_approval: Option<&'a hq::Question>,
@@ -903,6 +904,11 @@ struct Questions<'a> {
 
 impl<'a> Questions<'a> {
     fn add(&mut self, question: &'a hq::Question) {
+        if question.decision().is_none()
+            && self.terminal_request.is_none_or(|old| question.created < old.created)
+        {
+            self.terminal_request = Some(question);
+        }
         if self
             .oldest
             .is_none_or(|oldest| question.created < oldest.created)
@@ -1200,7 +1206,16 @@ impl<'a> Catalog<'a> {
                     Some(Background::Shells { title }) => Some(title),
                     _ => None,
                 };
-                let (group, reason) = if let Some(question) = questions.oldest {
+                // Inbox decisions can span turns. Keep their question cue, but let
+                // the active turn drive the status unless the terminal needs input.
+                let active_turn = phase == hq::AgentPhase::Working
+                    || background == Some(hq::BackgroundPhase::Working);
+                let request = if active_turn {
+                    questions.terminal_request
+                } else {
+                    questions.oldest
+                };
+                let (group, reason) = if let Some(question) = request {
                     let reason = if question.kind == "approval" {
                         "Approval requested"
                     } else {

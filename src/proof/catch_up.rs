@@ -152,6 +152,52 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         })).unwrap());
     });
     step(rt);
+    // An inbox decision can remain open across many unrelated turns.
+    let ring = format!("task-working/{}", target.block);
+    let diamond = format!("task-mark/{}", target.block);
+    let cue = format!("task-questions/{}", target.block);
+    visible_controls(rt, &[&diamond, &cue])?;
+    for provider in [collie::hq::Provider::Claude, collie::hq::Provider::Codex] {
+        rt.update(|s, _| {
+            let agent = &mut s.attention.agents[0];
+            agent.provider = provider;
+            agent.phase = collie::hq::AgentPhase::Working;
+        });
+        step(rt);
+        for _ in 0..18 {
+            rt.frame(1. / 60.);
+        }
+        screenshot(rt, &dir.join(format!("decision-working-{}.png", provider.name())))?;
+        visible_controls(rt, &[&ring, &cue])?;
+        rt.update(|s, _| {
+            let mut approval = s.attention.questions[1].clone();
+            approval.target = target.clone();
+            approval.agent = Some("sync".into());
+            approval.id = "live-approval".into();
+            s.attention.questions.push(approval);
+        });
+        step(rt);
+        visible_controls(rt, &[&diamond])?;
+        rt.update(|s, _| {
+            s.attention.questions.pop();
+        });
+        step(rt);
+        visible_controls(rt, &[&ring, &cue])?;
+        rt.update(|s, _| {
+            s.attention.agents[0].phase = collie::hq::AgentPhase::Done;
+        });
+        step(rt);
+        visible_controls(rt, &[&diamond, &cue])?;
+    }
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+    }
+    screenshot(rt, &dir.join("decision-finished.png"))?;
+    rt.update(|s, _| {
+        s.attention.agents[0].provider = collie::hq::Provider::Claude;
+        s.attention.agents[0].phase = collie::hq::AgentPhase::Idle;
+    });
+    step(rt);
     tap(rt, "terminal")?;
     let prior = rect(rt)?;
     rt.key(terminal_prefix_chord());
