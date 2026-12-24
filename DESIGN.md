@@ -101,6 +101,8 @@ Use the same 44-point Settings targets on phones and wide touch layouts. Keep th
 
 Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve the name and help of each control for keyboard and pointer discovery.
 
+Give a dialog header 16 points of side padding and, when the window has the height, a 44-point row on desktop. Draw its secondary actions, such as Refresh and Close, with `ui::controls::icon_button`: a 16-point vector icon in a square target, with the words in the accessible name and help. Size a reading dialog such as Agent usage to its content and hang it from the picker's top edge, so its header stays put as the content changes height.
+
 Center confirmation dialogs within the usable display area. Keep their decision controls in view while longer details scroll. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.
 
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.

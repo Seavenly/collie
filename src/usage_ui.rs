@@ -9,7 +9,11 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, servers, theme,
-    ui::{chrome_button, color, controls::Feedback, divider, font, form_overlay, label, relative_age, unix_time},
+    ui::{
+        chrome_button, color,
+        controls::{ActionIcon, Feedback, icon_button},
+        divider, font, label, picker_overlay, relative_age, search_height, unix_time,
+    },
 };
 
 const POLL: Duration = Duration::from_millis(150);
@@ -380,7 +384,7 @@ fn meter(window: &Window, now: u64) -> El {
         )))
 }
 
-fn account(account: &Account, show_label: bool, now: u64) -> El {
+fn account(account: &Account, show_label: bool, now: u64, roomy: bool) -> El {
     let title = if show_label && !account.label.is_empty() {
         format!("{} · {}", account.provider.name(), account.label)
     } else {
@@ -388,8 +392,8 @@ fn account(account: &Account, show_label: bool, now: u64) -> El {
     };
     col()
         .w_full()
-        .gap(9.0)
-        .padding(10.0)
+        .gap(if roomy { 12.0 } else { 9.0 })
+        .padding(if roomy { 14.0 } else { 10.0 })
         .radius(6.0)
         .fill(color(theme::PANEL))
         .child(
@@ -427,6 +431,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let pending = dialog.pending.is_some();
     let loading = pending && dialog.snapshot.accounts.is_empty();
     let narrow = width < 270.0;
+    // Dialog padding: 14-16 points once there is room for it (DESIGN.md).
+    let inset = if narrow { 6.0 } else { 16.0 };
     let now = unix_time();
     let action_height = if touch { 44.0 } else { 28.0 };
     let tabs = if servers::multiple(s) {
@@ -445,7 +451,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 .w_full()
                 .h(action_height)
                 .gap(4.)
-                .px(6.)
+                .px(if narrow { 6. } else { 12. })
                 .scroll_x()
                 .scroll_edge_fade(6.)
                 .children(tabs.into_iter().map(|(key, server)| {
@@ -475,8 +481,10 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .w_full()
         .min_h(0.0)
         .shrink()
-        .padding(8.0)
-        .gap(8.0)
+        .px(inset)
+        .pt(if narrow { 8.0 } else { 14.0 })
+        .pb(inset)
+        .gap(if narrow { 8.0 } else { 12.0 })
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
@@ -496,7 +504,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .any(|window| pace(window, now).is_some())
     {
         content = content.child(
-            row().key("usage-pace").w_full().items_center().gap(6.).px(4.)
+            row().key("usage-pace").w_full().items_center().gap(6.)
+                .px(if narrow { 4. } else { 14. })
                 .child(
                     row().size(20., 5.).radius(2.5).fill(color(theme::BORDER))
                         .center().a11y_hidden()
@@ -531,7 +540,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 );
             } else {
                 let multiple = entries.clone().count() > 1;
-                content = content.children(entries.map(|entry| account(entry, multiple, now)));
+                content = content.children(entries.map(|entry| account(entry, multiple, now, !narrow)));
             }
         }
     }
@@ -558,35 +567,40 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .press_on_return(),
         );
     }
-    // Reserve space for both providers and their spend before the first
-    // response. Refresh and Close must stay put when a window expires or a
-    // provider is missing.
-    let height = (height - 12.).max(action_height);
+    // Size to the accounts on this host. The panel hangs from a fixed top
+    // edge, like the pickers, so Refresh and Close stay put while a reading
+    // arrives, a window expires or a provider is missing.
     let panel = crate::ui::controls::dialog("usage-dialog", "Agent usage", theme::CHROME)
         .modal_tx(true, close)
         .on_key(|_: &mut State, event, tx| {
             crate::ui::controls::scroll_key("usage-content", event, tx)
         })
-        .w_full()
-        .max_w(width.min(480.0))
-        .max_h(height);
-    let panel = if s.hq_worker.is_some() {
-        content = content.grow(1.);
-        panel.h(height.min(472. + action_height + if tabs.is_some() { action_height } else { 0. }))
-    } else {
-        panel
-    };
+        .w(crate::ui::controls::search_width(width))
+        .max_h(if height <= 200. { height - 8. } else { search_height(height) })
+        .shrink();
+    let refresh = can_refresh.then(|| {
+        // The first reading shows its own progress in the body.
+        let (icon, name) = if pending && !loading {
+            (ActionIcon::Refreshing, "Checking usage")
+        } else {
+            (ActionIcon::Refresh, "Refresh usage")
+        };
+        icon_button("usage-refresh", name, icon, touch, |s, tx| load_usage(s, tx, true))
+            .disable_action_if(pending)
+    });
     Some(
-        form_overlay("usage-overlay", bounds).padding(6.0).child(
+        picker_overlay("usage-overlay", bounds).child(
             panel
                 .child(
                     row()
                         .w_full()
                         .shrink_by(0.0)
-                        .px(if narrow { 4.0 } else { 8.0 })
-                        .gap(if narrow { 0.0 } else { 4.0 })
+                        .pl(if narrow { 6.0 } else { inset })
+                        .pr(if narrow { 2.0 } else { 10.0 })
+                        .gap(if narrow { 0.0 } else { 2.0 })
                         .items_center()
-                        .h(action_height)
+                        // Above a keyboard, give the height back to the meters.
+                        .h(action_height + if narrow || height < 360. { 0.0 } else { 16.0 })
                         .child(
                             text(if narrow { "Usage" } else { "Agent usage" })
                                 .font(font(if narrow { 14.0 } else { 15.0 }, 650.0))
@@ -595,26 +609,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                                 .min_w(0.0)
                                 .truncate(),
                         )
-                        .children(can_refresh.then(|| {
-                            chrome_button(
-                                "usage-refresh",
-                                if pending && !loading {
-                                    "Checking…"
-                                } else {
-                                    "Refresh"
-                                },
-                                false,
-                                |s, tx| load_usage(s, tx, true),
-                            )
-                            .h(action_height)
-                            .min_w(80.)
-                            .disable_action_if(pending)
-                        }))
+                        .children(refresh)
                         .child(
-                            chrome_button(CLOSE, if narrow { "×" } else { "Close" }, false, close)
-                                .label("Close")
-                                .min_w(44.0)
-                                .h(action_height)
+                            icon_button(CLOSE, "Close", ActionIcon::Close, touch, close)
                                 .press_on_return(),
                         ),
                 )

@@ -582,3 +582,44 @@ pub(crate) fn more_button(
         .px(4.)
         .child(rune::canvas(shape).size(16., 16.).a11y_hidden())
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum ActionIcon {
+    Refresh,
+    /// Refresh while its request is in flight.
+    Refreshing,
+    Close,
+}
+
+/// A secondary action in a dialog header, drawn as a 16-point vector icon in
+/// a square target. The accessible name and help carry the words instead.
+pub(crate) fn icon_button(
+    key: &str,
+    name: &str,
+    icon: ActionIcon,
+    touch: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let ink = super::color(crate::theme::MUTED);
+    let stroke = |path| {
+        rune::canvas(rune::Shape::new().stroke_svg(path, 1.5, rune::LineCap::Round, ink))
+            .size(16., 16.)
+            .a11y_hidden()
+    };
+    let glyph = match icon {
+        ActionIcon::Refresh => stroke(
+            "M13 6C12.1 3.9 10.2 2.5 8 2.5C5 2.5 2.5 5 2.5 8C2.5 11 5 13.5 8 13.5\
+             C10.3 13.5 12.2 12.1 13 10 M13.25 2.5V6.25H9.5",
+        ),
+        ActionIcon::Refreshing => activity_ring(13., ink, None).a11y_hidden(),
+        ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
+    };
+    let size = target_size(touch, 28.);
+    chrome_button(key, "", false, action)
+        .size(size, size)
+        .px(0.)
+        .center()
+        .label(name)
+        .help(name)
+        .child(glyph)
+}

@@ -1921,6 +1921,13 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "palette-command/agent-usage")?;
     step(rt);
     visible_controls(rt, &["usage-close"])?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rt.accessibility_json().to_string().contains("63% used") {
+        ensure!(Instant::now() < deadline, "Missing desktop Usage");
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screenshot(rt, &dir.join("desktop-agent-usage.png"))?;
     // A new HQ connection can have different provider accounts under the
     // same server ID. Do not accept a late reading from the previous one.
     let replacement = collie::hq::Worker::from_environment(|| {})?.context("Replacement HQ")?;
