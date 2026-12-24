@@ -1,0 +1,11 @@
+[Unit]
+Description=Collie Server
+
+[Service]
+ExecStart=%h/.local/bin/collie-server serve
+Restart=on-failure
+UMask=0077
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

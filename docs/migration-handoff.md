@@ -1,6 +1,6 @@
 # Collie migration handoff
 
-Updated 22 December 2026. Start in the Seavenly/collie checkout. Read the repository
+Updated 24 December 2026. Start in the Seavenly/collie checkout. Read the repository
 guidance and [connectivity checks](connectivity.md#checks-before-retiring-compatibility-paths).
 Fetch `origin/main` in the standalone Collie clone. For an isolated checkout,
 run the following from the repository root with an unused destination.
@@ -31,15 +31,18 @@ edits and existing profiles intact.
 - Rex carries terminal traffic independently. The shared embedded SSH client
   opens separate connections for Rex and Collie Server. Attention and workspace
   subscriptions use versioned WebSockets. HTTP handles actions, initial reads
-  and fallback. Native Rex clients still work. Keep OpenSSH profiles and the
-  Python compatibility worker for older hooks, fallback commands and rollback.
+  and fallback. Native Rex clients still work. OpenSSH is reserved for explicit
+  desktop aliases. Preserve prior installations for rollback. Builds after
+  server 0.1.3 preview 1 use the native CLI and hooks without the HQ worker.
 - Android 0.2.255 passed the foreground completion and background tap-through
   checks on a phone. The 0.2.253 speculative SSH login was removed after
   four unsuccessful phone handoffs. Network transition delays remain.
 - Linux fixtures passed with both desktop SSH modes, recovery on the same
   terminal, host trust checks, preview forwarding and installer rollback.
   They cannot validate native signing, launchd, sleep or notification clicks.
-  The mgmt host has not been inspected or switched by this handoff.
+- The owner confirmed Rust Collie Server running on mgmt on December 24.
+  The rollout is complete. Verify notification routing with the central push
+  service when it is introduced.
 
 ## Remote Mac client checks
 
@@ -75,7 +78,7 @@ key, and keep tokens outside the bundle. Never paste keys or tokens in logs.
 
 ## Second host rollout
 
-The mgmt upgrade can proceed independently of remote client testing. Use that host's
+For another host or a repeat installation, use that host's
 own Rex account and the same source snapshot. First identify the active unit,
 state directory and environment overrides, available space, Python 3.10+,
 CPU architecture and glibc version. Verify the active database really is the one selected

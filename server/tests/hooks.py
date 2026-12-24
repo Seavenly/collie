@@ -21,6 +21,27 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not list(Path(tmp).iterdir())
 
 
+# Reject invalid input before opening state. Missing IDs on non-start events
+# are ignored, as in the provider hooks used by pre-upgrade sessions.
+with tempfile.TemporaryDirectory() as tmp:
+    env = dict(HOME=tmp, PATH="/missing", COLLIE_HQ_STATE=tmp,
+               REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
+    for provider in ("codex", "claude"):
+        for payload, accepted in [
+            ('{"hook_event_name":"Stop"}', True),
+            ('{"hook_event_name":"Stop","session_id":"bad"}', provider == "claude"),
+            ('{"hook_event_name":"SessionStart"}', False),
+            ('{"session_id":"private-value",', False),
+            ('{"hook_event_name":"PermissionRequest","tool_input":1e500}', False),
+        ]:
+            result = subprocess.run([SERVER, f"{provider}-hook"], env=env, input=payload,
+                                    text=True, capture_output=True, timeout=5)
+            assert (result.returncode == 0) == accepted, result.stderr
+            assert result.stdout == ("{}\n" if accepted and provider == "codex" else "")
+            assert "private-value" not in result.stderr and "os error" not in result.stderr
+    assert not list(Path(tmp).iterdir())
+
+
 def check(root, provider):
     env = dict(HOME=str(root), PATH="/missing", COLLIE_HQ_STATE=str(root), PYTHONDONTWRITEBYTECODE="1",
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")

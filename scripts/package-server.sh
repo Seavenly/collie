@@ -21,7 +21,7 @@ mkdir "$tmp/source" "$tmp/$name"
 # Snapshot both sides of the launcher contract. Never copy a live install,
 # untracked helper modules, credentials or workspace files into the archive.
 git archive "$commit" -- server skills/collie scripts/install-server.py scripts/collie_service.py \
-  scripts/collie-hq.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
+  scripts/collie-hq.service scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
   scripts/test-install-server.py | tar -xf - -C "$tmp/source"
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/server/target"}
@@ -48,6 +48,10 @@ printf '%s\n' "$commit" > "$tmp/$name/REVISION"
   cd "$tmp/$name"
   env -i HOME="$HOME" PATH="$PATH" python3 -B scripts/test-install-server.py ./collie-server >&2
 )
-tar -czf "$tmp/$name.tar.gz" -C "$tmp" "$name"
+# The legacy service, schema and installer tests are build fixtures only.
+# Ship the same installer files exercised above and keep rollback on the host.
+tar -czf "$tmp/$name.tar.gz" -C "$tmp" "$name/REVISION" "$name/collie-server" \
+  "$name/skills/collie" "$name/scripts/install-server.py" "$name/scripts/collie_service.py" \
+  "$name/scripts/collie-server.service" "$name/scripts/collie-command"
 mv "$tmp/$name.tar.gz" "$out/"
 shasum -a 256 "$out/$name.tar.gz"

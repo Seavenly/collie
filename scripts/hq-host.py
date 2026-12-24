@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
 """Store agent attention and serve selected reports from the Rex machine."""
-import os
-from pathlib import Path
-import sys
-
-
-def installed_release(script):
-    return script.name in ("collie-hq", "collie-hq-worker") and script.parent.parent == (
-        Path.home() / ".local/lib/collie-server/releases").resolve()
-
-
-# Already running agents may invoke this stable path with an explicit Python
-# interpreter. Dispatch to the matching release before importing the worker.
-# A command fallback uses exec, so the PID survives the round trip. Child
-# agents receive their own PID and can use native commands independently.
-if __name__ == "__main__":
-    _fallback = os.environ.pop("COLLIE_PRIVATE_COMMAND_PID", None) == str(os.getpid())
-    _hook_worker = os.environ.pop("COLLIE_PRIVATE_HOOK_WORKER", None) == "1"
-    _script = Path(__file__).resolve()
-    _serving = sys.argv[1:2] == ["serve"]
-    if installed_release(_script) and (_serving or (not _fallback and not _hook_worker)):
-        _native = _script.with_name("collie-server")
-        if _serving or _native.is_file():
-            os.environ["COLLIE_PRIVATE_COMMAND_PID"] = str(os.getpid())
-            os.execv(_native, [str(_native), *sys.argv[1:]])
-
 import argparse
 import fcntl
 import gzip
@@ -33,6 +8,7 @@ import hmac
 import json
 import logging
 import mimetypes
+import os
 import pwd
 import re
 import secrets
@@ -41,12 +17,14 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
@@ -815,8 +793,7 @@ def session_hook(provider):
     return {"matcher": "startup|resume|clear|compact|fork", "hooks": [{"type": "command", "command": command}]}
 
 
-# A development binary lives outside the installed release hierarchy. Keep
-# its worker and its launch-stamp checks on the same hook as the Rust CLI.
+# The parity tests compare provider launches against a development binary.
 _NATIVE_EXE = os.environ.pop("COLLIE_PRIVATE_NATIVE_EXE", None)
 
 
@@ -824,30 +801,7 @@ def hook_command(provider):
     source = Path(__file__).resolve()
     interpreter = sys.executable or executable("python3")
     action = f"{provider}-hook"
-    if not installed_release(source):
-        if _NATIVE_EXE:
-            return shlex.join([_NATIVE_EXE, action])
-        return shlex.join([interpreter, str(source), action])
-    # A running agent keeps its launch command across upgrades and rollback.
-    # Pick the active installation before consuming stdin. Never replay an
-    # event on a nonzero exit. Positional arguments keep paths out of shell code.
-    # Use the interpreter the release pinned, as Collie Server does. On macOS
-    # sys.executable resolves Homebrew and mise shims to a versioned path that
-    # an interpreter upgrade removes.
-    try:
-        with (source.parent / "collie-hq-worker").open() as worker:
-            pinned = worker.readline().strip().removeprefix("#!")
-        if Path(pinned).is_absolute():
-            interpreter = pinned
-    except OSError:
-        pass
-    home = Path.home() / ".local"
-    return shlex.join([
-        "/bin/sh", "-c",
-        'if [ -x "$1" ]; then exec "$1" "$4"; fi; exec "$2" "$3" "$4"',
-        "collie-hook", str(home / "lib/collie-server/current/collie-server"),
-        interpreter, str(home / "bin/collie-hq"), action,
-    ])
+    return shlex.join([_NATIVE_EXE, action] if _NATIVE_EXE else [interpreter, str(source), action])
 
 
 def codex_hooks():
@@ -1818,7 +1772,7 @@ def login_command(program):
 
 def open_agent_terminal(root, session, title, cwd, arguments, workspace_label=None, *, position=None, split=None):
     script = Path(__file__).resolve()
-    native = script.with_name("collie-server") if installed_release(script) else _NATIVE_EXE
+    native = _NATIVE_EXE
     if native and arguments[0] == "launch-interactive":
         program = [str(native)]
     else:

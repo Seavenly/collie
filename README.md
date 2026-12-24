@@ -58,6 +58,8 @@ The original connection stays available and can be disconnected.
   Enter the absolute Rex socket path. Leave the host empty for local access.
   For aliases, check that SSH works without a password prompt and that the
   host key is already trusted. Existing desktop profiles keep their transport.
+  Only aliases use system SSH. Pinned profiles use embedded SSH for Rex,
+  Collie Server and previews, including during recovery.
 - For agent features with **Local or OpenSSH**, add the matching Collie Server connection.
   For SSH use its remote
   loopback port. For local connections use an origin such as
@@ -867,8 +869,9 @@ python3 scripts/install-server.py
 ```
 
 This builds the Rust server with Cargo. Use Python 3.10+ for installation.
-The installer includes matching Python scripts for hook and command
-compatibility and rollback. Rust handles database
+The installer stages the Rust executable, the command launcher and the path
+to the Python interpreter for hooks after a legacy rollback. The server
+package excludes the Python HQ service and its modules. Rust handles database
 upgrades directly. To test the Rust migration before changing a host, build
 the binary and run `collie-server check-upgrade /path/to/attention.sqlite3`.
 This reads the workspace into memory and leaves its schema and rows unchanged.
@@ -876,14 +879,14 @@ The installer requires schema 11 so the previous release can resume. It runs
 the same check before stopping the existing service. Allow enough memory
 for an in-memory copy of the database.
 
-The running server needs no persistent Python process. To use
+The server, CLI and provider hooks run in Rust. To use
 a binary built from this checkout, pass
 `--binary /path/to/collie-server`. Rerun the installer for upgrades. It
 stages each release under `~/.local/lib/collie-server/releases`, checks it
 against disposable state, then restarts the workspace service and checks
 authenticated live attention. Rex stays running on its own endpoint.
 Existing agents can keep calling `collie-hq` and `rune-hq`. Both aliases
-start the Rust binary directly for native commands. Saved hooks that pass
+start the Rust binary directly. Syntax errors are final. Saved hooks that pass
 the alias to Python still work. The same commands are also available
 through `collie-server`. Keep the release directories
 while old agents or launch tickets may still reference them. New agents

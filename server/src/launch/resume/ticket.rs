@@ -78,7 +78,7 @@ impl Ticket {
         Ok((current.id, command))
     }
 
-    pub(crate) async fn run(self) -> Result<bool> {
+    pub(crate) async fn run(self) -> Result<()> {
         ensure!(commands::valid(&self.ticket), EXPIRED);
         let address = rex::terminal().await?;
         tokio::task::spawn_blocking(move || {
@@ -115,7 +115,6 @@ pub(super) fn program(
     }
     command
         .env("COLLIE_HQ_STATE", root)
-        .env_remove("COLLIE_PRIVATE_COMMAND_PID")
         .env_remove("COLLIE_HQ_LAUNCH");
     let stamp = match evidence {
         Evidence::Live(_) => {
@@ -151,7 +150,7 @@ pub(super) fn run_provider(
     address: &[String; 2],
     id: &str,
     mut command: Command,
-) -> Result<bool> {
+) -> Result<()> {
     let result = command.status();
     let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

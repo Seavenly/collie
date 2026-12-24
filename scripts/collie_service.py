@@ -38,7 +38,7 @@ class Systemd:
                     b"UMask=0077\nKillMode=mixed\n")
         files = {"override": override}
         if not self.paths()["unit"].exists():
-            files["unit"] = Path(__file__).with_name(self.name).read_bytes()
+            files["unit"] = Path(__file__).with_name("collie-server.service").read_bytes()
         return files
 
     def pid(self, name):

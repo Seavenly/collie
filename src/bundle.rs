@@ -209,13 +209,13 @@ impl Bundle {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn additional(base: Option<&Self>, config: &crate::servers::Config) -> Self {
-        Self {
+    pub fn additional(base: Option<&Self>, config: &crate::servers::Config) -> Result<Self> {
+        Ok(Self {
             demo: false,
             socket: None,
             collie_ssh: None,
             ssh: Some(Ssh {
-                host: config.host.clone(),
+                host: config.openssh_alias().context("Expected an OpenSSH alias")?.into(),
                 socket: config.socket.clone(),
                 config: base.and_then(|b| b.ssh.as_ref()?.config.clone()),
             }),
@@ -226,7 +226,7 @@ impl Bundle {
             }),
             resources: base.map(|b| b.resources.clone())
                 .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
-        }
+        })
     }
 
     fn prepare_socket(&mut self) -> Result<Option<tempfile::TempDir>> {

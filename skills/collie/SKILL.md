@@ -8,7 +8,9 @@ description: Use in a tracked Collie terminal to publish or resolve user decisio
 Use the current terminal's `collie-hq` as the primary agent. Delegated workers
 report back to their parent. Keep secrets out of shared context. Check
 `collie-hq COMMAND --help` for the installed flags. Session instructions
-determine which features are enabled.
+determine which features are enabled. On Rust installations, `collie-hq`
+and `rune-hq` invoke the same binary as `collie-server`. If a command fails,
+check its help before retrying. Switching aliases can repeat an action.
 
 ## Publish outstanding decisions
 

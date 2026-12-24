@@ -162,6 +162,14 @@ pub(crate) struct Manager {
 }
 
 impl Config {
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn openssh_alias(&self) -> Option<&str> {
+        // Never forward a pinned or partially configured device profile to
+        // the system SSH client, even if its endpoint changes during recovery.
+        (!self.host.is_empty() && self.user.is_empty() && self.fingerprint.is_empty())
+            .then_some(self.host.as_str())
+    }
+
     pub(crate) fn ssh_profile(&self) -> Result<crate::ssh::SshProfile> {
         ensure!(!self.host.is_empty() && !self.user.trim().is_empty(), "Enter an SSH host and user");
         let port = self.port.parse::<u16>().context("Enter a valid SSH port")?;
@@ -710,7 +718,7 @@ fn attach(s: &mut State, id: &str, checked: Option<HqForward>) -> Result<()> {
             cfg.socket.clone()
         } else {
             let tunnel = bundle::Tunnel::new(
-                bundle::Bundle::additional(s.bundle.as_ref(), &cfg),
+                bundle::Bundle::additional(s.bundle.as_ref(), &cfg)?,
                 wake.clone(),
                 true,
             )?
@@ -1330,6 +1338,20 @@ pub(crate) fn portable_links_ready(s: &State) -> bool {
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_aliases_can_use_system_ssh() {
+        let mut cfg = Config::default();
+        assert!(cfg.openssh_alias().is_none());
+        cfg.host = "office".into();
+        assert_eq!(cfg.openssh_alias(), Some("office"));
+        for (user, pin) in [("dev", ""), ("", "SHA256:pin"), ("dev", "SHA256:pin")] {
+            cfg.user = user.into();
+            cfg.fingerprint = pin.into();
+            assert!(cfg.openssh_alias().is_none());
+            assert!(bundle::Bundle::additional(None, &cfg).is_err());
+        }
+    }
 
     #[test]
     fn desktop_settings_never_serialize_a_token() {

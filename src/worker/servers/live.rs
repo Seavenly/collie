@@ -986,14 +986,15 @@ async fn isolated_ssh_web_preview() -> Result<()> {
         let mut previews = Vec::new();
         for source in [Source::Unix(fixture.socket.clone()), Source::Ssh(profile, identity)] {
             let worker = Worker::empty(|| {}, Some(target.clone()));
+            let ssh = match &source {
+                Source::Unix(_) => Some(("fixture".into(), Some(std::env::var("COLLIE_PREVIEW_CONFIG")?.into()))),
+                Source::Ssh(..) => None,
+            };
             worker.add(source, "", None)?;
             worker.add_unix("other", other.socket.clone(), Some(routing::qualify_target("other", other_target.clone())))?;
             wait(&worker, |s| s.catalog_loaded && matches!(s.connection, Connection::Online(_))).await?;
             let (reply, result) = oneshot::channel();
-            let request = forward::Request {
-                port,
-                ssh: Some(("fixture".into(), Some(std::env::var("COLLIE_PREVIEW_CONFIG")?.into()))),
-            };
+            let request = forward::Request { port, ssh };
             worker.send(Command::Forward { target: target.clone(), request, reply })?;
             let lease = result.await?.map_err(anyhow::Error::msg)?;
             finish(begin(lease.port).await?).await?;

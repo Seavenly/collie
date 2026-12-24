@@ -4,6 +4,7 @@ from contextlib import closing, redirect_stdout
 from http.client import HTTPConnection
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import runpy
@@ -312,6 +313,10 @@ class TestInstall(unittest.TestCase):
 
     def test_installed_commands_use_native_dispatch(self):
         self.switch()
+        release = self.paths["current"].resolve()
+        self.assertEqual({f.name for f in release.iterdir()},
+                         {"collie-server", "collie-hq", "rollback-python"})
+        self.assertFalse(os.access(release / "rollback-python", os.X_OK))
         # Block Python worker imports in this interpreter. Both stable aliases
         # must transfer the arguments to Rust before loading the worker.
         probe = """
@@ -338,15 +343,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                              "#collie-review?pr=org%2Frepo%233&file=a%20b\n")
             for command in ("codex-hooks", "claude-settings"):
                 hooks = json.loads(self.command(alias, command))
-                # Select the matching release's interpreter and bypass its
-                # dispatcher for an independent legacy comparison.
-                legacy = subprocess.check_output(
-                    [self.paths["current"] / "collie-hq-worker", command],
-                    env=dict(self.manager.env, COLLIE_PRIVATE_HOOK_WORKER="1"), text=True, timeout=5)
-                self.assertEqual(hooks, json.loads(legacy))
-        # Unknown syntax should reach the worker once, without recursion.
+                provider = command.split("-")[0]
+                launch = shlex.split(hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"])
+                self.assertEqual(launch[-4:], [
+                    str(self.paths["current"] / "collie-server"),
+                    (release / "rollback-python").read_text().strip(),
+                    str(self.paths["hq"]), f"{provider}-hook",
+                ])
+        # All aliases must reject invalid syntax in Rust, even without Python.
         for alias in ("server", "hq", "rune"):
-            result = subprocess.run([self.paths[alias], "pins", "--unknown-flag"], env=self.manager.env,
+            result = subprocess.run([self.paths[alias], "pins", "--unknown-flag"], env=dict(self.manager.env, PATH="/missing"),
                                     text=True, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 2)
             self.assertIn("--unknown-flag", result.stderr)
@@ -375,6 +381,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     def test_fresh_and_interrupted(self):
         original = self.install.current(self.paths)
         self.switch()
+        self.assertIn(b"ExecStart=%h/.local/bin/collie-server serve", self.paths["unit"].read_bytes())
         override = self.paths["override"]
         saved = override.read_bytes()
         override.write_bytes(b"local change")

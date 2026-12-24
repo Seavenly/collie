@@ -315,8 +315,8 @@ fn start(s: &mut State, port: u16, tx: &mut Tx) {
     let request = forward::Request {
         port,
         #[cfg(not(target_os = "android"))]
-        ssh: Some((
-            config.host,
+        ssh: config.openssh_alias().map(|alias| (
+            alias.to_owned(),
             s.bundle.as_ref().and_then(|bundle| bundle.ssh_config()),
         )),
     };

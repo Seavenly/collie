@@ -33,9 +33,7 @@ const UNTRACKED: &[&str] = &[
 fn command(provider: &str) -> Result<Command> {
     let program = host::executable(provider)
         .with_context(|| format!("{provider} is unavailable on the Rex host."))?;
-    let mut command = Command::new(program);
-    command.env_remove("COLLIE_PRIVATE_COMMAND_PID");
-    Ok(command)
+    Ok(Command::new(program))
 }
 
 fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
@@ -49,7 +47,7 @@ fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
 
 // A typed command inherits the caller's umask. Handle it before the server
 // installs its private-file mask or interprets any provider flags.
-pub(crate) fn claude(args: Vec<OsString>) -> Result<bool> {
+pub(crate) fn claude(args: Vec<OsString>) -> Result<()> {
     let mut cmd = command("claude")?;
     let subcommand = args
         .first()
@@ -152,7 +150,7 @@ fn review_prompt(provider: &str, key: &str, depth: &str, prompt: &str) -> String
 }
 
 impl Interactive {
-    pub(crate) async fn run(self) -> Result<bool> {
+    pub(crate) async fn run(self) -> Result<()> {
         let address = rex::terminal().await?;
         let root = &self.state;
         let provider = &self.provider;

@@ -1,6 +1,5 @@
 //! Commands invoked locally by agents, including while the service is offline.
-//! Unrecognized syntax falls back to Python. Once a
-//! command starts, errors are final so a side effect can never be replayed.
+//! Parse and execute once, including when invoked through a legacy alias.
 pub(crate) mod decisions;
 mod dismissals;
 pub mod hooks;
@@ -267,7 +266,6 @@ struct Ask {
 
 pub enum Dispatch {
     Done,
-    Compatibility,
     Serve(u16),
     Hook(&'static str),
 }
@@ -282,14 +280,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
         crate::launch::provider::claude(args.collect())?;
         return Ok(Dispatch::Done);
     }
-    let native = args
-        .peek()
-        .is_some_and(|s| s == "serve" || s == "check-upgrade" || s == "inbox" || s == "skill");
-    let cli = match Cli::try_parse_from(name.into_iter().chain(args)) {
-        Ok(cli) => cli,
-        Err(error) if native || !error.use_stderr() => error.exit(),
-        Err(_) => return Ok(Dispatch::Compatibility),
-    };
+    let cli = Cli::parse_from(name.into_iter().chain(args));
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     Ok(match cli.action {
         Action::Serve { port } => Dispatch::Serve(port),
@@ -317,17 +308,14 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
             Dispatch::Done
         }
         action => {
-            if execute(action)? {
-                Dispatch::Done
-            } else {
-                Dispatch::Compatibility
-            }
+            execute(action)?;
+            Dispatch::Done
         }
     })
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn execute(action: Action) -> Result<bool> {
+async fn execute(action: Action) -> Result<()> {
     match action {
         Action::ClaudeSettings | Action::CodexHooks => {
             crate::launch::settings::print(if matches!(action, Action::ClaudeSettings) {
@@ -335,7 +323,7 @@ async fn execute(action: Action) -> Result<bool> {
             } else {
                 "codex"
             })?;
-            return Ok(true);
+            return Ok(());
         }
         Action::LaunchInteractive(launch) => return launch.run().await,
         Action::ConversationTicket(ticket) => return ticket.run().await,
@@ -344,19 +332,19 @@ async fn execute(action: Action) -> Result<bool> {
     }
     if let Action::ReportPatchLink(patch) = action {
         println!("{}", patch.link().await?);
-        return Ok(true);
+        return Ok(());
     }
     if let Action::BriefExample { date } = action {
         println!(
             "{}",
             serde_json::to_string_pretty(&crate::brief::document::example(&date)?)?
         );
-        return Ok(true);
+        return Ok(());
     }
     if let Action::CheckBrief { date, file } = action {
         crate::brief::document::checked(&file, &date)?;
         println!("ok");
-        return Ok(true);
+        return Ok(());
     }
     let root = host::state()?;
     let mut db = database::initialize(&root)?;
@@ -366,7 +354,7 @@ async fn execute(action: Action) -> Result<bool> {
             let address = rex::terminal().await?;
             let path = crate::brief::publish(&mut db, &run, &address, &file).await?;
             println!("{}", path.display());
-            return Ok(true);
+            return Ok(());
         }
         Action::Restart {
             conversation,
@@ -375,11 +363,11 @@ async fn execute(action: Action) -> Result<bool> {
         } => {
             let result = crate::launch::resume::deferred::cli(&mut db, &conversation, cancel)?;
             println!("{result}");
-            return Ok(true);
+            return Ok(());
         }
         Action::Session { reference, json } => {
             session::show(&root, &mut db, &reference, json)?;
-            return Ok(true);
+            return Ok(());
         }
         Action::Dismissals {
             limit,
@@ -387,14 +375,14 @@ async fn execute(action: Action) -> Result<bool> {
             json,
         } => {
             dismissals::list(&db, limit, source, json)?;
-            return Ok(true);
+            return Ok(());
         }
         Action::LinkPr { .. }
         | Action::Link { .. }
         | Action::Links { .. }
         | Action::Rename { .. } => {
             tasks::run(&mut db, action).await?;
-            return Ok(true);
+            return Ok(());
         }
         Action::Wait {
             note,
@@ -405,7 +393,7 @@ async fn execute(action: Action) -> Result<bool> {
             conversation,
         } => {
             crate::waits::cli(&mut db,conversation,json!({"note":note,"seconds":seconds,"when":until,"manual":until_cleared,"link":link})).await?;
-            return Ok(true);
+            return Ok(());
         }
         Action::WaitPr {
             pr,
@@ -419,7 +407,7 @@ async fn execute(action: Action) -> Result<bool> {
                 json!({"note":note,"pr":pr,"condition":condition}),
             )
             .await?;
-            return Ok(true);
+            return Ok(());
         }
         _ => (),
     }
@@ -466,7 +454,7 @@ async fn execute(action: Action) -> Result<bool> {
             }
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 fn active_agent(db: &Connection, session: &str, block: &str) -> Result<Option<String>> {

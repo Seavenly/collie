@@ -1,4 +1,4 @@
-//! Offline provider tool events. Decide on compatibility before touching state.
+//! Offline provider tool events. Validate the event before touching state.
 //! Session registration, retirement and tool writes share the immediate lock.
 mod activity;
 mod approvals;
@@ -93,16 +93,15 @@ fn identity(raw: &Value) -> Option<String> {
 }
 
 pub enum Outcome {
-    Legacy,
     Handled,
     Context { event: String, text: String },
 }
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
-    let Ok(payload) = serde_json::from_slice::<Value>(raw) else {
-        return Ok(Outcome::Legacy);
-    };
+    let payload: Value =
+        serde_json::from_slice(raw).map_err(|_| anyhow::anyhow!("Invalid provider hook JSON"))?;
+    anyhow::ensure!(payload.is_object(), "Expected a provider hook object");
     let event = payload["hook_event_name"].as_str().unwrap_or_default();
     let delegated = provider == "codex" && !payload["agent_id"].is_null();
     // Codex writes a session's title from a second thread with the session's hooks,
@@ -151,7 +150,12 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
         return Ok(Outcome::Handled);
     }
     let Some(conversation) = identity(&payload["session_id"]) else {
-        return Ok(Outcome::Legacy);
+        // A start must identify its owner. Claude ignores invalid IDs on
+        // subsequent events. Codex ignores missing IDs but rejects bad strings.
+        if (start && !compact) || (provider == "codex" && payload["session_id"].is_string()) {
+            anyhow::bail!("Missing or invalid provider session ID");
+        }
+        return Ok(Outcome::Handled);
     };
     let tool = payload["tool_name"].as_str().unwrap_or_default();
     if !lifecycle && !payload["tool_name"].is_string() {

@@ -14,7 +14,8 @@ import tempfile
 from uuid import uuid4
 
 SCRIPTS = Path(__file__).resolve().parent
-ALIASES = SCRIPTS.parents[2] / "config/zsh/aliases.zsh"
+DOTFILES = Path(os.environ.get("COLLIE_TEST_DOTFILES", Path.home() / ".dotfiles"))
+ALIASES = (DOTFILES / "config/zsh/aliases.zsh").resolve(strict=True)
 
 # Records how it was started, then runs its SessionStart hooks as Claude Code would.
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
@@ -64,8 +65,8 @@ def main():
         def typed(*arguments, **changes):
             """Runs `claude ARGUMENTS` as typed at an interactive zsh prompt."""
             run_env = {key: value for key, value in {**env, **changes}.items() if value is not None}
-            line = " ".join(["claude", *(json.dumps(argument) for argument in arguments)])
-            subprocess.run(["zsh", "-c", f"umask 022; source {json.dumps(str(ALIASES))}; {line}"], env=run_env,
+            subprocess.run(["zsh", "-f", "-c", 'umask 022; source "$1" && shift && claude "$@"',
+                            "collie-test", str(ALIASES), *arguments], env=run_env,
                            cwd=work, check=True, timeout=30)
             return json.loads(log.read_text().splitlines()[-1])
 

@@ -5,11 +5,7 @@ use crate::host;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    fs::File,
-    io::{BufRead, BufReader, Read},
-    path::Path,
-};
+use std::path::Path;
 
 pub(super) fn quote(s: &str) -> String {
     if !s.is_empty()
@@ -43,14 +39,12 @@ fn hook(provider: &str) -> Result<(String, Option<String>)> {
     }
     // Legacy rollback can restore an entry point that was invoked through
     // an explicit interpreter. Use the interpreter pinned by this release.
-    let mut line = String::new();
-    let legacy = File::open(exe.with_file_name("collie-hq-worker"))?;
-    BufReader::new(legacy.take(4096)).read_line(&mut line)?;
-    let interpreter = line
-        .trim_end()
-        .strip_prefix("#!")
-        .filter(|p| Path::new(p).is_absolute())
-        .context("Invalid compatibility interpreter")?;
+    let path = std::fs::read_to_string(exe.with_file_name("rollback-python"))?;
+    let interpreter = path.trim_end();
+    anyhow::ensure!(
+        Path::new(interpreter).is_absolute() && !interpreter.contains(char::is_whitespace),
+        "Invalid rollback interpreter"
+    );
     let native = current.join("current/collie-server");
     let fallback = home.join("bin/collie-hq");
     let argv = [

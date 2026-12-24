@@ -144,8 +144,7 @@ def check_launcher(release, python):
 def stage(folder, binary, python):
     files = {"collie-server": binary.read_bytes(),
              "collie-hq": (SCRIPTS / "collie-command").read_bytes(),
-             "collie-hq-worker": f"#!{python}\n".encode() + (SCRIPTS / "hq-host.py").read_bytes().split(b"\n", 1)[1]}
-    files.update({path.name: path.read_bytes() for path in sorted(SCRIPTS.glob("hq_*.py"))})
+             "rollback-python": f"{python}\n".encode()}
     release = folder / release_id(files)
     if release.exists():
         verify_release(release)
@@ -154,7 +153,7 @@ def stage(folder, binary, python):
             for name, body in files.items():
                 target = Path(tmp) / name
                 target.write_bytes(body)
-                target.chmod(0o600 if name.endswith(".py") else 0o700)
+                target.chmod(0o600 if name == "rollback-python" else 0o700)
             os.rename(tmp, release)
     check_launcher(release, python)
     return release, smoke(release)

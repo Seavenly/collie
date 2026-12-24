@@ -325,7 +325,7 @@ impl Ticket {
         Ok((id, command))
     }
 
-    pub(crate) async fn run(self) -> Result<bool> {
+    pub(crate) async fn run(self) -> Result<()> {
         ensure!(commands::valid(&self.ticket), EXPIRED);
         let address = rex::terminal().await?;
         tokio::task::spawn_blocking(move || {

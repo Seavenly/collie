@@ -321,9 +321,10 @@ env -u COLLIE_FCM_CREDENTIALS -u RUNE_REX_FCM_CREDENTIALS \
 The listener reports its port at startup. Rust handles all public HTTP
 routes and returns 404 for unknown paths. It runs the monitors and provider
 refreshes directly. Rust can initialize, upgrade and serve workspace data
-with an empty PATH. Some CLI and hook compatibility paths still require Python. Rex terminal traffic stays
-on its own connection. Keep the old hook scripts
-installed. Stop the development instance before switching back to the
+with an empty PATH. Only hooks saved with an explicit Python interpreter
+still need that interpreter to launch the Rust command. Keep the original
+installation available for rollback. Rex terminal traffic stays on its own
+connection. Stop the development instance before switching back to the
 original service so two sets of monitors never share the same database.
 
 ### Pairing a desktop or Android client
@@ -338,7 +339,7 @@ for explicit upgrades. The `--install-hq` option remains available for Python.
 
 ### Workspace and command compatibility
 
-The installer, Rust server and Python compatibility commands select the
+The installer, Rust server and standalone Python HQ select the
 first nonempty workspace path in this order - `COLLIE_HQ_STATE`,
 `RUNE_HQ_STATE`, then `RUNE_REX_HQ_STATE`. Keep the same workspace path
 in the service manager and in shells running hooks or upgrades. A custom
@@ -460,7 +461,9 @@ cleanup running.
 The same Rust settings generator supplies `claude-settings`, `codex-hooks`,
 interactive `claude` inside Rex and the launch stamp used to flag outdated
 sessions. To check a local server build with disposable providers and Rex,
-run these from the Collie directory.
+run these from the Collie directory. The typed Claude test sources the real
+zsh integration from `~/.dotfiles/config/zsh/aliases.zsh`. Set
+`COLLIE_TEST_DOTFILES` to the dotfiles checkout if it lives elsewhere.
 
 ```sh
 export COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server"
@@ -766,16 +769,18 @@ an older session may offer to restart for updated hooks.
 The installed `collie-hq` and `rune-hq` aliases use a shell launcher that
 resolves the release and executes its Rust binary. Older agents can still
 pass the same path to an explicit Python interpreter. That entry point
-executes the same binary without loading the worker. The installer checks
+executes the same binary. The installer checks
 that the staged binary selects the pinned Python interpreter for rollback.
 It restores the old command paths before removing the current release link
 so both kinds of hook can run between replacements.
 
-On fallback the release’s private `collie-hq-worker` consumes a process ID
-marker so it can run the command once without redirecting it again. Direct `collie-server codex-hook` and
-`collie-server claude-hook` calls accept the same JSON on standard input.
-Keep the old path available for rollback and for agents that outlive a
-release. Neither command requires a connection to the running service.
+Each new release stores the absolute interpreter path in a non-executable
+`rollback-python` file. No Python HQ worker or modules are staged. Keep
+previous installations intact for rollback, including any Python modules
+referenced by their launchers. Rust parses command arguments once. Unknown
+commands and invalid options return a usage error without starting Python.
+Direct `collie-server codex-hook` and `collie-server claude-hook` calls accept
+JSON on standard input even when the service is offline.
 
 The Rust hooks check the terminal owner under the SQLite write lock. An
 early question stays hidden until registration supplies the matching
@@ -802,9 +807,11 @@ uses the original JSON integer digits to distinguish adjacent IDs and
 normalizes integer `-0` to `0`. Outside Rex, Codex hooks drain stdin and
 acknowledge the event without opening workspace state. Inside Rex, Rust reads
 one complete event into memory, including tool output larger than 8 MiB.
-Memory use scales with the provider’s event size. Unsupported payloads
-(including numbers outside the JSON parser’s range) go once through a
-private pipe to the compatibility worker. The hook never forwards a failed native write.
+Memory use scales with the provider’s event size. Malformed JSON and numbers
+outside the parser's range return a generic error before opening the workspace.
+The hook never logs its input or retries an event through another interpreter.
+A session start requires a valid identity. Both providers ignore missing IDs
+on later events. Codex rejects a malformed ID string and Claude ignores it.
 
 The native turn brief monitor reads `turn-briefs.json` every two seconds.
 Generation stays off unless explicitly enabled. Claude is the default source.
