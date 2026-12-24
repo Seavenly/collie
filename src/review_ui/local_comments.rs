@@ -382,17 +382,16 @@ pub(super) fn view(r: &ReviewState) -> Option<El> {
     }
     heading = heading
         .child(
-            chrome_button("tuicr-comments-refresh", "Refresh", false, |s, _| {
-                refresh(&mut s.review)
-            })
-            .h(25.0)
+            crate::ui::controls::icon_button(
+                "tuicr-comments-refresh",
+                "Refresh notes",
+                crate::ui::controls::ActionIcon::Refresh,
+                false,
+                |s, _| refresh(&mut s.review),
+            )
             .press_on_return(),
         )
-        .child(
-            chrome_button("tuicr-comments-close", "Close", false, close)
-                .h(25.0)
-                .press_on_return(),
-        );
+        .child(crate::ui::controls::close_button("tuicr-comments-close", false, close));
     let mut content = col().w_full().gap(5.0).pr(4.0);
     if let Some(error) = &r.local_comments.error {
         content = content.child(label(error).color(color(theme::WORKING)).wrap());

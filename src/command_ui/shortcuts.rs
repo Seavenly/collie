@@ -1069,7 +1069,9 @@ fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
     .justify_between();
     // Keep both size and theme above a tall keyboard on wider panes.
     let inset = if width < 285. { 4. } else { 12. };
-    let available = (width - 2. * inset).min(470.) - 26.;
+    // Line the settings up with the dialog title.
+    let pad = if width < 320. { 8. } else { 16. };
+    let available = (width - 2. * inset).min(470.) - 2. * pad;
     let (beside, below) = if available >= 350. {
         (
             theme_control(s, dialog.theme_open, touch, available - 176.),
@@ -1119,7 +1121,7 @@ fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
         .label("Settings")
         .w_full()
         .min_h(42.0)
-        .px(13.0)
+        .px(pad)
         .py(6.0)
 }
 
@@ -1198,7 +1200,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let filter_row =
         row()
             .w_full()
-            .px(13.)
+            .px(if width < 320. { 8. } else { 16. })
             .h(46.)
             .items_center()
             .child(crate::ui::controls::search_field(
@@ -1208,34 +1210,15 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 touch,
             ));
     let narrow = width < 256.;
-    let heading_label = text(match (width < 320.0, settings_only) {
+    let heading_label = match (width < 320.0, settings_only) {
         (true, true) => "Settings",
         (true, false) if width < 225. => "Keys",
         (true, false) => "Shortcuts",
         _ => title,
-    })
-    .font(font(15.0, 650.0))
-    .color(color(theme::TEXT))
-    .grow(1.0)
-    .min_w(0.0)
-    .truncate();
+    };
     let header_control_height = crate::ui::controls::target_size(touch, 28.0);
-    let close = chrome_button(
-        "close-shortcuts",
-        if width < 285. { "×" } else { "Close" },
-        false,
-        toggle,
-    )
-    .label("Close")
-    .min_w(44.)
-    .h(header_control_height)
-    .press_on_return();
-    let heading = row()
-        .h(45.0)
-        .px(if narrow { 5. } else { 13. })
-        .gap(if narrow { 2. } else { 6. })
-        .items_center()
-        .child(heading_label)
+    let close = crate::ui::controls::close_button("close-shortcuts", touch, toggle);
+    let heading = crate::ui::controls::dialog_header(heading_label, width < 320. || height < 360., touch)
         .child(
             chrome_button(
                 SETTINGS,

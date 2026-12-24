@@ -840,22 +840,29 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .child(
             row()
                 .h(47.0)
-                .px(if narrow { 6.0 } else { 12.0 })
+                .pl(if narrow { 6.0 } else { 16.0 })
+                .pr(if narrow { 2.0 } else { 10.0 })
                 .gap(if narrow { 2.0 } else { 8.0 })
                 .items_center()
                 .child(query)
-                .children((inline && repos.worker.is_some()).then(refresh))
-                .child(
-                    chrome_button(
-                        "repo-picker-close",
-                        if narrow { "×" } else { "Close" },
-                        false,
-                        close,
+                .children((inline && repos.worker.is_some()).then(|| {
+                    controls::icon_button(
+                        "repo-picker-refresh",
+                        "Rescan repositories",
+                        if repos.loading {
+                            controls::ActionIcon::Refreshing
+                        } else {
+                            controls::ActionIcon::Refresh
+                        },
+                        touch,
+                        |s, _| s.command.repositories.request(true),
                     )
-                    .label("Close repository picker")
-                    .min_w(target_size(touch, 0.0))
-                    .h(target_size(touch, 28.0))
-                    .press_on_return(),
+                    .disable_action_if(repos.loading)
+                }))
+                .child(
+                    controls::close_button("repo-picker-close", touch, close)
+                        .label("Close repository picker")
+                        .help("Close repository picker"),
                 ),
         )
         .child(divider())

@@ -545,10 +545,6 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let short = height < 270.;
     let control = if touch { 44. } else { 34. };
     let dialog_width = (width - if narrow { 8. } else { 24. }).clamp(0., 470.);
-    let header_pad = if dialog_width < 160. { 0. } else if narrow { 3. } else { 8. };
-    let header_gap = if dialog_width < 160. { 2. } else { 5. };
-    let back_label = if narrow { "‹" } else { "Back" };
-    let close_label = if narrow { "×" } else { "Close" };
     let pad = if narrow || short { 6. } else { 14. };
     let servers = servers::list(s);
     let find = |id: &str| servers.iter().find(|item| item.id == id);
@@ -586,11 +582,13 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             .map_or(("Server", warning("Server removed"), None), |server| {
                 // Keep the full identity visible beside the connection controls
                 // when Back and Close leave too little space in the title bar.
-                let button_width = |caption| {
-                    (rune::text::advance(caption, type_scale::control()).ceil() + 16.).max(44.)
+                // Back and Close icon targets, their gaps and the header's edges.
+                let target = controls::target_size(touch, 28.);
+                let reserved = if narrow || short {
+                    2. * (target + 2. + if touch { 0. } else { 2. })
+                } else {
+                    2. * (target + 4. + if touch { 2. } else { 10. })
                 };
-                let reserved = 2. * (header_pad + header_gap)
-                    + button_width(back_label) + button_width(close_label);
                 let show_name = rune::text::advance(&server.name, type_scale::heading())
                     > dialog_width - reserved;
                 let title = if show_name { "Server" } else { &server.name };
@@ -700,47 +698,22 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             )
         }
     };
-    let header = row()
+    let back_page = matches!(view.page, Page::Server(_) | Page::Details(_) | Page::About);
+    let header = controls::header_row(narrow || short, touch, back_page)
         .key("server-header")
-        .w_full()
-        .items_center()
-        .px(header_pad)
-        .gap(header_gap)
-        .h(if touch || !short { 44. } else { 34. })
-        .children(
-            matches!(view.page, Page::Server(_) | Page::Details(_) | Page::About).then(|| {
-                chrome_button(
-                    "server-back",
-                    back_label,
-                    false,
-                    back,
-                )
-                .label("Back")
-                .h(control)
-                .min_w(44.)
-            }),
-        )
+        .children(back_page.then(|| {
+            controls::icon_button("server-back", "Back", controls::ActionIcon::Back, touch, back)
+        }))
         .child(
-            text(if narrow && matches!(view.page, Page::About) { "About" } else { heading })
-                .key("server-heading")
-                .font(type_scale::heading())
-                .color(color(theme::TEXT))
-                .min_w(0.)
-                .grow(1.)
-                .truncate()
-                .help(heading),
+            controls::header_title(if narrow && matches!(view.page, Page::About) {
+                "About"
+            } else {
+                heading
+            })
+            .key("server-heading")
+            .help(heading),
         )
-        .child(
-            chrome_button(
-                "connection-close",
-                close_label,
-                false,
-                |s, _| close(s),
-            )
-            .label("Close")
-            .min_w(44.)
-            .h(control),
-        );
+        .child(controls::close_button("connection-close", touch, |s, _| close(s)));
     form_overlay("connection-overlay", bounds).child(
         controls::dialog("connection-dialog", heading, theme::PANEL)
             .modal_tx(true, back)

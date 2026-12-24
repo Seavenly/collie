@@ -1152,7 +1152,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
         query,
         clear,
         switch,
-        chrome_button("finder-close", "Close", false, cancel),
+        crate::ui::controls::close_button("finder-close", touch, cancel),
         touch,
         dialog_width,
         bar_height,

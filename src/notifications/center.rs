@@ -7,7 +7,7 @@ use super::notification_dot;
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, font, label, search_overlay, terminal_for, with_availability,
+        chrome_button, color, divider, label, search_overlay, terminal_for, with_availability,
     },
 };
 
@@ -1046,7 +1046,7 @@ pub(crate) fn view(
             "Notifications"
         })
         .key("notification-heading")
-        .font(font(17.0, 650.0))
+        .font(crate::ui::type_scale::heading())
         .color(color(theme::TEXT))
         .grow(1.0)
         .min_w(0.0)
@@ -1070,16 +1070,11 @@ pub(crate) fn view(
                 .help("Search notifications (/)")
                 .child(crate::ui::search_icon().a11y_hidden()),
         )
-        .child(
-            chrome_button(
-                "close-notifications",
-                "Close",
-                false,
-                State::close_notifications,
-            )
-            .h(control_height)
-            .press_on_return(),
-        );
+        .child(crate::ui::controls::close_button(
+            "close-notifications",
+            touch,
+            State::close_notifications,
+        ));
     let now = crate::ui::unix_time();
     let mut events = col().key("notification-rows").w_full().gap(5.0);
     let single_result = indices.len() <= 1;

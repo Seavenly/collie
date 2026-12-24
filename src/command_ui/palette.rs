@@ -1381,7 +1381,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         query,
         clear,
         chrome_button("palette-tasks", "Tasks", false, tasks),
-        chrome_button("palette-close", "Close", false, close),
+        crate::ui::controls::close_button("palette-close", touch, close),
         touch,
         dialog_width,
         bar_height,

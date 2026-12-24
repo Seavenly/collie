@@ -288,31 +288,18 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     let pos = items.iter().position(|q| Some(*q) == d.item.as_ref());
     let busy = d.posting.is_some() || d.saved;
     let short = bounds[3] < 500.;
-    let mut head = row()
-        .w_full()
-        .items_center()
-        .gap(6.)
-        .px(10.)
-        .py(if short { 4. } else { 10. })
-        .shrink_by(0.)
-        .child(
-            text(if bounds[2] < 540. {
-                "Decisions".to_owned()
-            } else {
-                let pending = ready(s);
-                let waiting = items.len() - pending;
-                if waiting > 0 {
-                    format!("Decisions · {pending} ready · {waiting} waiting")
-                } else {
-                    format!("Decisions · {pending} ready")
-                }
-            })
-            .font(font(16., 650.))
-            .color(color(theme::TEXT))
-            .grow(1.)
-            .min_w(0.)
-            .truncate(),
-        );
+    let title = if bounds[2] < 540. {
+        "Decisions".to_owned()
+    } else {
+        let pending = ready(s);
+        let waiting = items.len() - pending;
+        if waiting > 0 {
+            format!("Decisions · {pending} ready · {waiting} waiting")
+        } else {
+            format!("Decisions · {pending} ready")
+        }
+    };
+    let mut head = controls::dialog_header(title, short || bounds[2] < 375., touch);
     if !d.list && items.len() > 1 {
         head = head.child(
             chrome_button("decision-list", "All", false, |s, tx| {
@@ -336,7 +323,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     .disabled(busy),
             );
     }
-    head = head.child(chrome_button(CLOSE, "Close", false, close).h(if touch { 44. } else { 30. }));
+    head = head.child(controls::close_button(CLOSE, touch, close));
     let mut discussion = false;
     let mut tabs = col().w_full().shrink_by(0.);
     let mut body = col()

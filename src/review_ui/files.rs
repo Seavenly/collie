@@ -696,20 +696,9 @@ pub(crate) fn view(
     };
     let close_beside_search = width < 190. && scopes.is_some() && missing_files.is_none();
     let close_button = || {
-        chrome_button(
-            CLOSE,
-            if tight && !close_beside_search {
-                "×"
-            } else {
-                "Close"
-            },
-            false,
-            close,
-        )
-        .label("Close file picker")
-        .h(button_height)
-        .min_w(44.)
-        .px(if tight { 3. } else { 8. })
+        crate::ui::controls::close_button(CLOSE, touch || width < 520.0, close)
+            .label("Close file picker")
+            .help("Close file picker")
     };
     let search = missing_files.is_none().then(|| {
         let field = form_field(&picker.query)

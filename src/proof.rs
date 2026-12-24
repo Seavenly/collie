@@ -1830,7 +1830,13 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("usage-close").is_some(), "Rex recovery dismissed HQ usage");
     screenshot(rt, &dir.join("folded-agent-usage.png"))?;
     let loaded = rt.presented("usage-close").context("Usage close action")?.0;
-    ensure!(loading == loaded, "Usage controls moved on load: {loading:?} -> {loaded:?}");
+    // The dialog is centered and sized to its accounts, so the first reading
+    // may grow it about its middle. Close keeps its column.
+    ensure!(loading[0] == loaded[0], "Usage controls moved on load: {loading:?} -> {loaded:?}");
+    let panel = rt.presented("usage-dialog").context("Usage dialog")?.0;
+    let area = rt.presented("usage-overlay").context("Usage overlay")?.0;
+    let offset = (panel[1] + panel[3] / 2.) - (area[1] + area[3] / 2.);
+    ensure!(offset.abs() <= 1., "Usage is not centered: {panel:?} in {area:?}");
     let usage = rt.accessibility_json().to_string();
     ensure!(!usage.contains("99% used"), "An expired window still looks active");
     for expected in [

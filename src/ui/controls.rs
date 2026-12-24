@@ -187,11 +187,23 @@ pub(crate) fn clear_search(
     reset: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let size = target_size(touch, 28.);
-    chrome_button(key, "×", false, move |s, tx| {
+    // A circled x, so it reads apart from the dialog's Close beside it.
+    let ink = super::color(crate::theme::MUTED);
+    let glyph = rune::Shape::new().stroke_svg(
+        "M14 8C14 11.3 11.3 14 8 14C4.7 14 2 11.3 2 8C2 4.7 4.7 2 8 2C11.3 2 14 4.7 14 8Z \
+         M6 6L10 10 M10 6L6 10",
+        1.25,
+        rune::LineCap::Round,
+        ink,
+    );
+    chrome_button(key, "", false, move |s, tx| {
         reset(s, tx);
         tx.focus(input, tx.by_keys());
     })
     .size(size, size)
+    .px(0.)
+    .center()
+    .child(rune::canvas(glyph).size(16., 16.).a11y_hidden())
     .preserve_focus_on_press(true)
     .label("Clear search")
     .help("Clear search")
@@ -288,6 +300,7 @@ pub(crate) fn search_bar_height(touch: bool, width: f32, height: f32) -> f32 {
 }
 
 /// Keep the editable field and dismiss action in place between search modes.
+/// `close` is a [`close_button`], an icon target that keeps its own size.
 pub(crate) fn search_bar(
     query: El,
     clear: Option<El>,
@@ -322,7 +335,7 @@ pub(crate) fn search_bar(
             .child(rune::row().w_full().h(50.).items_center().child(field))
             .child(rune::row().w_full().gap(4.)
                 .child(action(switch).grow(1.))
-                .child(action(close)));
+                .child(close.preserve_focus_on_press(true)));
     }
     rune::row()
         .key("inline-search-bar")
@@ -334,7 +347,7 @@ pub(crate) fn search_bar(
         .children((!compact).then(|| super::search_icon().key("search-bar-icon").a11y_hidden()))
         .child(field)
         .child(action(switch))
-        .child(action(close))
+        .child(close.preserve_focus_on_press(true))
 }
 
 /// The whole label is actionable. Only the thumb moves when a preference changes.
@@ -589,6 +602,7 @@ pub(crate) enum ActionIcon {
     /// Refresh while its request is in flight.
     Refreshing,
     Close,
+    Back,
 }
 
 /// A secondary action in a dialog header, drawn as a 16-point vector icon in
@@ -613,6 +627,7 @@ pub(crate) fn icon_button(
         ),
         ActionIcon::Refreshing => activity_ring(13., ink, None).a11y_hidden(),
         ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
+        ActionIcon::Back => stroke("M10 3L5 8L10 13"),
     };
     let size = target_size(touch, 28.);
     chrome_button(key, "", false, action)
@@ -622,4 +637,51 @@ pub(crate) fn icon_button(
         .label(name)
         .help(name)
         .child(glyph)
+}
+
+/// The Close action at the end of a dialog header.
+pub(crate) fn close_button(
+    key: &str,
+    touch: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    icon_button(key, "Close", ActionIcon::Close, touch, action).press_on_return()
+}
+
+/// The header row dialogs share: the title, then quiet actions at the end.
+/// A roomy header has a 16-point inset on both sides, measured to the icon
+/// ink, and a 44-point desktop row. Use the compact one when the dialog is
+/// narrow or short, such as above an on-screen keyboard.
+pub(crate) fn dialog_header(title: impl Into<String>, compact: bool, touch: bool) -> El {
+    header_row(compact, touch, false).child(header_title(title))
+}
+
+/// The bare header row, for a header that leads with an icon such as Back.
+pub(crate) fn header_row(compact: bool, touch: bool, leading_icon: bool) -> El {
+    let target = target_size(touch, 28.);
+    let ink = (target - 16.) / 2.;
+    let (inset, extra) = if compact {
+        (8., 0.)
+    } else {
+        (16., if touch { 8. } else { 16. })
+    };
+    // A compact touch target already leaves 14 points around its icon.
+    let edge = (inset - ink).max(if compact { 0. } else { 2. });
+    rune::row()
+        .w_full()
+        .shrink_by(0.)
+        .items_center()
+        .pl(if leading_icon { edge } else { inset })
+        .pr(edge)
+        .gap(if compact { 2. } else { 4. })
+        .h(target + extra)
+}
+
+pub(crate) fn header_title(title: impl Into<String>) -> El {
+    rune::text(title)
+        .font(super::type_scale::heading())
+        .color(super::color(crate::theme::TEXT))
+        .grow(1.)
+        .min_w(0.)
+        .truncate()
 }

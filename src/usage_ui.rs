@@ -11,8 +11,8 @@ use crate::{
     State, servers, theme,
     ui::{
         chrome_button, color,
-        controls::{ActionIcon, Feedback, icon_button},
-        divider, font, label, picker_overlay, relative_age, search_height, unix_time,
+        controls::{ActionIcon, Feedback, close_button, dialog_header, icon_button},
+        divider, font, form_overlay, label, relative_age, unix_time,
     },
 };
 
@@ -515,8 +515,14 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         );
     }
     if loading {
-        content = content.grow(1.).center().child(
-            Feedback::Loading.row("Checking account limits…").max_w(196.),
+        // Reserve about two one-meter accounts so the centered dialog barely
+        // moves when the first reading arrives.
+        content = content.child(
+            col()
+                .w_full()
+                .h(if narrow { 64. } else { (height * 0.5).clamp(64., 280.) })
+                .center()
+                .child(Feedback::Loading.row("Checking account limits…").max_w(196.)),
         );
     } else if (s.hq_worker.is_some() && dialog.snapshot.message.is_none())
         || !dialog.snapshot.accounts.is_empty()
@@ -567,16 +573,14 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .press_on_return(),
         );
     }
-    // Size to the accounts on this host. The panel hangs from a fixed top
-    // edge, like the pickers, so Refresh and Close stay put while a reading
-    // arrives, a window expires or a provider is missing.
+    // Size to the accounts on this host, centered like the other dialogs.
     let panel = crate::ui::controls::dialog("usage-dialog", "Agent usage", theme::CHROME)
         .modal_tx(true, close)
         .on_key(|_: &mut State, event, tx| {
             crate::ui::controls::scroll_key("usage-content", event, tx)
         })
         .w(crate::ui::controls::search_width(width))
-        .max_h(if height <= 200. { height - 8. } else { search_height(height) })
+        .max_h((height - if narrow { 8. } else { 24. }).max(action_height))
         .shrink();
     let refresh = can_refresh.then(|| {
         // The first reading shows its own progress in the body.
@@ -589,31 +593,17 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .disable_action_if(pending)
     });
     Some(
-        picker_overlay("usage-overlay", bounds).child(
+        form_overlay("usage-overlay", bounds).child(
             panel
                 .child(
-                    row()
-                        .w_full()
-                        .shrink_by(0.0)
-                        .pl(if narrow { 6.0 } else { inset })
-                        .pr(if narrow { 2.0 } else { 10.0 })
-                        .gap(if narrow { 0.0 } else { 2.0 })
-                        .items_center()
-                        // Above a keyboard, give the height back to the meters.
-                        .h(action_height + if narrow || height < 360. { 0.0 } else { 16.0 })
-                        .child(
-                            text(if narrow { "Usage" } else { "Agent usage" })
-                                .font(font(if narrow { 14.0 } else { 15.0 }, 650.0))
-                                .color(color(theme::TEXT))
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .truncate(),
-                        )
-                        .children(refresh)
-                        .child(
-                            icon_button(CLOSE, "Close", ActionIcon::Close, touch, close)
-                                .press_on_return(),
-                        ),
+                    // Above a keyboard, give the height back to the meters.
+                    dialog_header(
+                        if narrow { "Usage" } else { "Agent usage" },
+                        narrow || height < 360.,
+                        touch,
+                    )
+                    .children(refresh)
+                    .child(close_button(CLOSE, touch, close)),
                 )
                 .children(tabs)
                 .child(divider())

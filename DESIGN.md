@@ -10,6 +10,7 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 - **Search results**. Give hover its own lighter-weight fill. Keep the active keyboard result visible when the pointer passes over another row.
 - **Focus**. Outline the exact keyboard target. A pane may show a softer outline when focus enters it. Focus and selection must be independently visible, including under hover and at 125% scale.
 - **State**. Color and a word or glyph tell the same story. Reserve urgency colors for requests or failures that need attention. A connected service, an idle pane, and a successfully completed item should each read without a bright fill.
+- **Consistency**. A design change to a shared treatment, such as a header, an action style or spacing, applies to every surface that uses it. Make it in the shared control in `ui::controls` and move the other surfaces onto it in the same change, or record why a surface keeps its own treatment.
 - **Density**. Keep repeated actions compact. At 125% interface scale, check workspaces at 1040×640 and short dialogs at 510×430. Wrap when it preserves a meaningful label or a safe action. Collapse optional detail consistently.
 
 Use 4–6 logical points between adjacent controls, 8–12 for panel insets and related content, and 14–16 for dialog padding. A quiet toolbar control is normally 24–28 points high. A form's main action is 30 points high. Use rounded 4–6 point control corners and 8-point search dialogs. Keep footer metadata at 11–12 points and main content at 13–14 unless the surface has its own reading scale. Treat these as starting dimensions and check fitted layouts around long titles, selected rows, and failure copy.
@@ -101,7 +102,11 @@ Use the same 44-point Settings targets on phones and wide touch layouts. Keep th
 
 Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve the name and help of each control for keyboard and pointer discovery.
 
-Give a dialog header 16 points of side padding and, when the window has the height, a 44-point row on desktop. Draw its secondary actions, such as Refresh and Close, with `ui::controls::icon_button`: a 16-point vector icon in a square target, with the words in the accessible name and help. Size a reading dialog such as Agent usage to its content and hang it from the picker's top edge, so its header stays put as the content changes height.
+### Dialog headers and placement
+
+Build every dialog header with `ui::controls::dialog_header`, or `header_row` and `header_title` when it leads with Back. A roomy header has 16 points from the dialog edge to the title and to the icon ink, and a 44-point row on desktop. Use the compact header when the dialog is narrow or short, such as above an on-screen keyboard. Draw secondary header actions as icons: `controls::close_button` for Close, and `controls::icon_button` for Refresh, Back and similar actions. Each icon is a 16-point vector in a square target, and the words go in its accessible name and help. A search bar takes the same Close. Keep words for decisions, such as Cancel beside a form's main action, and for actions an icon cannot name, such as Stop.
+
+Center reading and form dialogs, such as Agent usage, Catch up and the decision inbox, in the usable display area, and size them to their content up to the window height. Search pickers, such as the command palette, Find a task and the repository picker, hang from a fixed top edge instead, so the search field and Close stay put while their results change length.
 
 Center confirmation dialogs within the usable display area. Keep their decision controls in view while longer details scroll. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.
 

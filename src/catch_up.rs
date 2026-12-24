@@ -10,7 +10,7 @@ use collie::{
     backend::Target,
     hq::{Agent, StandingSource, TaskNoteKind},
 };
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, text};
 
 const CLOSE: &str = "catch-up-close";
 const CONTENT: &str = "catch-up-content";
@@ -363,26 +363,8 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             })
             .padding(16.),
     };
-    let header = row()
-        .w_full()
-        .items_center()
-        .shrink_by(0.)
-        .px(14.)
-        .py(8.)
-        .gap(8.)
-        .child(
-            text(title)
-                .font(type_scale::heading())
-                .color(color(theme::TEXT))
-                .min_w(0.)
-                .grow(1.)
-                .truncate(),
-        )
-        .child(
-            chrome_button(CLOSE, "Close", false, close)
-                .h(if touch { 44. } else { 28. })
-                .press_on_return(),
-        );
+    let header = controls::dialog_header(title, bounds[3] < 360. || bounds[2] < 375., touch)
+        .child(controls::close_button(CLOSE, touch, close));
     let panel = controls::dialog("catch-up-dialog", "Catch up", theme::CHROME)
         .modal_tx(true, close)
         .on_key(|_: &mut State, event, tx| controls::scroll_key(CONTENT, event, tx))
