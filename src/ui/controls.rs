@@ -596,6 +596,19 @@ pub(crate) fn more_button(
         .child(rune::canvas(shape).size(16., 16.).a11y_hidden())
 }
 
+/// Secondary form actions keep a visible boundary beside a filled submit button.
+pub(crate) fn secondary_button(
+    key: &str,
+    title: &str,
+    touch: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    chrome_button(key, title, false, action)
+        .h(target_size(touch, 30.))
+        .radius(5.)
+        .border(1., super::color(crate::theme::SUBTLE).alpha(0.55))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum ActionIcon {
     Refresh,
@@ -603,6 +616,7 @@ pub(crate) enum ActionIcon {
     Refreshing,
     Close,
     Back,
+    Forward,
 }
 
 /// A secondary action in a dialog header, drawn as a 16-point vector icon in
@@ -628,6 +642,7 @@ pub(crate) fn icon_button(
         ActionIcon::Refreshing => activity_ring(13., ink, None).a11y_hidden(),
         ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
         ActionIcon::Back => stroke("M10 3L5 8L10 13"),
+        ActionIcon::Forward => stroke("M6 3L11 8L6 13"),
     };
     let size = target_size(touch, 28.);
     chrome_button(key, "", false, action)

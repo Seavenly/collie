@@ -375,13 +375,30 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     if let Some(i) = pos.filter(|_| bounds[2] > 375. && !d.list && items.len() > 1) {
         head = head
             .child(
-                chrome_button("decision-prev", "Prev", false, |s, tx| cycle(s, tx, false))
-                    .disabled(busy),
+                controls::icon_button(
+                    "decision-prev",
+                    "Previous decision",
+                    controls::ActionIcon::Back,
+                    touch,
+                    |s, tx| cycle(s, tx, false),
+                )
+                .disabled(busy),
             )
-            .child(paragraph(&format!("{} / {}", i + 1, items.len())))
             .child(
-                chrome_button("decision-next", "Next", false, |s, tx| cycle(s, tx, true))
-                    .disabled(busy),
+                text(format!("{} / {}", i + 1, items.len()))
+                    .font(type_scale::control())
+                    .color(color(theme::MUTED))
+                    .shrink_by(0.),
+            )
+            .child(
+                controls::icon_button(
+                    "decision-next",
+                    "Next decision",
+                    controls::ActionIcon::Forward,
+                    touch,
+                    |s, tx| cycle(s, tx, true),
+                )
+                .disabled(busy),
             );
     }
     head = head.child(controls::close_button(CLOSE, touch, close));
@@ -677,10 +694,10 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     )
                     .child(primary_button("decision-jump", "Open session", jump));
             } else if terminal_for(s, &q.target).is_some() {
-                buttons = buttons.child(chrome_button(
+                buttons = buttons.child(controls::secondary_button(
                     "decision-jump",
                     if small { "Session" } else { "Open session" },
-                    false,
+                    touch,
                     jump,
                 ));
             }
@@ -713,7 +730,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                         .child(field),
                 );
                 buttons = buttons
-                    .child(chrome_button(
+                    .child(controls::secondary_button(
                         "decision-dismiss",
                         if d.dismiss {
                             if small {
@@ -724,21 +741,24 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                         } else {
                             "Dismiss"
                         },
-                        false,
+                        touch,
                         |s, tx| send(s, tx, "dismiss"),
                     ))
                     .child(rune::el().grow(1.))
-                    .child(chrome_button(
+                    .child(controls::secondary_button(
                         "decision-ask",
                         if small { "Ask" } else { "Ask follow-up" },
-                        false,
+                        touch,
                         |s, tx| send(s, tx, "ask"),
                     ))
-                    .child(primary_button(
-                        "decision-send",
-                        if small { "Answer" } else { "Send answer" },
-                        |s, tx| send(s, tx, "send"),
-                    ));
+                    .child(
+                        primary_button(
+                            "decision-send",
+                            if small { "Answer" } else { "Send answer" },
+                            |s, tx| send(s, tx, "send"),
+                        )
+                        .h(controls::target_size(touch, 30.)),
+                    );
             } else if busy {
                 foot = foot.child(caption(if d.saved {
                     "Saved. Refreshing…"

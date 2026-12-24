@@ -257,6 +257,12 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Text("i".into()).into());
     step(rt);
     check_scope(rt, "question", "This session")?;
+    let elements = rt.elements();
+    for (key, name) in [("decision-prev", "Previous decision"), ("decision-next", "Next decision")] {
+        ensure!(elements.iter().any(|node| node.key.as_deref() == Some(key)
+            && node.label.as_deref() == Some(name) && node.help.as_deref() == Some(name)),
+            "Missing accessible navigation control {name}");
+    }
     screenshot(rt, &dir.join("inbox-current.png"))?;
     tap(rt, "decision-next")?;
     check_scope(rt, "retry", "This session")?;
@@ -313,7 +319,10 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("decision-dense.png"))?;
     rt.set_viewport((510., 430.), 1.);
     step(rt);
-    visible_controls(rt, &["decision-field", "decision-ask", "decision-send"])?;
+    visible_controls(rt, &[
+        "decision-prev", "decision-next", "decision-field", "decision-jump",
+        "decision-dismiss", "decision-ask", "decision-send",
+    ])?;
     screenshot(rt, &dir.join("decision-dense-small.png"))?;
     visible_controls(rt, &["decision-option-0-0", "decision-option-0-1"])?;
     rt.set_viewport((1040., 640.), 1.);

@@ -92,6 +92,11 @@ unfolding makes room for several panes.
 | Destructive action | Quiet until a clear confirmation, then an explicit danger treatment | Close a terminal, delete drafts |
 | Feedback | Small, nearby text. Offer Undo when supported | Draft saved, action failed, queue item snoozed |
 
+In form footers, use `ui::controls::secondary_button` for actions beside a filled
+submit button. Its outline keeps actions distinct from surrounding text before
+hover. Keep the primary action filled. In dialog headers, pair navigation
+chevrons with a position counter in the control text style.
+
 Keep Return and Escape predictable. The shared chrome, primary, and danger buttons activate with Return when focused. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
