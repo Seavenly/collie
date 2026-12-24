@@ -21161,13 +21161,14 @@ fn prove_task_standing(rt: &mut Runtime<State>, dir: &Path, tasks: &str) -> Resu
     let count = format!("task-questions/{}", codex_target.block);
     ensure!(
         scoped.iter().any(|node| node.key.as_deref() == Some(&count)
-            && node.text.as_deref() == Some("? 2")
+            && node.text.is_none()
+            && node.help.as_deref().is_some_and(|help| help.contains("2 questions"))
             && node
                 .label
                 .as_deref()
                 .is_some_and(|label| label.contains("2 questions"))
             && node.visible[2] >= node.rect[2] - 1.0),
-        "The sidebar must keep the question count visible and describe it accessibly"
+        "The sidebar must show a reply bubble with the count on hover and in its accessible label"
     );
     screenshot(rt, &dir.join("command-this-task-standing-first-125.png"))?;
     laptop_scale(rt, false);
@@ -21696,7 +21697,7 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         .context("An ordinary request beside the approval")?;
     let first_question = format!("question-card/{}", oldest.id);
     visible_controls(rt, &[&questions, &key])
-        .context("The question count and the approval preview should coexist at laptop scale")?;
+        .context("The reply bubble and the approval preview should coexist at laptop scale")?;
     let selected = rt.state.snapshot.selected.clone();
     let focus = |rt: &Runtime<State>| {
         rt.elements()
@@ -21745,10 +21746,10 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         rt.elements()
             .iter()
             .any(|node| node.focused && node.key.as_deref() == Some(&first_question)),
-        "The question mark should open the exact question in Activity even while approval is pending"
+        "The reply bubble should open the exact question in Activity even while approval is pending"
     );
     println!(
-        "PASS a focused question mark opens its exact request beside a pending approval at 125%"
+        "PASS a focused reply bubble opens its exact request beside a pending approval at 125%"
     );
     let card = format!("question-card/{id}");
     let exact_approval = |rt: &Runtime<State>| {
@@ -22327,13 +22328,14 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
             && elements
                 .iter()
                 .any(|entry| entry.path.starts_with(&task.path)
-                    && entry.text.as_deref() == Some("? 2")
+                    && entry.text.is_none()
+                    && entry.key.as_deref() == Some(&format!("task-questions/{}", first_target.block))
                     && entry
                         .label
                         .as_deref()
                         .is_some_and(|label| label.contains("2 questions"))
                     && entry.visible[2] > 0.0),
-        "Command did not show the selected agent's unresolved question count",
+        "Command did not describe the pending questions on the reply bubble",
     );
     let oldest = rt
         .state

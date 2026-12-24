@@ -157,6 +157,26 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let diamond = format!("task-mark/{}", target.block);
     let cue = format!("task-questions/{}", target.block);
     visible_controls(rt, &[&diamond, &cue])?;
+    rt.update(|s, _| {
+        let mut second = s.attention.questions[0].clone();
+        second.id = "another-decision".into();
+        s.attention.questions.push(second);
+    });
+    step(rt);
+    let elements = rt.elements();
+    let mut bubbles = elements.iter().filter(|node| node.key.as_deref() == Some(&cue));
+    let bubble = bubbles.next().context("Reply bubble for two questions")?;
+    ensure!(
+        bubbles.next().is_none()
+            && bubble.text.is_none()
+            && bubble.label.as_deref() == Some("Open 2 questions")
+            && bubble.help.as_deref().is_some_and(|help| help.contains("2 questions")),
+        "Multiple questions should share one bubble with the count on hover"
+    );
+    rt.update(|s, _| {
+        s.attention.questions.pop();
+    });
+    step(rt);
     for provider in [collie::hq::Provider::Claude, collie::hq::Provider::Codex] {
         rt.update(|s, _| {
             let agent = &mut s.attention.agents[0];

@@ -407,10 +407,11 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Use the **Spaces** disclosure to give Agents more room. It remembers its
    state per profile. On desktop, shell tabs remain above the terminal.
    Tracked Claude and Codex tasks move to **Working** after a prompt. An open
-   inbox decision keeps its **?** beside the working ring. The red diamond
-   returns when the turn ends if the decision is still open. Terminal prompts
-   and approvals still take priority. Otherwise a completed reply appears
-   under **Done** until you open the task or click its terminal.
+   inbox decision keeps its solid reply bubble beside the working ring. Hover
+   for the question count or select the bubble to open the oldest question.
+   The red diamond returns when the turn ends if the decision is still open.
+   Terminal prompts and approvals still take priority. Otherwise a completed reply
+   appears under **Done** until you open the task or click its terminal.
    The time beside a tracked task shows how long it has been working or how
    long its newest reply has been unread. Idle tasks with confirmed open PRs
    stay visible under **Waiting on**. An eye beside a note means a background
@@ -1515,8 +1516,9 @@ hooks for this launch. For Codex, review the Collie hooks in `/hooks` and then
 send a prompt to register the conversation. Codex controls hook trust.
 [Codex hooks](https://developers.openai.com/codex/hooks)
 
-The **?** beside a task shows its open questions. Click it to open the oldest
-question in Activity. An approval keeps its own preview below the task name.
+The solid reply bubble beside a task shows it has open questions. Hover for
+the count or click to open the oldest question in Activity. An approval keeps
+its own preview below the task name.
 Press **A** on a task row to open its latest approval or oldest question.
 Claude and Codex approval cards open the terminal where you can answer the
 prompt. HQ clears the card when the matching tool finishes or its turn ends.

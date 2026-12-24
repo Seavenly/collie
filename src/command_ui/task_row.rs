@@ -168,6 +168,12 @@ fn subagent_line(tab: &Tab<'_>) -> bool {
             || (tab.group == Some(Group::NeedsYou) && waiting_note(tab).is_none()))
 }
 
+static REPLY_ICON: rune::Icon = rune::Icon {
+    name: "collie-reply",
+    view: 16.0,
+    body: r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M4 1.8h8q2.5 0 2.5 2.5v5q0 2.5-2.5 2.5H7L3.5 14v-2.3q-2-.4-2-2.4v-5q0-2.5 2.5-2.5ZM7.7 4 4.3 7l3.4 3V8.1q2.8-.3 4.1 1.5-.1-4.1-4.1-3.8Z"/>"#,
+};
+
 static WATCH_ICON: rune::Icon = rune::Icon {
     name: "collie-watch-eye",
     view: 24.0,
@@ -363,10 +369,9 @@ fn approval_line(question: &Question) -> Option<&str> {
 fn request_control(
     target: &Target,
     question: &Question,
-    caption: &str,
+    control: El,
     label: &str,
-    size: f32,
-    tone: theme::Role,
+    help: &str,
 ) -> El {
     let kind = if question.kind == "approval" {
         "task-attention"
@@ -379,14 +384,11 @@ fn request_control(
     let open = move |s: &mut State, tx: &mut rune::Tx| {
         super::inspector::show_question(s, tx, &target, &id);
     };
-    text(caption)
+    control
         .key(key)
-        .font(font(size, 500.0))
-        .color(color(tone))
-        .truncate()
         .role("button")
         .label(label)
-        .help(&question.body)
+        .help(help)
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(3.0)
@@ -408,10 +410,12 @@ fn approval_preview(target: &Target, question: &Question, size: f32) -> El {
     request_control(
         target,
         question,
-        summary,
+        text(summary)
+            .font(font(size, 500.0))
+            .color(color(theme::WORKING))
+            .truncate(),
         &format!("Open pending request: {summary}"),
-        size,
-        theme::WORKING,
+        &question.body,
     )
     .min_w(0.0)
     .grow(1.0)
@@ -420,15 +424,20 @@ fn approval_preview(target: &Target, question: &Question, size: f32) -> El {
 fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
     let first = tab.questions.oldest_question?;
     let count = tab.questions.questions;
-    let (caption, label) = if count == 1 {
-        ("?".to_owned(), "Open 1 question".to_owned())
+    let label = if count == 1 {
+        "Open 1 question".to_owned()
     } else {
-        (format!("? {count}"), format!("Open {count} questions"))
+        format!("Open {count} questions")
     };
-    Some(
-        request_control(target, first, &caption, &label, size, theme::ERROR_TEXT)
-            .font(font(size, 650.0).mono()),
-    )
+    Some(request_control(
+        target,
+        first,
+        rune::icon(&REPLY_ICON, size)
+            .color(color(theme::ERROR_TEXT))
+            .shrink_by(0.0),
+        &label,
+        &format!("{label}\n{}", first.body),
+    ))
 }
 
 fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&String>) -> String {
@@ -622,7 +631,7 @@ pub(super) fn compact(
     let title = description(tab, signal(tab).as_deref(), pull_ref(&tab.pulls).as_ref());
     let server = crate::servers::label(s, &target);
     let title = with_server(&title, server);
-    let cue = question_cue(&target, tab, pt(9.5));
+    let cue = question_cue(&target, tab, pt(13.0));
     let request = tab
         .questions
         .latest_approval
@@ -939,7 +948,7 @@ pub(super) fn view(
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
             .children(pin_cue(s, tab, true, pt(10.5)))
-            .children(question_cue(&target, tab, pt(10.5)))
+            .children(question_cue(&target, tab, pt(14.0)))
             .children(pulls)
             .children(link.take())
             // Keep the restart mark on the right edge regardless of badge width.
