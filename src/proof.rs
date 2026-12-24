@@ -548,6 +548,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if std::env::var_os("COLLIE_PERFORMANCE_PROOF").is_some() {
             return performance::run(&mut rt, dir, started);
         }
+        if std::env::var_os("COLLIE_TAB_COUNTS_PROOF").is_some() {
+            return crate::review_ui::proof::tab_counts(&mut rt, dir);
+        }
         if std::env::var_os("COLLIE_STATES_PROOF").is_some() {
             return performance::states(&mut rt, dir);
         }

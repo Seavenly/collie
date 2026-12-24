@@ -152,6 +152,56 @@ pub(crate) fn settings_link(
 }
 
 /// The active pane stays selected as keyboard focus moves between tabs.
+/// The count a control carries, such as the items waiting behind a tab or the
+/// unread updates behind a button. Every such count uses this one quiet pill,
+/// so a number reads as part of its control rather than as more of its label.
+/// Counts in section headings stay plain text.
+pub(crate) fn count_badge(key: impl Into<String>, count: usize) -> El {
+    let (fill, ink) = count_badge_colors(crate::theme::active());
+    rune::text(if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    })
+    .key(key)
+    .font(super::font(10.0, 600.0).mono())
+    .color(ink)
+    .fill(fill)
+    .radius(7.0)
+    .px(5.0)
+    .py(1.0)
+    .min_w(16.0)
+    .align(rune::Align::Center)
+    .nowrap()
+    .a11y_hidden()
+}
+
+/// Translucent, so the badge reads the same on the toolbar, a selected tab
+/// and a hovered one.
+fn count_badge_colors(appearance: crate::theme::Theme) -> (rune::Color, rune::Color) {
+    let role = |role: crate::theme::Role| super::color(role.in_theme(appearance));
+    (
+        role(crate::theme::MUTED).alpha(0.18),
+        role(crate::theme::TEXT),
+    )
+}
+
+/// Marks the selected tab: a short rounded bar centred under its label, clear
+/// of the tab's rounded corners.
+pub(crate) fn tab_indicator(key: impl Into<String>, active: bool) -> El {
+    rune::el()
+        .key(key)
+        .w(16.0)
+        .h(3.0)
+        .radius(1.5)
+        .a11y_hidden()
+        .fill(super::color(crate::theme::ACCENT))
+        .animated_changes()
+        .frame_motion(rune::Anim::INSTANT)
+        .opacity(if active { 1.0 } else { 0.0 })
+        .opacity_motion(super::motion::indicator(active))
+}
+
 pub(crate) fn pane_tab(
     key: &str,
     title: &str,
@@ -166,17 +216,10 @@ pub(crate) fn pane_tab(
         .h(44.0)
         .min_w(44.0)
         .child(
-            rune::el()
-                .key(format!("{key}/underline"))
-                .pin(Some(6.0), None, Some(6.0), Some(0.0))
-                .h(2.0)
-                .radius(1.0)
-                .a11y_hidden()
-                .fill(super::color(crate::theme::ACCENT))
-                .animated_changes()
-                .frame_motion(rune::Anim::INSTANT)
-                .opacity(if active { 1.0 } else { 0.0 })
-                .opacity_motion(super::motion::indicator(active)),
+            rune::row()
+                .pin(Some(0.0), None, Some(0.0), Some(2.0))
+                .justify_center()
+                .child(tab_indicator(format!("{key}/underline"), active)),
         )
 }
 
@@ -720,4 +763,25 @@ pub(crate) fn header_title(title: impl Into<String>) -> El {
         .grow(1.)
         .min_w(0.)
         .truncate()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme;
+
+    #[test]
+    fn count_badge_reads_on_every_surface_it_sits_on() {
+        let over = |top: rune::Color, under: rune::Color| under.mix(top.alpha(1.0), top.a);
+        for appearance in theme::Theme::ALL {
+            let (fill, ink) = count_badge_colors(appearance);
+            for surface in [theme::CHROME, theme::PANEL, theme::BORDER] {
+                let surface = crate::ui::color(surface.in_theme(appearance));
+                let fill = over(fill, surface);
+                let (a, b) = (over(ink, fill).luminance(), fill.luminance());
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.5, "{appearance:?}: {contrast}");
+            }
+        }
+    }
 }

@@ -49,6 +49,10 @@ SCREENS = {
         ("servers-phone-195", "Server directory · narrow"),
         ("servers-desktop", "Server directory · desktop"),
     ],
+    "TAB_COUNTS": [
+        ("tab-counts-today", "Workspace tabs · Today selected"),
+        ("tab-counts-review", "Workspace tabs · Review selected"),
+    ],
     "STATUS_MOTION": [
         ("status-instant-0", "Status · first frame"),
         ("status-narrow-11", "Status · narrow"),

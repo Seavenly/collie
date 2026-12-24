@@ -701,6 +701,11 @@ impl ReviewState {
         &self.feed
     }
 
+    /// The count the Review tab carries.
+    pub(crate) fn team_waiting(&self) -> usize {
+        queue::team_waiting(&self.feed.pulls)
+    }
+
     pub(super) fn parked_review_terminals(&self) -> impl Iterator<Item = &Target> {
         self.feed
             .review_terminals

@@ -16311,3 +16311,119 @@ fn preview_contents(
         .and_then(|result| result.as_ref().ok())
         .map(|frame| frame.contents())
 }
+
+/// Every count a control carries uses one badge, the Review tab counts the
+/// teammates' pull requests waiting for review, and the selected tab keeps a
+/// short indicator centred under it.
+pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let pull = |number: u64, lane: &str, draft: bool, snoozed: bool, held: bool| {
+        serde_json::from_value::<collie::review::Pull>(serde_json::json!({
+            "key": format!("example/web#{number}"),
+            "repository": "example/web",
+            "number": number,
+            "title": format!("Example change {number}"),
+            "author": "teammate",
+            "draft": draft,
+            "decision": "",
+            "updated": "2026-12-24T12:00:00Z",
+            "lane": lane,
+            "snoozed_until": snoozed.then_some("2026-12-30"),
+            "held_by_bot": held,
+        }))
+    };
+    let pulls = vec![
+        pull(1, "team", false, false, false)?,
+        pull(2, "team", false, false, false)?,
+        pull(3, "team", false, true, false)?,
+        pull(4, "team", false, false, true)?,
+        pull(6, "mine", false, false, false)?,
+    ];
+    let update = |id: &str| {
+        serde_json::from_value::<collie::hq::Notification>(serde_json::json!({
+            "id": id,
+            "title": "Example update",
+            "body": "",
+            "level": "info",
+            "source": "agent",
+        }))
+    };
+    let updates = vec![update("example-1")?, update("example-2")?];
+    rt.update(move |s, _| {
+        s.last_hq_read = Some(0);
+        s.attention.notifications = updates;
+        s.attention.today_counts = Some(collie::hq::TodayCounts {
+            slice: 11,
+            brief: 3,
+            open: 4,
+            fyi: 1,
+            error: None,
+        });
+        s.review.feed.pulls = pulls;
+    });
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    ensure!(
+        rt.state.review.team_waiting() == 2,
+        "Review should count the active Team PRs, without snoozed or bot-held ones"
+    );
+    let label = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .find(|node| node.key.as_deref() == Some(key))
+            .and_then(|node| node.label.clone())
+    };
+    ensure!(
+        label(rt, "show-review").as_deref() == Some("Review, 2 waiting for review"),
+        "Review tab label: {:?}",
+        label(rt, "show-review")
+    );
+    let badges = ["today-remaining-count", "review-waiting-count", "notification-unread-count"];
+    let mut widths = Vec::new();
+    for (name, open) in [("command", "workspace-command"), ("today", "show-today"), ("review", "show-review")] {
+        if name != "command" {
+            tap(rt, open)?;
+            for _ in 0..6 {
+                step(rt);
+            }
+        }
+        let rects: Vec<_> = badges
+            .iter()
+            .map(|key| rt.presented(key).map(|r| r.0).with_context(|| format!("Missing {key} with {name} open")))
+            .collect::<Result<_>>()?;
+        ensure!(
+            rects.iter().all(|r| (r[3] - rects[0][3]).abs() < 0.1),
+            "Count badges should share one height: {rects:?}"
+        );
+        let tabs: Vec<_> = ["show-today", "show-review"]
+            .iter()
+            .map(|key| rt.presented(key).map(|r| r.0).context("Missing tab"))
+            .collect::<Result<_>>()?;
+        widths.push(tabs.iter().map(|r| r[2]).collect::<Vec<_>>());
+        if name != "command" {
+            let title = rt
+                .elements()
+                .iter()
+                .find(|node| {
+                    node.text.as_deref() == Some(if name == "today" { "Today" } else { "Review" })
+                        && node.visible[1] < 40.0
+                })
+                .map(|node| node.visible)
+                .context("Selected tab label")?;
+            let mark = rt.presented(&format!("{open}/underline")).context("Selected tab indicator")?.0;
+            ensure!(
+                mark[2] < title[2] / 2.0
+                    && ((mark[0] + mark[2] / 2.0) - (title[0] + title[2] / 2.0)).abs() < 0.6,
+                "The indicator should be short and centred under the {name} label: {mark:?} under {title:?}"
+            );
+        }
+        screenshot(rt, &dir.join(format!("tab-counts-{name}.png")))?;
+    }
+    ensure!(
+        widths.windows(2).all(|pair| pair[0] == pair[1]),
+        "Selecting a tab should not resize the tabs: {widths:?}"
+    );
+    println!("PASS Today, Review and notifications carry their counts in one badge, and the selected tab keeps a short centred indicator");
+    Ok(())
+}

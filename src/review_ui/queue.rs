@@ -732,6 +732,16 @@ enum TeamSection {
     Held,
 }
 
+/// Teammates' pull requests waiting for review: the active count the Team PRs
+/// heading shows, before any search or author filter.
+pub(super) fn team_waiting(pulls: &[Pull]) -> usize {
+    pulls
+        .iter()
+        .filter(|pull| pull.lane == Lane::Team && !pull.draft)
+        .filter(|pull| TeamSection::of(pull) == TeamSection::Active)
+        .count()
+}
+
 impl TeamSection {
     fn of(pull: &Pull) -> Self {
         if pull.held_by_bot {

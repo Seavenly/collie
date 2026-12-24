@@ -205,15 +205,7 @@ pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
                     .a11y_hidden(),
             )
             .child(row().w(20.0).center().children((unread > 0).then(|| {
-                text(if unread > 99 {
-                    "99+".into()
-                } else {
-                    unread.to_string()
-                })
-                .key("notification-unread-count")
-                .font(font(10.0, 650.0).mono())
-                .color(color(theme::WORKING))
-                .a11y_hidden()
+                crate::ui::controls::count_badge("notification-unread-count", unread)
             }))),
     )
 }

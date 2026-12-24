@@ -1567,15 +1567,25 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
         let counts = s.attention.today_counts.as_ref().filter(|_| today);
-        let pending = counts
-            .filter(|data| data.error.is_none() && data.slice > 0)
-            .map(|data| data.slice);
+        // Today counts what is left to triage; Review counts teammates' pull
+        // requests waiting for review.
+        let pending = if today {
+            counts
+                .filter(|data| data.error.is_none() && data.slice > 0)
+                .map(|data| (data.slice as usize, "to triage", "today-remaining-count"))
+        } else if key == "show-review" {
+            Some(s.review.team_waiting())
+                .filter(|count| *count > 0)
+                .map(|count| (count, "waiting for review", "review-waiting-count"))
+        } else {
+            None
+        };
         let mut control = motion::press(col())
             .key(key)
             .role("tab")
             .label(pending.map_or_else(
                 || title.to_owned(),
-                |count| format!("{title}, {count} to triage"),
+                |(count, what, _)| format!("{title}, {count} {what}"),
             ))
             .focusable(true)
             .focus_selected(current)
@@ -1604,37 +1614,33 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
                     .justify_center()
                     .gap(4.0)
                     .child(
-                        // As wide as the bold, selected label, so selecting a tab never
-                        // moves the tabs after it.
-                        text(title)
-                            .w(rune::text::measure(title, &[], font(12.0, 650.0), None)
-                                .0
-                                .ceil())
-                            .align(Align::Center)
-                            .font(font(12.0, if current { 650.0 } else { 500.0 }))
-                            .color(color(if current { theme::TEXT } else { theme::MUTED })),
+                        // The mark sits under the label, so a count beside it doesn't
+                        // pull it aside. An equal gap above keeps the label centred
+                        // on the count.
+                        col()
+                            .items_center()
+                            .gap(2.0)
+                            .child(el().h(3.0))
+                            .child(
+                                // As wide as the bold, selected label, so selecting a tab
+                                // never moves the tabs after it.
+                                text(title)
+                                    .w(rune::text::measure(title, &[], font(12.0, 650.0), None)
+                                        .0
+                                        .ceil())
+                                    .align(Align::Center)
+                                    .font(font(12.0, if current { 650.0 } else { 500.0 }))
+                                    .color(color(if current { theme::TEXT } else { theme::MUTED })),
+                            )
+                            .child(controls::tab_indicator(format!("{key}/underline"), current)),
                     )
                     // The count shows whether or not its tab is selected, so clicking
                     // doesn't resize the tab; with no count the label stays centred.
-                    .children(pending.filter(|_| !tight).map(|count| {
-                        text(if count > 99 {
-                            "99+".into()
-                        } else {
-                            count.to_string()
-                        })
-                        .key("today-remaining-count")
-                        .font(font(10.0, 550.0).mono())
-                        .color(color(theme::MUTED))
-                    })),
-            )
-            .child(
-                el().key(format!("{key}/underline"))
-                    .w_full()
-                    .h(2.0)
-                    .fill(color(theme::ACCENT))
-                    .animated_changes()
-                    .opacity(if current { 1.0 } else { 0.0 })
-                    .opacity_motion(motion::indicator(current)),
+                    .children(
+                        pending
+                            .filter(|_| !tight)
+                            .map(|(count, _, key)| controls::count_badge(key, count)),
+                    ),
             );
         if let Some(counts) = counts {
             control = control.help(counts.error.clone().unwrap_or_else(|| {

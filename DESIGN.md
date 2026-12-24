@@ -6,7 +6,8 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 
 - **Workspace**. Canvas separates panes. Panel holds content. Chrome groups navigation and field distinguishes editable text. Use the quieter pane edge for workspace frames and reserve the stronger border for controls and internal dividers.
 - **Type**. Use Inter for interface text and the existing monospace face for code, shortcuts, timestamps and identifiers. Use the heading's size and weight to lead. Compact labels and metadata must remain readable on selected and hovered rows.
-- **Selection**. Show the current destination with the selected fill and a short accent edge or underline. Preserve selection while focus is in a nearby terminal, dialog, or pane.
+- **Selection**. Show the current destination with the selected fill and a short accent edge or underline. A selected tab's underline is a short rounded bar centred under its label. Preserve selection while focus is in a nearby terminal, dialog, or pane.
+- **Counts**. A count that belongs to a control, such as the items waiting behind a tab or the unread updates behind a button, sits in the shared count badge: a quiet rounded pill beside the label, the same on every control. Counts in section headings stay plain text. Name what the count means in the control's accessible name.
 - **Search results**. Give hover its own lighter-weight fill. Keep the active keyboard result visible when the pointer passes over another row.
 - **Focus**. Outline the exact keyboard target. A pane may show a softer outline when focus enters it. Focus and selection must be independently visible, including under hover and at 125% scale.
 - **State**. Color and a word or glyph tell the same story. Reserve urgency colors for requests or failures that need attention. A connected service, an idle pane, and a successfully completed item should each read without a bright fill.
@@ -161,8 +162,10 @@ The hinge, cutout, and software keyboard keep their window positions as the
 interface scales. Keep a full terminal line above the composer on a short
 screen. In the narrowest Command header, put the connection control in Details
 and keep Sessions, Finder, and notifications reachable. Let the workspace tabs
-use their full labels before adding a visual Today count. Keep that count in
-the accessible name and help text. When the folded header runs out of room,
+use their full labels before adding their counts. Today counts what is left
+to triage and Review counts the teammates' pull requests waiting for review,
+which is the Team PRs heading's count. Keep each count in the accessible name,
+and Today's breakdown in its help text. When the folded header runs out of room,
 put Notifications in Details and keep Sessions, Finder, and Details visible.
 
 Label the empty composer action Enter and use Send when it has text.
