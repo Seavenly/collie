@@ -554,12 +554,13 @@ pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx
         .fill(color(theme::BORDER))
         .hover(color(theme::SELECTED))
         .on_press_tx(action)
-        .child(
+        // Rune reserves width even for empty text, shifting icon-only content.
+        .children((!title.is_empty()).then(|| {
             text(title)
                 .font(type_scale::control())
                 .color(color(theme::TEXT))
-                .truncate(),
-        )
+                .truncate()
+        }))
 }
 fn filled_action(
     key: &str,

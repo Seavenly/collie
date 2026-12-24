@@ -274,12 +274,24 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Only the recommended choice should have a labeled star"
     );
     screenshot(rt, &dir.join("inbox-current.png"))?;
-    for key in ["decision-prev", "decision-next"] {
-        let (x, y) = rt.find(key).context("Decision arrow")?;
+    for key in ["decision-prev", "decision-next", "decision-close"] {
+        let (x, y) = rt.find(key).context("Decision header button")?;
         rt.pointer_move(x, y);
         for _ in 0..10 {
             rt.frame(1. / 60.);
         }
+        let nodes = rt.elements();
+        let button = nodes.iter().find(|n| n.key.as_deref() == Some(key)).context("Button")?;
+        let prefix = format!("{}/", button.path);
+        let glyph = nodes.iter().find(|n| n.path.starts_with(&prefix)
+            && n.rect[2..] == [16., 16.]).context("Header glyph")?;
+        let [left, top, width, height] = button.rect;
+        let [gx, gy, gw, gh] = glyph.rect;
+        ensure!(
+            (gx + gw / 2. - left - width / 2.).abs() < 0.1
+                && (gy + gh / 2. - top - height / 2.).abs() < 0.1,
+            "{key} glyph {:?} is off center in {:?}", glyph.rect, button.rect
+        );
         screenshot(rt, &dir.join(format!("{key}-hover.png")))?;
     }
     // The dark margin on the counter side still belongs to the button.
