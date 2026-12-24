@@ -197,6 +197,7 @@ fn prefix(s: &State) -> Vec<Shortcut> {
         .map(|(keys, action)| binding(action, keys))
         .collect();
     rows.extend([
+        binding("Decision inbox", "I"),
         binding("Next or previous agent", "N or P"),
         binding("Return to the last view or space", "Ctrl-L or Ctrl-P"),
         shortcut("Send Ctrl-A to the terminal", "Ctrl-A twice"),
@@ -221,7 +222,6 @@ fn prefix(s: &State) -> Vec<Shortcut> {
             rows.push(binding("Review a local branch in tuicr", "B"));
         }
         if !s.today.open {
-            rows.push(binding("Decision inbox", "Shift-D"));
             rows.push(binding("Catch up on this session", "U"));
             rows.push(binding("Toggle Spaces and Agents", "Ctrl-B"));
         }
@@ -232,7 +232,7 @@ fn prefix(s: &State) -> Vec<Shortcut> {
     }
     rows.push(binding("Go to a numbered agent", "1–9"));
     if s.hq_worker.is_some() {
-        rows.push(binding("Open notifications", "I"));
+        rows.push(binding("Open notifications", "Shift-I"));
     }
     if !s.review.open {
         rows.push(binding("Close the task", "X"));

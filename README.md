@@ -518,6 +518,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Away from a terminal, **Ctrl-A** then **Left** or **Right** moves between
    the view's panes.
    Press **Ctrl-A** then **S** for Finder, **F** for Repos, or **?** for help.
+   Press **Ctrl-A** then **I** for the decision inbox, **Shift-I** for notifications,
+   or **U** to catch up in Command.
    Press **Ctrl-A** then **N** or **P** to move between agents in sidebar order.
    Press **Ctrl-A** then **A** for Command, **T** for Today, **R** for Review, or
    **E** for Epic.
@@ -1089,7 +1091,7 @@ and tests together. See [repository guidance](AGENTS.md#agent-facing-behavior).
 ### Decision inbox
 
 Choose **Decision inbox** from the palette, press **Command-Shift-I** on
-Mac or use the optional **Ctrl-A** then **Shift-D** prefix. The inbox spans
+Mac or use the optional **Ctrl-A** then **I** prefix. The inbox spans
 connected hosts. Ready requests come first, with blocking decisions prioritized
 within each group. The position counter includes requests waiting on agents. **J** and **K** switch
 requests outside the editor. **All** shows the full queue. Select anywhere on an option row to draft an editable answer

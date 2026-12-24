@@ -311,7 +311,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             s.show_review_diff(tx);
             "review_patch"
         }
-        b'i' if s.hq_worker.is_some() => {
+        b'I' if s.hq_worker.is_some() => {
             s.open_notifications(tx);
             "notifications"
         }
@@ -417,7 +417,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             super::worktrees::open_lazygit(s, tx);
             "lazygit_split"
         }
-        b'D' => {
+        b'i' => {
             crate::decisions::open(s, tx);
             "decisions"
         }
@@ -604,7 +604,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         .map(|(key, action)| (key.to_owned(), action))
         .collect();
     go.extend(pick(&[
-        (true, "Shift-D", "Decision inbox"),
+        (true, "I", "Decision inbox"),
         (main && command_view, "U", "Catch up on this session"),
         (main, "H J K L", "Move between panes"),
         (terminal == Terminal::Anywhere, "← →", "Move between panes"),
@@ -616,7 +616,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         (s.review.worker.is_some() && !in_report, "R", "Open Review"),
         (s.epic.worker.is_some(), "E", "Open Epic"),
         (report && !in_report, "V", "Open the task report"),
-        (hq, "I", "Open notifications"),
+        (hq, "Shift-I", "Open notifications"),
         (true, "Ctrl-L", "Last view"),
         (true, "Ctrl-P", "Last space"),
     ]));

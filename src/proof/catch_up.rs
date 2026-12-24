@@ -155,7 +155,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "terminal")?;
     let prior = rect(rt)?;
     rt.key(terminal_prefix_chord());
-    rt.key(Key::Text("D".into()).into());
+    rt.key(Key::Text("i".into()).into());
     step(rt);
     expect_element(rt, "decision-field")?;
     ensure!(rect(rt)? == prior);
@@ -378,6 +378,27 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Reused pane exposed the wrong handoff"
     );
     tap(rt, "catch-up-close")?;
+    if std::env::var_os("COLLIE_INBOX_KEY_PROOF").is_some() {
+        // A disconnected HQ worker enables local notification controls without
+        // connecting the demo to a real workspace.
+        let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let token = dir.join("fixture-token");
+        std::fs::write(&token, "a".repeat(64))?;
+        let worker = collie::hq::Worker::start(&format!("http://{}", socket.local_addr()?), &token, || {})?;
+        std::fs::remove_file(token)?;
+        rt.update(move |s, _| s.hq_worker = Some(worker));
+        rt.set_viewport((1040., 640.), 1.);
+        step(rt);
+        tap(rt, "terminal")?;
+        rt.key(terminal_prefix_chord());
+        let mut shifted = rune::KeyEvent::from(Key::Text("I".into()));
+        shifted.mods.shift = true;
+        rt.key(shifted);
+        step(rt);
+        ensure!(rt.state.show_notifications && rt.state.decisions.is_none(), "Shift-I should open notifications");
+        screenshot(rt, &dir.join("prefix-notifications.png"))?;
+        println!("PASS Ctrl-A i for decisions and Ctrl-A Shift-I for notifications");
+    }
     println!("PASS catch-up prefix, palette, focus, terminal geometry and ownership");
     Ok(())
 }
