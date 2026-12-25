@@ -9,11 +9,15 @@ right, then **Usage** in the panel header for account limits. Tap **Details**
 again to give the space back to the terminal. Hardware keyboards use the
 shared Collie shortcuts.
 See [desktop and Android parity](PARITY.md) for workflow differences and checks.
-On a narrow screen, swipe inward near the top of the Command terminal to
-open Sessions from the left or Details from the right. Android’s Back gesture
-is available along the rest of the edge. Swipe vertically in the terminal
-to read its scrollback. In Command, the text moves with your finger between
-rows. A quick flick coasts and slows to a stop. A vertical swipe also
+On a narrow screen, swipe right from the left edge of the Command terminal
+to open **Sessions**, or left from the right edge to open **Details**.
+If Android takes the swipe as Back, start about a fingertip inside the
+edge. Collie accepts swipes starting within 64 dp of either side, up to a
+quarter of the terminal width per side. Near the top you can also swipe
+from the very edge.
+
+Swipe vertically to read scrollback. In Command, the text moves with your
+finger between rows. A quick flick coasts and slows to a stop. A vertical swipe also
 scrolls the read-only output in a pinned or split preview. Android Back
 returns through the current workspace.
 

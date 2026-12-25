@@ -1625,6 +1625,32 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     step(&mut rt);
     visible_controls(&rt, &["terminal-task-status", "terminal-task-title"])?;
     capture_still(&mut rt, "command-status.png")?;
+    // Vertical scrolling and horizontal pans away from the edges stay in the terminal.
+    for (x, dx, dy) in [(56.0, 4.0, -80.0), (80.0, 80.0, 2.0)] {
+        rt.touch(1, rune::TouchPhase::Started, x, 480.0, 0.0);
+        rt.touch(1, rune::TouchPhase::Moved, x + dx, 480.0 + dy, 0.06);
+        step(&mut rt);
+        ensure!(rt.state.drawer_drag.is_none());
+        rt.touch(1, rune::TouchPhase::Ended, x + dx, 480.0 + dy, 0.08);
+        step(&mut rt);
+        ensure!(rt.state.compact_drawer.is_none());
+    }
+    // Start just inside Android's Back gesture, below the top exclusion region.
+    for (x, dx, expected) in [
+        (56.0, 80.0, ui::Drawer::Sessions),
+        (size.0 - 56.0, -80.0, ui::Drawer::Details),
+    ] {
+        rt.touch(1, rune::TouchPhase::Started, x, 480.0, 0.0);
+        rt.touch(1, rune::TouchPhase::Moved, x + dx, 482.0, 0.06);
+        step(&mut rt);
+        ensure!(rt.state.compact_drawer.is_none() && rt.state.drawer_drag == Some((expected, 80.0)),
+            "Inward swipe from {x} should preview its drawer");
+        rt.touch(1, rune::TouchPhase::Ended, x + dx, 482.0, 0.08);
+        for _ in 0..20 { step(&mut rt); }
+        ensure!(rt.state.compact_drawer == Some(expected));
+        tap(&mut rt, "close-compact-drawer")?;
+        for _ in 0..20 { step(&mut rt); }
+    }
     tap(&mut rt, "mobile-sessions")?;
     let opening = rt.presented("compact-drawer").context("Drawer entering")?.0;
     for _ in 0..20 { step(&mut rt); }
