@@ -77,6 +77,19 @@ def run(binary, output):
         env.update(HOME=scratch, XDG_CONFIG_HOME=str(root / "config"),
                    XDG_STATE_HOME=str(root / "state"), COLLIE_SOCKET=str(sockets[0]),
                    COLLIE_SECOND_SOCKET=str(sockets[1]))
+
+        def create_space(socket, label):
+            block = {"flavor": "com.superlogical.terminal.shell", "options": {
+                "shell": "none", "cwd": scratch,
+                "command": ["/bin/sh", "-c", f"echo {socket.stem}; exec /bin/cat"],
+            }}
+            return subprocess.check_output(
+                ["rex", "--server", str(socket), "api", "call", "session.create", "-"],
+                input=json.dumps({"label": label, "initial_windows": [
+                    {"layout": {"block": block}}]}), text=True, env=env,
+                timeout=10,
+            )
+
         processes = []
         hosts = []
         try:
@@ -93,16 +106,7 @@ def run(binary, output):
                     if server.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(f"Failed to start {marker}")
                     time.sleep(.03)
-                block = {"flavor": "com.superlogical.terminal.shell", "options": {
-                    "shell": "none", "cwd": scratch,
-                    "command": ["/bin/sh", "-c", f"echo {marker}; exec /bin/cat"],
-                }}
-                created = subprocess.check_output(
-                    ["rex", "--server", str(socket), "api", "call", "session.create", "-"],
-                    input=json.dumps({"label": "Shared name", "initial_windows": [
-                        {"layout": {"block": block}}]}), text=True, env=env,
-                    timeout=10,
-                )
+                created = create_space(socket, "Shared name")
                 token = os.urandom(32).hex()
                 token_file = root / f"{marker}.token"
                 token_file.write_text(token)
@@ -112,6 +116,9 @@ def run(binary, output):
                 env[prefix + "HQ_URL"] = f"http://127.0.0.1:{host.server_port}"
                 env[prefix + "HQ_TOKEN_FILE"] = str(token_file)
             for phase in ("retry-home", "add", "retry-hq", "restore", "disconnected", "secondary"):
+                if phase == "secondary":
+                    # The local host is disabled until this phase reconnects it.
+                    create_space(sockets[0], "Other local space")
                 if phase in ("retry-home", "retry-hq"):
                     # Leave Rex intact and restore only the affected local
                     # token file between the first and second retry.

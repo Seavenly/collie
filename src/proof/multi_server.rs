@@ -450,8 +450,16 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         wait(rt, |s| shows(s, "FIRST"))?;
         ensure!(rt.state.launch.server.is_empty() && rt.state.launch.session.is_none());
         ensure!(!shows(&rt.state, "owner-check"));
+        let local = rt.state.snapshot.selected.clone().context("Local space")?;
+        ensure!(server_id::server_of(&local.session).is_empty());
+        screenshot(rt, &dir.join("launch-switched.png"))?;
+        tap(rt, "launch-destination")?;
+        ensure!(!rt.state.launch.new_session && rt.state.launch.session.as_ref() == Some(&local.session));
         tap(rt, &format!("launch-server/{owner}"))?;
         wait(rt, |s| shows(s, "SECOND"))?;
+        ensure!(rt.state.launch.new_session && rt.state.launch.session.is_none());
+        tap(rt, "launch-destination")?;
+        ensure!(!rt.state.launch.new_session && rt.state.launch.session.as_ref() == Some(&remote.session));
         tap(rt, "launch-cancel")?;
         ensure!(
             rt.state.command.last_target() == Some(remote),
@@ -582,9 +590,29 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         ensure!(!servers::is_enabled(&rt.state, ""));
         let owner = servers::active(&rt.state);
         servers::set_enabled(&mut rt.state, "", true)?;
-        wait(rt, |s| s.snapshot.sessions.len() == 2 && shows(s, "SECOND"))?;
+        wait(rt, |s| s.snapshot.sessions.len() == 3 && shows(s, "SECOND"))?;
+        let other = rt.state.snapshot.sessions.iter().find(|space| space.label == "Other local space")
+            .context("Expected second local space")?.session_id.clone();
+        let remote = rt.state.snapshot.selected.clone().context("Remote target")?;
+        rt.set_touch_controls(true);
+        rt.set_viewport((390., 800.), 1.);
+        rt.update(|s, tx| s.begin_launch(tx));
+        step(rt);
+        tap(rt, "launch-server/")?;
+        tap(rt, "launch-destination")?;
+        let option = format!("context-menu-item-space/{other}");
+        visible_controls(rt, &["context-menu-item-new", &option])?;
+        ensure!(rt.find(&format!("context-menu-item-space/{}", remote.session)).is_none());
+        screenshot(rt, &dir.join("launch-spaces.png"))?;
+        tap(rt, &option)?;
+        ensure!(rt.state.launch.session.as_ref() == Some(&other) && !rt.state.launch.new_session);
+        ensure!(rt.state.launch.cwd.text.is_empty());
+        tap(rt, "launch-destination")?;
+        tap(rt, "context-menu-item-new")?;
+        ensure!(rt.state.launch.new_session);
+        tap(rt, "launch-cancel")?;
         servers::remove(&mut rt.state, &owner)?;
-        wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 1 && shows(s, "FIRST"))?;
+        wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 2 && shows(s, "FIRST"))?;
         ensure!(!servers::multiple(&rt.state));
     }
     rt.state.command.close_settings();

@@ -240,15 +240,14 @@ fn choose_server(s: &mut State, id: &str, tx: &mut Tx) {
     crate::servers::sync_readers(s);
 }
 
-fn destination(s: &State, height: f32, width: f32) -> El {
+fn destination(s: &State, touch: bool, width: f32) -> El {
     let draft = &s.launch;
     let fixed = draft.split.is_some() || draft.review.is_some() || draft.from_triage;
-    let mut picker = row()
-        .items_center()
-        .flex_wrap()
-        .gap(6.0)
-        .role("group")
-        .label("Destination server");
+    let mut picker = if fixed {
+        row().items_center().role("group").label("Destination server")
+    } else {
+        controls::segmented_group("Destination server").self_start().flex_wrap().max_w(width)
+    };
     for server in crate::servers::list(s) {
         let id = server.id;
         let selected = draft.server == id;
@@ -265,25 +264,88 @@ fn destination(s: &State, height: f32, width: f32) -> El {
             row().items_center()
         } else {
             let key = format!("launch-server/{id}");
-            chrome_button(&key, "", selected, move |s, tx| choose_server(s, &id, tx))
+            controls::segment(&key, "", selected, touch, move |s, tx| choose_server(s, &id, tx))
                 .label(&server.name)
-                .h(height)
-                .border(
-                    1.,
-                    color(if selected { style.ink() } else { theme::BORDER }),
-                )
-                .checked(selected)
                 .disable_action_if(draft.pending || !server.enabled)
         };
         picker = picker.child(
-            host.max_w(width)
-                .gap(6.)
+            host.max_w((width - 4.).min(250.))
+                .gap(5.)
                 .child(crate::connection_ui::device_icon(style))
                 .child(name)
                 .help(&server.name),
         );
     }
     picker
+}
+
+// The combined snapshot can change after focus_server returns. Read the
+// destination host's live spaces instead of caching the old host's target.
+fn launch_spaces(s: &State) -> impl Iterator<Item = &super::Session> {
+    let draft = &s.launch;
+    s.snapshot.sessions.iter().filter(move |space| {
+        if crate::server_id::server_of(&space.session_id) != draft.server {
+            return false;
+        }
+        if draft.review.is_some() || draft.from_triage || draft.split.is_some() {
+            return draft.session.as_ref() == Some(&space.session_id);
+        }
+        space.blocks.is_empty() || space.blocks.iter().any(|block| {
+            block.terminal() && !s.review.parked_review_terminals().any(|target| {
+                target.session == space.session_id && target.block == block.block_id
+            })
+        })
+    })
+}
+
+fn choose_space(s: &mut State, tx: &mut Tx) {
+    if s.launch.pending {
+        return;
+    }
+    if s.launch.review.is_some() || s.launch.from_triage {
+        s.launch.new_session = !s.launch.new_session;
+        return;
+    }
+    let spaces: Vec<_> = launch_spaces(s).collect();
+    let current = s.launch.session.as_deref().filter(|_| !s.launch.new_session);
+    if spaces.len() <= 1 {
+        let target = spaces.first()
+            .filter(|_| current.is_none())
+            .map(|space| space.session_id.clone());
+        s.launch.new_session = target.is_none();
+        s.launch.session = target;
+        return;
+    }
+    let options = std::iter::once(("new".to_owned(), "New space".to_owned()))
+        .chain(spaces.iter().enumerate().map(|(index, space)| {
+            let name = if space.label.is_empty() {
+                format!("Space {}", index + 1)
+            } else {
+                space.label.clone()
+            };
+            (format!("space/{}", space.session_id), name)
+        }));
+    let selected = current.map_or_else(|| "new".to_owned(), |id| format!("space/{id}"));
+    let menu = rune::PopupMenu::picker(options, &selected);
+    let host = s.launch.server.clone();
+    tx.popup_menu(menu, "launch-destination", move |s: &mut State, item, _| {
+        if !s.launch.open || s.launch.pending || s.launch.server != host {
+            return;
+        }
+        let target = match item {
+            Some("new") => None,
+            Some(item) => {
+                let Some(id) = item.strip_prefix("space/") else { return };
+                if !launch_spaces(s).any(|space| space.session_id == id) {
+                    return;
+                }
+                Some(id.to_owned())
+            }
+            None => return,
+        };
+        s.launch.new_session = target.is_none();
+        s.launch.session = target;
+    });
 }
 
 /// Button presses and keyboard shortcuts must agree about the destination.
@@ -337,18 +399,11 @@ pub(crate) fn view(
     } else {
         "New task"
     };
-    let mut providers = row()
-        .items_center()
-        .gap(2.)
-        .padding(2.)
-        .radius(6.)
-        .fill(color(theme::FIELD))
-        .role("group")
-        .label(if draft.review.is_some() {
-            "Agent provider"
-        } else {
-            "Terminal type"
-        });
+    let mut providers = controls::segmented_group(if draft.review.is_some() {
+        "Agent provider"
+    } else {
+        "Terminal type"
+    });
     for (provider, key) in [
         (Some(Provider::Claude), "choose-claude"),
         (Some(Provider::Codex), "choose-codex"),
@@ -359,7 +414,7 @@ pub(crate) fn view(
         }
         let title = provider.map_or("Shell", |p| p.name());
         let selected = provider == (!draft.shell).then_some(draft.provider);
-        let choice = chrome_button(key, "", selected, move |s, tx| {
+        let choice = controls::segment(key, "", selected, touch, move |s, tx| {
             if !s.launch.pending {
                 if let Some(provider) = provider {
                     s.launch.provider = provider;
@@ -368,27 +423,13 @@ pub(crate) fn view(
             }
         })
         .label(title)
-        .h(choice_height)
-        .min_w(target_size(touch, 0.0))
         .px(if narrow { 4. } else { 9. })
-        .gap(5.)
-        .role("radio")
-        .checked(selected)
         .disable_action_if(draft.pending)
         .children((!narrow).then(|| provider_icon(provider, selected)))
         .child(
             text(title)
                 .font(type_scale::control())
                 .color(color(theme::TEXT)),
-        )
-        .child(
-            row()
-                .pin(Some(0.), None, Some(0.), Some(1.))
-                .justify_center()
-                .child(controls::tab_indicator(
-                    format!("{key}/underline"),
-                    selected,
-                )),
         );
         providers = providers.child(if provider.is_none() {
             choice.shortcut_hint("Ctrl-T")
@@ -411,25 +452,18 @@ pub(crate) fn view(
         choices = choices
             .child(el().grow(1.0))
             .child(label("Right split").key("launch-split-destination"));
-    } else if draft.session.is_some() {
-        let existing = s
-            .snapshot
-            .sessions
-            .iter()
-            .find(|session| draft.session.as_ref() == Some(&session.session_id))
-            .filter(|session| !session.label.is_empty())
-            .map(|session| session.label.as_str());
-        let destination = if draft.new_session {
+    } else if draft.session.is_some() || launch_spaces(s).next().is_some() {
+        let new_space = draft.new_session || draft.session.is_none();
+        let destination = if new_space {
             new_destination
         } else {
-            existing.unwrap_or("Existing space")
+            launch_spaces(s)
+                .find(|space| draft.session.as_ref() == Some(&space.session_id))
+                .filter(|space| !space.label.is_empty())
+                .map_or("Existing space", |space| space.label.as_str())
         };
         choices = choices.child(el().grow(1.0)).child(
-            chrome_button("launch-destination", "", draft.new_session, |s, _| {
-                if !s.launch.pending {
-                    s.launch.new_session = !s.launch.new_session;
-                }
-            })
+            chrome_button("launch-destination", "", new_space, choose_space)
             .h(choice_height)
             .gap(6.)
             .child(glyph(SWITCH, theme::MUTED))
@@ -443,10 +477,10 @@ pub(crate) fn view(
             )
             .label(format!("Space destination, {destination}"))
             .border(1.0, color(theme::BORDER))
-            .checked(draft.new_session)
+            .checked(new_space)
             .disable_action_if(draft.pending)
             .max_w((width - 2.0 * (inset + content_pad)).clamp(0.0, 225.0))
-            .help("Switch between a tab in the existing space and a new space"),
+            .help("Choose an existing space on this server or create a new one"),
         );
     } else {
         choices = choices.child(el().grow(1.0)).child(label(new_destination));
@@ -583,7 +617,7 @@ pub(crate) fn view(
         .padding(content_pad)
         .gap(12.0);
     if crate::servers::multiple(s) {
-        fields = fields.child(destination(s, choice_height, (width - 2.0 * (inset + content_pad)).clamp(0.0, 250.0)));
+        fields = fields.child(destination(s, touch, (width - 2. * inset).min(610.) - 2. * content_pad));
     }
     fields = fields.child(choices)
         .child(directory);
@@ -591,12 +625,7 @@ pub(crate) fn view(
         fields = fields.child(name);
     }
     if let Some(review) = &draft.review {
-        let mut mode = row()
-            .items_center()
-            .flex_wrap()
-            .gap(6.0)
-            .role("group")
-            .label("Review depth");
+        let mut mode = controls::segmented_group("Review depth").flex_wrap();
         for (depth, title, key) in [
             (
                 ReviewDepth::Walkthrough,
@@ -615,15 +644,11 @@ pub(crate) fn view(
             }
             let selected = draft.review_depth == depth;
             mode = mode.child(
-                chrome_button(key, title, selected, move |s, _| {
+                controls::segment(key, title, selected, touch, move |s, _| {
                     if !s.launch.pending {
                         s.launch.review_depth = depth;
                     }
                 })
-                .h(choice_height)
-                .role("radio")
-                .checked(selected)
-                .press_on_return()
                 .disable_action_if(draft.pending),
             );
         }
