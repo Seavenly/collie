@@ -25,38 +25,22 @@ fn glyph(path: &str, ink: theme::Role) -> El {
         .a11y_hidden()
 }
 
-// 24-unit paths from Lobe Icons (claude-color.svg and codex.svg).
+// 24-unit paths from Lobe Icons (claude-color.svg and openai.svg).
 // https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons
 fn provider_icon(provider: Option<Provider>, selected: bool) -> El {
+    let ink = if selected { theme::TEXT } else { theme::MUTED };
     let shape = rune::Shape::new().view_box(24., 24.);
     let logo = match provider {
         Some(Provider::Claude) => shape.fill_svg(
             include_str!("../../assets/providers/claude.path"),
-            color("#D97757"),
+            color(ink),
         ),
-        Some(Provider::Codex) => shape.fill_svg_gradient_with(
-            include_str!("../../assets/providers/codex.path"),
+        Some(Provider::Codex) => shape.fill_svg_with(
+            include_str!("../../assets/providers/openai.path"),
             rune::FillRule::EvenOdd,
-            rune::ShapeGradient::linear(
-                [12., 0.],
-                [12., 24.],
-                [
-                    (0., color("#B1A7FF")),
-                    (0.5, color("#7A9DFF")),
-                    (1., color("#3941FF")),
-                ],
-            ),
+            color(ink),
         ),
-        None => {
-            return glyph(
-                "M2 3L7 8L2 13 M8 13H14",
-                if selected {
-                    theme::ACCENT
-                } else {
-                    theme::MUTED
-                },
-            );
-        }
+        None => return glyph("M2 3L7 8L2 13 M8 13H14", ink),
     };
     rune::canvas(logo)
         .size(16., 16.)
@@ -68,7 +52,6 @@ const FOLDER: &str =
     "M1.5 4Q1.5 3 2.5 3H6L8 5H13.5Q14.5 5 14.5 6V12Q14.5 13 13.5 13H2.5Q1.5 13 1.5 12Z";
 const SWITCH: &str = "M2 5H14L11 2 M14 11H2L5 14";
 
-const ACTIONS_HEIGHT: f32 = 47.0;
 const FIELDS: &str = "launch-fields";
 const PROMPT: &str = "launch-prompt";
 const PROMPT_SCROLL: &str = "launch-prompt-scroll";
@@ -265,8 +248,7 @@ fn destination(s: &State, height: f32, width: f32) -> El {
         .flex_wrap()
         .gap(6.0)
         .role("group")
-        .label("Destination server")
-        .child(label("Server"));
+        .label("Destination server");
     for server in crate::servers::list(s) {
         let id = server.id;
         let selected = draft.server == id;
@@ -339,7 +321,8 @@ pub(crate) fn view(
     let inset = if short || narrow { 6.0 } else { 12.0 };
     let header_height = if short { 32.0 } else { 44.0 };
     let content_pad = if narrow { 8.0 } else { 16.0 };
-    let field_space = (window_height - header_height - ACTIONS_HEIGHT - 2.0 * inset - 4.0)
+    let actions_height = controls::action_row_height(touch, 30., short);
+    let field_space = (window_height - header_height - actions_height - 2.0 * inset - 4.0)
         .max(if touch { 0.0 } else { 80.0 });
     let heading = if draft.split.is_some() {
         if draft.shell {
@@ -707,7 +690,9 @@ pub(crate) fn view(
     let reason = (!draft.pending).then(|| unavailable(s)).flatten();
     let mut actions = row()
         .w_full()
-        .h(ACTIONS_HEIGHT)
+        .key("launch-actions")
+        .h(actions_height)
+        .shrink_by(0.)
         .px(content_pad)
         .gap(if narrow { 4.0 } else { 6.0 })
         .items_center()

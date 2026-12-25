@@ -639,6 +639,12 @@ pub(crate) fn more_button(
         .child(rune::canvas(shape).size(16., 16.).a11y_hidden())
 }
 
+/// Leave space above and below the buttons without reducing their touch targets.
+pub(crate) fn action_row_height(touch: bool, desktop: f32, short: bool) -> f32 {
+    let inset = if short { 6. } else { 10. };
+    target_size(touch, desktop) + 2. * inset
+}
+
 /// Secondary form actions keep a visible boundary beside a filled submit button.
 pub(crate) fn secondary_button(
     key: &str,

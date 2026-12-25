@@ -98,6 +98,17 @@ submit button. Its outline keeps actions distinct from surrounding text before
 hover. Keep the primary action filled. In dialog headers, pair navigation
 chevrons with a position counter in the control text style.
 
+Leave visible space above and below buttons in a section. In a single-row
+dialog footer, use `ui::controls::action_row_height` to reserve 10 points on
+each side vertically, or 6 in short layouts. Align the outer buttons with
+the content insets. Keep touch targets at least 44 points high and let the
+body scroll when space is tight.
+
+Give adjacent selector groups the same label treatment. When icons and
+option names make both groups clear, omit both visible headings and keep
+an accessible name on each group. Use single-color provider marks in the
+same foreground tones as neighboring controls.
+
 Keep Return and Escape predictable. The shared chrome, primary, and danger buttons activate with Return when focused. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.

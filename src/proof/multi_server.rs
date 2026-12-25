@@ -416,18 +416,26 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         ensure!(rt.state.launch.server == owner);
         screenshot(rt, &dir.join("launch.png"))?;
         rt.set_touch_controls(true);
-        for width in [320., 390.] {
-            rt.set_viewport((width, 800.), 1.);
+        tap(rt, "choose-codex")?;
+        for width in [320., 390., 432.] {
+            rt.set_viewport((width, 630.), 1.);
             step(rt);
             visible_controls(rt, &[
                 "launch-server/", &format!("launch-server/{owner}"),
                 "choose-claude", "choose-codex", "choose-shell",
             ])?;
+            let ([_, top, _, height], _) = rt.presented("launch-actions").context("Launch footer")?;
+            for key in ["launch-cancel", "launch-start"] {
+                let ([_, y, _, h], _) = rt.presented(key).context("Launch action")?;
+                ensure!(h >= 44. && y - top >= 9.5 && top + height - y - h >= 9.5,
+                    "{key} needs a full touch target and vertical padding at {width}");
+            }
             screenshot(rt, &dir.join(format!("launch-hosts-{width}.png")))?;
         }
         rt.set_viewport(original_viewport, 1.);
         rt.set_touch_controls(false);
         step(rt);
+        tap(rt, "choose-shell")?;
         // Simulate losing the selected destination while the form is open.
         rt.update(|s, _| s.launch.server.clear());
         step(rt);
