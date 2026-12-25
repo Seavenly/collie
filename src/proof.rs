@@ -1342,6 +1342,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             .selected
             .clone()
             .context("Second terminal not selected")?;
+        let wide = rt.window_viewport();
+        rt.set_viewport((710., 800.), 1.);
+        step(&mut rt);
         tap(&mut rt, &format!("terminal-tab/{}", target.block))?;
         wait(&mut rt, |s| {
             s.snapshot.frame.as_ref().is_some_and(|frame| {
@@ -1413,6 +1416,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .is_some_and(|frame| frame.target == second)
         })?;
         println!("PASS arrow keys browse shell tabs and Return opens the exact live terminal");
+        rt.set_viewport(wide, 1.);
+        step(&mut rt);
         prove_finder(&mut rt, dir, &target, &second)?;
         prove_view_history(&mut rt, &target, &second)?;
         prove_companion(&mut rt, dir, &target, &second)?;
@@ -1683,13 +1688,13 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     ensure!(close_x >= open[0] && close_x + close_w <= open[0] + open[2]
         && (close_y - open[1]).abs() <= 1.0 && close_w >= 44.0 && close_h >= 44.0);
     let session_rows = [
-        ("space-filter", 28.0),
-        ("block/block:demo", 38.25),
-        ("block/block:review", 38.25),
+        ("space-filter", 28., 28.),
+        ("block/block:demo", 32., 24.75),
+        ("block/block:review", 38.25, 38.25),
     ];
-    for (key, height) in session_rows {
+    for (key, height, _) in session_rows {
         let (bounds, _) = rt.presented(key).with_context(|| format!("Drawer row {key}"))?;
-        ensure!((bounds[3] - height).abs() < 0.5, "Expected desktop density for {key}: {bounds:?}");
+        ensure!((bounds[3] - height).abs() < 0.5, "Expected drawer density for {key}: {bounds:?}");
     }
     ensure!(rt.find("workspace-tabs").is_none(), "Terminal-only drawer has no workspace switcher");
     capture_still(&mut rt, "sessions-drawer.png")?;
@@ -1853,7 +1858,7 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     if rt.find("expand-sidebar").is_some() {
         tap(&mut rt, "expand-sidebar")?;
     }
-    for (key, height) in session_rows {
+    for (key, _, height) in session_rows {
         let (bounds, _) = rt.presented(key).with_context(|| format!("Docked row {key}"))?;
         ensure!((bounds[3] - height).abs() < 0.5, "Expected desktop density for docked {key}: {bounds:?}");
     }
@@ -1864,7 +1869,7 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     visible_controls(&rt, &["context-menu-item-rename-task", "context-menu-item-edit-task-wait",
         "context-menu-item-pin-task"])?;
     println!("PASS status mark, attached drawer controls, slide entrances, and shared touch and pointer context actions");
-    println!("PASS mobile Sessions matches desktop row density when folded and docked");
+    println!("PASS drawer touch spacing and docked sidebar density");
     println!("PASS Spaces and Agents disclosures align and collapse independently");
     Ok(())
 }
@@ -3333,7 +3338,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.snapshot.selected.as_mut().unwrap().block = "block:idle-shell".into();
     });
     step(rt);
-    visible_controls(rt, &[strip, "terminal-tab/block:idle-shell"])?;
+    ensure!(rt.find(strip).is_none(), "A wide shell should use the sidebar only");
+    visible_controls(rt, &["new-terminal", "terminal-actions"])?;
     rt.update(|s, _| s.snapshot = original);
     step(rt);
     let actions = [
@@ -4911,10 +4917,10 @@ fn prove_new_space_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })
     .context("Read the catalog containing the newly created shell")?;
     ensure!(
-        rt.find("terminal-tab-scroll/all-shells").is_some()
+        rt.find("terminal-tab-scroll/all-shells").is_none()
             && rt.state.snapshot.selected.as_ref() == Some(&created)
             && terminal_focused(rt),
-        "The arrival of the first shell tab should keep focus on the same terminal"
+        "The arrival of the first shell should keep focus on the same terminal"
     );
     rt.paste("printf 'FOCUS_%s\\n' KEPT");
     rt.key(Key::Enter.into());
@@ -5340,9 +5346,7 @@ fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<(
         focused(rt, &first_tab),
         "The first live tab must be keyboard focused"
     );
-    let mut move_right: rune::KeyEvent = Key::Right.into();
-    move_right.mods.alt = true;
-    rt.key(move_right);
+    rt.key(space_order::shift_arrow(Key::Down));
     echo_during_layout_reply(rt, &root, "tab-order", &original)?;
     wait(rt, |s| {
         s.snapshot.sessions.iter().any(|space| {
@@ -5487,9 +5491,7 @@ fn prove_divider_during_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             focused(rt, &tab),
             "The split terminal's tab must be focused"
         );
-        let mut move_right: rune::KeyEvent = Key::Right.into();
-        move_right.mods.alt = true;
-        rt.key(move_right);
+        rt.key(space_order::shift_arrow(Key::Down));
         step(rt);
         Some(expected_first_window)
     } else {
@@ -9136,11 +9138,7 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resu
             .any(|session| session.blocks.iter().any(|item| item.block_id == block))
     })
     .context("Find the terminal that will exit")?;
-    let key = if std::env::var_os("COLLIE_EXIT_SAME_SPACE").is_some() {
-        format!("terminal-tab/{block}")
-    } else {
-        format!("block/{block}")
-    };
+    let key = format!("block/{block}");
     tap(rt, &key)?;
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
@@ -9486,6 +9484,11 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
             .is_some_and(|frame| frame.target.block == id)
     };
     let all_shells = |rt: &Runtime<State>| {
+        if !rt.state.compact_layout {
+            return rt.find("terminal-tab-scroll/all-shells").is_none()
+                && [&f.west, &f.east, &f.remote_shell, &f.mixed[0]].into_iter()
+                    .all(|id| rt.find(&format!("block/{id}")).is_some());
+        }
         rt.find("terminal-tab-scroll/all-shells").is_some()
             && rt.find(&key(&f.claude)).is_none()
             && rt.find(&key(&f.codex)).is_none()
@@ -9518,8 +9521,14 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         rt.key(Key::Enter.into());
         step(rt);
         ensure!(
-            rt.find(&format!("block/{}", f.west)).is_some() && live(&rt.state, &f.remote_shell),
+            rt.find(&format!("block/{}", f.remote_shell)).is_some() && live(&rt.state, &f.remote_shell),
             "Return should reopen Spaces without moving the terminal"
+        );
+        ensure!(
+            rt.find(&format!("space-mark/{}", f.claude)).is_none()
+                && rt.find(&format!("space-mark/{}", f.remote_codex)).is_some()
+                && rt.find(&format!("block/{}", f.west)).is_none(),
+            "Restart must retain the default Space and the current-space shell filter"
         );
         println!("PASS the Spaces disclosure survives restarting Collie with the same Rex shell");
         println!("PASS the tab scope survives restarting Collie");
@@ -9534,6 +9543,9 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     return_on(rt, "space-filter")?;
     space_order::run(rt, dir, [&f.home, &f.remote_space, &f.solo_space])?;
     tap(rt, "space-filter-done")?;
+    ensure!(rt.find(&format!("space-pill/{}", f.claude)).is_none()
+        && rt.find(&format!("space-pill/{}", f.remote_codex)).is_some(),
+        "Reordering Spaces must keep the original default");
     let west_row = format!("block/{}", f.west);
     ensure!(rt.find(&west_row).is_none() && !all_shells(rt));
     for open in [true, false, true] {
@@ -9546,7 +9558,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     wait(rt, |s| live(s, &f.claude))?;
     ensure!(
         all_shells(rt),
-        "The fresh strip should list shells from every space and keep agent-only tabs in Agents"
+        "Terminals should list shells across Spaces without a top strip"
     );
     let preview = collie::backend::Target {
         session: f.home.clone(),
@@ -9562,8 +9574,8 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     step(rt);
     ensure!(
         rt.find(&key(&f.claude)).is_none()
-            && rt.find(&key(&f.remote_shell)).is_none()
-            && rt.find(&key(&f.west)).is_some()
+            && rt.find(&format!("block/{}", f.remote_shell)).is_none()
+            && rt.find(&west_row).is_some()
             && live(&rt.state, &f.claude),
         "The current-space shell filter duplicated an agent or moved focus"
     );
@@ -9573,7 +9585,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         all_shells(rt) && live(&rt.state, &f.claude) && rt.state.snapshot.connection_epoch == epoch,
         "The shared shell strip lost a split, surfaced an agent-only tab, or moved terminal focus"
     );
-    let (x, y) = rt.find(&key(&f.west)).context("West shell tab")?;
+    let (x, y) = rt.find(&west_row).context("West sidebar shell")?;
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     step(rt);
@@ -9641,8 +9653,13 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     println!("PASS sidebar shell reordering preserves the live agent and hidden tabs");
     space_order::agents(rt).context("Full sidebar agent order")?;
     space_order::pins(rt, dir, false).context("Full sidebar pins")?;
-    laptop_scale(rt, true);
-    rt.set_viewport((1280.0, 800.0), 1.0);
+    // Wide Command keeps the shell list in the sidebar. Exercise strip
+    // interactions in the compact shell view that still provides tabs.
+    tap(rt, &west_row)?;
+    wait(rt, |s| live(s, &f.west))?;
+    ensure!(rt.find("terminal-tab-scroll/all-shells").is_none());
+    screenshot(rt, &dir.join("wide-command-shell.png"))?;
+    rt.set_viewport((710.0, 800.0), 1.0);
     for _ in 0..20 {
         step(rt);
     }
@@ -9667,10 +9684,10 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     ensure!(
         rt.find(&format!("tab-drop-before/{east_window}")).is_some()
             && west_after_east(&rt.state)
-            && live(&rt.state, &f.claude),
+            && live(&rt.state, &f.west),
         "Dragging a shell tab should preview its insertion without moving or selecting a terminal"
     );
-    screenshot(rt, &dir.join("dragging-shell-tab-125.png"))?;
+    screenshot(rt, &dir.join("dragging-shell-tab.png"))?;
     rt.pointer_up(east_x - 6.0, east_y);
     wait(rt, west_before_east).context("Dropping the tab did not update the server order")?;
     for _ in 0..16 {
@@ -9680,7 +9697,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     let remote = rt.find(&remote_tab).context("Remote space tab")?;
     drag_terminal(rt, west, remote);
     ensure!(
-        west_before_east(&rt.state) && live(&rt.state, &f.claude),
+        west_before_east(&rt.state) && live(&rt.state, &f.west),
         "Dropping across a space moved or opened a different terminal"
     );
     let west = rt.find(&west_tab).context("West tab after canceled drag")?;
@@ -9690,23 +9707,21 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     rt.paste("INPUT_AFTER_TAB_DRAG");
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
-            frame.target.block == f.claude && frame.contents().contains("INPUT_AFTER_TAB_DRAG")
+            frame.target.block == f.west && frame.contents().contains("INPUT_AFTER_TAB_DRAG")
         })
     })
-    .context("Reordering shell tabs stole the active agent's keyboard")?;
+    .context("Reordering shell tabs stole the active shell's keyboard")?;
     let active = collie::backend::Target {
         session: f.home.clone(),
-        block: f.claude.clone(),
+        block: f.west.clone(),
     };
     space_order::competing_tab_move(rt, &west_tab, &east_tab, &active)?;
     ensure!(
         west_after_east(&rt.state),
         "A stale drop changed the Rex shell order"
     );
-    laptop_scale(rt, false);
-    rt.set_viewport((1360.0, 840.0), 1.0);
-    step(rt);
-    println!("PASS shell tab dragging stays within its Rex space and preserves the active agent");
+
+    println!("PASS shell tab dragging stays within its Rex space and preserves the active shell");
     let mixed_key = format!("terminal-window/{}", f.mixed_window);
     let mut visible = [
         (key(&f.west), vec![f.west.clone()]),
@@ -9720,6 +9735,10 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
             .0
             .total_cmp(&rt.find(&b.0).unwrap().0)
     });
+    rt.set_viewport((1360., 840.), 1.);
+    for _ in 0..12 { step(rt); }
+    tap(rt, &pick_claude)?;
+    wait(rt, |s| live(s, &f.claude))?;
     let mut cycle = app_chord(']');
     cycle.mods.shift = true;
     rt.key(cycle);
@@ -9744,6 +9763,8 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     rt.key(control_tab);
     wait(rt, |s| visible[3].1.iter().any(|target| live(s, target)))
         .context("Control-Shift-Tab did not wrap to the last shell")?;
+    rt.set_viewport((710., 800.), 1.);
+    for _ in 0..12 { step(rt); }
     let (x, y) = rt
         .find("terminal-tab-scroll/all-shells")
         .context("Shell tab viewport")?;
@@ -9834,7 +9855,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         "The active tab should sit inside the shell strip"
     );
     screenshot(rt, &dir.join("command-all-shell-tabs.png"))?;
-    rt.set_viewport((1040.0, 640.0), 1.0);
+    rt.set_viewport((660.0, 640.0), 1.0);
     for _ in 0..4 {
         step(rt);
     }
@@ -9848,14 +9869,15 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     );
     screenshot(rt, &dir.join("command-shell-tabs-laptop.png"))?;
     laptop_scale(rt, true);
-    rt.set_viewport((640.0, 640.0), 1.0);
+    rt.set_viewport((480.0, 640.0), 1.0);
+    for _ in 0..12 { step(rt); }
     let first = &visible[0].0;
     let last = &visible[3].0;
     rt.update(|_, tx| {
         tx.focus(first, true);
         tx.scroll_into_view(first);
     });
-    for _ in 0..5 {
+    for _ in 0..24 {
         step(rt);
     }
     ensure!(
@@ -9865,14 +9887,14 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         "The narrow shell strip should have a tab beyond its visible edge"
     );
     rt.key(Key::End.into());
-    for _ in 0..5 {
+    for _ in 0..24 {
         step(rt);
     }
+    ensure!(focused(rt, last) && live(&rt.state, &f.remote_shell), "End should focus the last shell without switching");
     visible_controls(rt, &[last])?;
-    ensure!(focused(rt, last) && live(&rt.state, &f.remote_shell));
     screenshot(rt, &dir.join("command-shell-tabs-overflow.png"))?;
     rt.key(Key::Home.into());
-    for _ in 0..5 {
+    for _ in 0..24 {
         step(rt);
     }
     visible_controls(rt, &[first])?;
@@ -9929,8 +9951,10 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         !all_shells(rt) && live(&rt.state, &f.agent_only),
         "The palette should narrow the shell strip without changing the active terminal"
     );
+    switch_scope(rt)?;
     tap(rt, &format!("block/{}", f.remote_shell))?;
     wait(rt, |s| live(s, &f.remote_shell))?;
+    switch_scope(rt)?;
     tap(rt, "collapse-spaces")?;
     ensure!(
         rt.find("command-spaces-scroll").is_none()
@@ -10107,13 +10131,13 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
             },
         )?;
         let pinned = target(&scratch);
-        tap(rt, &format!("terminal-tab/{scratch}"))?;
+        tap(rt, &format!("block/{scratch}"))?;
         wait(rt, |s| live(s, &scratch)).context("Open the scratch terminal before pinning it")?;
         if rt.find("pin-terminal").is_none() {
             tap(rt, "terminal-actions")?;
         }
         tap_terminal_action(rt, "pin-terminal")?;
-        tap(rt, &format!("terminal-tab/{primary}"))?;
+        tap(rt, &format!("block/{primary}"))?;
         let history = |s: &State| {
             let preview = s.snapshot.companion.as_ref()?;
             let frame = preview.output.as_ref().ok()?;
@@ -10258,10 +10282,10 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         "Collie did not honor the proportions or direction of the Rex split: {a:?} {b:?}"
     );
     ensure!(
-        rt.find(&format!("terminal-window/{window}")).is_some()
+        rt.find(&format!("block/{left}")).is_some() && rt.find(&format!("block/{right}")).is_none()
             && rt.find(&format!("terminal-tab/{left}")).is_none()
             && rt.find(&format!("terminal-tab/{right}")).is_none(),
-        "A split window should have a single top-level tab"
+        "A split window should have a single sidebar row"
     );
     tap(rt, "terminal")?;
     let size = rt.state.terminal_size;
@@ -10634,7 +10658,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         rt.find("rex-window-panes").is_none() && rect(rt, "terminal")?[2] > c[2],
         "Zoom did not expand the focused terminal"
     );
-    visible_controls(rt, &["shell-tab-zoom"])?;
+    ensure!(rt.find("shell-tab-zoom").is_none(), "Wide zoom restored the shell strip");
     screenshot(rt, &dir.join("rex-zoomed.png"))?;
     ensure!(
         rt.find("pane-zoom").is_some(),
@@ -10814,6 +10838,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
             .and_then(|space| space.windows.iter().find(|item| item.window_id == window))
             .and_then(|item| item.custom_label().map(str::to_owned))
     };
+    let wide = rt.window_viewport();
     let tab_key = format!("terminal-window/{window}");
     tap(rt, "rename-tab")?;
     tap(rt, "rename-default")?;
@@ -10831,6 +10856,8 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         rt.key(Key::Text(" lab".into()).into());
         "Pairing, lab"
     } else {
+        rt.set_viewport((710., 800.), 1.);
+        step(rt);
         tap(rt, &tab_key)?;
         ensure!(
             rt.find("rename-value").is_none(),
@@ -10844,7 +10871,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         rt.paste("Pairing lab");
         "Pairing lab"
     };
-    let viewport = rt.window_viewport();
+    let viewport = (710., 800.);
     let previous_grid = rt.state.terminal_size;
     rt.set_viewport((320.0, 680.0), 1.0);
     rt.set_keyboard_inset(560.0);
@@ -10939,6 +10966,8 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
             .context("The focused tab did not move with Option-arrow")?;
     }
     screenshot(rt, &dir.join("rex-ordered-tabs.png"))?;
+    rt.set_viewport(wide, 1.);
+    step(rt);
     rt.key(app_chord('1'));
     wait(rt, |s| live(s, &scratch))
         .context("The first numbered shortcut did not adopt the new order")?;
@@ -11547,8 +11576,8 @@ fn prove_view_history(
         rt.key(terminal_control_key(letter));
         step(rt);
     };
-    tap(rt, &format!("terminal-tab/{}", first.block))?;
-    tap(rt, &format!("terminal-tab/{}", second.block))?;
+    tap(rt, &format!("block/{}", first.block))?;
+    tap(rt, &format!("block/{}", second.block))?;
     history_key(rt, 'l');
     ensure!(
         rt.state.snapshot.selected.as_ref() == Some(first),
@@ -13521,7 +13550,7 @@ fn prove_companion(
         })
     })?;
     tap_terminal_action(rt, "pin-terminal")?;
-    tap(rt, &format!("terminal-tab/{}", primary.block))?;
+    tap(rt, &format!("block/{}", primary.block))?;
     wait(rt, |s| {
         s.snapshot
             .companion
@@ -22326,8 +22355,8 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
             .as_ref()
             .context("New shell target")?;
         ensure!(
-            rt.find(&format!("terminal-tab/{}", shell.block)).is_some(),
-            "The first shell in an agent-only workspace should restore its tab strip"
+            rt.find(&format!("terminal-tab/{}", shell.block)).is_some() == rt.state.compact_layout,
+            "Only compact shell views should show a tab strip"
         );
     }
     println!(

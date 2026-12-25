@@ -173,7 +173,9 @@ pub(in crate::command_ui) fn bind(element: El, s: &State, session: &str) -> El {
             }
             let (up, down) = row.neighbors(s);
             let ready = s.command.space_move.is_none();
+            let default = super::CommandView::default_space(s, &row.session);
             let menu = PopupMenu::new()
+                .item(PopupItem::new("default-space", if default { "Default space" } else { "Set as default space" }).enabled(!default))
                 .item(PopupItem::new("rename-space", "Rename space"))
                 .submenu("Space color", PopupMenu::new().items(super::spaces::COLORS.iter()
                     .map(|(name, _)| PopupItem::new(format!("color/{name}"), *name)))
@@ -193,6 +195,10 @@ pub(in crate::command_ui) fn bind(element: El, s: &State, session: &str) -> El {
                 press.into()
             };
             tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| match item {
+                Some("default-space") if row.current(s) => {
+                    super::CommandView::set_default_space(s, row.session.clone());
+                    tx.instant();
+                }
                 Some("rename-space") if row.current(s) => rename::space(s, &row.session, tx),
                 Some(item) if item.starts_with("color/") => {
                     let id = row.session.clone();

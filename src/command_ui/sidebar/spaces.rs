@@ -32,7 +32,41 @@ impl CommandView {
         }
     }
 
-    pub(crate) fn reconcile_filter(s: &mut State) {
+    pub(in crate::command_ui) fn default_space(s: &State, id: &str) -> bool {
+        let server = server_of(id);
+        if let Some(saved) = s.command.navigation().default_spaces.get(server) {
+            return saved == id;
+        }
+        s.snapshot.sessions.iter().find(|space| server_of(&space.session_id) == server)
+            .is_some_and(|space| space.session_id == id)
+    }
+
+    pub(super) fn set_default_space(s: &mut State, id: String) {
+        Self::change_navigation(s, move |prefs| {
+            prefs.default_spaces.insert(server_of(&id).to_owned(), id.clone());
+        });
+    }
+
+    pub(crate) fn reconcile_spaces(s: &mut State) {
+        // Seed each server from Rex order once. Never replace a saved choice
+        // from an offline or partially loaded catalog.
+        let mut seen = std::collections::HashSet::new();
+        let mut defaults = Vec::new();
+        for space in s.snapshot.sessions.iter() {
+            let id = &space.session_id;
+            let server = server_of(id);
+            if seen.insert(server)
+                && (crate::servers::multiple(s) || (s.snapshot.catalog_loaded && s.snapshot.catalog_error.is_none()))
+                && tabs::actions::space_online(s, id)
+                && !s.command.navigation().default_spaces.get(server).is_some_and(|saved|
+                    s.snapshot.sessions.iter().any(|item| item.session_id == *saved))
+            {
+                defaults.push(id.clone());
+            }
+        }
+        for id in defaults {
+            Self::set_default_space(s, id);
+        }
         if s.command.space_filter.is_empty() {
             return;
         }
@@ -84,6 +118,13 @@ fn mark(s: &State, space: &Session) -> El {
         .shrink_by(0.)
 }
 
+pub(in crate::command_ui) fn owner_mark(s: &State, tab: &crate::command_ui::Tab<'_>) -> El {
+    mark(s, tab.space)
+        .key(format!("space-mark/{}", tab.block.block_id))
+        .label(tab.space.label.as_str())
+        .help(tab.space.label.as_str())
+}
+
 pub(in crate::command_ui) fn owner(
     s: &State,
     tab: &crate::command_ui::Tab<'_>,
@@ -93,15 +134,22 @@ pub(in crate::command_ui) fn owner(
     let target = tab.id();
     let key = format!("task-space/{}", target.block);
     let title = &tab.space.label;
+    let tone = color(tint(s, tab.space));
+    let base = color(if tab.is_current(s) { theme::SELECTED } else { theme::PANEL });
+    let fill = base.mix(tone, 0.13);
     let content = row()
+        .key(format!("space-pill/{}", target.block))
         .items_center()
         .min_w(0.)
-        .gap(4.)
-        .child(mark(s, tab.space))
+        .max_w(width)
+        .px(5.)
+        .h(16.)
+        .radius(8.)
+        .fill(fill)
         .child(
             text(title)
-                .font(font(pt(10.), 500.))
-                .color(color(tint(s, tab.space)))
+                .font(font(pt(9.5), 500.))
+                .color(crate::ui::readable_ink(tone, fill, 4.5))
                 .min_w(0.)
                 .truncate(),
         );
@@ -114,7 +162,7 @@ pub(in crate::command_ui) fn owner(
     })
     .max_w(width)
     .min_w(0.)
-    .px(2.)
+    .px(0.)
     .h(18.)
     .child(content)
     .label(format!("Move tab from {title}"))
@@ -225,7 +273,9 @@ pub(super) fn picker(s: &State, touch: bool) -> El {
             .then(|| crate::servers::name(s, server_of(id)))
             .flatten();
         let name = task_row::with_server(&space.label, server);
-        let title = format!("{name}, {count} agents, {needs} need attention");
+        let default = CommandView::default_space(s, id);
+        let suffix = if default { ", default space" } else { "" };
+        let title = format!("{name}{suffix}, {count} agents, {needs} need attention");
         let session = id.clone();
         let item = menu_item(&format!("space/{id}"), "", checked, move |s, tx| {
             tx.instant();
@@ -246,6 +296,7 @@ pub(super) fn picker(s: &State, touch: bool) -> El {
                 .min_w(0.)
                 .truncate(),
         )
+        .children(default.then(|| text("Default").font(font(10.5, 500.)).color(color(theme::MUTED))))
         .children(server.map(|name| task_row::server_badge(s, name, true)))
         .children((needs > 0).then(|| label("◆").color(color(Group::NeedsYou.tone()))))
         .child(count_badge(format!("space-total/{id}"), count));
@@ -311,8 +362,9 @@ pub(in crate::command_ui) fn layout(
     let open = s.command.preferences.terminals_open;
     let mut shells = col().w_full().gap(2.);
     let mut count = 0;
+    let layout = task_row::Layout::new(s, catalog, width, touch);
     for (space, tabs) in &catalog.spaces {
-        if !s.command.includes_space(&space.session_id) {
+        if !tabs::includes_shells(s, &space.session_id) {
             continue;
         }
         for tab in tabs::plain_tabs(s, space, tabs) {
@@ -327,11 +379,10 @@ pub(in crate::command_ui) fn layout(
                 None,
                 tab.title,
                 false,
-                task_row::Layout { width, touch },
+                layout,
             )
             .key(format!("block/{}", tab.anchor))
-            .pl(5.)
-            .children((!compact).then(|| owner(s, tab.target, width * 0.34, touch)));
+            .pl(5.);
             shells = shells.child(tab.sidebar_actions(card, s, space));
         }
     }

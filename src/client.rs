@@ -2317,7 +2317,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
     }
     if reorder {
-        command_ui::CommandView::reconcile_filter(s);
+        command_ui::CommandView::reconcile_spaces(s);
         command_ui::order::reconcile(s);
     }
     changed |= terminal::selection::cancel_hidden_touch(s, tx);

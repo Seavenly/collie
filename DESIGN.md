@@ -158,7 +158,7 @@ On touch layouts, increase the bell, toast dismissal and notification controls t
 
 ## Command and terminals
 
-On touch screens, hide the shell strip while an agent is active. Keep shells available under Terminals in Sessions. On desktop, hide the strip while an agent is active unless the user has expanded Terminals. Mark the strip when the active agent is outside it. Show the current task and status together in the terminal header. Preserve the active tab, shell ordering, and selection through resizing.
+On wide layouts, keep shells in the sidebar and omit the top tab strip even when Terminals is expanded. Compact layouts may show tabs for a focused shell when space allows. Show the current task and status together in the terminal header. Preserve the active tab, shell ordering, and selection through resizing.
 
 Folding changes the workspace layout while retaining the same composer,
 key controls, editing mode and draft. On wide touch displays, label the
@@ -183,8 +183,8 @@ Crossfade the workspace selection underline in 120 ms. Keep focus, hit targets a
 
 On compact windows, put the terminal first and open Sessions and Details as
 drawers. Reuse the same sidebar and inspector content in the drawer and on
-wide windows. Use desktop spacing for Agents and Terminals inside Sessions on
-mobile, including when the pane is docked. Keep the input composer above
+wide windows. Give single-line agent rows at least 32 logical pixels in the
+Sessions drawer. Use desktop spacing when docked. Keep the input composer above
 the on-screen keyboard and the underlying terminal out of the focus order
 while a drawer is open. A separating hinge keeps the active workspace in
 one contiguous display area.
@@ -243,11 +243,16 @@ when filtering. Apply the same filter to rows, group counts, pins, archive,
 navigation and agent numbers. Keep Finder global. Show a quiet way to reveal
 requests elsewhere. Use the shared count badge for live agents in the picker.
 
-Pair the space name with a small tinted square using the theme's identity
-colors. Reserve urgency marks for agent state. Keep request text ahead of
-optional space metadata at narrow widths. Omit repeated names under a space
-heading. On desktop, the name opens the move picker. On touch, keep the
-whole row as the target and offer the same move on long press.
+Keep the default Space unmarked on task rows. Give other Spaces a short,
+quietly tinted pill before the title. Use the same identity color as the
+picker square. Omit pills under Space headings. Keep status and shortcuts
+aligned, with decisions and PR marks at the trailing edge. Reserve second
+lines for task state and omit repeated host labels for a single host.
+Keep single-line rows in the Sessions drawer at least 32 points high.
+In the full desktop sidebar, the pill opens the move picker. In the narrow
+rail, use the picker square with the Space name on hover to preserve title
+width. Keep the whole row selectable on the rail and on touch, with the
+same move action in the context menu.
 Long-press on touch and right-click with a pointer open the same contextual
 actions on a Space, agent task, or terminal tab. Keep actions scoped to the
 row that launched the menu, even if another terminal is selected.

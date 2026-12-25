@@ -346,7 +346,11 @@ the connection indicator. Repeated failures show **HQ recovering**.
    terminal open. The notice above Agents reveals requests outside the filter.
    Command starts with all spaces on each launch.
    Right-click a space in the picker or hold it on touch to rename it,
-   change its color for this profile, or reorder it on Rex.
+   change its color for this profile, reorder it on Rex, or choose **Set as default space**.
+   The first Space on each server starts as the default. Collie remembers
+   its ID in this profile through renames and reordering. Other Spaces get
+   small colored labels before task titles, except under Space headings.
+   Changing the default affects labels only. It keeps every task in place.
    **+ New space** creates a named space. Turn on **Open a shell** if you want one.
    With one space selected, **New agent** and **New shell** default to it.
    Choose a different destination in the launch dialog if needed.
@@ -377,7 +381,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Left** folds Settled or Archived. **Right** opens the section, then moves to its first row.
    Use **Right** on an agent without linked PRs to preview its terminal and
    keep the sidebar cursor. Press **Enter** to focus the terminal.
-   On desktop, expanding **Terminals** also shows shell tabs while an agent is active.
+   Wide layouts keep shells in the sidebar and leave the top of Command clear.
    Tracked Claude and Codex tasks move to **Working** after a prompt. An open
    inbox decision keeps its solid reply bubble beside the working ring. Hover
    for the question count or select the bubble to open the oldest question.
@@ -689,19 +693,20 @@ the connection indicator. Repeated failures show **HQ recovering**.
    a pane or use **Command-Option-arrow** to focus it. The shortcut tries the
    current tiled or floating group first, then panes in nearby layers. **Zoom pane**
    (**Command-Option-Return**) enlarges it in Collie until you restore the split.
-   The selected shell tab shows **Z** while its pane is zoomed.
+   Where compact shell tabs are visible, **Z** marks a zoomed pane.
    The other visible panes keep showing their output while you type in the
    focused terminal. Collie remembers the focused pane when you switch tabs.
    Use **Rename tab** in Activity to name a split as a group.
-   Double-click a shell tab to rename it, or right-click it for rename and
+   In compact layouts with a shell strip, double-click a tab to rename it, or right-click it for rename and
    move actions. With a tab focused,
    **F2** renames it and **Option-Left/Right** changes its saved Rex order.
    Drag a shell tab to reorder it within its Rex space.
-   When shells are available in other Rex spaces, the tab strip defaults to
+   When shells are available in other Rex spaces, **Terminals** defaults to
    all spaces. Use **Command-Option-T**, terminal **Actions**, or the command
    palette to switch between the current space and all spaces.
-   On touch screens, selecting an agent hides the shell row. Expand **Terminals**
-   in **Sessions** and select a shell to see its tabs again.
+   On wide screens, open **Terminals** below Agents to switch shells.
+   In compact **Sessions**, the shell strip can appear when a shell is active
+   and there is enough room.
    When that view has no shell tabs, **+ Terminal** moves into the active
    header. You can still show shells from other spaces when they exist.
    Agent-only tabs are available in the **Agents** list.

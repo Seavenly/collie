@@ -1731,7 +1731,7 @@ pub(crate) fn sidebar(
     if let Some(rail) = sidebar::compact(s, catalog, width, touch) {
         return rail;
     }
-    let layout = task_row::Layout { width, touch };
+    let layout = task_row::Layout::new(s, catalog, width, touch);
     let header_height = sidebar::touch_target(touch, sidebar::HEADER);
     let space_height = sidebar::touch_target(touch, sidebar::SPACE_ROW);
     let fold_width = sidebar::touch_target(touch, 22.0);

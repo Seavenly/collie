@@ -322,6 +322,7 @@ pub(super) fn agents_disclosure(s: &State, count: usize, compact: bool, touch: b
 fn disclosure(s: &State, section: Section, count: usize, compact: bool, touch: bool) -> El {
     let collapsed = section.collapsed(s);
     let title = match section {
+        Section::Terminals if !compact && !s.command.preferences.shell_tabs_all_spaces => "Terminals · This space",
         Section::Terminals => "Terminals",
         Section::Spaces => "Spaces",
         Section::Agents => "Agents",
@@ -802,7 +803,7 @@ fn rows(s: &State) -> Vec<NavRow> {
     }
     for (space, tabs) in model.spaces.iter().filter(|_| !spaces_collapsed) {
         let id = &space.session_id;
-        if !s.command.includes_space(id) { continue; }
+        if agent_mode && !super::tabs::includes_shells(s, id) { continue; }
         if !agent_mode && model.space_target(s, space, tabs).is_some() {
             rows.push(NavRow {
                 key: format!("space/{id}"),
