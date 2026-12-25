@@ -488,16 +488,23 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             ui::view(s, cx).on_paste(crate::terminal::paste_text)
         }
     };
-    let mut rt = Runtime::with_text(
-        state,
-        view,
-        (1360.0, 840.0),
-        Env {
-            system_dark: true,
-            scale: 1.0,
-        },
-        TextSystem::new(&[], ("Inter", "ui-monospace")),
-    );
+    let size = (1360., 840.);
+    let env = Env::new(true, 1.);
+    let families = ("Inter", "ui-monospace");
+    let mut rt = if std::env::var_os("COLLIE_MULTI_SERVER_PROOF").is_some() {
+        // Exercise the same in-window space picker as the phone.
+        let spec = rune::AppSpec {
+            families,
+            ..rune::AppSpec::new("Multi-server", size, crate::init, view)
+        };
+        rune::App::new(spec)
+            .init(move || state)
+            .in_window_popup_menus(true)
+            .on_popup_menu(ui::show_popup_menu)
+            .headless_runtime(size, env)
+    } else {
+        Runtime::with_text(state, view, size, env, TextSystem::new(&[], families))
+    };
     rt.on_key = Some(crate::client_key);
     rt.set_font_smoothing(rune::FontSmoothing::Off);
     cpu_boot::attach_text(&mut rt.text.atlas);
@@ -16225,6 +16232,10 @@ fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<
     step(rt);
     if !rt.state.launch.new_session {
         tap(rt, "launch-destination")?;
+        if rt.popup_menu().is_some() {
+            rt.resolve_popup(Some("new"))?;
+            step(rt);
+        }
     }
     screenshot(rt, &dir.join("start-shell-new-space.png"))?;
     tap(rt, "launch-start")?;

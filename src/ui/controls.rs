@@ -202,6 +202,39 @@ pub(crate) fn tab_indicator(key: impl Into<String>, active: bool) -> El {
         .opacity_motion(super::motion::indicator(active))
 }
 
+pub(crate) fn segmented_group(label: &str) -> El {
+    rune::row()
+        .items_center()
+        .gap(2.)
+        .padding(2.)
+        .radius(6.)
+        .fill(super::color(crate::theme::FIELD))
+        .role("group")
+        .label(label)
+}
+
+pub(crate) fn segment(
+    key: &str,
+    title: &str,
+    selected: bool,
+    touch: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    chrome_button(key, title, selected, action)
+        .role("radio")
+        .checked(selected)
+        .h(target_size(touch, 28.))
+        .min_w(target_size(touch, 0.))
+        .px(9.)
+        .gap(5.)
+        .child(
+            rune::row()
+                .pin(Some(0.), None, Some(0.), Some(1.))
+                .justify_center()
+                .child(tab_indicator(format!("{key}/underline"), selected)),
+        )
+}
+
 pub(crate) fn pane_tab(
     key: &str,
     title: &str,

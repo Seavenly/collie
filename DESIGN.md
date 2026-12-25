@@ -109,6 +109,13 @@ option names make both groups clear, omit both visible headings and keep
 an accessible name on each group. Use single-color provider marks in the
 same foreground tones as neighboring controls.
 
+For a short list of mutually exclusive choices in a form, use
+`ui::controls::segmented_group` and `segment`. Put the choices on one
+field background with a selected fill and a centered underline. Keep
+identity colors and icons visible in either state. Wrap whole choices
+when space is tight. Show a fixed value as plain content. Use a picker
+when the list can grow beyond a few options.
+
 Keep Return and Escape predictable. The shared chrome, primary, and danger buttons activate with Return when focused. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
