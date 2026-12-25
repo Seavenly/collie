@@ -1688,6 +1688,12 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     visible_controls(&rt, &["context-menu-item-rename-task", "context-menu-item-edit-task-wait",
         "context-menu-item-pin-task"])?;
     capture_still(&mut rt, "agent-context-menu.png")?;
+    visible_controls(&rt, &["context-menu-item-archive-task"])?;
+    let menu = rt.state.popup_menu.as_ref().context("Untracked task menu")?;
+    ensure!(menu.menu().entries().iter().any(|entry| matches!(entry,
+        rune::PopupEntry::Item(item) if item.id() == "archive-task"
+            && !item.is_enabled() && item.title().contains("untracked")
+    )), "Archive should explain why an untracked task cannot be archived");
     android_back(&mut rt);
     ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions) && rt.state.popup_menu.is_none());
     // A long press must act on the chosen row without navigating away.
@@ -1703,6 +1709,7 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     for _ in 0..44 { step(&mut rt); }
     rt.touch(3, rune::TouchPhase::Ended, x, y, 2.51);
     step(&mut rt);
+    visible_controls(&rt, &["context-menu-item-archive-task"])?;
     capture_still(&mut rt, "sidebar-archive-menu.png")?;
     tap(&mut rt, "context-menu-item-archive-task")?;
     visible_controls(&rt, &["confirm-close", "cancel-close"])?;

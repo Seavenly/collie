@@ -6,7 +6,10 @@ use collie::{
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::repositories;
-use crate::ui::controls::target_size;
+use crate::ui::{
+    controls::{self, target_size},
+    type_scale,
+};
 use crate::{
     State, theme,
     ui::{
@@ -15,7 +18,17 @@ use crate::{
     },
 };
 
-const HEADER_HEIGHT: f32 = 44.0;
+fn glyph(path: &str, ink: theme::Role) -> El {
+    rune::canvas(rune::Shape::new().stroke_svg(path, 1.5, rune::LineCap::Round, color(ink)))
+        .size(16., 16.)
+        .shrink_by(0.)
+        .a11y_hidden()
+}
+
+const FOLDER: &str =
+    "M1.5 4Q1.5 3 2.5 3H6L8 5H13.5Q14.5 5 14.5 6V12Q14.5 13 13.5 13H2.5Q1.5 13 1.5 12Z";
+const SWITCH: &str = "M2 5H14L11 2 M14 11H2L5 14";
+
 const ACTIONS_HEIGHT: f32 = 47.0;
 const FIELDS: &str = "launch-fields";
 const PROMPT: &str = "launch-prompt";
@@ -257,10 +270,10 @@ pub(crate) fn view(
     let choice_height = target_size(touch, 28.0);
     let field_height = target_size(touch, 34.0);
     let short = touch && window_height < 240.0;
-    let narrow = touch && width < 300.0;
+    let narrow = width < 300.0;
     let inset = if short || narrow { 6.0 } else { 12.0 };
-    let header_height = if short { 32.0 } else { HEADER_HEIGHT };
-    let content_pad = if narrow { 8.0 } else { 14.0 };
+    let header_height = if short { 32.0 } else { 44.0 };
+    let content_pad = if narrow { 8.0 } else { 16.0 };
     let field_space = (window_height - header_height - ACTIONS_HEIGHT - 2.0 * inset - 4.0)
         .max(if touch { 0.0 } else { 80.0 });
     let heading = if draft.split.is_some() {
@@ -278,54 +291,85 @@ pub(crate) fn view(
     };
     let mut providers = row()
         .items_center()
-        .gap(if narrow { 2.0 } else { 7.0 })
+        .gap(2.)
+        .padding(2.)
+        .radius(6.)
+        .fill(color(theme::FIELD))
         .role("group")
         .label(if draft.review.is_some() {
             "Agent provider"
         } else {
             "Terminal type"
         });
-    for (provider, key) in [
-        (Provider::Claude, "choose-claude"),
-        (Provider::Codex, "choose-codex"),
+    for (provider, key, path) in [
+        (
+            Some(Provider::Claude),
+            "choose-claude",
+            "M8 1.5V14.5 M1.5 8H14.5 M3.4 3.4L12.6 12.6 M3.4 12.6L12.6 3.4 M5.5 2L10.5 14 M2 5.5L14 10.5 M2 10.5L14 5.5 M5.5 14L10.5 2",
+        ),
+        (
+            Some(Provider::Codex),
+            "choose-codex",
+            "M5 4L1.5 8L5 12 M11 4L14.5 8L11 12 M9 2.5L7 13.5",
+        ),
+        (None, "choose-shell", "M2 3L7 8L2 13 M8 13H14"),
     ] {
-        let selected = !draft.shell && draft.provider == provider;
-        providers = providers.child(
-            chrome_button(key, provider.name(), selected, move |s, tx| {
-                if !s.launch.pending {
+        if provider.is_none() && draft.review.is_some() {
+            continue;
+        }
+        let title = provider.map_or("Shell", |p| p.name());
+        let selected = provider == (!draft.shell).then_some(draft.provider);
+        let choice = chrome_button(key, "", selected, move |s, tx| {
+            if !s.launch.pending {
+                if let Some(provider) = provider {
                     s.launch.provider = provider;
-                    set_shell(s, false, tx);
                 }
-            })
-            .h(choice_height)
-            .min_w(target_size(touch, 0.0))
-            .px(if narrow { 5.0 } else { 8.0 })
-            .role("radio")
-            .checked(selected)
-            .press_on_return()
-            .disable_action_if(draft.pending),
+                set_shell(s, provider.is_none(), tx);
+            }
+        })
+        .label(title)
+        .h(choice_height)
+        .min_w(target_size(touch, 0.0))
+        .px(if narrow { 4. } else { 9. })
+        .gap(5.)
+        .role("radio")
+        .checked(selected)
+        .disable_action_if(draft.pending)
+        .children((!narrow).then(|| {
+            glyph(
+                path,
+                if selected {
+                    theme::ACCENT
+                } else {
+                    theme::MUTED
+                },
+            )
+        }))
+        .child(
+            text(title)
+                .font(type_scale::control())
+                .color(color(theme::TEXT)),
+        )
+        .child(
+            row()
+                .pin(Some(0.), None, Some(0.), Some(1.))
+                .justify_center()
+                .child(controls::tab_indicator(
+                    format!("{key}/underline"),
+                    selected,
+                )),
         );
-    }
-    if draft.review.is_none() {
-        providers = providers.child(
-            chrome_button("choose-shell", "Shell", draft.shell, |s, tx| {
-                set_shell(s, true, tx)
-            })
-            .h(choice_height)
-            .role("radio")
-            .min_w(target_size(touch, 0.0))
-            .px(if narrow { 5.0 } else { 8.0 })
-            .checked(draft.shell)
-            .press_on_return()
-            .disable_action_if(draft.pending)
-            .shortcut_hint("Ctrl-T"),
-        );
+        providers = providers.child(if provider.is_none() {
+            choice.shortcut_hint("Ctrl-T")
+        } else {
+            choice
+        });
     }
     let mut choices = row()
         .w_full()
         .items_center()
         .flex_wrap()
-        .gap(7.0)
+        .gap(6.0)
         .child(providers);
     let new_destination = if draft.reuse_review {
         "Project space"
@@ -343,25 +387,29 @@ pub(crate) fn view(
             .iter()
             .find(|session| draft.session.as_ref() == Some(&session.session_id))
             .filter(|session| !session.label.is_empty())
-            .map(|session| format!("In {}", session.label));
+            .map(|session| session.label.as_str());
         let destination = if draft.new_session {
             new_destination
         } else {
-            existing.as_deref().unwrap_or("Existing space")
+            existing.unwrap_or("Existing space")
         };
         choices = choices.child(el().grow(1.0)).child(
-            chrome_button(
-                "launch-destination",
-                &format!("↔ {destination}"),
-                draft.new_session,
-                |s, _| {
-                    if !s.launch.pending {
-                        s.launch.new_session = !s.launch.new_session;
-                    }
-                },
-            )
+            chrome_button("launch-destination", "", draft.new_session, |s, _| {
+                if !s.launch.pending {
+                    s.launch.new_session = !s.launch.new_session;
+                }
+            })
             .h(choice_height)
-            .press_on_return()
+            .gap(6.)
+            .child(glyph(SWITCH, theme::MUTED))
+            .child(
+                text(destination)
+                    .font(type_scale::control())
+                    .color(color(theme::TEXT))
+                    .min_w(0.)
+                    .truncate()
+                    .help_when_truncated(destination),
+            )
             .label(format!("Space destination, {destination}"))
             .border(1.0, color(theme::BORDER))
             .checked(draft.new_session)
@@ -397,16 +445,18 @@ pub(crate) fn view(
             })
             .on_input_key(directory_key)
     };
-    let choose = chrome_button(
-        "launch-choose-repo",
-        "Choose repo…",
-        false,
-        repositories::for_launch,
-    )
-    .h(choice_height)
-    .border(1.0, color(theme::BORDER))
-    .press_on_return()
-    .disable_action_if(draft.pending);
+    let choose =
+        controls::secondary_button("launch-choose-repo", "", touch, repositories::for_launch)
+            .h(field_height)
+            .label("Choose repo…")
+            .gap(6.)
+            .child(glyph(FOLDER, theme::MUTED))
+            .child(
+                text("Choose repo…")
+                    .font(type_scale::control())
+                    .color(color(theme::TEXT)),
+            )
+            .disable_action_if(draft.pending);
     let directory = col()
         .gap(5.0)
         .child(label("Working directory on Rex"))
@@ -418,7 +468,7 @@ pub(crate) fn view(
                 .child(choose.w_full())
         } else {
             row()
-                .gap(8.0)
+                .gap(6.0)
                 .items_center()
                 .child(cwd.grow(1.0))
                 .child(choose)
@@ -457,7 +507,8 @@ pub(crate) fn view(
     // its caret can move behind the fixed action bar when the keyboard opens.
     let prompt_error = draft.prompt_error();
     let show_label = !touch || field_space >= 68.0 || prompt_error.is_some();
-    let editor = auto_grow(prompt, 4, 12);
+    // Leave room for the form insets on a short laptop at 125% scale.
+    let editor = auto_grow(prompt, 4, if field_space < 420.0 { 10 } else { 12 });
     let editor = if field_space < 240.0 {
         let available = (field_space - if show_label { 24.0 } else { 0.0 }).max(1.0);
         editor.min_h(available.min(64.0)).max_h(available)
@@ -512,7 +563,7 @@ pub(crate) fn view(
         let mut mode = row()
             .items_center()
             .flex_wrap()
-            .gap(7.0)
+            .gap(6.0)
             .role("group")
             .label("Review depth");
         for (depth, title, key) in [
@@ -610,8 +661,26 @@ pub(crate) fn view(
         .w_full()
         .h(ACTIONS_HEIGHT)
         .px(content_pad)
-        .gap(if narrow { 4.0 } else { 8.0 })
+        .gap(if narrow { 4.0 } else { 6.0 })
         .items_center()
+        .children(
+            (!touch && width >= 420. && !draft.pending && reason.is_none()).then(|| {
+                let shortcut = if cfg!(target_os = "macos") {
+                    "⌘ Return"
+                } else {
+                    "Ctrl+Enter"
+                };
+                label(format!(
+                    "{shortcut} to {}",
+                    if draft.shell || draft.reuse_review {
+                        "open"
+                    } else {
+                        "start"
+                    }
+                ))
+                .font(type_scale::metadata().mono())
+            }),
+        )
         .child(el().grow(1.0));
     if draft.pending {
         actions = actions.child(
@@ -625,11 +694,12 @@ pub(crate) fn view(
         );
     } else {
         actions = actions
-            .child(
-                chrome_button("launch-cancel", "Cancel", false, State::cancel_launch)
-                    .press_on_return()
-                    .h(choice_height),
-            )
+            .child(controls::secondary_button(
+                "launch-cancel",
+                "Cancel",
+                touch,
+                State::cancel_launch,
+            ))
             .child(with_availability(
                 primary_button(
                     "launch-start",
@@ -642,25 +712,18 @@ pub(crate) fn view(
                     },
                     State::submit_launch,
                 )
-                .min_w(if touch { 64.0 } else { 0.0 })
+                .min_w(if narrow { 64.0 } else { 80.0 })
                 .px(if narrow { 6.0 } else { 10.0 })
                 .h(target_size(touch, 30.0)),
                 reason.is_none(),
             ));
     }
 
-    let title = row()
+    let title = controls::dialog_header(heading, short || narrow, touch)
         .h(header_height)
-        .px(14.0)
-        .gap(9.0)
-        .items_center()
-        .child(
-            text(heading)
-                .font(font(16.0, 650.0))
-                .color(color(theme::TEXT))
-                .min_w(0.0)
-                .truncate(),
-        )
+        .pl(content_pad)
+        .pr(content_pad)
+        .gap(6.)
         .children(reason.map(|message| {
             label(message)
                 .key("launch-unavailable")

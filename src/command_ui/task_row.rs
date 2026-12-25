@@ -247,6 +247,20 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
     if tab.wait.is_some() {
         menu = menu.item(PopupItem::new("return-task-wait", "Return from wait").enabled(can_wait));
     }
+    // Rex can identify an agent before Collie has a conversation it can resume.
+    // Never fall back to closing the process when that conversation is missing.
+    let owner = s.active_terminal_agent(target);
+    let archive_owner = owner.filter(|agent| !agent.background_viewer).map(|agent| agent.id.clone());
+    if !owner.is_some_and(|agent| agent.background_viewer) {
+        let online = super::tabs::actions::space_online(s, &target.session);
+        let title = match (online, archive_owner.is_some()) {
+            (false, _) => "Archive session (offline)",
+            (_, false) => "Archive session (untracked)",
+            _ => "Archive session…",
+        };
+        menu = menu.item(PopupItem::new("archive-task", title)
+            .enabled(online && archive_owner.is_some()));
+    }
     menu = menu.separator().item(if tab.pinned(s) {
         PopupItem::new("unpin-task", "Unpin")
     } else {
@@ -258,13 +272,6 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
                 menu = menu.item(PopupItem::new(id, label));
             }
         }
-    }
-    let archive_owner = s.active_terminal_agent(target)
-        .filter(|agent| !agent.background_viewer)
-        .map(|agent| agent.id.clone());
-    if archive_owner.is_some() {
-        menu = menu.separator().item(PopupItem::new("archive-task", "Archive session…")
-            .enabled(super::tabs::actions::space_online(s, &target.session)));
     }
     let target = target.clone();
     let anchor = if s.compact_layout {
