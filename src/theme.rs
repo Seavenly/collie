@@ -200,6 +200,7 @@ palette! {
     ANSI_BRIGHT_CYAN: AnsiBrightCyan = ["#a4e5ef", "#a1e1df", "#a7e0d7", "#135869", "#b3e6f5", "#97e9d1", "#a0dfe9", "#9cf0ff", "#a8ede0", "#004f67"];
     SYNTAX_COMMENT: SyntaxComment = ["#c9c6de", "#cbdad3", "#e2d0c3", "#4e4651", "#cececf", "#c6d0c4", "#c8c093", "#c6d9f4", "#ebd1c9", "#354b61"];
     SYNTAX_STRING: SyntaxString = ["#a3cfb5", "#91cfb9", "#a7c9b2", "#356337", "#95cb99", "#75dc62", "#a4c882", "#83dcbc", "#b6daa1", "#006253"];
+    INLINE_CODE_BG: InlineCodeBackground = ["#43405c", "#37474b", "#51413c", "#e0d7cd", "#424247", "#334234", "#3e4051", "#293e5b", "#503448", "#cedff0"];
     SYNTAX_LITERAL: SyntaxLiteral = ["#f6c177", "#e6bd79", "#f0ca93", "#784d1d", "#ebc278", "#e8c887", "#e6c384", "#f6c77a", "#ffd089", "#804807"];
     SYNTAX_KEYWORD: SyntaxKeyword = ["#d1b2f4", "#c0bbed", "#d1b4d7", "#69467c", "#c9b7e9", "#c8b7e1", "#c5b4dc", "#cab5ff", "#e7aeec", "#6c4096"];
     SYNTAX_NAME: SyntaxName = ["#b7c9f4", "#b4d4ed", "#b6c9e8", "#435a83", "#b9c6ea", "#a5c8ed", "#aec5eb", "#95cfff", "#bdcafb", "#23558c"];
@@ -303,6 +304,9 @@ mod tests {
 
     #[test]
     fn markdown_remains_legible_across_themes() {
+        check(INLINE_CODE_BG, PANEL, 1.25);
+        check(SYNTAX_LITERAL, INLINE_CODE_BG, 4.5);
+        check(INFO, INLINE_CODE_BG, 4.5);
         for theme in Theme::ALL {
             for other in [TEXT, PROSE, ACCENT_TEXT, IRIS, LINK, INFO, SYNTAX_LITERAL] {
                 assert_ne!(STRONG.in_theme(theme), other.in_theme(theme), "{theme:?}: {other:?}");

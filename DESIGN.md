@@ -333,7 +333,9 @@ headings. Keep headings larger than body text so they remain distinct
 from bold sentences even without color. Use the dedicated `STRONG` color and
 heavier weight for bold. Choose a hue distinct from headings, prose, links,
 italics and inline code in every theme. Use iris for italics and the literal
-color for inline code. Keep links underlined. Chat can distinguish a file reference
+color for inline code. Give inline code 5 points of padding and its own
+background with at least 1.25:1 contrast against the panel. Inset fenced code
+16 points horizontally and 14 vertically. Keep links underlined. Chat can distinguish a file reference
 from a command when the path resolves against the current agent directory.
 Use the review syntax palette for fenced code and keep literal diff signs
 alongside the addition and deletion colors. Preserve the Markdown source
