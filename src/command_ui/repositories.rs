@@ -756,7 +756,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .min_w(0.0)
         .grow(1.0);
     let mut controls = row()
-        .h(if inline { 20.0 } else if touch { 47.0 } else { 43.0 })
+        .h(if inline { 20. } else { controls::action_row_height(touch, 27., height < 240.) })
         .px(12.0)
         .gap(8.0)
         .items_center()
