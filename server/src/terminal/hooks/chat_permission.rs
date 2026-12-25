@@ -22,6 +22,24 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+// Darwin limits a Unix socket address to 103 path bytes. Keep the socket
+// inside the private state directory, using a temporary private alias only
+// during bind/connect when the absolute address is too long.
+fn with_socket_path<T>(
+    path: &Path,
+    open: impl FnOnce(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    if path.as_os_str().len() <= 103 {
+        return open(path);
+    }
+    let alias = tempfile::Builder::new()
+        .prefix("collie-")
+        .tempdir_in("/tmp")?;
+    let link = alias.path().join("chat");
+    std::os::unix::fs::symlink(path.parent().unwrap().canonicalize()?, &link)?;
+    open(&link.join(path.file_name().unwrap()))
+}
+
 const IO: Duration = Duration::from_millis(500);
 fn leased(root: &Path, agent: &str) -> bool {
     root.join("chat")
@@ -81,7 +99,7 @@ impl Prompt {
             return None;
         }
         let path = hook.root.join("chat").join(format!("p-{question}"));
-        let socket = UnixListener::bind(&path).ok()?;
+        let socket = with_socket_path(&path, |p| UnixListener::bind(p)).ok()?;
         socket.set_nonblocking(true).ok()?;
         Some(Self {
             path,
@@ -171,7 +189,7 @@ pub(crate) async fn handle(service: &Service, request: Request) -> Result<Respon
         ensure!(commands::valid(question) && leased(&root,agent) &&
             db.prepare("SELECT 1 FROM active_questions WHERE id=? AND agent=? AND kind='approval' AND resolved IS NULL")?.exists(params![question,agent])?);
         let code=match action{"watch"=>b'?',"terminal"=>b'T',"allow"=>b'Y',"deny"=>b'N',_=>anyhow::bail!("Invalid action")};
-        let mut stream=UnixStream::connect(dir.join(format!("p-{question}")))?;
+        let mut stream=with_socket_path(&dir.join(format!("p-{question}")), |p| UnixStream::connect(p))?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(IO))?;
         stream.write_all(&[code])?;

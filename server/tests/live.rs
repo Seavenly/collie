@@ -791,7 +791,9 @@ async fn epic_sources_reuse_links_and_survive_rollback() -> Result<()> {
 
 #[tokio::test]
 async fn chat_scopes_incremental_reads_to_the_verified_agent() -> Result<()> {
-    let root = support::tempdir()?;
+    // Force the long-address path even on Linux with a short TMPDIR.
+    let parent = support::tempdir()?;
+    let root = tempfile::Builder::new().prefix(&"x".repeat(90)).tempdir_in(parent.path())?;
     let (mut child, address) = start(root.path()).await?;
     let status = isolated("python3", root.path())
         .args(["tests/chat.py", &address, env!("CARGO_BIN_EXE_collie-server")])
