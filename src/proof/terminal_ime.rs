@@ -41,7 +41,8 @@ struct Pane {
 }
 
 fn select(rt: &mut Runtime<State>, pane: &Pane) -> Result<()> {
-    tap(rt, &format!("terminal-tab/{}", pane.block))?;
+    let row = if rt.state.compact_layout { "terminal-tab" } else { "block" };
+    tap(rt, &format!("{row}/{}", pane.block))?;
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.target.block == pane.block && frame.contents().contains("IME_FIXTURE_READY")

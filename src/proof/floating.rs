@@ -413,10 +413,7 @@ fn prove_minimized_navigation(
     floating: &Target,
     scratch: &str,
 ) -> Result<()> {
-    let window = owner_window(&rt.state, tiled)
-        .context("Missing split window")?
-        .window_id
-        .clone();
+    let row = crate::command_ui::tabs::key_for(&rt.state, tiled);
     let other = fixture
         .other_space
         .as_ref()
@@ -424,9 +421,9 @@ fn prove_minimized_navigation(
     for (route, away, away_block, back, marker) in [
         (
             "tab",
-            format!("terminal-tab/{scratch}"),
+            format!("block/{scratch}"),
             scratch,
-            format!("terminal-window/{window}"),
+            row,
             "FIRST_KEY_FROM_TAB",
         ),
         (

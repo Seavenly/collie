@@ -18,6 +18,21 @@ pub(super) fn run(
     let terminal = format!("block/{shell}");
     let selected = rt.state.snapshot.selected.clone();
     ensure!(rt.find(&terminal).is_none() && rt.find("terminal-tab-scroll/all-shells").is_none());
+    let home_pill = format!("space-pill/{agent}");
+    let remote_pill = format!("space-pill/{other}");
+    ensure!(rt.find(&home_pill).is_none() && rt.find(&remote_pill).is_some(),
+        "Only custom Spaces should have a leading pill");
+    rt.set_viewport((412., 800.), 1.);
+    step(rt);
+    tap(rt, "mobile-sessions")?;
+    for _ in 0..24 {
+        step(rt);
+    }
+    ensure!(rt.find(&home_pill).is_none() && rt.find(&remote_pill).is_some());
+    screenshot(rt, &dir.join("phone-custom.png"))?;
+    tap(rt, "close-compact-drawer")?;
+    rt.set_viewport((1360., 840.), 1.);
+    step(rt);
     laptop_scale(rt, true);
     screenshot(rt, &dir.join("agents.png"))?;
     return_on(rt, "space-filter")?;
@@ -79,6 +94,17 @@ pub(super) fn run(
         .unwrap()
         .session_id
         .clone();
+    // Make the empty Space the default. The former default must gain
+    // a move control without any agent moving or losing focus.
+    tap(rt, "space-filter")?;
+    let (x, y) = rt.find(&format!("space/{design}")).context("New Space")?;
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    step(rt);
+    rt.resolve_popup(Some("default-space"))?;
+    step(rt);
+    tap(rt, "space-filter-done")?;
+    ensure!(rt.find(&home_pill).is_some() && rt.state.snapshot.selected == selected);
     tap(rt, &format!("task-space/{other}"))?;
     rt.resolve_popup(Some(&format!("transfer/{design}")))?;
     wait(rt, |s| {
@@ -88,6 +114,7 @@ pub(super) fn run(
     })
     .context("Move a background agent without changing focus")?;
     ensure!(rt.state.snapshot.selected == selected);
+    ensure!(rt.find(&remote_pill).is_none(), "Moving into the default removes the pill");
     let (x, y) = rt.find(&terminal).context("Background terminal")?;
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
@@ -113,6 +140,9 @@ pub(super) fn run(
             && crate::command_ui::split::visible(s)
     })
     .context("Open shell next to the agent")?;
+    ensure!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|key|
+        key.starts_with("terminal-tab-scroll/"))), "Wide shell view repeated the terminal list");
+    screenshot(rt, &dir.join("wide-shell.png"))?;
     let split = rt.state.snapshot.selected.clone().unwrap();
     tap(rt, &format!("task-space/{agent}"))?;
     rt.resolve_popup(Some("transfer-new"))?;

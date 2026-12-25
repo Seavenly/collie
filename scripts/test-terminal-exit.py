@@ -186,7 +186,7 @@ with open(trace, "ab", buffering=0) as output:
                 def window(label, layout):
                     return {"window_label": label, "layout": layout}
 
-                home = rpc("session.create", {"label": "Home scope", "initial_windows": [
+                home = rpc("session.create", {"label": "collie" if mode == "spaces" else "Home scope", "initial_windows": [
                     window("Claude only", pane("Claude only", "claude-code")),
                     window("West shell", pane("West shell")),
                     window("Codex only", pane("Codex only", "codex")),
@@ -194,7 +194,7 @@ with open(trace, "ab", buffering=0) as output:
                     window("Agent with shell", {"split": {"direction": "horizontal",
                         "before": pane("Mixed shell"), "after": pane("Mixed Codex", "codex")}}),
                 ]})
-                remote = rpc("session.create", {"label": "Remote scope", "initial_windows": [
+                remote = rpc("session.create", {"label": "playground" if mode == "spaces" else "Remote scope", "initial_windows": [
                     window("Remote shell", pane("Remote shell")),
                     window("Remote Codex", pane("Remote Codex", "codex")),
                 ]})

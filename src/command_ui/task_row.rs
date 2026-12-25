@@ -682,6 +682,8 @@ pub(super) fn compact(
                 .w_full()
                 .items_center()
                 .gap(4.0)
+                .children((!s.command.preferences.by_space && !super::CommandView::default_space(s, &tab.space.session_id))
+                    .then(|| sidebar::spaces::owner_mark(s, tab)))
                 .child(
                     text(tab.title())
                         .key(format!("compact-task-title/{}", tab.block.block_id))
@@ -746,9 +748,19 @@ pub(super) fn compact(
 pub(super) struct Layout {
     pub width: f32,
     pub touch: bool,
+    mixed_hosts: bool,
+    flat_terminals: bool,
 }
 
 impl Layout {
+    pub(super) fn new(s: &State, catalog: &super::Catalog<'_>, width: f32, touch: bool) -> Self {
+        let mut servers = catalog.all()
+            .filter(|tab| tab.group.is_some() && s.command.includes_space(&tab.space.session_id))
+            .map(|tab| collie::server_id::server_of(&tab.space.session_id));
+        let mixed_hosts = servers.next().is_some_and(|first| servers.any(|id| id != first));
+        Self { width, touch, mixed_hosts, flat_terminals: sidebar::agent_mode(s, catalog) }
+    }
+
     pub(super) fn host(self, s: &State, name: &str) -> El {
         server_badge(s, name, self.width < 220.)
     }
@@ -774,11 +786,14 @@ pub(super) fn view(
     );
     let signal = signal(tab);
     let approval = tab.questions.latest_approval;
-    // Keep the request or wait preview readable on small displays.
-    let has_status = second_line(tab);
-    let show_owner = tab.group.is_some() && !s.command.preferences.by_space
-        && (!has_status || (layout.width >= 230. && (!crate::servers::multiple(s) || layout.width >= 310.)));
-    let show_meta = show_owner || has_status;
+    let show_meta = second_line(tab);
+    let show_owner = !super::CommandView::default_space(s, &tab.space.session_id)
+        && if tab.group.is_none() {
+            layout.flat_terminals
+        } else {
+            !s.command.preferences.by_space
+        };
+    let pill = || sidebar::spaces::owner(s, tab, (layout.width * 0.25).min(78.), layout.touch);
     let narrow_approval = approval.is_some() && layout.width < 210.0;
     let indicator = status_mark(
         tab,
@@ -790,7 +805,7 @@ pub(super) fn view(
     let pull = pull_ref(&tab.pulls);
     let detail = description(tab, signal.as_deref(), pull.as_ref());
     let server = crate::servers::label(s, &target);
-    let badge = || server.map(|name| {
+    let badge = || server.filter(|_| tab.group.is_none() || layout.mixed_hosts).map(|name| {
         layout.host(s, name).key(format!("task-server/{target_id}"))
     });
     let title = text(row_title)
@@ -810,6 +825,7 @@ pub(super) fn view(
         .min_w(0.0)
         .gap(5.0)
         .items_center()
+        .children((show_owner && tab.group.is_some()).then(pill))
         .child(title.w(0.0).grow(1.0))
         .children((tab.group.is_none() || !show_meta).then(badge).flatten())
         .children(shortcut.filter(|_| tab.group.is_none()).map(number));
@@ -990,10 +1006,6 @@ pub(super) fn view(
                     .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
                     .items_center()
                     .gap(4.)
-                    .children(show_owner.then(|| {
-                        let width = if has_status { layout.width * 0.29 } else { layout.width * 0.55 };
-                        sidebar::spaces::owner(s, tab, width, layout.touch)
-                    }))
                     .child(status)
                     .children(badge())
             }));
@@ -1013,7 +1025,7 @@ pub(super) fn view(
         .h(sidebar::touch_target(
             layout.touch,
             if tab.group.is_some() {
-                if show_meta { order::ROW_HEIGHT } else { order::LINE_HEIGHT }
+                if show_meta { order::ROW_HEIGHT } else if s.compact_layout { 32. } else { order::LINE_HEIGHT }
             } else {
                 sidebar::SHELL_ROW
             },
@@ -1044,6 +1056,13 @@ pub(super) fn view(
                 }),
         )
         .children(indicator)
+        .children((show_owner && tab.group.is_none()).then(|| {
+            if layout.width < 170. {
+                sidebar::spaces::owner_mark(s, tab)
+            } else {
+                pill()
+            }
+        }))
         .child(contents.grow(1.0))
         .children(link);
 

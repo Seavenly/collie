@@ -165,6 +165,15 @@ pub(super) fn plain_tabs<'a>(
 
 pub(crate) fn key_for(s: &State, target: &Target) -> String {
     let catalog = Catalog::new(s);
+    if !s.compact_layout {
+        let anchor = catalog.spaces.iter()
+            .find(|(space, _)| space.session_id == target.session)
+            .and_then(|(space, tabs)| plain_tabs(s, space, tabs).into_iter()
+                .find(|tab| tab.target.block.block_id == target.block)
+                .map(|tab| tab.anchor))
+            .unwrap_or(&target.block);
+        return format!("block/{anchor}");
+    }
     catalog
         .spaces
         .iter()
@@ -178,18 +187,24 @@ pub(crate) fn key_for(s: &State, target: &Target) -> String {
         .unwrap_or_else(|| format!("terminal-tab/{}", target.block))
 }
 
+pub(super) fn includes_shells(s: &State, id: &str) -> bool {
+    s.command.includes_space(id) && (s.command.preferences.shell_tabs_all_spaces
+        || s.snapshot.selected.as_ref().is_none_or(|t| t.session == id))
+}
+
 fn visible_tabs<'a>(
     s: &State,
     catalog: &'a Catalog<'a>,
-    current_space: Option<&str>,
 ) -> Vec<WindowTab<'a>> {
-    let all_shells = s.command.preferences.shell_tabs_all_spaces;
-    catalog
-        .spaces
-        .iter()
-        .filter(|(space, _)| s.command.includes_space(&space.session_id)
-            && (all_shells || current_space == Some(space.session_id.as_str())))
-        .flat_map(|(space, tabs)| window_tabs(s, space, tabs))
+    catalog.spaces.iter()
+        .filter(|(space, _)| includes_shells(s, &space.session_id))
+        .flat_map(|(space, tabs)| {
+            if s.compact_layout {
+                window_tabs(s, space, tabs)
+            } else {
+                plain_tabs(s, space, tabs)
+            }
+        })
         .filter(|tab| tab.has_shell)
         .collect()
 }
@@ -347,9 +362,8 @@ pub(crate) fn view(
     let current = space.map(|space| space.session_id.as_str());
     // The sidebar already lists shells. Check the focused pane because
     // a split window can contain both an agent and a shell.
-    let show_strip = show_strip
-        && ((!touch && s.command.preferences.terminals_open)
-            || !catalog.all().any(|tab| tab.is_current(s) && tab.group.is_some()));
+    let show_strip = show_strip && s.compact_layout
+        && !catalog.all().any(|tab| tab.is_current(s) && tab.group.is_some());
     let tall = touch_toolbar || (show_strip && touch);
     let narrow = !show_strip && touch && super::terminal_tools::narrow_touch_toolbar(s);
     let tools = current.map(|session| new_terminal(session, tall, narrow));
@@ -362,7 +376,7 @@ pub(crate) fn view(
         return (None, inline);
     }
     let all_shells = s.command.preferences.shell_tabs_all_spaces;
-    let tabs = visible_tabs(s, catalog, current);
+    let tabs = visible_tabs(s, catalog);
     if tabs.is_empty() {
         return (None, tools);
     }
@@ -453,25 +467,15 @@ fn new_terminal(session: &str, tall: bool, narrow: bool) -> El {
 }
 
 pub(super) fn numbered_target(s: &State, index: usize) -> Option<Target> {
-    let current = s
-        .snapshot
-        .selected
-        .as_ref()
-        .map(|target| target.session.as_str());
     let catalog = Catalog::new(s);
-    visible_tabs(s, &catalog, current)
+    visible_tabs(s, &catalog)
         .get(index)
         .map(|tab| tab.target.id())
 }
 
 pub(super) fn step(s: &mut State, next: bool, tx: &mut Tx) {
-    let current_space = s
-        .snapshot
-        .selected
-        .as_ref()
-        .map(|target| target.session.as_str());
     let catalog = Catalog::new(s);
-    let tabs = visible_tabs(s, &catalog, current_space);
+    let tabs = visible_tabs(s, &catalog);
     if tabs.is_empty() {
         return;
     }
