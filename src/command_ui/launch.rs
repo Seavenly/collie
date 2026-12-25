@@ -25,6 +25,45 @@ fn glyph(path: &str, ink: theme::Role) -> El {
         .a11y_hidden()
 }
 
+// 24-unit paths from Lobe Icons (claude-color.svg and codex.svg).
+// https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons
+fn provider_icon(provider: Option<Provider>, selected: bool) -> El {
+    let shape = rune::Shape::new().view_box(24., 24.);
+    let logo = match provider {
+        Some(Provider::Claude) => shape.fill_svg(
+            include_str!("../../assets/providers/claude.path"),
+            color("#D97757"),
+        ),
+        Some(Provider::Codex) => shape.fill_svg_gradient_with(
+            include_str!("../../assets/providers/codex.path"),
+            rune::FillRule::EvenOdd,
+            rune::ShapeGradient::linear(
+                [12., 0.],
+                [12., 24.],
+                [
+                    (0., color("#B1A7FF")),
+                    (0.5, color("#7A9DFF")),
+                    (1., color("#3941FF")),
+                ],
+            ),
+        ),
+        None => {
+            return glyph(
+                "M2 3L7 8L2 13 M8 13H14",
+                if selected {
+                    theme::ACCENT
+                } else {
+                    theme::MUTED
+                },
+            );
+        }
+    };
+    rune::canvas(logo)
+        .size(16., 16.)
+        .shrink_by(0.)
+        .a11y_hidden()
+}
+
 const FOLDER: &str =
     "M1.5 4Q1.5 3 2.5 3H6L8 5H13.5Q14.5 5 14.5 6V12Q14.5 13 13.5 13H2.5Q1.5 13 1.5 12Z";
 const SWITCH: &str = "M2 5H14L11 2 M14 11H2L5 14";
@@ -221,20 +260,46 @@ fn choose_server(s: &mut State, id: &str, tx: &mut Tx) {
 fn destination(s: &State, height: f32, width: f32) -> El {
     let draft = &s.launch;
     let fixed = draft.split.is_some() || draft.review.is_some() || draft.from_triage;
-    let mut picker = row().items_center().flex_wrap().gap(6.0)
-        .role("group").label("Destination server").child(label("Server"));
+    let mut picker = row()
+        .items_center()
+        .flex_wrap()
+        .gap(6.0)
+        .role("group")
+        .label("Destination server")
+        .child(label("Server"));
     for server in crate::servers::list(s) {
         let id = server.id;
         let selected = draft.server == id;
-        if fixed {
-            if selected { picker = picker.child(label(&server.name)); }
+        if (fixed || !server.enabled) && !selected {
             continue;
         }
-        if !server.enabled && !selected { continue; }
-        let key = format!("launch-server/{id}");
-        picker = picker.child(chrome_button(&key, &server.name, selected, move |s,tx| choose_server(s, &id, tx))
-            .h(height).max_w(width).border(1.0, color(theme::BORDER)).checked(selected)
-            .disable_action_if(draft.pending || !server.enabled).press_on_return());
+        let style = crate::servers::style(s, Some(&id));
+        let name = text(&server.name)
+            .font(type_scale::control())
+            .color(color(style.ink()))
+            .min_w(0.)
+            .truncate_middle();
+        let host = if fixed {
+            row().items_center()
+        } else {
+            let key = format!("launch-server/{id}");
+            chrome_button(&key, "", selected, move |s, tx| choose_server(s, &id, tx))
+                .label(&server.name)
+                .h(height)
+                .border(
+                    1.,
+                    color(if selected { style.ink() } else { theme::BORDER }),
+                )
+                .checked(selected)
+                .disable_action_if(draft.pending || !server.enabled)
+        };
+        picker = picker.child(
+            host.max_w(width)
+                .gap(6.)
+                .child(crate::connection_ui::device_icon(style))
+                .child(name)
+                .help(&server.name),
+        );
     }
     picker
 }
@@ -301,18 +366,10 @@ pub(crate) fn view(
         } else {
             "Terminal type"
         });
-    for (provider, key, path) in [
-        (
-            Some(Provider::Claude),
-            "choose-claude",
-            "M8 1.5V14.5 M1.5 8H14.5 M3.4 3.4L12.6 12.6 M3.4 12.6L12.6 3.4 M5.5 2L10.5 14 M2 5.5L14 10.5 M2 10.5L14 5.5 M5.5 14L10.5 2",
-        ),
-        (
-            Some(Provider::Codex),
-            "choose-codex",
-            "M5 4L1.5 8L5 12 M11 4L14.5 8L11 12 M9 2.5L7 13.5",
-        ),
-        (None, "choose-shell", "M2 3L7 8L2 13 M8 13H14"),
+    for (provider, key) in [
+        (Some(Provider::Claude), "choose-claude"),
+        (Some(Provider::Codex), "choose-codex"),
+        (None, "choose-shell"),
     ] {
         if provider.is_none() && draft.review.is_some() {
             continue;
@@ -335,16 +392,7 @@ pub(crate) fn view(
         .role("radio")
         .checked(selected)
         .disable_action_if(draft.pending)
-        .children((!narrow).then(|| {
-            glyph(
-                path,
-                if selected {
-                    theme::ACCENT
-                } else {
-                    theme::MUTED
-                },
-            )
-        }))
+        .children((!narrow).then(|| provider_icon(provider, selected)))
         .child(
             text(title)
                 .font(type_scale::control())
