@@ -1052,6 +1052,50 @@ from provider dialogs and handwritten asks have their own lifecycle.
 short excerpt from the provider's latest completed reply. The host keeps at
 most 60 reply excerpts.
 
+### Chat with a running agent
+
+Open a tracked Claude Code or Codex task in Command and choose **Chat**.
+On the cover screen, use the speech bubble or **Terminal actions → Open chat**.
+The command palette also offers **Open chat**. Choose **Terminal** to return
+to the same Rex block. Switching views keeps your draft and the terminal size.
+
+Collie remembers the view and reading position per task on this device.
+Choose **Start new tasks in Chat** in the palette or Chat menu to change
+the default. Opening a completion notification takes you to the latest
+reply. In Archive, **Read chat** opens the retained log without resuming it.
+
+- **Find** shows a timeline of prompts. Type to search messages and tool
+  output across the log. Continue the search in batches on long sessions.
+  Select a result to jump there. **Latest** returns to the live end.
+- Expand a tool to inspect its input, patch or output. **Hide tools** keeps
+  failures visible. **Activity** shows delegated work. **Changes** groups
+  recorded edits by file. Use Review for the current staged or unstaged
+  diff and comments. Recorded edits may have failed or been reverted.
+- Open the message menu to copy or save a message. **Quote** adds selected
+  text or a message to the draft. Code blocks have their own copy control.
+  Inspect attachments before sending and open report previews for details.
+- Delivery to Rex and a matching prompt in the provider log are separate
+  confirmations. Collie never automatically resends an uncertain message.
+  **Stop** sends Escape to the working agent.
+- Use the existing decision editor for Collie questions. **Answer approvals
+  in Chat** opts this task into one-time approval or denial while Chat is
+  open. Start a fresh provider session with updated hooks for this feature.
+  A matching hook waits up to 24 seconds. Choose **Use Terminal** for other
+  choices. Unsupported, expired and unmatched prompts use Terminal.
+
+Chat requires a matching Collie Server with transcript support on that host.
+It reads completed records from the agent’s local conversation log while the
+view is active. A reply can appear after it finishes streaming in Terminal.
+Hooks supply activity and requests. Rex delivers your input. Opening Chat
+does not launch a second agent or call a model.
+
+Conversation text, tool output and images can contain private information.
+The server accepts a tracked agent ID and checks the provider session and
+working directory. It serves bounded pages over the authenticated connection.
+Chat keeps a window in memory. Quoted text follows the usual draft storage
+rules. If the log is missing, ambiguous or unsupported, use Terminal.
+Very large records may be skipped and long outputs shortened.
+
 ### Catch up on demand
 
 In Command, choose **Catch up on this session** in the command palette
@@ -1533,8 +1577,10 @@ The solid reply bubble beside a task shows it has open questions. Hover for
 the count or click to open the oldest question in Activity. An approval keeps
 its own preview below the task name.
 Press **A** on a task row to open its latest approval or oldest question.
-Claude and Codex approval cards open the terminal where you can answer the
-prompt. HQ clears the card when the matching tool finishes or its turn ends.
+Claude and Codex approval cards open the terminal by default. With
+**Answer approvals in Chat** enabled for a task, a matching live request
+can also be answered once in Chat. Unanswered cards clear when the
+matching tool finishes or its turn ends.
 
 HQ records the conversation ID for tracked interactive agents. To start an
 agent yourself from Rex, use the Claude settings above, or run

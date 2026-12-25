@@ -21,6 +21,44 @@ Check the active agent and shortcut numbers while selecting multiple Spaces.
 Verify that attention outside the filter stays discoverable, background moves
 preserve focus, and a split moves together with its active pane intact.
 
+## Native Chat
+
+Run the server workspace suite and the client library tests. With Rex on
+PATH, build both binaries and run these checks with paths to the local builds.
+Use a temporary directory for the captures and demo home.
+
+```sh
+cargo test --locked --manifest-path server/Cargo.toml --workspace
+cargo test --locked --lib
+cargo build --locked --bin collie
+cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
+captures=$(mktemp -d)
+mkdir "$captures/home"
+HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
+  target/debug/collie --proof "$captures/demo"
+python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
+```
+
+The live check uses disposable Rex and Collie Server instances, synthetic
+provider records and a recording process. Check both providers for history,
+image decode, a historical subagent result and a jump back more than
+100 messages. Sending the same prompt from history must return to the
+live end, acknowledge only the new prompt and show one response before
+returning to Rex. The server suite also exercises live permission
+hooks against mismatched IDs, repeat answers and handoff to Terminal.
+Inspect phone, narrow, keyboard, fold and wide captures. Check that an
+approval returns to Terminal with the draft intact. Inspect saved messages,
+search excerpts, changes, activity and the one-time permission panel.
+Open an archived chat without resuming it. Check that the composer and
+live actions are absent. Verify completion routing, bookmarks and reading
+position across a task switch and app restart.
+
+On a device, change folds mid-draft, background and resume during a turn,
+scroll back across several pages and jump to Latest. Check selection, links,
+a disconnected host, a replaced transcript and switching between hosts
+with identically named tasks. Verify that an outstanding permission prompt
+receives no text from Chat and that a stale retry cannot cross tasks.
+
 ## 0.2.208 - Fold sizing, task actions and background reads
 
 The signed ARM64 and x86_64 builds use code 210 and the previous

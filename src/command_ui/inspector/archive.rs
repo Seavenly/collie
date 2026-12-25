@@ -349,6 +349,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     }
     let id = agent.id.clone();
     let name_id = id.clone();
+    let read_id = id.clone();
     let online = s.hq_worker.is_some();
     card.child(
         row()
@@ -356,6 +357,10 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
             .w_full()
             .flex_wrap()
             .gap(6.0)
+            .child(with_availability(
+                chrome_button(&format!("archive-chat/{read_id}"), "Read chat", false,
+                    move |s, tx| crate::chat::archived(s, &read_id, archived_at, tx))
+                    .h(target_size(touch, 26.0)).press_on_return(), online && !agent.archive_cleaning))
             .child(with_availability(
                 chrome_button(
                     &format!("agent-resume/{}", agent.id),

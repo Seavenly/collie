@@ -48,7 +48,7 @@ impl TouchSelection {
 // Keep both touch actions scoped to the terminal that opened the menu.
 // Screen copy is a drag-free alternative, including for screen readers.
 pub(crate) fn touch_actions(s: &State) -> Option<[El; 2]> {
-    if !s.compact_layout && !cfg!(target_os = "android") {
+    if crate::chat::visible(s) || (!s.compact_layout && !cfg!(target_os = "android")) {
         return None;
     }
     let visit = RoutedTerminal::Main(TerminalVisit::capture(s, input_target(s)?));

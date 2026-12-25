@@ -1,4 +1,4 @@
-//! Observe a request without answering it. Keep only the tool label and
+//! Record a request before offering it to a live Chat. Persist only its label and
 //! signature, so mixed Python/Rust hook pairs can resolve one another.
 use super::Hook;
 use anyhow::{Result, ensure};
@@ -18,26 +18,26 @@ impl Hook<'_> {
             .exists(params![self.address[0],self.address[1],prefix])?)
     }
 
-    pub(super) fn approval(&self, raw: &[u8]) -> Result<()> {
+    pub(super) fn approval(&self, raw: &[u8]) -> Result<Option<super::chat_permission::Prompt>> {
         let request = self.event == "PermissionRequest";
         let directory = self.root.join(format!("{}-permissions", self.provider));
         let marker = directory.join(self.address.join("_"));
         if !request && !marker.is_file() {
-            return Ok(());
+            return Ok(None);
         }
         let input = &self.payload["tool_input"];
         let (label, scope, input) = if self.provider == "codex" {
             let input = if matches!(self.tool, "Bash" | "apply_patch") {
                 let command = &input["command"];
                 if command.as_str().is_none_or(str::is_empty) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 command
             } else {
                 input
             };
             if request && self.db.prepare("SELECT 1 FROM agent_activity WHERE agent=? AND turn IS NOT NULL AND (turn<>? OR phase<>'working')")?
-                .exists(params![self.agent,self.turn])? {return Ok(())}
+                .exists(params![self.agent,self.turn])? {return Ok(None)}
             (
                 "Codex",
                 format!("{}:{}", self.conversation, self.turn),
@@ -45,7 +45,7 @@ impl Hook<'_> {
             )
         } else {
             if self.tool == "AskUserQuestion" || !input.is_object() {
-                return Ok(());
+                return Ok(None);
             }
             ("Claude", self.conversation.clone(), input)
         };
@@ -79,17 +79,19 @@ impl Hook<'_> {
                 } else {
                     "this tool"
                 };
+                let key = format!("{prefix}{}", Uuid::new_v4().simple());
                 self.ask(
-                    &format!("{prefix}{}", Uuid::new_v4().simple()),
+                    &key,
                     &format!("Approve {tool} in the {label} terminal."),
                     "approval",
                     None,
                 )?;
+                return Ok(super::chat_permission::Prompt::prepare(self, &key));
             }
         } else {
             self.clear_approvals(&prefix)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(super) fn clear_approvals(&self, prefix: &str) -> Result<()> {

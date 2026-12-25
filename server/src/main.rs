@@ -21,6 +21,18 @@ fn hook(provider: &str) -> Result<()> {
     std::io::stdin().lock().read_to_end(&mut bytes)?;
     use collie_server::terminal::hooks::Outcome;
     match collie_server::terminal::hooks::record(provider, &bytes)? {
+        Outcome::Permission(allowed) => {
+            let decision = if allowed {
+                serde_json::json!({"behavior":"allow"})
+            } else {
+                serde_json::json!({"behavior":"deny","message":"Denied in Collie Chat."})
+            };
+            let response = serde_json::json!({"hookSpecificOutput":{
+                "hookEventName":"PermissionRequest","decision":decision
+            }});
+            println!("{response}");
+            Ok(())
+        }
         Outcome::Context { event, text } => {
             let response = serde_json::json!({"hookSpecificOutput": {
                 "hookEventName": event,

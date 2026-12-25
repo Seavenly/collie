@@ -347,6 +347,7 @@ fn open_request_terminal(s: &mut State, tx: &mut Tx, id: &str) {
         .map(|question| question.target.clone());
     if let Some(target) = target {
         s.open_terminal(&target, tx);
+        s.chat = None;
         // An explicit prompt or terminal action outranks a saved report bookmark.
         #[cfg(collie_webview)]
         if s.html.open() && s.snapshot.selected.as_ref() == Some(&target) {

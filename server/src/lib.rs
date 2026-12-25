@@ -112,6 +112,9 @@ async fn dispatch(
     State((service, feed)): State<(Service, attention::Feed)>,
     request: Request,
 ) -> Result<Response, StatusCode> {
+    if request.method() == Method::POST && request.uri().path() == "/v1/chat/permission" {
+        return terminal::hooks::chat_permission::handle(&service, request).await;
+    }
     if (request.method() == Method::GET && request.uri().path() == "/v1/repos")
         || (request.method() == Method::POST && request.uri().path() == "/v1/repos/verify-folder")
     {
@@ -187,6 +190,21 @@ async fn dispatch(
         }
         if let Some(route) = cleanup::Route::parse(request.uri().path()) {
             return cleanup::get(&service, request, route).await;
+        }
+        if let Some(agent) = request
+            .uri()
+            .path()
+            .strip_prefix("/v1/agents/")
+            .and_then(|s| s.strip_suffix("/chat"))
+            .filter(|id| commands::valid(id))
+        {
+            return transcript::chat::get(
+                &service,
+                request.headers(),
+                agent,
+                request.uri().query().unwrap_or_default(),
+            )
+            .await;
         }
         if let Some(agent) = request
             .uri()

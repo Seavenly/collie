@@ -20,6 +20,10 @@ question once. This includes nonblocking requests at the end of a status
 update. Skip optional offers, rhetorical questions, tool approvals, and
 questions already captured by a native prompt. Keep working where possible.
 
+Collie Chat can answer a live provider permission request once when the
+user opts in. Leave approval to the user in Chat or Terminal. Never turn a
+permission request into a decision or send approval keys on the user's behalf.
+
 Give enough context for someone returning from another session. Explain
 the current behavior, stakes, tradeoffs and reason for your recommendation.
 Keep the question to one direct sentence. Start each option with the action

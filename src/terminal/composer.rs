@@ -93,6 +93,7 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
 fn send_text(s: &mut State, review: bool, target: &Target, text: String, tx: &mut Tx) {
     let (reply, receipt) = oneshot::channel();
     if super::compact_input(s, review, tx, TerminalInput::Submit(text.clone(), reply)) {
+        if !review { crate::chat::sent(s, target, &text, tx); }
         CommandView::mark_terminal_draft_unconfirmed(s, review, target);
         s.compact_submissions.push(Submission {
             review,
@@ -111,6 +112,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match submission.receipt.try_recv() {
             Err(oneshot::error::TryRecvError::Empty) => s.compact_submissions.push(submission),
             Ok(true) => {
+                if !submission.review { crate::chat::receipt(s,&submission.target,&submission.text,true); }
                 if !submission.draft_edited
                     && let Some(draft) =
                         drafts_mut(s, submission.review).get_mut(&submission.target)
@@ -123,6 +125,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(false) | Err(oneshot::error::TryRecvError::Closed) => {
+                if !submission.review { crate::chat::receipt(s,&submission.target,&submission.text,false); }
                 let active = match (submission.review, navigation::Layout::shown(s)) {
                     (true, navigation::Layout::Review) => {
                         s.review_agent_route().map(|route| &route.target)

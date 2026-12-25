@@ -32,7 +32,7 @@ pub struct Request {
     pub saved: Option<Saved>,
 }
 
-fn decode(bytes: &[u8]) -> Result<Content> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Content> {
     if matches!(
         image::guess_format(&bytes),
         Ok(ImageFormat::Png | ImageFormat::Jpeg)

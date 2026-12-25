@@ -363,7 +363,7 @@ impl WebLink {
         SessionLink::parse(&self.url).is_some()
     }
 
-    fn parse(url: &str) -> Option<Self> {
+    pub fn parse(url: &str) -> Option<Self> {
         if SessionLink::parse(url).is_some() {
             return Some(Self { url: url.to_owned(), authority: "Collie session".into() });
         }

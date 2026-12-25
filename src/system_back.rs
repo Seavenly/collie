@@ -53,6 +53,7 @@ pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx
         tx.focus_when_shown("terminal", false);
         return true;
     }
+    if crate::chat::back(s, tx) { return true; }
     // Let the Android host handle Back at the root of Command.
     false
 }

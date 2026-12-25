@@ -85,7 +85,8 @@ pub(super) fn view(
     (actions, actions_width): (El, f32),
     render_keys: impl FnOnce(f32) -> Option<(El, f32)>,
 ) -> El {
-    let terminal_height = (available_height - 47.0).max(COMPACT_HEIGHT);
+    let header = if crate::chat::visible(s) { 47.0 + 48.0 } else { 47.0 };
+    let terminal_height = (available_height - header).max(COMPACT_HEIGHT);
     // Ease from the short-window proportion to the roomy one without
     // jumping a text row when the moving keyboard crosses 460 points.
     let roomy = ((available_height - 360.0) / 200.0).clamp(0.0, 1.0);
@@ -202,11 +203,11 @@ pub(super) fn action_width(count: u8) -> f32 {
     f32::from(count) * (ACTION_HEIGHT + ACTION_GAP) - ACTION_GAP
 }
 
-pub(super) fn actions(image: Option<El>, keys: El, send: El) -> (El, f32) {
-    let width = action_width(if image.is_some() { 3 } else { 2 });
+pub(super) fn actions(image: Option<El>, keys: Option<El>, send: El) -> (El, f32) {
+    let width = action_width(1 + u8::from(image.is_some()) + u8::from(keys.is_some()));
     let actions = row().key("compact-composer-actions").h(ACTION_HEIGHT).gap(ACTION_GAP)
         .children(image)
-        .child(keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
+        .children(keys.map(|keys| keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0)))
         .child(send.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0));
     (actions, width)
 }

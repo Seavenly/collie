@@ -1493,6 +1493,9 @@ pub(crate) fn compact_input(
     tx: &mut Tx,
     input: TerminalInput,
 ) -> bool {
+    if !review && crate::chat::active(s) && (crate::chat::guarded(s) || !crate::chat::ready(s)) {
+        return false;
+    }
     if review {
         let Some(route) = s.review_agent_route().cloned() else {
             return false;

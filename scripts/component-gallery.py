@@ -14,6 +14,12 @@ import tempfile
 
 # Keep time-dependent labels and animated cursors out of the regression matrix.
 SCREENS = {
+    "CHAT": [
+        ("chat-phone", "Conversation · cover"),
+        ("chat-patch", "Chat · expanded patch"),
+        ("chat-search", "Chat · Find"),
+        ("chat-fold", "Chat · inner display"),
+    ],
     "STATES": [
         ("phone-connecting", "Connecting"),
         ("phone-offline", "Disconnected"),

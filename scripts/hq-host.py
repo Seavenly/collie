@@ -779,7 +779,7 @@ def claude_settings():
     return {"hooks": {
         "SessionStart": [session_hook("claude")],
         "PreToolUse": [hook],
-        "PermissionRequest": [activity(2)],
+        "PermissionRequest": [activity(30)],
         "PostToolUse": [hook, guarded, pulls, pages],
         "PostToolUseFailure": [hook, guarded, pulls],
         "UserPromptSubmit": [activity(5)],

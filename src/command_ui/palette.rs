@@ -302,9 +302,22 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "questions approvals needs attention follow up",
         crate::decisions::open,
     ));
+    commands.push(command("chat-default",
+        if s.command.chat_default() { "Start new tasks in Terminal" } else { "Start new tasks in Chat" },
+        "chat default view preferences", |s, _| {
+            super::CommandView::set_chat_default(s, !s.command.chat_default());
+        }));
     if terminal_commands && !s.today.open && !s.review.open && !s.epic.open
         && !s.show_notifications && visit.terminal.is_some()
     {
+        if crate::chat::agent(s).is_some() {
+            commands.push(command(
+                "chat-toggle",
+                if crate::chat::active(s) { "Return to terminal" } else { "Open chat" },
+                "transcript conversation messages tool calls",
+                crate::chat::toggle,
+            ));
+        }
         commands.push(command(
             "catch-up",
             "Catch up on this session",

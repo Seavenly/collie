@@ -287,6 +287,36 @@ Place a parked task's countdown beside its name in Activity. Keep the exact dead
 
 Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep one connection error visible while Rex is offline and preserve cached space positions during recovery.
 
+### Chat in Command
+
+Keep the task title, live status and terminal actions in the Command header.
+The speech bubble and terminal glyph exchange places in the same control.
+Keep the return path visible even on the narrowest cover screen. A report or
+resize action may take the shortcut slot before Chat opens. Keep the menu
+route available. Changing the reading surface must preserve the Rex grid.
+
+Center the conversation in a column up to 780 logical pixels wide. Use a
+field background for user prompts, the panel for answers and the existing
+type scale for labels and controls. Use 14/21 body text for long responses.
+Show the speaker in words. Reserve monospace for code, patches and tool data.
+Collapse tool details, retain failures in quiet mode and pair outputs by call.
+Use the theme’s link and error roles and preserve literal patch signs.
+
+Keep Find and Latest near the top, requests just above the shared draft,
+and touch actions at least 44 logical pixels high. Follow the tail only when
+the reader is near it. Keep earlier pages anchored. Quoting adds to a draft
+without sending. An empty Chat draft cannot submit a terminal Return.
+Back closes the current Chat panel before leaving Chat. Keep secondary
+actions, context usage and preferences out of the reading column. Use
+the same column for search, saved messages, activity and changes. Preserve
+the reader's place when dismissing a panel. Archived conversations omit
+the composer and all live task controls.
+
+Only show one-time approval controls for a matching live hook. Keep the
+complete request and the Terminal escape route together. Show a clear
+handoff to Terminal when that hook is unavailable. Distinguish transport
+delivery from confirmation in the transcript.
+
 ## Today
 
 Keep decisions visible on narrow touch screens. Put source links and Draft task

@@ -18,6 +18,7 @@ pub enum Workspace {
     Epic,
 }
 
+pub mod chat;
 pub const PATH: &str = "/v1/events";
 pub const SUBPROTOCOL: &str = "collie.events.v1";
 pub const MAX_SNAPSHOT: usize = 16 * 1024 * 1024;

@@ -107,7 +107,7 @@ fn settings(provider: &str, cmd: &str, root: &Path) -> Result<Value> {
     Ok(if provider == "claude" {
         json!({"hooks":{
             "SessionStart":[start],"PreToolUse":[ask],
-            "PermissionRequest":[group(cmd,"",2)],
+            "PermissionRequest":[group(cmd,"",30)],
             "PostToolUse":[ask,group(&guarded,"",2),group(&pulls,"Bash",5),group(&pages,"Write|Edit|MultiEdit",5)],
             "PostToolUseFailure":[ask,group(&guarded,"",2),group(&pulls,"Bash",5)],
             "UserPromptSubmit":[group(cmd,"",5)],"Stop":[group(cmd,"",10)],"SessionEnd":[group(cmd,"",10)]

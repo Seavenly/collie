@@ -165,6 +165,7 @@ impl Drop for Writer {
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Preferences {
+    pub chat_default: bool,
     pub sidebar: bool,
     pub inspector: bool,
     pub inspector_panel: super::inspector::Panel,
@@ -233,6 +234,7 @@ pub(super) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            chat_default: false,
             sidebar: true,
             inspector: true,
             inspector_panel: super::inspector::Panel::default(),
@@ -293,6 +295,8 @@ impl Default for Preferences {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Navigation {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chats: BTreeMap<String, crate::chat::Visit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_target: Option<Target>,
     #[serde(skip_serializing_if = "Option::is_none")]

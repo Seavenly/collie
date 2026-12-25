@@ -1,0 +1,235 @@
+"""Real Rex and Collie Server, with private provider logs and a recording terminal."""
+
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from contextlib import ExitStack
+from pathlib import Path
+
+
+def run(app, server, captures, provider, root, stack):
+    rex = shutil.which("rex")
+    assert rex, "Rex CLI required"
+    socket = root / "rex.sock"
+    config = root / "init.lua"
+    config.touch()
+    hq = root / "hq"
+    env = {
+        "HOME": str(root),
+        "PATH": "/usr/bin:/bin",
+        "REX_SERVER": str(socket),
+        "ZDOTDIR": str(root),
+        "COLLIE_HQ_STATE": str(hq),
+        "XDG_CONFIG_HOME": str(root / "config"),
+        "XDG_STATE_HOME": str(root / "state"),
+        "COLLIE_SOCKET": str(socket),
+    }
+
+    def start(*args):
+        process = subprocess.Popen(
+            args, env=env, stdout=subprocess.PIPE, text=True, cwd=root
+        )
+        stack.callback(process.wait, timeout=10)
+        stack.callback(process.terminate)
+        return process
+
+    daemon = start(
+        rex,
+        "server",
+        "run",
+        "--listen",
+        f"unix://{socket}",
+        "--state-dir",
+        str(root / "rex"),
+        "--config",
+        str(config),
+        "--restore=false",
+    )
+    deadline = time.monotonic() + 10
+    while not socket.is_socket():
+        assert time.monotonic() < deadline and daemon.poll() is None, (
+            "Rex did not start"
+        )
+        time.sleep(0.05)
+    service = start(server, "serve", "--port", "0")
+    url = "http://" + service.stdout.readline().split()[-1]
+    task, native = uuid.uuid4().hex, str(uuid.uuid4())
+    if provider == "codex":
+        path = root / ".codex/sessions/2026/01/02" / f"rollout-test-{native}.jsonl"
+        header = {"type": "session_meta", "payload": {"id": native, "cwd": str(root)}}
+
+        def message(role, text):
+            return {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": role,
+                    "content": [
+                        {
+                            "type": "output_text"
+                            if role == "assistant"
+                            else "input_text",
+                            "text": text,
+                        }
+                    ],
+                },
+            }
+    else:
+        path = root / ".claude/projects/test" / f"{native}.jsonl"
+        header = {"sessionId": native, "cwd": str(root), "type": "system"}
+
+        def message(role, text):
+            return {
+                "type": role,
+                "sessionId": native,
+                "message": {"content": [{"type": "text", "text": text}]},
+            }
+
+    path.parent.mkdir(parents=True)
+    prompt = message("user", "How does recovery work?")
+    image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    if provider == "codex":
+        prompt["payload"]["content"].append(
+            {"type": "input_image", "image_url": "data:image/png;base64," + image}
+        )
+    else:
+        prompt["message"]["content"].append(
+            {"type": "image", "source": {"type": "base64", "data": image}}
+        )
+    if provider == "codex":
+        delegated = [
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "spawn_agent",
+                    "call_id": "historic",
+                    "arguments": json.dumps({"message": "Check old retries"}),
+                },
+            },
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call_output",
+                    "call_id": "historic",
+                    "output": "Checked earlier work",
+                },
+            },
+        ]
+    else:
+        delegated = [
+            {
+                "sessionId": native,
+                "type": "assistant",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "historic",
+                            "name": "Agent",
+                            "input": {"description": "Check old retries"},
+                        }
+                    ]
+                },
+            },
+            {
+                "sessionId": native,
+                "type": "user",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "historic",
+                            "content": "Checked earlier work",
+                        }
+                    ]
+                },
+            },
+        ]
+    path.write_text(
+        "".join(
+            json.dumps(item) + "\n"
+            for item in [
+                header,
+                message("user", "Please verify recovery."),
+                *delegated,
+                *(message("assistant", f"Earlier check {i}") for i in range(105)),
+                prompt,
+                message("assistant", "Resume from the **last confirmed byte**."),
+            ]
+        )
+    )
+    fake = root / "provider.py"
+    fake.write_text("""from pathlib import Path
+import sys,time
+line = input()
+Path(sys.argv[1]).write_text(line)
+with open(sys.argv[2], 'a') as stream:
+    stream.write(sys.argv[3]+'\\n'+sys.argv[4]+'\\n')
+time.sleep(40)
+""")
+    command = [
+        sys.executable,
+        str(fake),
+        str(root / "sent"),
+        str(path),
+        json.dumps(message("user", "Please verify recovery.")),
+        json.dumps(message("assistant", "Received the follow-up.")),
+    ]
+    block = {
+        "flavor": "com.superlogical.terminal.shell",
+        "options": {"shell": "none", "command": command},
+    }
+    args = {"label": provider, "initial_windows": [{"layout": {"block": block}}]}
+    created = json.loads(
+        subprocess.check_output(
+            [rex, "--server", str(socket), "api", "call", "session.create", "-"],
+            input=json.dumps(args),
+            text=True,
+            env=env,
+        )
+    )
+    with sqlite3.connect(hq / "attention.sqlite3") as db:
+        db.execute(
+            """INSERT INTO agent_sessions (id,provider,agent_id,cwd,session,block,title)
+            VALUES(?,?,?,?,?,?,?)""",
+            (
+                task,
+                provider,
+                native,
+                str(root),
+                created["session_id"],
+                created["initial_windows"][0]["block_ids"][0],
+                "Check recovery",
+            ),
+        )
+        db.execute(
+            "INSERT INTO agent_activity VALUES(?, 'working', 'test', 2, ?)",
+            (task, int(time.time())),
+        )
+    env.update(
+        COLLIE_HQ_URL=url,
+        COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
+        COLLIE_CHAT_LIVE_PROOF=provider,
+    )
+    subprocess.run(
+        [app, "--proof", str(captures / provider)], env=env, check=True, timeout=45
+    )
+    assert (root / "sent").read_text() == "Please verify recovery.", (
+        "Wrong terminal input"
+    )
+
+
+if __name__ == "__main__":
+    app, server, captures = (Path(s).resolve() for s in sys.argv[1:])
+    for provider in ("claude", "codex"):
+        with (
+            tempfile.TemporaryDirectory(prefix="collie-chat-") as directory,
+            ExitStack() as stack,
+        ):
+            run(app, server, captures, provider, Path(directory), stack)

@@ -29,7 +29,7 @@ fn report_glyph() -> El {
     rune::canvas(shape).size(16., 16.).a11y_hidden()
 }
 
-fn terminal_glyph() -> El {
+pub(crate) fn terminal_glyph() -> El {
     let ink = color(theme::MUTED);
     let stroke = rune::LineCap::Round;
     let shape = rune::Shape::new()
@@ -105,7 +105,9 @@ pub(super) fn terminal(s: &State, catalog: &command_ui::Catalog<'_>, retry: bool
         .as_ref()
         .expect("folded Command requires a selection");
     let report = (cfg!(collie_webview) || s.demo) && crate::reports::published(s, target).is_some();
-    let switch = if report {
+    let switch = if crate::chat::active(s) {
+        Some(crate::chat::button(s, true))
+    } else if report {
         Some(report_button(s, target, true))
     } else if crate::terminal::shared_grid_needs_fit(s) {
         let help = terminal_tools::resize_help(s);
@@ -118,6 +120,8 @@ pub(super) fn terminal(s: &State, catalog: &command_ui::Catalog<'_>, retry: bool
             .help(&help)
             .child(fit_glyph()),
         )
+    } else if !s.today.open && crate::chat::agent(s).is_some() {
+        Some(crate::chat::button(s, true))
     } else {
         None
     };

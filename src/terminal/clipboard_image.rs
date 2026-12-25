@@ -13,11 +13,14 @@ pub(crate) struct Paste {
     pending: Option<Pending>,
 }
 
+type Thumbnail = (u32,u32,Vec<u8>);
+
 struct Pending {
     visit: RoutedTerminal,
     revision: u64,
     from_picker: bool,
-    reply: oneshot::Receiver<Result<String, String>>,
+    chat_owner: Option<String>,
+    reply: oneshot::Receiver<Result<(String, Option<Thumbnail>), String>>,
 }
 
 impl Paste {
@@ -72,6 +75,7 @@ pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool 
 pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let revision = s.terminal_interaction_revision;
     let from_draft = super::picker_from_draft(s, tx);
+    let owner = crate::chat::agent(s).filter(|_| crate::chat::active(s)).map(|a| a.id.clone());
     let options =
         rune::FileDialogOptions::new().filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
     tx.pick_file(options, move |s: &mut State, result, tx| {
@@ -89,6 +93,13 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
         };
         if !visit.current(s) || s.terminal_interaction_revision != revision {
             navigation::set_feedback(s, "Terminal changed. Select the image again.".into(), tx);
+            return;
+        }
+        if let Some(id) = &owner
+            && (!crate::chat::ready(s) || !hq_available(s, visit.target())
+                || crate::chat::agent(s).is_none_or(|a| &a.id != id))
+        {
+            navigation::set_feedback(s, "Reconnect to the same chat and select the image again.".into(), tx);
             return;
         }
         if matches!(&visit, RoutedTerminal::Main(_)) && !hq_available(s, visit.target()) {
@@ -191,6 +202,8 @@ fn stage_image(
         navigation::set_feedback(s, "Connect to Collie Server to paste an image.".into(), tx);
         return;
     };
+    let chat_owner=crate::chat::agent(s).filter(|a|crate::chat::visible(s) && &a.target==visit.target()).map(|a|a.id.clone());
+    let preview=chat_owner.is_some();
     let destination = worker.image_destination();
     let wake = wake.clone();
     let target = visit.target().clone();
@@ -199,9 +212,16 @@ fn stage_image(
         .name("rex-clipboard-image".into())
         .spawn(move || {
             let saved = load().and_then(|image| {
-                destination
-                    .save(&target, image.png())
-                    .map_err(|error| error.to_string())
+                let path=destination.save(&target,image.png()).map_err(|error|error.to_string())?;
+                let thumb=if preview {
+                    match crate::worker::download::decode(image.png()){
+                        Ok(crate::worker::download::Content::Image{width,height,rgba})=>image::RgbaImage::from_raw(width,height,rgba)
+                            .map(|img|image::DynamicImage::ImageRgba8(img).thumbnail(160,160).into_rgba8())
+                            .map(|img|(img.width(),img.height(),img.into_raw())),
+                        _=>None,
+                    }
+                }else{None};
+                Ok((path,thumb))
             });
             let _ = deliver.send(saved);
             wake();
@@ -212,6 +232,7 @@ fn stage_image(
                 visit,
                 revision,
                 from_picker,
+                chat_owner,
                 reply,
             })
         }
@@ -259,7 +280,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     match result {
-        Ok(path) => {
+        Ok((path,thumb)) => {
+            if let Some(owner)=pending.chat_owner {
+                let pixels=thumb.map(|(w,h,rgba)|rune::Pixels::from_rgba(w,h,rgba));
+                if !crate::chat::attach(s,pending.visit.target(),&owner,quote_path(&path),pixels,tx){
+                    navigation::set_feedback(s,"Image saved on Rex. Reattach from the original Chat draft.".into(),tx);
+                }
+                return true;
+            }
             // Keep consecutive attachments and the typed prompt separate.
             let text = format!("{} ", quote_path(&path));
             if pending.visit.input(s, paste_event(&text).into()) {

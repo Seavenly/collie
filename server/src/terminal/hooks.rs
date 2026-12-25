@@ -2,6 +2,7 @@
 //! Session registration, retirement and tool writes share the immediate lock.
 mod activity;
 mod approvals;
+pub(crate) mod chat_permission;
 pub mod briefs;
 mod completion;
 mod delegation;
@@ -93,6 +94,7 @@ fn identity(raw: &Value) -> Option<String> {
 }
 
 pub enum Outcome {
+    Permission(bool),
     Handled,
     Context { event: String, text: String },
 }
@@ -239,6 +241,11 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                     hook.register(registration.as_ref().unwrap())?;
                 }
                 hook.begin()?;
+            } else if eligible && event == "PermissionRequest" {
+                let prompt = hook.approval(raw)?;
+                tx.commit()?;
+                return Ok(prompt.and_then(|p|p.wait(&root,&db))
+                    .map_or(Outcome::Handled, Outcome::Permission));
             } else if eligible {
                 hook.apply(raw)?;
             }
@@ -312,9 +319,6 @@ impl Hook<'_> {
         }
         if matches!(self.event, "SessionEnd" | "Interrupt" | "Stop") {
             return self.finish();
-        }
-        if self.event == "PermissionRequest" {
-            return self.approval(raw);
         }
         if self.event.starts_with("PostToolUse") {
             if let Some(agent) = self.agent.as_deref() {

@@ -1,4 +1,5 @@
 //! Bounded, local Claude transcript excerpts for dismissed question examples.
+pub(crate) mod chat;
 pub(crate) mod lookup;
 pub(crate) mod recovery;
 use serde_json::Value;

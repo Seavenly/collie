@@ -1,0 +1,628 @@
+//! A Chat visit follows one verified conversation in one Rex block. The
+//! terminal keeps ownership of input, draft persistence and send receipts.
+mod attachments;
+mod changes;
+mod delivery;
+mod report;
+pub(crate) use attachments::attach;
+mod images;
+mod index;
+mod panels;
+mod permission;
+mod visits;
+pub(crate) use delivery::{receipt, sent};
+use index::{Panel, jump};
+pub(crate) use panels::archive_view;
+pub(crate) use visits::{Routing, Visit, archived, completed};
+#[cfg(feature = "desktop")]
+pub(crate) mod proof;
+mod view;
+use crate::{State, command_ui, terminal};
+use collie::{
+    backend::Target,
+    hq::{self, AgentPhase},
+};
+use collie_protocol::chat::{Entry, Page};
+use rune::{TextEdit, Tx};
+use std::{
+    collections::HashSet,
+    sync::mpsc::TryRecvError,
+    time::{Duration, Instant},
+};
+pub(crate) use view::{body, button};
+
+const LOG: &str = "chat-history";
+const QUERY: &str = "chat-query";
+#[derive(Default)]
+pub(crate) struct Chat {
+    scope: String,
+    archive: bool,
+    bridge: permission::Bridge,
+    report: report::Preview,
+    attached: Vec<attachments::Attachment>,
+    visit: Visit,
+    anchor: Option<u64>,
+    viewport_top: f32,
+    jump: Option<u64>,
+    outbox: Vec<delivery::Outgoing>,
+    ack: Option<(u64, u32)>,
+    panel: Panel,
+    actions: Option<(u64, u32)>,
+    reveal: Option<u64>,
+    index: index::Index,
+    usage: collie_protocol::chat::Usage,
+    unread: usize,
+    clock: u64,
+    saved_at: Option<Instant>,
+    owner: String,
+    target: Option<Target>,
+    history: bool,
+    queue_older: bool,
+    image: Option<images::Image>,
+    validated: bool,
+    generation: String,
+    entries: Vec<Entry>,
+    start: u64,
+    end: u64,
+    source_end: u64,
+    pending: Option<hq::chat::Pending>,
+    earlier: bool,
+    due: Option<Instant>,
+    revision: u64,
+    error: Option<String>,
+    expanded: HashSet<(u64, u32)>,
+    groups: HashSet<(u64, u32)>,
+    search: bool,
+    query: TextEdit,
+    away: bool,
+    quiet: bool,
+    stopped: Option<u64>,
+    selected: Option<((u64, u32), String)>,
+}
+
+pub(crate) fn agent(s: &State) -> Option<&hq::Agent> {
+    let target = s.snapshot.selected.as_ref()?;
+    let mut candidates = s
+        .attention
+        .agents
+        .iter()
+        .filter(|a| &a.target == target && !a.background_viewer && a.archived_at.is_none());
+    let a = candidates.next()?;
+    (!a.starting && candidates.next().is_none()).then_some(a)
+}
+
+fn reader(s: &State) -> Option<&hq::Agent> {
+    if let Some(c) = s.chat.as_ref().filter(|c| c.archive) {
+        return s
+            .archive
+            .agents
+            .iter()
+            .find(|a| a.id == c.owner && a.archived_at.is_some() && !a.starting);
+    }
+    agent(s)
+}
+
+pub(crate) fn active(s: &State) -> bool {
+    !s.today.open
+        && !s.epic.open
+        && !s.review.open
+        && s.chat.as_ref().is_some_and(|c| {
+            !c.archive
+                && agent(s).is_some_and(|a| a.id == c.owner && Some(&a.target) == c.target.as_ref())
+        })
+}
+
+pub(crate) fn visible(s: &State) -> bool {
+    #[cfg(collie_webview)]
+    if s.html.open() {
+        return false;
+    }
+    active(s)
+}
+
+pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
+    command_ui::terminal_tools::reset(s);
+    if active(s) {
+        crate::ui::close_expanded_terminal_draft(s, tx);
+        if let Some(c) = &s.chat
+            && c.visit.permissions
+            && !c.bridge.posting
+            && let Some(q) = blocking(s).filter(|q| q.kind == "approval")
+            && let Some(w) = &s.hq_worker
+        {
+            let _ = w.chat_permission(&c.owner, Some(&q.id), "terminal");
+        }
+        visits::save(s, Some(false));
+        s.chat = None;
+        tx.focus_when_shown("terminal", false);
+    } else if let Some(a) = agent(s).cloned() {
+        visits::open(s, a, true, false, tx);
+    }
+}
+
+pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
+    let archive = s.chat.as_ref().is_some_and(|c| c.archive);
+    if !visible(s) && !archive {
+        return false;
+    }
+    if s.chat
+        .as_ref()
+        .is_some_and(|c| c.search || c.panel != Panel::None)
+    {
+        index::panel(s, Panel::None, tx);
+    } else if archive {
+        visits::close_archive(s, tx);
+    } else {
+        toggle(s, tx)
+    }
+    true
+}
+
+fn refresh(s: &mut State, older: bool, tx: &mut Tx) {
+    let Some(chat) = s.chat.as_mut() else { return };
+    if chat.pending.is_some() || s.demo {
+        chat.queue_older |= older && !chat.earlier;
+        return;
+    }
+    let cursor = (!chat.generation.is_empty()).then_some((
+        chat.generation.as_str(),
+        if older { chat.start } else { chat.end },
+        older,
+    ));
+    chat.earlier = older;
+    chat.pending = s
+        .hq_worker
+        .as_ref()
+        .and_then(|w| w.chat_page(&chat.owner, cursor).ok());
+    if chat.pending.is_none() {
+        chat.error = Some("Connect Collie Server to read this conversation.".into());
+        chat.due = Some(Instant::now() + Duration::from_secs(8));
+    } else {
+        tx.wake_after(Duration::from_millis(60));
+    }
+}
+
+impl Chat {
+    fn merge(&mut self, mut page: Page) -> bool {
+        self.validated = true;
+        self.source_end = page.source_end.max(page.end);
+        let replaced = self.generation != page.generation;
+        if replaced {
+            self.usage = Default::default();
+            self.ack = None;
+            self.outbox.clear();
+            self.index = Default::default();
+            if self.mode().is_some() {
+                self.index.due = Some(Instant::now());
+            }
+        }
+        if self.visit.generation != page.generation {
+            self.visit.generation = page.generation.clone();
+            self.visit.marks.clear();
+            self.visit.reading = None;
+        }
+        if !self.earlier && self.jump.is_none() {
+            if page.usage.model.is_some() {
+                self.usage.model = page.usage.model.take();
+            }
+            if page.usage.tokens.is_some() {
+                self.usage.tokens = page.usage.tokens;
+            }
+            if page.usage.window.is_some() {
+                self.usage.window = page.usage.window;
+            }
+            if self.away && !replaced {
+                self.unread += page
+                    .entries
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            collie_protocol::chat::Kind::Assistant
+                                | collie_protocol::chat::Kind::User
+                        )
+                    })
+                    .count();
+            }
+            self.acknowledge(&page);
+        }
+        let reset = replaced
+            || self.jump.is_some()
+            || (if self.earlier {
+                page.end != self.start
+            } else {
+                page.start != self.end
+            });
+        if reset {
+            self.entries.clear();
+            self.image = None;
+            self.expanded.clear();
+            self.groups.clear();
+            self.selected = None;
+            self.actions = None;
+            self.generation = page.generation;
+            self.start = page.start;
+            self.end = page.end;
+            self.away = false;
+            self.history = false;
+        }
+        let changed = reset || !page.entries.is_empty() || self.start > page.start;
+        if self.earlier && !reset {
+            self.start = page.start;
+            page.entries.append(&mut self.entries);
+            self.entries = page.entries;
+        } else {
+            self.end = page.end;
+            self.entries.extend(page.entries);
+        }
+        if changed {
+            self.trim_window(!reset && (self.earlier || (self.away && !self.history)));
+        }
+        changed
+    }
+
+    // Keep whole JSONL records together. When reading far back, page forward
+    // explicitly so a busy agent cannot evict the passage under the reader.
+    fn trim_window(&mut self, older: bool) {
+        let mut bytes = 0;
+        let len = self.entries.len();
+        for n in 0..len {
+            let i = if older { n } else { len - 1 - n };
+            let e = &self.entries[i];
+            bytes += e.text.len() + e.call.len() + e.title.len();
+            if n == 0 || (bytes <= 1024 * 1024 && n < 300) {
+                continue;
+            }
+            // Exclude the entire record that crossed the budget, including
+            // blocks already counted on the retained side of the boundary.
+            let cut = if older {
+                self.entries
+                    .partition_point(|entry| entry.offset < e.offset)
+            } else {
+                self.entries
+                    .partition_point(|entry| entry.offset <= e.offset)
+            };
+            if cut == 0 || cut == len {
+                break;
+            }
+            let boundary = self.entries[cut].offset;
+            if older {
+                self.end = boundary;
+                self.history = true;
+                self.entries.truncate(cut);
+            } else {
+                self.start = boundary;
+                self.entries.drain(..cut);
+            }
+            self.groups
+                .retain(|(pos, _)| (self.start..self.end).contains(pos));
+            self.expanded
+                .retain(|(pos, _)| (self.start..self.end).contains(pos));
+            self.selected = None;
+            self.image = None;
+            break;
+        }
+    }
+}
+
+fn latest(s: &mut State, tx: &mut Tx) {
+    if let Some(c) = &mut s.chat {
+        c.unread = 0;
+        c.away = false;
+        c.anchor = None;
+        c.jump = None;
+    }
+    if let Some(c) = &mut s.chat
+        && c.history
+    {
+        c.pending = None;
+        c.queue_older = false;
+        c.history = false;
+        c.earlier = false;
+        c.pending = s
+            .hq_worker
+            .as_ref()
+            .and_then(|w| w.chat_page(&c.owner, None).ok());
+        if c.pending.is_none() {
+            c.error = Some("Reconnect to load the latest messages.".into());
+        }
+        tx.wake_after(Duration::from_millis(60));
+    }
+    tx.scroll_to_bottom(LOG);
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let routed = visits::route(s, tx);
+    let Some(chat) = s.chat.as_ref() else {
+        return routed;
+    };
+    if (!visible(s) && !chat.archive) || s.demo || s.window_focused == Some(false) {
+        return routed;
+    }
+    if routed {
+        tx.wake_after(Duration::ZERO);
+        return true;
+    }
+    let Some(a) = reader(s) else { return false };
+    #[cfg(all(target_os = "android", collie_webview))]
+    if !crate::android_host::interest().visible {
+        return false;
+    }
+    let working = !chat.archive && a.phase == AgentPhase::Working;
+    let revision = a.phase_revision;
+    if permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
+        tx.wake_after(Duration::ZERO);
+        return true;
+    }
+    if s.chat
+        .as_ref()
+        .unwrap()
+        .saved_at
+        .is_none_or(|t| t.elapsed() > Duration::from_secs(4))
+    {
+        visits::save(s, None);
+        s.chat.as_mut().unwrap().saved_at = Some(Instant::now());
+    }
+    let c = s.chat.as_mut().unwrap();
+    if working {
+        let now = crate::ui::unix_time();
+        tx.wake_after(Duration::from_secs(1));
+        if c.clock != now {
+            c.clock = now;
+            tx.wake_after(Duration::ZERO);
+            return true;
+        }
+    }
+    if images::poll(c, tx) {
+        return true;
+    }
+    let now = Instant::now();
+    if let Some(pending) = &c.pending {
+        let result = match pending.try_recv() {
+            Err(TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(80));
+                return false;
+            }
+            Err(TryRecvError::Disconnected) => Err("The chat connection closed.".into()),
+            Ok(result) => result,
+        };
+        c.pending = None;
+        let mut changed = c.earlier;
+        let delay = match result {
+            Ok(page) => {
+                let newer = page.newer;
+                changed |= c.error.take().is_some();
+                let advancing = c.history && !c.earlier;
+                let jump = c.jump.filter(|_| c.generation == page.generation);
+                changed |= c.merge(page);
+                if c.index.due.is_some() {
+                    tx.wake_after(Duration::ZERO);
+                }
+                c.jump = None;
+                if let Some(at) = jump {
+                    c.history = newer;
+                    c.anchor = Some(at);
+                    c.reveal_at(at);
+                    tx.scroll_center_in_instant(LOG, format!("chat-row/{at}"));
+                }
+                if advancing && !newer && jump.is_none() {
+                    c.history = false;
+                    changed = true;
+                }
+                if newer && !c.history {
+                    Duration::ZERO
+                } else if working
+                    || c.outbox
+                        .iter()
+                        .any(|m| m.sent_at.elapsed() < Duration::from_secs(30))
+                {
+                    Duration::from_millis(1250)
+                } else {
+                    Duration::from_secs(12)
+                }
+            }
+            Err(error) => {
+                changed |= c.error.as_ref() != Some(&error);
+                c.error = Some(error);
+                Duration::from_secs(10)
+            }
+        };
+        if std::mem::take(&mut c.queue_older) && c.start > 0 {
+            refresh(s, true, tx);
+            return true;
+        }
+        c.due = Some(now + delay);
+        tx.wake_after(delay);
+        if c.revision != revision {
+            tx.wake_after(Duration::ZERO)
+        }
+        return changed;
+    }
+    if c.history || (c.archive && !c.generation.is_empty() && c.error.is_none()) {
+        return false;
+    }
+    if c.revision != revision || c.due.is_none_or(|t| now >= t) {
+        c.revision = revision;
+        refresh(s, false, tx);
+        return s.chat.as_ref().is_some_and(|c| c.pending.is_none());
+    }
+    false
+}
+
+fn quote(s: &mut State, key: (u64, u32), tx: &mut Tx) {
+    if !visible(s) {
+        return;
+    }
+    let c = s.chat.as_mut().unwrap();
+    let Some(entry) = c.entries.iter().find(|e| (e.offset, e.index) == key) else {
+        return;
+    };
+    let source = c
+        .selected
+        .as_ref()
+        .filter(|(k, _)| *k == key)
+        .map(|(_, t)| t.as_str())
+        .unwrap_or(&entry.text);
+    let quote = source
+        .lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    c.selected = None;
+    tx.clear_text_selection();
+    let target: Target = s.snapshot.selected.clone().unwrap();
+    let draft = s.compact_drafts.entry(target.clone()).or_default();
+    let prefix = if draft.text.is_empty() { "" } else { "\n\n" };
+    *draft = TextEdit::new(format!("{}{prefix}{quote}\n", draft.text));
+    if s.compact_layout && quote.len() > 70 {
+        s.expanded_terminal_draft = Some((false, target.clone()));
+    }
+    terminal::composer::draft_changed(s, false, &target);
+    tx.focus("compact-terminal-input", false);
+}
+
+pub(crate) fn blocking(s: &State) -> Option<&hq::Question> {
+    let a = agent(s)?;
+    s.attention
+        .questions
+        .iter()
+        .filter(|q| {
+            q.target == a.target
+                && q.agent.as_deref().is_none_or(|id| id == a.id)
+                && q.kind != "reply"
+                && !q.decision().is_some_and(|d| d.state == "answered")
+        })
+        .min_by_key(|q| (q.kind != "approval", q.decision().is_some(), q.created))
+}
+
+/// A structured provider prompt may interpret Return as permission. Never
+/// submit the draft or an empty Return behind that prompt.
+pub(crate) fn guarded(s: &State) -> bool {
+    blocking(s).is_some_and(|q| {
+        q.decision().is_none() && matches!(q.kind.as_str(), "approval" | "question")
+    })
+}
+
+pub(crate) fn ready(s: &State) -> bool {
+    visible(s)
+        && s.hq_error.is_none()
+        && s.snapshot.selected.as_ref().is_some_and(|t| {
+            s.hq_worker
+                .as_ref()
+                .is_some_and(|w| w.attention_ready_for(collie::server_id::server_of(&t.session)))
+        })
+        && s.chat
+            .as_ref()
+            .is_some_and(|c| c.validated && !c.generation.is_empty() && c.error.is_none())
+        && terminal::can_input(s)
+        && s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|f| s.snapshot.selected.as_ref().is_some_and(|t| f.live_for(t)))
+}
+
+pub(crate) fn intercept(s: &mut State, tx: &mut Tx) -> bool {
+    if !guarded(s) {
+        return false;
+    }
+    if let Some(q) = blocking(s) {
+        let id = q.id.clone();
+        open_request(s, &id, tx);
+    }
+    true
+}
+
+fn open_request(s: &mut State, id: &str, tx: &mut Tx) {
+    if !visible(s) {
+        return;
+    }
+    let Some(q) = blocking(s).filter(|q| q.id == id) else {
+        return;
+    };
+    if q.kind == "approval"
+        && s.chat
+            .as_ref()
+            .and_then(|c| c.bridge.prompt.as_ref())
+            .is_none_or(|p| p.question != id)
+    {
+        toggle(s, tx);
+    } else {
+        index::panel(s, Panel::Request, tx);
+    }
+}
+
+fn stop(s: &mut State, owner: &str, revision: u64, tx: &mut Tx) {
+    if visible(s)
+        && agent(s).is_some_and(|a| {
+            a.id == owner && a.phase_revision == revision && a.phase == AgentPhase::Working
+        })
+        && blocking(s).is_none()
+        && ready(s)
+        && s.chat.as_ref().is_some_and(|c| c.stopped != Some(revision))
+    {
+        terminal::compact_key(s, false, rune::Key::Escape.into(), tx);
+        s.chat.as_mut().unwrap().stopped = Some(revision);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collie_protocol::chat::Kind;
+
+    fn page(start: u64, end: u64) -> Page {
+        Page {
+            generation: "original".into(),
+            usage: Default::default(),
+            start,
+            end,
+            newer: false,
+            source_end: end,
+            entries: (start..end)
+                .map(|offset| Entry {
+                    offset,
+                    index: 0,
+                    kind: Kind::User,
+                    title: String::new(),
+                    text: offset.to_string(),
+                    call: String::new(),
+                    time: String::new(),
+                    failed: false,
+                    images: 0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn history_window_can_be_read_both_ways_without_splitting_records() {
+        let mut c = Chat::default();
+        c.merge(page(100, 400));
+        c.earlier = true;
+        let mut earlier = page(0, 100);
+        let mut second = earlier.entries[99].clone();
+        second.index = 1;
+        earlier.entries.push(second);
+        c.merge(earlier);
+        assert!(c.history);
+        assert_eq!((c.start, c.end, c.entries.len()), (0, 299, 300));
+        c.earlier = false;
+        c.merge(page(299, 399));
+        assert_eq!((c.start, c.end), (100, 399));
+        assert!(c.entries.iter().map(|e| e.offset).eq(100..399));
+    }
+
+    #[test]
+    fn replacing_a_transcript_clears_the_previous_selection_and_expansions() {
+        let mut c = Chat::default();
+        c.merge(page(0, 40));
+        c.selected = Some(((0, 0), "old".into()));
+        c.expanded.insert((2, 0));
+        let mut replacement = page(0, 1);
+        replacement.generation = "replacement".into();
+        c.merge(replacement);
+        assert!(c.selected.is_none() && c.expanded.is_empty());
+        assert_eq!(c.entries.len(), 1);
+        assert_eq!(c.end, 1);
+    }
+}

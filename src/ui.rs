@@ -736,6 +736,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
     push(crate::rex_ui::view(s, bounds, touch), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
+    push(crate::chat::archive_view(s, bounds, touch), DIM);
     push(crate::decisions::view(s, bounds, touch), DIM);
     push(crate::catch_up::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
@@ -940,6 +941,9 @@ fn work_column(
             controls = controls.child(action(command_header::report_button(s, &target, false)
                 .px(if narrow { 4. } else { 8. }).h(26.)));
         }
+        if !s.today.open && crate::chat::agent(s).is_some() {
+            controls = controls.child(action(crate::chat::button(s, narrow)));
+        }
         let layout_in_menu = crate::command_ui::terminal_tools::layout_in_menu(s);
         if !layout_in_menu {
             controls = controls.children(crate::command_ui::split::restore_control(s).map(action));
@@ -967,6 +971,9 @@ fn work_column(
         .min_h(0.0)
         .children((s.snapshot.selected.is_some() || inline_shell_actions.is_some())
             .then(|| controls.children(inline_shell_actions)));
+    if crate::chat::visible(s) {
+        return center.child(crate::chat::body(s, touch_controls));
+    }
     let terminal = crate::command_ui::split::layout(
         s,
         catalog,
@@ -1109,7 +1116,7 @@ fn terminal_workspace(
         folded,
     )
     .key("terminal-work-column");
-    let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry);
+    let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry || crate::chat::visible(s));
     workspace_pane(
         col()
             .key("workspace-terminal-pane")
@@ -2543,7 +2550,8 @@ pub(crate) fn compact_composer(
     } else {
         navigation::command_handoff_pending(s)
     };
-    let keys_open = s.compact_terminal_keys != TerminalKeys::Closed;
+    let in_chat = !review && crate::chat::visible(s);
+    let keys_open = !in_chat && s.compact_terminal_keys != TerminalKeys::Closed;
     let sheet = phone_height.is_some() && !ready;
     let height = if sheet { draft_sheet::COMPACT_HEIGHT } else { input_height };
     if let Some(bar) = terminal::search::bar(s, preview, Some(height)) {
@@ -2555,6 +2563,8 @@ pub(crate) fn compact_composer(
             .is_some_and(|(draft_review, draft_target)| *draft_review == review && draft_target == target);
     let input_key = "compact-terminal-input";
     let submit_target = target.clone();
+    let chat_owner = (!review && crate::chat::visible(s))
+        .then(|| crate::chat::agent(s).map(|a| a.id.clone())).flatten();
     let question_ready = move |s: &State| {
         if review {
             navigation::review_handoff_pending(s)
@@ -2571,12 +2581,26 @@ pub(crate) fn compact_composer(
         if active != Some(&submit_target) {
             return;
         }
+        if let Some(owner) = &chat_owner {
+            if !crate::chat::visible(s) || crate::chat::agent(s).is_none_or(|a| &a.id != owner) {
+                return;
+            }
+            if crate::chat::intercept(s, tx) || !crate::chat::ready(s) {
+                return;
+            }
+            if !question_ready(s) && s.compact_drafts.get(&submit_target)
+                .is_none_or(|draft| draft.text.trim().is_empty())
+            {
+                return;
+            }
+        }
         if question_ready(s) {
             terminal::compact_key(s, review, Key::Enter.into(), tx);
             return;
         }
         let serial = s.review_agent_route().map(|route| route.serial);
         let selection = s.snapshot.selection_ack;
+        let owner = chat_owner.clone();
         let dest = terminal::composer::Destination {
             review,
             target: submit_target.clone(),
@@ -2589,6 +2613,9 @@ pub(crate) fn compact_composer(
                 } else {
                     s.snapshot.selected.as_ref() == Some(expected)
                         && s.snapshot.selection_ack == selection
+                        && owner.as_ref().is_none_or(|id| crate::chat::ready(s)
+                            && crate::chat::agent(s).is_some_and(|a| a.id == *id)
+                            && !crate::chat::guarded(s))
                 }
             }),
         };
@@ -2629,7 +2656,7 @@ pub(crate) fn compact_composer(
             ("Sending to terminal", "Sending to terminal", SendIcon::Pending)
         } else if retry {
             ("Retry unconfirmed send", terminal::composer::RETRY_HELP, SendIcon::Retry)
-        } else if empty && !expanded {
+        } else if empty && !expanded && !in_chat {
             ("Enter in terminal", "Send Return to the terminal", SendIcon::Enter)
         } else {
             ("Send draft", "Send draft", SendIcon::Send)
@@ -2642,6 +2669,8 @@ pub(crate) fn compact_composer(
     } else {
         terminal::transport_ready(s)
     };
+    let can_attach = can_send && (!in_chat || crate::chat::ready(s));
+    let can_send = can_attach && (!in_chat || ready || draft.is_composing() || !draft.text.trim().is_empty());
     let send = with_availability(send, can_send && !sending && !(expanded && empty));
     let grow = phone_height.filter(|height| *height >= 200.0 && !keys_open && !ready);
     let entry = if ready {
@@ -2756,7 +2785,8 @@ pub(crate) fn compact_composer(
     } else {
         3. * 44. + 5. * spacing // three gaps and two edge insets
     };
-    let fits = s.draft_sheet_width >= 150. + three_actions;
+    let key_toggle = (!in_chat).then_some(key_toggle);
+    let fits = s.draft_sheet_width >= 150. + three_actions - if in_chat { 44. + spacing } else { 0. };
     let image = (!ready && !inline_strip && fits).then(|| {
         let destination = target.clone();
         chrome_button("composer-attach-image", "", false, move |s, tx| {
@@ -2768,7 +2798,7 @@ pub(crate) fn compact_composer(
         .label("Attach image")
         .help("Choose a PNG or JPEG and paste its path without sending")
         .preserve_focus_on_press(true)
-        .disable_action_if(!can_send || sending || retry)
+        .disable_action_if(!can_attach || sending || retry)
         .child(draft_sheet::composer_icon(draft_sheet::ComposerIcon::Image))
     });
     let input = if let Some(handle) = expand {
@@ -2782,7 +2812,7 @@ pub(crate) fn compact_composer(
             .gap(spacing)
             .child(entry)
             .children(image)
-            .child(key_toggle)
+            .children(key_toggle)
             .child(send)
     };
     let keys = (keys_open && !sheet).then(|| {

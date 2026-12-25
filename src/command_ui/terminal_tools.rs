@@ -377,6 +377,10 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool, bounds: [f32; 4]) ->
                 .h(height)
                 .help("New terminal in this space")
             }));
+        let menu = menu.children(crate::chat::agent(s).filter(|_| !s.today.open).map(|_| {
+            let title = if crate::chat::active(s) { "Show terminal" } else { "Open chat" };
+            menu_item("terminal-chat", title, false, crate::chat::toggle).h(height)
+        }));
         let menu = menu.children(folded.then(|| report_action(s, target, height)).flatten());
         let menu = menu.child(menu_item("rex-details", "Terminal details…", false, |s, tx| {
             reset(s);

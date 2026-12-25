@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod archive;
 mod servers;
 mod events;

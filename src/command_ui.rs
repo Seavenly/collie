@@ -793,6 +793,20 @@ impl CommandView {
         Self::change(s, move |prefs| prefs.terminal_font_size = size);
     }
 
+    pub(crate) fn chat_default(&self) -> bool { self.preferences.chat_default }
+    pub(crate) fn set_chat_default(s: &mut State, enabled: bool) {
+        Self::change(s, move |prefs| prefs.chat_default = enabled);
+    }
+    pub(crate) fn chat_scope(&self) -> String { self.connection_scope.clone().unwrap_or_default() }
+    pub(crate) fn chat_visit(&self, id: &str) -> crate::chat::Visit {
+        self.navigation().chats.get(id).cloned().unwrap_or_default()
+    }
+    pub(crate) fn save_chat(s: &mut State, scope: String, id: String, visit: crate::chat::Visit) {
+        Self::change(s, move |prefs| {
+            prefs.navigation_mut((!scope.is_empty()).then_some(scope.as_str())).chats.insert(id.clone(), visit.clone());
+        });
+    }
+
     fn navigation(&self) -> &preferences::Navigation {
         self.preferences
             .navigation(self.connection_scope.as_deref())

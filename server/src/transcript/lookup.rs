@@ -44,6 +44,14 @@ pub(crate) fn directory(path: &Path, id: &str, codex: bool) -> Result<Option<Pat
         }
         Err(e) => return Err(e.into()),
     };
+    opened_directory(file, id, codex)
+}
+
+pub(super) fn opened_directory(
+    file: fs::File,
+    id: &str,
+    codex: bool,
+) -> Result<Option<PathBuf>> {
     ensure!(file.metadata()?.is_file(), "Invalid transcript");
     let mut input = BufReader::new(file.take(HEADER));
     let mut line = Vec::new();

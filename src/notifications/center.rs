@@ -363,6 +363,10 @@ pub(super) fn open_activation(s: &mut State, tx: &mut Tx, id: &str) -> bool {
         };
         s.close_notifications(tx);
         s.reveal_terminal(&target, tx);
+        if let Some(a) = s.attention.agents.iter().find(|a| super::completion::matches(id,a)
+            && id.rsplit('-').next().and_then(|v|v.parse::<u64>().ok()) == Some(a.phase_revision)) {
+            crate::chat::completed(s, a.id.clone(),target.clone());
+        }
         #[cfg(all(target_os = "android", collie_webview))]
         super::android::reply_draft(s, tx, id, &target);
         return true;

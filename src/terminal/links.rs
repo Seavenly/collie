@@ -94,6 +94,19 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     open_default(s, &visit.terminal, &visit.link, tx);
 }
 
+/// Chat renders the same links as a terminal. Carry the selected visit through
+/// the normal report, localhost, session and remote-file checks.
+pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {
+    let Some(target) = input_target(s).filter(|_| crate::chat::visible(s)) else { return };
+    let Some(link) = WebLink::parse(url).or_else(|| WebLink::file(std::path::Path::new(url))) else { return };
+    let terminal = RoutedTerminal::Main(TerminalVisit::capture(s, target));
+    if link.is_file() {
+        crate::rex_ui::preview(s, terminal.target(), &link, tx);
+    } else if !open_default(s, &terminal, &link, tx) {
+        navigation::set_feedback(s, "Open this link in the terminal.".into(), tx);
+    }
+}
+
 pub(super) fn open_default(
     s: &mut State,
     terminal: &RoutedTerminal,

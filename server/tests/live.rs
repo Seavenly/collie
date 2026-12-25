@@ -788,3 +788,16 @@ async fn epic_sources_reuse_links_and_survive_rollback() -> Result<()> {
     ensure!(status.success(), "Epic source compatibility failed");
     Ok(())
 }
+
+#[tokio::test]
+async fn chat_scopes_incremental_reads_to_the_verified_agent() -> Result<()> {
+    let root = support::tempdir()?;
+    let (mut child, address) = start(root.path()).await?;
+    let status = isolated("python3", root.path())
+        .args(["tests/chat.py", &address, env!("CARGO_BIN_EXE_collie-server")])
+        .status()
+        .await?;
+    child.kill().await?;
+    ensure!(status.success());
+    Ok(())
+}

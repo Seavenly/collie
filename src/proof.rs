@@ -431,6 +431,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         init()
     };
     let demo = state.demo;
+    if demo && std::env::var_os("COLLIE_CHAT_PROOF").is_some() { return crate::chat::proof::run(state, dir); }
     if demo && std::env::var_os("COLLIE_COMPONENT_PROOF").is_some() {
         return gallery::run(dir);
     }
@@ -467,6 +468,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
     let adaptive_phone = std::env::var_os("COLLIE_SPACES_PROOF").is_some()
         || std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some()
+        || std::env::var_os("COLLIE_CHAT_LIVE_PROOF").is_some()
         || std::env::var_os("COLLIE_TODAY_INBOX_PROOF").is_some()
         || [
             "COLLIE_EPIC_PROOF",
@@ -753,6 +755,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     }
     if let Ok(fixture) = std::env::var("COLLIE_FLOATING_PROOF") {
         return floating::run(&mut rt, dir, &fixture);
+    }
+    if let Ok(provider) = std::env::var("COLLIE_CHAT_LIVE_PROOF") {
+        return crate::chat::proof::live(&mut rt, dir, &provider);
     }
     if let Ok(fixture) = std::env::var("COLLIE_CLI_PAIR_PROOF") {
         return provider_pair::run(&mut rt, dir, &fixture);

@@ -5,6 +5,7 @@ mod archive_retention_ui;
 mod rex_ui;
 mod bundle;
 mod catch_up;
+mod chat;
 mod decisions;
 mod command_ui;
 mod connection_ui;
@@ -111,6 +112,8 @@ pub struct State {
     decision_drafts: decisions::Drafts,
     visits: catch_up::Visits,
     decisions: Option<decisions::Dialog>,
+    chat: Option<chat::Chat>,
+    chat_routing: chat::Routing,
     catch_up: Option<catch_up::Dialog>,
     usage: Option<usage_ui::Dialog>,
     usage_watch: usage_ui::Watch,
@@ -427,6 +430,7 @@ impl State {
     }
 
     fn command_terminal_hidden(&self) -> bool {
+        if chat::active(self) { return true; }
         #[cfg(collie_webview)]
         if self.html.open() {
             return true;
@@ -1732,6 +1736,8 @@ fn init() -> State {
         decision_drafts: Default::default(),
         visits: Default::default(),
         decisions: None,
+        chat: None,
+        chat_routing: Default::default(),
         catch_up: None,
         usage: None,
         usage_watch: Default::default(),
@@ -2220,6 +2226,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= notifications::poll_archive(s, tx);
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= rex_ui::poll(s, tx);
+    changed |= chat::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
     catch_up::observe(s);
     changed |= decisions::poll(s, tx);
