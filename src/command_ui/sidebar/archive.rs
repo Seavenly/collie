@@ -36,24 +36,8 @@ impl Layout {
     }
 }
 
-pub(super) fn wanted_height(s: &State, width: f32, touch: bool) -> f32 {
-    let count = count(s);
-    if count == 0 {
-        return 0.0;
-    }
-    let heading = GROUP_GAP + touch_target(touch, GROUP_ROW);
-    if s.command.preferences.sidebar_archive_open {
-        heading
-            + ROW_GAP
-            + count as f32 * Layout::new(width, touch, crate::servers::multiple(s)).height
-            + (count - 1) as f32 * ROW_GAP
-    } else {
-        heading
-    }
-}
-
 pub(super) fn count(s: &State) -> usize {
-    s.archive.visible.len()
+    if s.command.space_filter.is_empty() { s.archive.visible.len() } else { entries(s).count() }
 }
 
 pub(super) fn entries(s: &State) -> impl Iterator<Item = &Agent> {
@@ -61,6 +45,7 @@ pub(super) fn entries(s: &State) -> impl Iterator<Item = &Agent> {
         .visible
         .iter()
         .map(|&index| &s.archive.agents[index])
+        .filter(|agent| s.command.includes_space(&agent.target.session))
 }
 
 pub(super) fn set_open(s: &mut State, open: bool, tx: &mut Tx) {
@@ -221,7 +206,13 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> Option<El> {
     if open {
         let now = unix_time();
         let layout = Layout::new(width, touch, crate::servers::multiple(s));
-        let positions = Arc::clone(&s.archive.visible);
+        let positions = if s.command.space_filter.is_empty() {
+            Arc::clone(&s.archive.visible)
+        } else {
+            s.archive.visible.iter().copied()
+                .filter(|&index| s.command.includes_space(&s.archive.agents[index].target.session))
+                .collect::<Vec<_>>().into()
+        };
         let keys = Arc::clone(&positions);
         section = section.child(
             col()

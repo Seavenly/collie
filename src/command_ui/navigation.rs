@@ -837,6 +837,7 @@ pub(super) fn step_space(s: &mut State, next: bool, tx: &mut Tx) {
     let mut spaces: Vec<_> = catalog
         .spaces
         .iter()
+        .filter(|(space, _)| s.command.includes_space(&space.session_id))
         .filter_map(|(space, tabs)| catalog.space_target(s, space, tabs))
         .collect();
     if !next {
@@ -1032,6 +1033,13 @@ pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
             .find(|tab| tab.is_current(s))
             .map(|tab| format!("block/{}", tab.block.block_id))
             .or_else(|| {
+                if sidebar::agent_mode(s, &catalog) {
+                    return Some(if !s.command.preferences.terminals_open {
+                        sidebar::SPACES_DISCLOSURE.into()
+                    } else {
+                        sidebar::spaces::FILTER.into()
+                    });
+                }
                 if s.command.preferences.spaces_collapsed {
                     return Some(sidebar::SPACES_DISCLOSURE.into());
                 }

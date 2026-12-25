@@ -411,7 +411,7 @@ fn choose(s: &mut State, candidate: Candidate, tx: &mut Tx) {
     {
         let label = candidate.name().to_owned();
         s.launch.cwd.replace_text(&candidate.path);
-        if s.launch.split.is_none() {
+        if s.launch.split.is_none() && !s.launch.explicit_space {
             s.launch.session = candidate.target.map(|target| target.session);
             s.launch.new_session = s.launch.session.is_none();
         }

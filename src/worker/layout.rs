@@ -99,11 +99,15 @@ pub(super) enum Job {
         after: bool,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    CreateSpace {
+        label: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     TransferTab {
         server: String,
         source: Target,
         window: String,
-        destination: String,
+        destination: super::SpaceDestination,
         reply: oneshot::Sender<Result<Target, String>>,
     },
 }
@@ -112,7 +116,7 @@ impl Job {
     fn is_closed(&self) -> bool {
         match self {
             Self::Revision(_, reply) => reply.is_closed(),
-            Self::ReorderSpace { reply, .. } => reply.is_closed(),
+            Self::CreateSpace { reply, .. } | Self::ReorderSpace { reply, .. } => reply.is_closed(),
             Self::TransferTab { reply, .. } => reply.is_closed(),
         }
     }
@@ -120,7 +124,7 @@ impl Job {
     fn reject(self, message: String) -> bool {
         match self {
             Self::Revision(_, reply) => reply.send(Err(message)).is_ok(),
-            Self::ReorderSpace { reply, .. } => reply.send(Err(message)).is_ok(),
+            Self::CreateSpace { reply, .. } | Self::ReorderSpace { reply, .. } => reply.send(Err(message)).is_ok(),
             Self::TransferTab { reply, .. } => reply.send(Err(message)).is_ok(),
         }
     }
@@ -147,6 +151,10 @@ impl Job {
                 let result = client.move_session(&session, &neighbor, after).await;
                 finish(reply, result, refresh_catalog)
             }
+            Self::CreateSpace { label, reply } => {
+                let result = client.create_empty_session(&label).await.map(|_| ());
+                finish(reply, result, refresh_catalog)
+            }
             Self::TransferTab {
                 server,
                 source,
@@ -154,10 +162,17 @@ impl Job {
                 destination,
                 reply,
             } => {
-                let result = client
-                    .transfer_window(&source, &window, destination)
-                    .await
-                    .map(|target| super::routing::qualify_target(&server, target));
+                let result = async {
+                    let (id, created) = match destination {
+                        super::SpaceDestination::Existing(id) => (id, false),
+                        super::SpaceDestination::New(label) => (client.create_empty_session(&label).await?, true),
+                    };
+                    let moved = client.transfer_window(&source, &window, id).await;
+                    if created && let Err(error) = moved {
+                        return Err(error.context("Space created. Check the tab location before retrying the move"));
+                    }
+                    moved.map(|target| super::routing::qualify_target(&server, target))
+                }.await;
                 finish(reply, result, refresh_catalog)
             }
         }

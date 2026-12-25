@@ -192,6 +192,12 @@ pub enum UploadStatus {
 }
 
 #[derive(Debug)]
+pub enum SpaceDestination {
+    Existing(String),
+    New(String),
+}
+
+#[derive(Debug)]
 pub enum Command {
     Reconnect,
     Inspect {
@@ -234,10 +240,14 @@ pub enum Command {
     Close(Target),
     CloseWithUndo(Target),
     UndoClose(oneshot::Sender<Result<Target, String>>),
+    CreateSpace {
+        label: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     TransferWindow {
         source: Target,
         window: String,
-        destination: String,
+        destination: SpaceDestination,
         reply: oneshot::Sender<Result<Target, String>>,
     },
     SetLabel {
@@ -841,6 +851,9 @@ async fn connected(
                         let result = backend.undo_close().await.map(|t| routing::qualify_target(server,t)).map_err(|error| format!("{error:#}"));
                         if result.is_ok() { readers.refresh_catalog(); }
                         if reply.send(result).is_ok() { wake(); }
+                    },
+                    Command::CreateSpace { label, reply } => {
+                        layout.submit(layout::Job::CreateSpace { label, reply });
                     },
                     Command::TransferWindow { source, window, destination, reply } => {
                         layout.submit(layout::Job::TransferTab { source, window, destination, reply, server:server.to_owned() });

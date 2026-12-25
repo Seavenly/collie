@@ -180,6 +180,9 @@ pub(super) struct Preferences {
     pub fold_settled: bool,
     pub sidebar_archive_open: bool,
     pub spaces_collapsed: bool,
+    pub terminals_open: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub space_colors: BTreeMap<String, String>,
     pub agents_collapsed: bool,
     pub folded_spaces: BTreeSet<String>,
     pub task_order: Vec<String>,
@@ -244,6 +247,8 @@ impl Default for Preferences {
             fold_settled: false,
             sidebar_archive_open: false,
             spaces_collapsed: false,
+            terminals_open: false,
+            space_colors: BTreeMap::new(),
             agents_collapsed: false,
             folded_spaces: BTreeSet::new(),
             task_order: Vec::new(),

@@ -17,6 +17,7 @@ mod provider_pair;
 mod recorder;
 mod report_paste;
 mod space_order;
+mod spaces;
 mod task_cleanup;
 pub(super) mod terminal_ime;
 mod terminal_menu;
@@ -191,7 +192,14 @@ fn tap_sidebar_new(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     if rt.find(key).is_none() {
         tap(rt, "sidebar-new")?;
     }
-    tap(rt, key)
+    tap(rt, key)?;
+    if key == "new-session" && rt.find("space-with-shell").is_some() {
+        rt.paste("Shell fixture");
+        step(rt);
+        tap(rt, "space-with-shell")?;
+        tap(rt, "rename-save")?;
+    }
+    Ok(())
 }
 pub(crate) fn tap_shortcut_setting(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     if rt.find("shortcut-settings-controls").is_none() {
@@ -457,7 +465,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
-    let adaptive_phone = std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some()
+    let adaptive_phone = std::env::var_os("COLLIE_SPACES_PROOF").is_some()
+        || std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some()
         || std::env::var_os("COLLIE_TODAY_INBOX_PROOF").is_some()
         || [
             "COLLIE_EPIC_PROOF",
@@ -1635,8 +1644,8 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     ensure!(close_x >= open[0] && close_x + close_w <= open[0] + open[2]
         && (close_y - open[1]).abs() <= 1.0 && close_w >= 44.0 && close_h >= 44.0);
     let session_rows = [
-        ("space/session:demo", 31.5),
-        ("block/block:demo", 24.75),
+        ("space-filter", 28.0),
+        ("block/block:demo", 38.25),
         ("block/block:review", 38.25),
     ];
     for (key, height) in session_rows {
@@ -1655,8 +1664,7 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
         ensure!(drawer_width >= previous_width, "Sessions shrank at {width}");
         previous_width = drawer_width;
         visible_controls(&rt, &["new-session", "sidebar-settings", "close-compact-drawer"])?;
-        ensure!(rt.elements().iter().any(|el| el.key.as_deref() == Some("space-name/session:demo")
-            && !el.text_cut), "Space label clipped at {width}");
+        visible_controls(&rt, &["space-filter", "collapse-spaces"])?;
     }
     rt.set_viewport(size, 1.);
     for _ in 0..18 { step(&mut rt); }
@@ -1667,13 +1675,14 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     tap(&mut rt, "collapse-agents")?;
     for _ in 0..20 { step(&mut rt); }
     ensure!(rt.find("block/block:demo").is_none()
-        && rt.find("space/session:demo").is_some()
+        && rt.find("space-filter").is_some()
         && rt.state.snapshot.selected == state);
     capture_still(&mut rt, "agents-collapsed.png")?;
     rt.key(Key::Right.into());
     step(&mut rt);
     for _ in 0..20 { step(&mut rt); }
-    visible_controls(&rt, &["block/block:demo", "block/block:review", "space/session:demo"])?;
+    visible_controls(&rt, &["block/block:demo", "block/block:review", "space-filter"])?;
+    tap(&mut rt, "space-filter")?;
     let (x, y) = rt.find("space/session:demo").context("Session row")?;
     rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
     for _ in 0..44 { step(&mut rt); }
@@ -2838,7 +2847,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     ensure!(!rt.state.command.sidebar_visible());
     let session_controls = [
-        "space/session:demo",
+        "space-filter",
         "block/block:review",
         "block/block:demo",
         "collapse-spaces",
@@ -3309,7 +3318,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
     }
     let session_controls = [
-        "space/session:demo",
+        "space-filter",
         "block/block:review",
         "block/block:demo",
         "collapse-spaces",
@@ -3404,7 +3413,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_touch_controls(false);
     rt.update(|s, _| s.last_hq_read = None);
     step(rt);
-    let (bounds, _) = rt.presented("space/session:demo").context("Desktop session row")?;
+    let (bounds, _) = rt.presented("space-filter").context("Desktop space picker")?;
     ensure!(bounds[3] < 44.0, "Mouse mode should keep the denser session list");
     rt.set_viewport((1040., 260.), 1.);
     step(rt);
@@ -5707,6 +5716,12 @@ fn prove_open_shell_during_input(rt: &mut Runtime<State>, dir: &Path, mode: &str
             "new-terminal"
         },
     )?;
+    if new_space && rt.find("space-with-shell").is_some() {
+        rt.paste("Keyboard shell fixture");
+        step(rt);
+        return_on(rt, "space-with-shell")?;
+        return_on(rt, "rename-save")?;
+    }
     wait(rt, |s| {
         s.pending_shell.is_none()
             && shell_count(s) == 3
@@ -9464,7 +9479,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         rt.key(Key::Enter.into());
         step(rt);
         ensure!(
-            rt.find(&format!("space/{}", f.home)).is_some() && live(&rt.state, &f.remote_shell),
+            rt.find(&format!("block/{}", f.west)).is_some() && live(&rt.state, &f.remote_shell),
             "Return should reopen Spaces without moving the terminal"
         );
         println!("PASS the Spaces disclosure survives restarting Collie with the same Rex shell");
@@ -9474,32 +9489,19 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     let pick_claude = format!("block/{}", f.claude);
     tap(rt, &pick_claude)?;
     wait(rt, |s| live(s, &f.claude))?;
-    space_order::run(rt, dir, [&f.home, &f.remote_space, &f.solo_space])?;
-    let home_row = format!("space/{}", f.home);
-    let west_row = format!("block/{}", f.west);
-    let active = rt.state.snapshot.selected.clone();
-    ensure!(
-        rt.find(&west_row).is_some(),
-        "The space should start unfolded"
-    );
-    rt.update(|_, tx| tx.focus(&home_row, true));
-    step(rt);
-    for folded in [true, false] {
-        rt.key(Key::Enter.into());
-        step(rt);
-        ensure!(
-            rt.find(&west_row).is_none() == folded
-                && rt.state.snapshot.selected == active
-                && rt
-                    .elements()
-                    .iter()
-                    .any(|node| { node.focused && node.key.as_deref() == Some(home_row.as_str()) }),
-            "Return should change only the focused space's disclosure (folded: {folded})"
-        );
+    if std::env::var_os("COLLIE_SPACES_PROOF").is_some() {
+        return spaces::run(rt, dir, &f.home, &f.remote_space, &f.claude, &f.remote_codex, &f.west);
     }
-    println!(
-        "PASS Return folds and reopens the focused full sidebar space without moving the terminal"
-    );
+    return_on(rt, "space-filter")?;
+    space_order::run(rt, dir, [&f.home, &f.remote_space, &f.solo_space])?;
+    tap(rt, "space-filter-done")?;
+    let west_row = format!("block/{}", f.west);
+    ensure!(rt.find(&west_row).is_none() && !all_shells(rt));
+    for open in [true, false, true] {
+        return_on(rt, "collapse-spaces")?;
+        ensure!(rt.find(&west_row).is_some() == open && live(&rt.state, &f.claude));
+    }
+    println!("PASS Return toggles Terminals without switching the active agent");
     prove_compact_sidebar(rt, dir, &f.home, &f.west, [&f.codex, &f.remote_codex])?;
     tap(rt, &pick_claude)?;
     wait(rt, |s| live(s, &f.claude))?;
@@ -11241,6 +11243,7 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
             .map(|(rect, _)| rect)
             .context("Missing sidebar pane")
     };
+    return_on(rt, "collapse-spaces")?;
     let spaces_bounds = span(rt, "command-spaces-pane")?;
     let agents_bounds = span(rt, "command-agents-pane")?;
     ensure!(
@@ -11259,25 +11262,12 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("repo-picker-input").is_none() && rt.state.snapshot.selected == initial);
-    let fold = format!("fold-{space}");
-    return_on(rt, &fold)?;
-    ensure!(
-        rt.find(&shell).is_none(),
-        "Return should collapse the focused space"
-    );
-    return_on(rt, &fold)?;
-    ensure!(
-        rt.find(&shell).is_some(),
-        "Return should reopen the focused space"
-    );
-    rt.update(|_, tx| tx.focus(&space, true));
+    return_on(rt, "collapse-spaces")?;
+    ensure!(rt.find(&shell).is_none(), "Return should hide terminals");
+    return_on(rt, "collapse-spaces")?;
+    ensure!(rt.find(&shell).is_some(), "Return should reveal terminals");
+    rt.update(|_, tx| tx.focus(&shell, true));
     step(rt);
-    rt.key(Key::Right.into());
-    step(rt);
-    ensure!(
-        focused(rt).and_then(|entry| entry.key).as_deref() == Some(&shell),
-        "Right did not move from a space to its first shell"
-    );
     rt.key(Key::Tab.into());
     step(rt);
     let active = focused(rt).context("No focused agent after switching sections")?;
@@ -11309,14 +11299,14 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
     let (x, y) = rt
         .find("command-spaces-scroll")
         .context("Missing Spaces scroll viewport")?;
-    let old_space = rt.find(&space).context("Missing fixture space")?;
+    let old_space = rt.find(&shell).context("Missing fixture space")?;
     let agent_key = active.key.context("Agent had no key")?;
     let old_agent = rt.find(&agent_key).context("Missing fixture agent")?;
     rt.wheel(x, y, -190.0);
     for _ in 0..10 {
         step(rt);
     }
-    let new_space = rt.find(&space).context("Missing scrolled fixture space")?;
+    let new_space = rt.find(&shell).context("Missing scrolled fixture space")?;
     let new_agent = rt.find(&agent_key).context("Missing fixed fixture agent")?;
     ensure!(
         new_space.1 < old_space.1 - 30.0 && (new_agent.1 - old_agent.1).abs() < 1.0,
@@ -11336,14 +11326,11 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
         .min_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
         .and_then(|entry| entry.key)
         .context("No mounted agent row")?;
-    let last_space = rt
-        .state
-        .snapshot
-        .sessions
-        .iter()
-        .rfind(|session| session.blocks.iter().any(|block| block.terminal()))
-        .map(|session| format!("space/{}", session.session_id))
-        .context("No final space")?;
+    let last_shell = rt.state.snapshot.sessions.iter().rev()
+        .flat_map(|space| space.blocks.iter().rev())
+        .map(|block| format!("block/{}", block.block_id))
+        .find(|key| rt.elements().iter().any(|node| node.key.as_ref() == Some(key) && node.path.contains("/command-spaces-scroll/")))
+        .context("No last shell")?;
     rt.update(|_, tx| tx.focus(&first_agent, true));
     step(rt);
     rt.key(Key::Up.into());
@@ -11352,8 +11339,8 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
     }
     let landed = focused(rt).and_then(|entry| entry.key);
     ensure!(
-        landed.as_deref() == Some(&last_space),
-        "Keyboard navigation from {first_agent} reached {landed:?} instead of offscreen {last_space}"
+        landed.as_deref() == Some(&last_shell),
+        "Keyboard navigation from {first_agent} reached {landed:?} instead of offscreen {last_shell}"
     );
     screenshot(rt, &dir.join("busy-command-sidebar.png"))?;
     rt.set_viewport((1040.0, 640.0), 1.0);
@@ -11402,7 +11389,7 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
     screenshot(rt, &dir.join("command-agent-working-age.png"))?;
     prove_sidebar_wait_order(rt, dir)?;
     println!(
-        "PASS: independent Spaces and Agents viewports stay usable with more than 50 live Rex sessions"
+        "PASS: independent Terminals and Agents viewports stay usable with more than 50 live Rex sessions"
     );
     Ok(())
 }
@@ -12509,14 +12496,14 @@ fn prove_compact_sidebar(
         .find("resize-sidebar")
         .context("Spaces and Agents divider")?;
     drag_terminal(rt, (x, y), (x + 96.0 - initial, y));
-    let space = format!("space/{home}");
+    let space = "space-filter";
     let hidden_shell = format!("block/{shell}");
     let agent_card = format!("block/{agent}");
     ensure!(
         width(&rt.state, Pane::Sidebar) == 96.0
             && rt.find("expand-sidebar").is_some()
-            && rt.find(&space).is_some()
-            && rt.find(&hidden_shell).is_none(),
+            && rt.find(space).is_some()
+            && rt.find(&hidden_shell).is_some(),
         "Dragging the sidebar inward should leave a compact rail with real spaces",
     );
     for provider in ["Cl", "Cx"] {
@@ -12539,7 +12526,7 @@ fn prove_compact_sidebar(
     rt.key(Key::Right.into());
     step(rt);
     ensure!(
-        rt.find(&space).is_some() && rt.state.snapshot.selected == shown,
+        rt.find(&hidden_shell).is_some() && rt.state.snapshot.selected == shown,
         "Right on the Spaces disclosure should restore the list without switching terminals"
     );
     let elements = rt.elements();
@@ -12562,7 +12549,7 @@ fn prove_compact_sidebar(
     );
     space_order::agents(rt).context("Compact sidebar agent order")?;
     space_order::pins(rt, dir, true).context("Compact sidebar pins")?;
-    tap(rt, &space)?;
+    tap(rt, &hidden_shell)?;
     wait(rt, |s| {
         s.snapshot
             .selected
@@ -18933,7 +18920,8 @@ fn prove_archive_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Re
         "Command mounted {mounted} of {count} archive rows"
     );
     let sidebar_last = format!("sidebar-archive/{last}");
-    tap(rt, "collapse-spaces")?;
+    rt.update(|_, tx| tx.focus("collapse-spaces", true));
+    step(rt);
     rt.key(Key::Up.into());
     for _ in 0..20 {
         step(rt);

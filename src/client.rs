@@ -262,6 +262,7 @@ struct LaunchDraft {
     from_triage: bool,
     session: Option<String>,
     new_session: bool,
+    explicit_space: bool,
     split: Option<LaunchSplit>,
     repo: Option<(String, String)>,
     review: Option<String>,
@@ -328,6 +329,7 @@ impl Default for LaunchDraft {
             from_triage: false,
             session: None,
             new_session: false,
+            explicit_space: false,
             split: None,
             repo: None,
             review: None,
@@ -1153,8 +1155,7 @@ impl State {
     }
 
     fn begin_launch(&mut self, tx: &mut Tx) {
-        let current = self.snapshot.selected.clone();
-        self.begin_launch_from(current.as_ref(), tx);
+        self.begin_filtered_launch(false, tx);
     }
 
     fn begin_launch_from(&mut self, target: Option<&Target>, tx: &mut Tx) {
@@ -1162,8 +1163,14 @@ impl State {
     }
 
     fn begin_shell_launch(&mut self, tx: &mut Tx) {
+        self.begin_filtered_launch(true, tx);
+    }
+
+    fn begin_filtered_launch(&mut self, shell: bool, tx: &mut Tx) {
+        if self.launch.open { return; }
         let current = self.snapshot.selected.clone();
-        self.open_launch(current.as_ref(), true, tx);
+        self.open_launch(current.as_ref(), shell, tx);
+        command_ui::launch::apply_space_filter(self, tx);
     }
 
     fn begin_split_launch(&mut self, tx: &mut Tx) {
@@ -2310,6 +2317,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
     }
     if reorder {
+        command_ui::CommandView::reconcile_filter(s);
         command_ui::order::reconcile(s);
     }
     changed |= terminal::selection::cancel_hidden_touch(s, tx);

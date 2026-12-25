@@ -338,16 +338,25 @@ tabs remain available and connection details show the age of cached attention.
 Once HQ is connected, its background reads can miss one check without changing
 the connection indicator. Repeated failures show **HQ recovering**.
 
-1. In **Command**, expand a space to see its shells, or choose a task under
-   **Agents**. On touch screens, selecting an agent hides the shell row.
-   Return to a shell from **Spaces**. The tabs switch between the current space's
-   shells or show shells across spaces. Agent terminals stay in the Agents
-   list. The top navigation shows the four available layouts.
-   Open **Sidebar options** to group the agents by space or by status.
+1. In **Command**, choose a task under **Agents**. Open **All spaces**
+   to show one or more kinds of work together, such as Design and Android
+   in the same repository. Each space is a Rex session. Its count shows live
+   agents. A diamond marks work needing attention. Choose **Done** to keep
+   the selection, or **All spaces** to clear it. Filtering keeps the current
+   terminal open. The notice above Agents reveals requests outside the filter.
+   Command starts with all spaces on each launch.
+   Right-click a space in the picker or hold it on touch to rename it,
+   change its color for this profile, or reorder it on Rex.
+   **+ New space** creates a named space. Turn on **Open a shell** if you want one.
+   With one space selected, **New agent** and **New shell** default to it.
+   Choose a different destination in the launch dialog if needed.
+   **Sidebar options** groups the filtered agents by space or by status.
    The same action is available in the command palette.
-   Spaces and Agents scroll separately. With a sidebar row focused, use the
-   arrow keys to move, **Tab** to switch sections, and **Escape** to focus the terminal.
-   **Return** folds or unfolds a space's shell list in the regular sidebar.
+   **Terminals** below Agents lists shells in the selected spaces. Both
+   sections scroll independently and remember their disclosure state.
+   With a sidebar row focused, use the arrow keys to move, **Tab** to switch
+   sections, and **Escape** to focus the terminal. In a shell-only workspace,
+   **Return** on a space folds or unfolds its shells.
    Use **Shift-Up** or **Shift-Down** to move the focused space, shell tab,
    or agent. In Sessions, drag an agent across other rows in its group. On
    touch, hold until the row lifts, then drag. Release at the insertion line.
@@ -356,16 +365,19 @@ the connection indicator. Repeated failures show **HQ recovering**.
    appear. Use **Pin to top** to keep agents together across status changes.
    Space and shell tab moves update the order shared by Rex
    clients. Their right-click menus also offer move and rename actions.
-   With Rex API revision 24, **Move tab to Space…** in the command palette or tab
-   context menu moves the running tab to another Space. Agent reports and PR
-   links follow the task. **Undo terminal close** in the palette restores a
+   With Rex API revision 24 or later, click the colored space name on a
+   desktop row or open the agent or terminal context menu to move the whole
+   tab, including its split panes, to another space on the same server.
+   Choose **New space…** to name a destination as you move. The command
+   palette also offers **Move tab to Space…**. Reports and PR links follow
+   the task. **Open shell here** on an agent opens a shell beside it in its
+   working directory. **Undo terminal close** in the palette restores a
    recently closed ordinary terminal with its process still running, while Rex
    holds it for about a minute. Archive and resume handles tracked agent tasks.
    **Left** folds Settled or Archived. **Right** opens the section, then moves to its first row.
    Use **Right** on an agent without linked PRs to preview its terminal and
    keep the sidebar cursor. Press **Enter** to focus the terminal.
-   Use the **Spaces** disclosure to give Agents more room. It remembers its
-   state per profile. On desktop, shell tabs remain above the terminal.
+   On desktop, expanding **Terminals** also shows shell tabs while an agent is active.
    Tracked Claude and Codex tasks move to **Working** after a prompt. An open
    inbox decision keeps its solid reply bubble beside the working ring. Hover
    for the question count or select the bubble to open the oldest question.
@@ -489,7 +501,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **E** for Epic.
    Press **Ctrl-A** then **O** to focus the Command sidebar, the selected PR in
    Review, or Triage in Today. Repeat in the Command sidebar to switch between
-   Spaces and Agents, or in Today to move between Triage and Brief.
+   Agents and Terminals, or in Today to move between Triage and Brief.
    **Ctrl-A** then **R** opens the PR being reviewed by the active Claude or
    Codex task. From other terminals it opens the Review workspace.
    **Ctrl-A** then **E** from a linked terminal in Review opens the Epic that
@@ -514,9 +526,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    for Collie's microphone access before `rec` starts. If the recorder fails,
    or the access is denied, a card says why and stays until it's dismissed, with
    **Microphone settings** to open the right System Settings pane.
-   **Sidebar** (**Command-Option-S**) hides or restores Spaces and Agents.
+   **Sidebar** (**Command-Option-S**) hides or restores Agents and Terminals.
    Its visibility and width are saved independently of the inspector. On a
-   narrower sidebar, Spaces and Agents become a compact rail. Drag the divider
+   narrower sidebar, Agents and Terminals become a compact rail. Drag the divider
    inward to use it and select **Expand** to restore the usual width. Command
    tucks away the inspector when both panels would leave fewer than 80 terminal
    columns. Open it on demand with **Inspector** or **Command-I**. The saved
@@ -530,7 +542,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Command-Option-L** returns to the last layout and terminal, and
    **Command-Option-P** returns to the most recently used other space. Both skip
    closed terminals. Press either shortcut again to return where you started.
-4. **+ Space** (**Command-N**) creates a Rex session. **+ Terminal**
+4. **Command-N** creates a named space. In a shell-only workspace,
+   **+ Space** and **Command-N** open a new space with a shell. **+ Terminal**
    (**Command-T**) adds a shell in the current space, using the active
    terminal's working directory when available. New shells focus their input
    as soon as the view opens. Choose **New agent…** from **+ New** to launch a tracked Claude or Codex session when
@@ -687,7 +700,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    When shells are available in other Rex spaces, the tab strip defaults to
    all spaces. Use **Command-Option-T**, terminal **Actions**, or the command
    palette to switch between the current space and all spaces.
-   On touch screens, selecting an agent hides the shell row. Expand a space
+   On touch screens, selecting an agent hides the shell row. Expand **Terminals**
    in **Sessions** and select a shell to see its tabs again.
    When that view has no shell tabs, **+ Terminal** moves into the active
    header. You can still show shells from other spaces when they exist.

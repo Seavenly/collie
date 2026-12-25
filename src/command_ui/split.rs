@@ -222,12 +222,15 @@ pub(super) fn create(s: &mut State, axis: Axis) {
         return;
     }
     if let Some((target, _, _, _)) = current(s) {
-        let anchor = target.clone();
-        let cwd = s.working_directory(&anchor).map(str::to_owned);
-        s.command.split.zoomed = None;
-        super::terminal_tools::reset(s);
-        s.create_shell(ShellPlace::Split { anchor, axis }, cwd);
+        shell_here(s, target.clone(), axis);
     }
+}
+
+pub(super) fn shell_here(s: &mut State, anchor: Target, axis: Axis) {
+    let cwd = s.working_directory(&anchor).map(str::to_owned);
+    s.command.split.zoomed = None;
+    super::terminal_tools::reset(s);
+    s.create_shell(ShellPlace::Split { anchor, axis }, cwd);
 }
 
 pub(super) fn zoom(s: &mut State, tx: &mut Tx) {

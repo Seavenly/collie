@@ -70,12 +70,15 @@ pub(crate) struct CommandView {
     prefix_repeat: Option<leader::RepeatKey>,
     terminal_tools: Option<terminal_tools::Menu>,
     sidebar_menu: Option<sidebar::Menu>,
+    // Empty means all, including spaces created after the picker closed.
+    space_filter: HashSet<String>,
     companion: companion::Companion,
     #[cfg(target_os = "macos")]
     recorder: recorder::Recorder,
     split: split::SplitView,
     sizing: pane_sizes::Sizing,
     sidebar_height: f32,
+    sidebar_width: f32,
     history: navigation::History,
     feedback: Option<navigation::Feedback>,
     // The receiving visit remains guarded after the visible cue expires.
@@ -486,6 +489,7 @@ impl CommandView {
         if s.command.connection_scope.as_deref() == Some(scope.as_str()) {
             return s.command.last_target();
         }
+        s.command.space_filter.clear();
         s.command.last_tab.clear();
         s.command.pane_history.clear();
         s.command.history = Default::default();
@@ -1360,9 +1364,11 @@ impl<'a> Catalog<'a> {
                 .filter(|tab| tab.group == Some(Group::NeedsYou))
                 .count()
         };
+        let included = |tab: &&Tab<'_>| s.command.includes_space(&tab.space.session_id);
         if prefs.by_space {
             self.spaces
                 .iter()
+                .filter(|(space, _)| s.command.includes_space(&space.session_id))
                 .filter_map(|(space, tabs)| {
                     let mut tabs: Vec<_> = tabs.iter().filter(|tab| tab.group.is_some()).collect();
                     if tabs.is_empty() {
@@ -1384,7 +1390,7 @@ impl<'a> Catalog<'a> {
         } else {
             // Pinned comes first and holds its tasks whatever their state, in your order;
             // each row's mark and line still say what its task is doing.
-            let mut pinned: Vec<_> = self.all().filter(|tab| tab.pinned(s)).collect();
+            let mut pinned: Vec<_> = self.all().filter(included).filter(|tab| tab.pinned(s)).collect();
             pinned.sort_by_key(|tab| rank(tab));
             let pinned = (!pinned.is_empty()).then(|| AgentSection {
                 id: PINNED,
@@ -1400,6 +1406,7 @@ impl<'a> Catalog<'a> {
                 .chain(Group::ALL.into_iter().filter_map(|group| {
                     let mut tabs: Vec<_> = self
                         .all()
+                        .filter(included)
                         .filter(|tab| tab.group == Some(group) && !tab.pinned(s))
                         .collect();
                     if tabs.is_empty() {
@@ -1734,7 +1741,8 @@ pub(crate) fn sidebar(
     let mut spaces = col().w_full().gap(2.0);
     let mut space_rows = 0;
     let mut shell_rows = 0;
-    let spaces_collapsed = s.command.preferences.spaces_collapsed;
+    let show_agents = sidebar::agent_mode(s, catalog);
+    let spaces_collapsed = show_agents || s.command.preferences.spaces_collapsed;
     for (space, tabs) in catalog.spaces.iter().filter(|_| !spaces_collapsed) {
         let plain = tabs::plain_tabs(s, space, tabs);
         let folded = s
@@ -1794,7 +1802,7 @@ pub(crate) fn sidebar(
             } else {
                 crate::theme::PANEL
             }))
-            .children(show_avatar.then(|| sidebar::space_avatar(&space.label)))
+            .children(show_avatar.then(|| sidebar::space_avatar(s, space)))
             .child(
                 text(&space.label)
                     .key(format!("space-name/{}", space.session_id))
@@ -1842,7 +1850,9 @@ pub(crate) fn sidebar(
     let sections = catalog.agent_sections(s);
     let group_rows = sections.len();
     let task_count: usize = sections.iter().map(|section| section.tabs.len()).sum();
-    let show_agents = sidebar::show_agents(s, group_rows);
+    if task_count == 0 && !s.command.space_filter.is_empty() {
+        agents = agents.child(label("No agents in this selection").wrap().py(8.0));
+    }
     for (group, section) in sections.into_iter().filter(|_| !agents_collapsed).enumerate() {
         let heading = if section.foldable {
             let title = if section.folded {
@@ -1909,16 +1919,6 @@ pub(crate) fn sidebar(
         .shrink();
     let spaces_pane = if spaces_collapsed {
         spaces_pane.h(header_height)
-    } else if show_agents {
-        spaces_pane.h(sidebar::spaces_height(
-            s,
-            space_rows,
-            shell_rows,
-            group_rows,
-            ordinal,
-            sidebar::wanted_archive_height(s, width, touch_actions),
-            touch,
-        ))
     } else {
         spaces_pane.grow(1.0)
     };
@@ -2014,17 +2014,12 @@ pub(crate) fn sidebar(
         .padding(1.0)
         .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
         .on_layout_tx(sidebar::layout)
-        .on_key(sidebar::key)
-        .child(spaces)
-        .children(
-            show_agents
-                .then(|| [divider().key("command-agents-divider"), agents])
-                .into_iter()
-                .flatten(),
-        )
-        .children(((spaces_collapsed && !show_agents) || (show_agents && agents_collapsed))
-            .then(|| el().grow(1.0)))
-        .children(actions);
+        .on_key(sidebar::key);
+    let sidebar = if show_agents {
+        sidebar::spaces::layout(sidebar, s, catalog, agents, width, touch, false)
+    } else {
+        sidebar.child(spaces).children(spaces_collapsed.then(|| el().grow(1.0)))
+    }.children(actions);
     if !s.compact_layout {
         return sidebar;
     }
@@ -2601,7 +2596,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
         {
             if event.is_command('n') {
-                s.new_space();
+                sidebar::create_space(s, tx);
             } else if let Some(session) = s
                 .snapshot
                 .selected

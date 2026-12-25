@@ -8,7 +8,7 @@ use crate::{
     State, theme,
     ui::{anchored_menu, chrome_button, color, divider, dot, font, menu_item, with_availability},
 };
-use collie::backend::Target;
+use collie::backend::{Session, Target};
 use collie::worker::Connection;
 
 pub(super) const SPACES: &str = "command-spaces-scroll";
@@ -44,6 +44,7 @@ pub(super) use crate::ui::controls::target_size as touch_target;
 pub(super) enum Menu {
     New,
     Options,
+    Filter,
 }
 
 impl Menu {
@@ -51,6 +52,7 @@ impl Menu {
         match self {
             Self::New => NEW,
             Self::Options => OPTIONS,
+            Self::Filter => spaces::FILTER,
         }
     }
 }
@@ -76,13 +78,21 @@ pub(crate) fn focus_empty_workspace(s: &State, tx: &mut Tx) {
     tx.focus_when_shown(key, true);
 }
 
+pub(super) fn create_space(s: &mut State, tx: &mut Tx) {
+    if agent_mode(s, &Catalog::new(s)) {
+        rename::new_space(s, None, tx);
+    } else {
+        s.new_space();
+    }
+}
+
 pub(super) fn new_control(s: &State, touch: bool) -> El {
     let key = creation_key(s);
     if key != NEW {
-        return chrome_button(key, "+ Space", false, |s, _| s.new_space())
+        return chrome_button(key, "+ Space", false, create_space)
             .press_on_return()
             .h(touch_target(touch, 28.0))
-            .help("Create a Rex space with a shell");
+            .help("Create a Rex space");
     }
     let open = s.command.sidebar_menu == Some(Menu::New);
     chrome_button(key, "+ New", open, |s, tx| {
@@ -134,7 +144,7 @@ pub(crate) fn reset_menu(s: &mut State) {
 
 pub(crate) fn menu(s: &State, touch: bool) -> Option<El> {
     if !pane_sizes::Pane::Sidebar.visible(s)
-        || compact_mode(s)
+        || (compact_mode(s) && s.command.sidebar_menu != Some(Menu::Filter))
         || !super::showing_shell_workspace(s)
         || s.today.open
     {
@@ -142,6 +152,7 @@ pub(crate) fn menu(s: &State, touch: bool) -> Option<El> {
     }
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     match s.command.sidebar_menu? {
+        Menu::Filter => Some(spaces::picker(s, touch)),
         Menu::New => online.then(|| creation_menu(s, touch)),
         Menu::Options => Some(options_menu(s, online, touch)),
     }
@@ -154,12 +165,11 @@ fn creation_menu(s: &State, touch: bool) -> El {
         .w(190.0)
         .child(
             menu_item("new-session", "New space", false, |s, tx| {
-                close_menu(s, tx);
-                s.new_space();
+                rename::new_space(s, None, tx);
             })
             .press_on_return()
             .min_h(touch_target(touch, 0.0))
-            .help("Create a Rex space with a shell"),
+            .help("Create an empty Rex space"),
         )
         .child(with_availability(
             menu_item("new-agent", "New agent…", false, |s, tx| {
@@ -187,7 +197,7 @@ fn creation_menu(s: &State, touch: bool) -> El {
 }
 
 pub(super) fn can_group(s: &State) -> bool {
-    show_agents(s, Catalog::new(s).agent_sections(s).len())
+    agent_mode(s, &Catalog::new(s))
 }
 
 pub(super) fn group_caption(s: &State) -> &'static str {
@@ -227,6 +237,8 @@ fn options_menu(s: &State, online: bool, touch: bool) -> El {
 }
 
 mod archive;
+pub(super) mod spaces;
+pub(super) use spaces::agent_mode;
 mod space_order;
 pub(crate) use space_order::poll;
 pub(super) use space_order::{PendingMove, bind as bind_space};
@@ -251,14 +263,6 @@ pub(super) fn with_archive(s: &State, width: f32, touch: bool, live: El) -> El {
     col().w_full().child(live).children(archive::view(s, width, touch))
 }
 
-pub(super) fn wanted_archive_height(s: &State, width: f32, touch: bool) -> f32 {
-    archive::wanted_height(s, width, touch)
-}
-
-pub(super) fn show_agents(s: &State, group_rows: usize) -> bool {
-    group_rows > 0 || archive::count(s) > 0
-}
-
 pub(super) fn showing_archive_ages(s: &State) -> bool {
     super::showing_shell_workspace(s)
         && !s.today.open
@@ -269,13 +273,13 @@ pub(super) fn showing_archive_ages(s: &State) -> bool {
         && !s.archive.visible.is_empty()
 }
 
-pub(super) fn space_avatar(label: &str) -> El {
+pub(super) fn space_avatar(s: &State, space: &Session) -> El {
+    let label = &space.label;
     let initial = label
         .chars()
         .next()
         .map_or_else(|| "·".to_owned(), |letter| letter.to_uppercase().collect());
-    let index = label.bytes().fold(0, u8::wrapping_add) as usize % 4;
-    let accent = [theme::PINE, theme::INFO, theme::IRIS, theme::GREEN][index];
+    let accent = spaces::tint(s, space);
     let fill = color(theme::CHROME).mix(color(accent), 0.22);
     let ink = crate::ui::readable_ink(color(theme::TEXT), fill, 4.5);
     row()
@@ -293,12 +297,14 @@ pub(super) fn space_avatar(label: &str) -> El {
 fn toggle_section(s: &mut State, tx: &mut Tx, section: Section) {
     let collapsed = !section.collapsed(s);
     CommandView::change(s, move |prefs| match section {
+        Section::Terminals => prefs.terminals_open = !collapsed,
         Section::Spaces => prefs.spaces_collapsed = collapsed,
         Section::Agents => prefs.agents_collapsed = collapsed,
     });
     tx.focus_when_shown(section.disclosure_key(), tx.by_keys());
     if !collapsed && let Some(target) = &s.snapshot.selected {
         match section {
+            Section::Terminals => tx.scroll_into_view_in(SPACES, format!("block/{}", target.block)),
             Section::Spaces => tx.scroll_into_view_in(SPACES, format!("space/{}", target.session)),
             Section::Agents => tx.scroll_into_view_in(AGENTS, format!("block/{}", target.block)),
         }
@@ -316,6 +322,7 @@ pub(super) fn agents_disclosure(s: &State, count: usize, compact: bool, touch: b
 fn disclosure(s: &State, section: Section, count: usize, compact: bool, touch: bool) -> El {
     let collapsed = section.collapsed(s);
     let title = match section {
+        Section::Terminals => "Terminals",
         Section::Spaces => "Spaces",
         Section::Agents => "Agents",
     };
@@ -323,7 +330,7 @@ fn disclosure(s: &State, section: Section, count: usize, compact: bool, touch: b
     row()
         .key(section.disclosure_key())
         .role("button")
-        .label(format!("{action} {title}"))
+        .label(format!("{action} {title}, {count}"))
         .expanded(!collapsed)
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
@@ -334,7 +341,7 @@ fn disclosure(s: &State, section: Section, count: usize, compact: bool, touch: b
         .gap(if compact { 4.0 } else { 6.0 })
         .items_center()
         .on_press_tx(crate::journal::press(
-            match section { Section::Spaces => "spaces-toggle", Section::Agents => "agents-toggle" },
+            match section { Section::Spaces | Section::Terminals => "spaces-toggle", Section::Agents => "agents-toggle" },
             move |s, tx| toggle_section(s, tx, section),
         ))
         .on_key(move |s: &mut State, event, tx| {
@@ -382,7 +389,8 @@ pub(super) fn compact(
     }
     let header_height = touch_target(touch, 28.0);
     let row_height = touch_target(touch, COMPACT_ROW);
-    let spaces_collapsed = s.command.preferences.spaces_collapsed;
+    let show_agents = agent_mode(s, catalog);
+    let spaces_collapsed = show_agents || s.command.preferences.spaces_collapsed;
     let mut spaces = col().w_full().gap(2.0);
     for (space, tabs) in catalog.spaces.iter().filter(|_| !spaces_collapsed) {
         let current = tabs.iter().any(|tab| tab.is_current(s));
@@ -411,7 +419,7 @@ pub(super) fn compact(
             } else {
                 theme::CHROME
             }))
-            .child(space_avatar(&space.label))
+            .child(space_avatar(s, space))
             .child(
                 text(&space.label)
                     .font(font(pt(10.0), 500.0))
@@ -441,7 +449,7 @@ pub(super) fn compact(
     }
     let sections = catalog.agent_sections(s);
     let groups = sections.len();
-    let show_agents = show_agents(s, groups);
+
     let agents_collapsed = s.command.preferences.agents_collapsed;
     let mut count = 0;
     let mut agents = col().w_full().gap(2.0).animated_changes().growth(GrowthSpec::default());
@@ -503,21 +511,10 @@ pub(super) fn compact(
         .shrink();
     let spaces_pane = if spaces_collapsed {
         spaces_pane.h(header_height)
-    } else if show_agents {
-        spaces_pane.h(spaces_height(
-            s,
-            catalog.spaces.len(),
-            0,
-            groups,
-            count,
-            0.0,
-            touch,
-        ))
     } else {
         spaces_pane.grow(1.0)
     };
-    Some(
-        col()
+    let sidebar = col()
             .key("command-sidebar")
             .w(sidebar_width)
             .h_full()
@@ -526,8 +523,11 @@ pub(super) fn compact(
             .padding(1.0)
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
             .on_layout_tx(layout)
-            .on_key(key)
-            .child(
+            .on_key(key);
+    let sidebar = if show_agents {
+        spaces::layout(sidebar, s, catalog, agents_pane, sidebar_width, touch, true)
+    } else {
+        sidebar.child(
                 spaces_pane
                     .child(row().w_full().h(header_height).center().child(spaces_disclosure(
                         s,
@@ -547,17 +547,9 @@ pub(super) fn compact(
                         )
                     })),
             )
-            .children(
-                show_agents
-                    .then(|| {
-                        [divider(), agents_pane]
-                    })
-                    .into_iter()
-                    .flatten(),
-            )
-            .children(((spaces_collapsed && !show_agents) || (show_agents && agents_collapsed))
-                .then(|| rune::el().grow(1.0)))
-            .child(
+            .children(spaces_collapsed.then(|| rune::el().grow(1.0)))
+    };
+    Some(sidebar.child(
                 row().w_full().h(touch_target(touch, 34.0)).center().child(
                     chrome_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
                         .press_on_return()
@@ -604,48 +596,15 @@ pub(super) fn reveal(key: &str, tx: &mut Tx) {
 }
 
 pub(super) fn layout(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut Tx) {
-    if !s.compact_layout && s.command.sidebar_menu.is_some() && width < FULL_SIDEBAR_MIN {
+    if !s.compact_layout && s.command.sidebar_menu.is_some_and(|menu| menu != Menu::Filter) && width < FULL_SIDEBAR_MIN {
         reset_menu(s);
     }
-    if (height - s.command.sidebar_height).abs() >= 0.5 {
+    if (height - s.command.sidebar_height).abs() >= 0.5 || (width - s.command.sidebar_width).abs() >= 0.5 {
+        s.command.sidebar_width = width;
         s.command.sidebar_height = height;
     } else {
         tx.live_only();
     }
-}
-
-pub(super) fn spaces_height(
-    s: &State,
-    spaces: usize,
-    shells: usize,
-    groups: usize,
-    agents: usize,
-    archive_height: f32,
-    touch: bool,
-) -> f32 {
-    // Reserve space for both section headings and at least a few agent rows.
-    let header = touch_target(touch, HEADER);
-    let space_row = touch_target(touch, SPACE_ROW);
-    let shell_row = touch_target(touch, SHELL_ROW);
-    let agent_row = touch_target(touch, order::ROW_HEIGHT);
-    let footer = touch_target(touch || s.compact_layout, FOOTER);
-    let available = (s.command.sidebar_height - footer - 2.0).max(260.0);
-    let wanted_spaces = header
-        + INSET * 2.0
-        + spaces as f32 * (space_row + 2.0)
-        + shells as f32 * (shell_row + 2.0);
-    let wanted_agents = header
-        + INSET * 2.0
-        + groups.max(1) as f32 * (GROUP_ROW + order::ROW_GAP + order::GROUP_GAP)
-        + agents as f32 * (agent_row + order::ROW_GAP)
-        + archive_height;
-    let keep_agents = wanted_agents
-        .min(header + INSET * 2.0 + GROUP_ROW + 3.0 * (agent_row + order::ROW_GAP));
-    let cap = (available * 0.4)
-        .max(available - wanted_agents)
-        .min(available - keep_agents);
-    let minimum = wanted_spaces.min(header + INSET * 2.0 + 2.0 * space_row);
-    wanted_spaces.min(cap).max(minimum)
 }
 
 pub(super) fn scroll(key: &str, contents: El) -> El {
@@ -665,19 +624,21 @@ pub(super) fn scroll(key: &str, contents: El) -> El {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Spaces,
+    Terminals,
     Agents,
 }
 
 impl Section {
     fn disclosure_key(self) -> &'static str {
         match self {
-            Self::Spaces => SPACES_DISCLOSURE,
+            Self::Spaces | Self::Terminals => SPACES_DISCLOSURE,
             Self::Agents => AGENTS_DISCLOSURE,
         }
     }
 
     fn collapsed(self, s: &State) -> bool {
         match self {
+            Self::Terminals => !s.command.preferences.terminals_open,
             Self::Spaces => s.command.preferences.spaces_collapsed,
             Self::Agents => s.command.preferences.agents_collapsed,
         }
@@ -701,7 +662,7 @@ impl NavRow {
 
     fn reveal_focus(&self, tx: &mut Tx) {
         let scroller = match self.section {
-            Section::Spaces => SPACES,
+            Section::Spaces | Section::Terminals => SPACES,
             Section::Agents => AGENTS,
         };
         tx.focus_when_shown(&self.key, true);
@@ -826,11 +787,13 @@ fn rows(s: &State) -> Vec<NavRow> {
     let model = Catalog::new(s);
     let compact = compact_mode(s);
     let mut rows = Vec::new();
-    let spaces_collapsed = s.command.preferences.spaces_collapsed;
-    if spaces_collapsed {
+    let agent_mode = agent_mode(s, &model);
+    let section = if agent_mode { Section::Terminals } else { Section::Spaces };
+    let spaces_collapsed = section.collapsed(s);
+    if spaces_collapsed || agent_mode {
         rows.push(NavRow {
             key: SPACES_DISCLOSURE.into(),
-            section: Section::Spaces,
+            section,
             space: None,
             target: None,
             can_fold: false,
@@ -839,10 +802,11 @@ fn rows(s: &State) -> Vec<NavRow> {
     }
     for (space, tabs) in model.spaces.iter().filter(|_| !spaces_collapsed) {
         let id = &space.session_id;
-        if model.space_target(s, space, tabs).is_some() {
+        if !s.command.includes_space(id) { continue; }
+        if !agent_mode && model.space_target(s, space, tabs).is_some() {
             rows.push(NavRow {
                 key: format!("space/{id}"),
-                section: Section::Spaces,
+                section,
                 space: Some(id.clone()),
                 target: None,
                 can_fold: !compact && tabs.iter().any(|tab| tab.group.is_none()),
@@ -853,13 +817,13 @@ fn rows(s: &State) -> Vec<NavRow> {
                     .is_some_and(|target| target.session == *id),
             });
         }
-        if !compact && !s.command.preferences.folded_spaces.contains(id) {
+        if agent_mode || (!compact && !s.command.preferences.folded_spaces.contains(id)) {
             rows.extend(
                 super::tabs::plain_tabs(s, space, tabs)
                     .into_iter()
                     .map(|tab| NavRow {
                         key: format!("block/{}", tab.anchor),
-                        section: Section::Spaces,
+                        section,
                         space: Some(id.clone()),
                         target: Some(tab.target.id()),
                         can_fold: false,
@@ -868,9 +832,10 @@ fn rows(s: &State) -> Vec<NavRow> {
             );
         }
     }
+    let terminal_rows = rows.len();
     let sections = model.agent_sections(s);
     if s.command.preferences.agents_collapsed {
-        if show_agents(s, sections.len()) {
+        if agent_mode {
             rows.push(NavRow {
                 key: AGENTS_DISCLOSURE.into(),
                 section: Section::Agents,
@@ -880,6 +845,7 @@ fn rows(s: &State) -> Vec<NavRow> {
                 active: false,
             });
         }
+        if agent_mode { rows.rotate_left(terminal_rows); }
         return rows;
     }
     for section in sections {
@@ -928,11 +894,13 @@ fn rows(s: &State) -> Vec<NavRow> {
             );
         }
     }
+    if agent_mode { rows.rotate_left(terminal_rows); }
     rows
 }
 
 fn task_control_owner(key: &str) -> Option<&str> {
     [
+        "task-space/",
         "task-attention/",
         "task-questions/",
         "task-pulls/",
@@ -971,11 +939,11 @@ pub(super) fn focus_main(s: &mut State, tx: &mut Tx) {
             .or_else(|| available.next())
     };
     let agents = in_section(Section::Agents);
-    let spaces = in_section(Section::Spaces);
+    let spaces = in_section(Section::Terminals).or_else(|| in_section(Section::Spaces));
     let destination = match current {
-        Some(Section::Spaces) => agents.or(spaces),
+        Some(Section::Spaces | Section::Terminals) => agents.or(spaces),
         Some(Section::Agents) => spaces.or(agents),
-        None if agents.is_some_and(|row| row.active) => agents,
+        None if !spaces.is_some_and(|row| row.active) => agents.or(spaces),
         None => spaces.or(agents),
     };
     pane_sizes::show(s, pane_sizes::Pane::Sidebar);
@@ -1254,6 +1222,7 @@ pub(super) fn includes_focus(key: &str) -> bool {
             SETTLED
                 | SPACES_DISCLOSURE
                 | AGENTS_DISCLOSURE
+                | spaces::FILTER
                 | OPTIONS
                 | archive::TOGGLE
                 | "group-agents"

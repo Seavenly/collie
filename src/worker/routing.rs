@@ -172,10 +172,15 @@ fn strip_layout(server: &str, change: &mut LayoutChange) -> Result<()> {
 }
 
 // These actions use only an explicit address. Never include terminal input,
-// preview, ownership, shell creation, or an implicit per-server undo here.
+// preview, ownership, implicit shell creation, or a per-server undo here.
 pub(super) fn catalog_owner(command: &Command) -> Option<&str> {
     let session = match command {
-        Command::Close(t)
+        Command::CreateShell {
+            place: ShellPlace::Split { anchor: t, .. },
+            directory: super::ShellDirectory::Inherit(_),
+            ..
+        }
+        | Command::Close(t)
         | Command::CloseWithUndo(t)
         | Command::TransferWindow { source: t, .. }
         | Command::SetLabel {
@@ -200,6 +205,7 @@ pub(super) fn localize(server: &str, command: &mut Command) -> Result<()> {
     match command {
         QueuedMotion(_) => anyhow::bail!("Motion samples must be routed before queuing"),
         Reconnect
+        | CreateSpace { .. }
         | UndoClose(_)
         | CreateShell {
             place: ShellPlace::NewSpace(_),
@@ -284,7 +290,10 @@ pub(super) fn localize(server: &str, command: &mut Command) -> Result<()> {
         } => {
             target(source)?;
             id(window)?;
-            id(destination)
+            match destination {
+                super::SpaceDestination::Existing(session) => id(session),
+                super::SpaceDestination::New(_) => Ok(()),
+            }
         }
         MoveSession {
             session, neighbor, ..

@@ -330,7 +330,8 @@ pub(super) fn pins(rt: &mut Runtime<State>, dir: &Path, compact: bool) -> Result
     rt.secondary_up(x, y);
     step(rt);
     rt.resolve_popup(Some("unpin-task"))?;
-    step(rt);
+    // The pinned section is removed while its row returns to the original group.
+    for _ in 0..40 { step(rt); }
     ensure!(
         agent_rows(rt)
             .iter()
@@ -339,7 +340,7 @@ pub(super) fn pins(rt: &mut Runtime<State>, dir: &Path, compact: bool) -> Result
             && shows(rt, "agent-group/Pinned").is_none()
             && shows(rt, &format!("task-pin/{block}")).is_none()
             && rt.state.snapshot.selected == live,
-        "Unpin did not return the agent to its place in Agents"
+        "Unpin did not restore Agents. Before {before:?}, after {:?}", agent_rows(rt)
     );
     println!(
         "PASS a pinned agent leads {} in its own state and unpins from its menu",

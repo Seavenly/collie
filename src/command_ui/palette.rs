@@ -766,7 +766,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
                 "new-space",
                 "New Rex space",
                 "create workspace session",
-                |s, _| s.new_space(),
+                super::sidebar::create_space,
             ));
         }
     }

@@ -239,11 +239,20 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
         return;
     };
     let ready = matches!(s.snapshot.connection, collie::worker::Connection::Online(_));
+    let transfer = super::tabs::actions::for_target(s, target);
+    let can_split = tab.block.window_id.is_some()
+        && super::tabs::actions::space_online(s, &target.session) && s.pending_shell.is_none();
     let can_wait = ready && s.hq_worker.is_some() && s.wait_pending.is_none();
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("rename-task", "Rename task…").enabled(ready))
         .item(PopupItem::new("edit-task-wait", if tab.wait.is_some() { "Edit wait…" } else { "Set wait…" })
             .enabled(can_wait));
+    if transfer.is_some() {
+        let split = tab.space.blocks.iter().filter(|b| b.window_id == tab.block.window_id).count() > 1;
+        menu = menu.submenu(if split { "Move tab and splits to space" } else { "Move to space" },
+            super::tabs::actions::destinations(s, &target.session));
+    }
+    menu = menu.item(PopupItem::new("task-shell", "Open shell here").enabled(can_split));
     if tab.wait.is_some() {
         menu = menu.item(PopupItem::new("return-task-wait", "Return from wait").enabled(can_wait));
     }
@@ -284,6 +293,9 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
             return;
         }
         match item {
+            Some("task-shell") if can_split && super::tabs::actions::space_online(s, &target.session) => {
+                super::split::shell_here(s, target, collie::backend::Axis::Horizontal);
+            }
             Some("archive-task") if super::tabs::actions::space_online(s, &target.session)
                 && s.active_terminal_agent(&target).is_some_and(|agent| {
                     !agent.background_viewer && archive_owner.as_ref() == Some(&agent.id)
@@ -305,7 +317,10 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
             Some("move-task-down") => order::menu_move(s, &target.block, 1, tx),
             Some("pin-task") => order::set_pinned(s, &target.block, true, tx),
             Some("unpin-task") => order::set_pinned(s, &target.block, false, tx),
-            _ => (),
+            Some(item) => {
+                if let Some(actions) = transfer { actions.pick(s, item, tx); }
+            }
+            None => (),
         }
     });
 }
@@ -343,15 +358,6 @@ fn until_text(note: &str, wait: &Wait) -> String {
 fn waiting_note<'a>(tab: &Tab<'a>) -> Option<&'a Wait> {
     tab.wait
         .filter(|wait| !wait.note.trim().is_empty() && !super::restates_marks(wait, &tab.pulls))
-}
-
-/// An agent row's height: one line, or two when `second_line` has something to say.
-pub(super) fn height(tab: &Tab<'_>) -> f32 {
-    if second_line(tab) {
-        order::ROW_HEIGHT
-    } else {
-        order::LINE_HEIGHT
-    }
 }
 
 fn preview_line(question: &Question) -> Option<&str> {
@@ -768,6 +774,11 @@ pub(super) fn view(
     );
     let signal = signal(tab);
     let approval = tab.questions.latest_approval;
+    // Keep the request or wait preview readable on small displays.
+    let has_status = second_line(tab);
+    let show_owner = tab.group.is_some() && !s.command.preferences.by_space
+        && (!has_status || (layout.width >= 230. && (!crate::servers::multiple(s) || layout.width >= 310.)));
+    let show_meta = show_owner || has_status;
     let narrow_approval = approval.is_some() && layout.width < 210.0;
     let indicator = status_mark(
         tab,
@@ -800,7 +811,7 @@ pub(super) fn view(
         .gap(5.0)
         .items_center()
         .child(title.w(0.0).grow(1.0))
-        .children((tab.group.is_none() || !second_line(tab)).then(badge).flatten())
+        .children((tab.group.is_none() || !show_meta).then(badge).flatten())
         .children(shortcut.filter(|_| tab.group.is_none()).map(number));
     let mut indicator = Some(indicator);
     if tab.group.is_some() {
@@ -972,13 +983,17 @@ pub(super) fn view(
             .min_w(0.0)
             .gap(2.0)
             .child(first)
-            .children(second_line(tab).then(|| {
+            .children(show_meta.then(|| {
                 row()
                     .w_full()
                     .min_w(0.0)
                     .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
                     .items_center()
                     .gap(4.)
+                    .children(show_owner.then(|| {
+                        let width = if has_status { layout.width * 0.29 } else { layout.width * 0.55 };
+                        sidebar::spaces::owner(s, tab, width, layout.touch)
+                    }))
                     .child(status)
                     .children(badge())
             }));
@@ -998,7 +1013,7 @@ pub(super) fn view(
         .h(sidebar::touch_target(
             layout.touch,
             if tab.group.is_some() {
-                height(tab)
+                if show_meta { order::ROW_HEIGHT } else { order::LINE_HEIGHT }
             } else {
                 sidebar::SHELL_ROW
             },

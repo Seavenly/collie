@@ -658,6 +658,11 @@ impl Backend {
         }
     }
 
+    pub async fn create_empty_session(&mut self, label: &str) -> Result<String> {
+        let reply = self.create_layout("session.create", json!({"label": label})).await?;
+        Ok(reply["session_id"].as_str().context("Missing created session ID")?.to_owned())
+    }
+
     pub async fn create_session(&mut self, label: Option<&str>) -> Result<Target> {
         self.create_session_in(label, None).await
     }

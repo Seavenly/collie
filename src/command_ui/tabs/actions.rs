@@ -6,7 +6,7 @@ use std::{
 use collie::{
     backend::{Session, Target, Window},
     server_id::server_of,
-    worker::{Command, Connection, LayoutChange},
+    worker::{Command, Connection, LayoutChange, SpaceDestination},
 };
 use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use tokio::sync::oneshot;
@@ -39,13 +39,7 @@ fn same_server_destination(source: &str, destination: &str) -> bool {
 }
 
 fn can_transfer_from(s: &State, source: &str) -> bool {
-    if s.today.open
-        || !s
-            .snapshot
-            .sessions
-            .iter()
-            .any(|space| same_server_destination(source, &space.session_id))
-    {
+    if s.today.open || s.native_terminal_open.is_some() || !space_online(s, source) {
         return false;
     }
     if crate::servers::multiple(s)
@@ -69,46 +63,43 @@ pub(in crate::command_ui) fn can_transfer(s: &State) -> bool {
         .is_some_and(|t| can_transfer_from(s, &t.session))
 }
 
-fn destinations(s: &State, source: &str) -> PopupMenu {
+pub(in crate::command_ui) fn destinations(s: &State, source: &str) -> PopupMenu {
     PopupMenu::new().items(
         s.snapshot
             .sessions
             .iter()
             .filter(|space| same_server_destination(source, &space.session_id))
             .map(|space| PopupItem::new(format!("transfer/{}", space.session_id), &space.label)),
-    )
+    ).separator().item(PopupItem::new("transfer-new", "New space…"))
 }
 
 pub(in crate::command_ui) fn open_transfer(s: &mut State, tx: &mut Tx) {
     if !can_transfer(s) {
         return;
     }
-    let Some(target) = s.snapshot.selected.as_ref() else {
-        return;
-    };
-    let Some(window) = crate::ui::terminal_for(s, target).and_then(|block| block.window_id.clone())
-    else {
-        return;
-    };
-    let actions = TabActions {
+    if let Some(target) = s.snapshot.selected.clone() {
+        open_for(s, &target, "terminal", tx);
+    }
+}
+
+pub(in crate::command_ui) fn for_target(s: &State, target: &Target) -> Option<TabActions> {
+    let window = crate::ui::terminal_for(s, target)?.window_id.clone()?;
+    can_transfer_from(s, &target.session).then(|| TabActions {
         session: target.session.clone(),
         window,
         epoch: s.snapshot.connection_epoch,
         all_shells: s.command.preferences.shell_tabs_all_spaces,
         rename: false,
-    };
-    let target = target.clone();
-    tx.popup_menu(
-        destinations(s, &target.session),
-        "workspace-tabs",
-        move |s: &mut State, item, _| {
-            if s.snapshot.selected.as_ref() == Some(&target)
-                && let Some(destination) = item.and_then(|item| item.strip_prefix("transfer/"))
-            {
-                actions.transfer(s, destination);
-            }
-        },
-    );
+    })
+}
+
+pub(in crate::command_ui) fn open_for(s: &mut State, target: &Target, anchor: &str, tx: &mut Tx) {
+    let Some(actions) = for_target(s, target) else { return };
+    tx.popup_menu(destinations(s, &target.session), anchor.to_owned(), move |s: &mut State, item, tx| {
+        if let Some(item) = item {
+            actions.pick(s, item, tx);
+        }
+    });
 }
 
 pub(crate) struct PendingMove {
@@ -160,7 +151,7 @@ impl Location {
     }
 }
 
-struct TabActions {
+pub(in crate::command_ui) struct TabActions {
     session: String,
     window: String,
     epoch: u64,
@@ -224,7 +215,24 @@ impl TabActions {
         true
     }
 
-    fn transfer(&self, s: &mut State, destination: &str) {
+    pub(in crate::command_ui) fn pick(&self, s: &mut State, item: &str, tx: &mut Tx) {
+        if item == "transfer-new" {
+            if let Some(space) = self.space(s)
+                && let Some(block) = space.blocks.iter().find(|b| b.window_id.as_ref() == Some(&self.window) && b.terminal()) {
+                let target = Target { session: self.session.clone(), block: block.block_id.clone() };
+                rename::new_space(s, Some((target, self.window.clone())), tx);
+            }
+        } else if let Some(id) = item.strip_prefix("transfer/") {
+            self.transfer(s, SpaceDestination::Existing(id.to_owned()));
+        }
+    }
+
+    pub(in crate::command_ui) fn transfer(&self, s: &mut State, destination: SpaceDestination) {
+        if let SpaceDestination::Existing(id) = &destination
+            && (!same_server_destination(&self.session, id)
+                || !s.snapshot.sessions.iter().any(|space| &space.session_id == id)) {
+            return;
+        }
         let Some(space) = self.space(s) else { return };
         let active = s.snapshot.selected.as_ref().filter(|target| {
             target.session == self.session
@@ -245,17 +253,12 @@ impl TabActions {
                 })
         });
         if let Some(source) = source
-            && same_server_destination(&self.session, destination)
             && can_transfer_from(s, &self.session)
-            && s.snapshot
-                .sessions
-                .iter()
-                .any(|space| space.session_id == destination)
         {
             s.request_native_open(follow, |reply| Command::TransferWindow {
                 source,
                 window: self.window.clone(),
-                destination: destination.to_owned(),
+                destination,
                 reply,
             });
         }
@@ -406,10 +409,8 @@ pub(super) fn bind(
                 }
                 Some("move-left") => actions.move_tab(s, Direction::Earlier, tx),
                 Some("move-right") => actions.move_tab(s, Direction::Later, tx),
-                Some(item) if item.starts_with("transfer/") => {
-                    actions.transfer(s, &item["transfer/".len()..])
-                }
-                _ => (),
+                Some(item) => actions.pick(s, item, tx),
+                None => (),
             });
         })
 }

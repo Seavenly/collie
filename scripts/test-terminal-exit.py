@@ -19,7 +19,7 @@ from terminal_mouse_fixture import write_receiver
 FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-geometry", "floating-navigation"}
 CAPTURE_PROOFS = FLOATING_PROOFS | {
     "unfold", "search", "wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
-    "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
+    "tab-scope", "spaces", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
     "empty", "first-space",
 }
 
@@ -171,16 +171,17 @@ with open(trace, "ab", buffering=0) as output:
                     env["COLLIE_PANELS_PROOF"] = f"locked:{root}"
                 else:
                     env["COLLIE_PANELS_PROOF"] = "initial"
-            elif mode == "tab-scope":
+            elif mode in ("tab-scope", "spaces"):
                 assert sys.platform == "linux", "The tab fixture isolates its Linux XDG settings"
 
                 def pane(label, provider=""):
+                    state = "blocked" if mode == "spaces" and label == "Solo Claude" else "working"
                     return {"block": {"flavor": "com.superlogical.terminal.shell", "label": label,
                                       "options": {"shell": "none", "command": [
                                           "/bin/sh", "-c",
-                                          'if [ -n "$2" ]; then printf "\\033]7501;app=%s:state=working:kind=task\\007" "$2"; fi; '
+                                          'if [ -n "$2" ]; then printf "\\033]7501;app=%s:state=%s:kind=task\\007" "$2" "$3"; fi; '
                                           'printf "%s\\n" "$1"; stty raw -echo; exec /bin/cat',
-                                          "sh", label, provider]}}}
+                                          "sh", label, provider, state]}}}
 
                 def window(label, layout):
                     return {"window_label": label, "layout": layout}
@@ -209,6 +210,8 @@ with open(trace, "ab", buffering=0) as output:
                             "codex": codex["block_ids"][0], "mixed": mixed["block_ids"],
                             "mixed_window": mixed["window_id"], "remote_shell": remote_shell["block_ids"][0],
                             "remote_codex": remote_codex["block_ids"][0], "agent_only": agent_only, "reopen": False}
+                if mode == "spaces":
+                    env["COLLIE_SPACES_PROOF"] = "1"
                 env["COLLIE_TAB_SCOPE_PROOF"] = json.dumps(scenario)
             elif mode == "leader":
                 if sys.platform == "darwin":
@@ -578,7 +581,7 @@ while key := os.read(0, 1):
                 with (settings / "command.json").open() as saved:
                     preferences = json.load(saved)
                     assert preferences["shell_tabs_all_spaces"] is False and preferences["sidebar_width"] == 96
-                    assert preferences["spaces_collapsed"] is True
+                    assert preferences["terminals_open"] is False
                 scenario["reopen"] = True
                 env["COLLIE_TAB_SCOPE_PROOF"] = json.dumps(scenario)
                 subprocess.run([str(binary), "--proof", str(proof)], env=env, timeout=12, check=True)

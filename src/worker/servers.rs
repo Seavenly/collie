@@ -461,7 +461,7 @@ impl Worker {
                 );
                 state.connection_epoch
             };
-            if let Command::SetLabel { epoch: visit, .. } = &mut command {
+            if let Command::SetLabel { epoch: visit, .. } | Command::CreateShell { epoch: visit, .. } = &mut command {
                 ensure!(*visit == epoch, "The workspace changed. Try again.");
                 *visit = owner_epoch;
             }

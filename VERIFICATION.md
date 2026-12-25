@@ -5,6 +5,22 @@ and [Android parity matrix](android/PARITY.md) to repeat the checks. The
 [Collie report](collie://report/af31f177b5dbda54895afd396901ee23118d0e37a26806f6)
 has the native captures and interactive comparisons.
 
+## Command Spaces
+
+With Rex on PATH, run both checks against a local build. Each uses disposable
+Rex state. The first captures the sidebar and Sessions drawer under
+`artifacts/terminal-spaces`.
+
+```sh
+cargo build --locked --bin collie
+python3 scripts/test-terminal-exit.py target/debug/collie --spaces
+python3 scripts/test-terminal-exit.py target/debug/collie --tab-scope
+```
+
+Check the active agent and shortcut numbers while selecting multiple Spaces.
+Verify that attention outside the filter stays discoverable, background moves
+preserve focus, and a split moves together with its active pane intact.
+
 ## 0.2.208 - Fold sizing, task actions and background reads
 
 The signed ARM64 and x86_64 builds use code 210 and the previous

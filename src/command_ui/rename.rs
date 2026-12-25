@@ -18,11 +18,13 @@ pub(super) struct Editor {
     response: Option<oneshot::Receiver<Result<(), String>>>,
     error: Option<String>,
     menu_trigger: Option<&'static str>,
+    with_shell: bool,
 }
 
 enum Subject {
     Rex(LabelTarget),
     Agent(String),
+    NewSpace { tab: Option<(Target, String)>, epoch: u64 },
 }
 
 impl Subject {
@@ -31,6 +33,8 @@ impl Subject {
             Self::Rex(LabelTarget::Session(_)) => "Rename space",
             Self::Rex(LabelTarget::Block(_)) => "Rename terminal",
             Self::Rex(LabelTarget::Window { .. }) => "Rename tab",
+            Self::NewSpace { tab: Some(_), .. } => "Move tab to new space",
+            Self::NewSpace { .. } => "New space",
             Self::Agent(_) => "Rename agent task",
         }
     }
@@ -38,6 +42,10 @@ impl Subject {
     fn allows_default(&self) -> bool {
         matches!(self, Self::Rex(LabelTarget::Window { .. }))
     }
+}
+
+pub(super) fn new_space(s: &mut State, tab: Option<(Target, String)>, tx: &mut Tx) {
+    open(s, tx, Subject::NewSpace { tab, epoch: s.snapshot.connection_epoch }, String::new());
 }
 
 pub(super) fn space(s: &mut State, id: &str, tx: &mut Tx) {
@@ -131,6 +139,7 @@ fn open(s: &mut State, tx: &mut Tx, subject: Subject, name: String) {
         response: None,
         error: None,
         menu_trigger,
+        with_shell: false,
     });
     tx.focus(FIELD, false);
 }
@@ -141,6 +150,7 @@ fn save(s: &mut State, _: &mut Tx) {
         .rename
         .as_ref()
         .is_some_and(|editor| match &editor.subject {
+            Subject::NewSpace { epoch, .. } => *epoch == s.snapshot.connection_epoch,
             Subject::Agent(_) => true,
             Subject::Rex(
                 LabelTarget::Session(session)
@@ -161,6 +171,33 @@ fn save(s: &mut State, _: &mut Tx) {
     {
         editor.error = Some("Enter a name of 1 to 128 characters.".into());
         return;
+    }
+    if let Subject::NewSpace { tab, .. } = &editor.subject {
+        if !ready {
+            editor.error = Some("The connection changed. Reopen New space.".into());
+            return;
+        }
+        if tab.is_none() && editor.with_shell {
+            if s.pending_shell.is_some() {
+                editor.error = Some("Wait for the current shell to open.".into());
+                return;
+            }
+            let place = collie::worker::ShellPlace::NewSpace(Some(name.to_owned()));
+            s.command.rename = None;
+            s.create_shell(place, None);
+            return;
+        }
+        if let Some((target, window)) = tab.clone() {
+            let label = name.to_owned();
+            if terminal_for(s, &target).is_some_and(|b| b.window_id.as_ref() == Some(&window))
+                && let Some(actions) = super::tabs::actions::for_target(s, &target) {
+                s.command.rename = None;
+                actions.transfer(s, collie::worker::SpaceDestination::New(label));
+            } else if let Some(editor) = &mut s.command.rename {
+                editor.error = Some("Tab unavailable. Check the connection and try again.".into());
+            }
+            return;
+        }
     }
     let (reply, response) = oneshot::channel();
     let save_rex = |target, reply| {
@@ -184,6 +221,11 @@ fn save(s: &mut State, _: &mut Tx) {
             })
     };
     let result = match &editor.subject {
+        Subject::NewSpace { epoch, .. } => s.worker.as_ref()
+            .ok_or_else(|| "Connect to Rex to create a space.".to_owned())
+            .and_then(|worker| worker.send_for(*epoch, Command::CreateSpace {
+                label: name.to_owned(), reply,
+            }).map_err(|error| error.to_string())),
         Subject::Rex(target) => save_rex(target.clone(), reply),
         Subject::Agent(id) => s
             .hq_worker
@@ -241,6 +283,11 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let editor = s.command.rename.as_ref()?;
     let busy = editor.response.is_some();
     let title = editor.subject.title();
+    let submit = match editor.subject {
+        Subject::NewSpace { tab: Some(_), .. } => "Move tab",
+        Subject::NewSpace { .. } => "Create",
+        _ => "Save",
+    };
     let short = height < 240.0;
     let mut form = col()
         .w_full()
@@ -283,6 +330,16 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     }
                 }),
         );
+    if matches!(editor.subject, Subject::NewSpace { tab: None, .. }) {
+        form = form.child(crate::ui::with_availability(
+            crate::ui::controls::setting_switch("space-with-shell", "Open a shell", editor.with_shell, |s, _| {
+                if let Some(editor) = &mut s.command.rename {
+                    editor.with_shell = !editor.with_shell;
+                }
+            }).h(if touch { 44. } else { 28. }).justify_start(),
+            !busy,
+        ));
+    }
     if let Some(error) = &editor.error {
         form = form.child(label(error).wrap().color(color(theme::WORKING)));
     }
@@ -303,7 +360,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .child(
                 crate::ui::controls::secondary_button("rename-cancel", "Cancel", touch, |s, _| close(s)),
             )
-            .child(primary_button("rename-save", "Save", save).h(primary_height))
+            .child(primary_button("rename-save", submit, save).h(primary_height))
     };
     let dialog = crate::ui::controls::dialog("rename-dialog", title, theme::CHROME)
         .w((width - 24.0).clamp(0.0, 388.0))

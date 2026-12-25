@@ -233,6 +233,7 @@ fn choose_server(s: &mut State, id: &str, tx: &mut Tx) {
     // A directory, split or session inherited from another machine is unsafe here.
     s.launch.server = id.to_owned();
     s.launch.session = None;
+    s.launch.explicit_space = false;
     s.launch.new_session = true;
     s.launch.repo = None;
     s.launch.cwd = rune::TextEdit::new("");
@@ -291,6 +292,21 @@ fn launch_spaces(s: &State) -> impl Iterator<Item = &super::Session> {
     })
 }
 
+pub(crate) fn apply_space_filter(s: &mut State, tx: &mut Tx) {
+    let Some(id) = s.command.single_space().map(str::to_owned) else { return };
+    let server = crate::server_id::server_of(&id);
+    if !s.snapshot.sessions.iter().any(|space| space.session_id == id) { return; }
+    if s.launch.server != server {
+        choose_server(s, server, tx);
+        if s.launch.server != server { return; }
+    }
+    if launch_spaces(s).any(|space| space.session_id == id) {
+        s.launch.session = Some(id);
+        s.launch.new_session = false;
+        s.launch.explicit_space = true;
+    }
+}
+
 fn choose_space(s: &mut State, tx: &mut Tx) {
     if s.launch.pending {
         return;
@@ -305,6 +321,7 @@ fn choose_space(s: &mut State, tx: &mut Tx) {
         let target = spaces.first()
             .filter(|_| current.is_none())
             .map(|space| space.session_id.clone());
+        s.launch.explicit_space = true;
         s.launch.new_session = target.is_none();
         s.launch.session = target;
         return;
@@ -336,6 +353,7 @@ fn choose_space(s: &mut State, tx: &mut Tx) {
             }
             None => return,
         };
+        s.launch.explicit_space = true;
         s.launch.new_session = target.is_none();
         s.launch.session = target;
     });
