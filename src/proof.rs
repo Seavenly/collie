@@ -1635,7 +1635,7 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     visible_controls(&rt, &["terminal-task-status", "terminal-task-title"])?;
     capture_still(&mut rt, "command-status.png")?;
     // Vertical scrolling and horizontal pans away from the edges stay in the terminal.
-    for (x, dx, dy) in [(56.0, 4.0, -80.0), (80.0, 80.0, 2.0)] {
+    for (x, dx, dy) in [(116.0, 4.0, -80.0), (170.0, 80.0, 2.0)] {
         rt.touch(1, rune::TouchPhase::Started, x, 480.0, 0.0);
         rt.touch(1, rune::TouchPhase::Moved, x + dx, 480.0 + dy, 0.06);
         step(&mut rt);
@@ -1644,10 +1644,10 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
         ensure!(rt.state.compact_drawer.is_none());
     }
-    // Start just inside Android's Back gesture, below the top exclusion region.
+    // Start well inside the screen, below the Android Back exclusion region.
     for (x, dx, expected) in [
-        (56.0, 80.0, ui::Drawer::Sessions),
-        (size.0 - 56.0, -80.0, ui::Drawer::Details),
+        (116.0, 80.0, ui::Drawer::Sessions),
+        (size.0 - 116.0, -80.0, ui::Drawer::Details),
     ] {
         rt.touch(1, rune::TouchPhase::Started, x, 480.0, 0.0);
         rt.touch(1, rune::TouchPhase::Moved, x + dx, 482.0, 0.06);
@@ -1657,8 +1657,21 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
         rt.touch(1, rune::TouchPhase::Ended, x + dx, 482.0, 0.08);
         for _ in 0..20 { step(&mut rt); }
         ensure!(rt.state.compact_drawer == Some(expected));
-        tap(&mut rt, "close-compact-drawer")?;
+        // Reverse over an agent row or the inspector body, away from the header.
+        let (x, y) = match expected {
+            ui::Drawer::Sessions => rt.find("block/block:review").context("Agent row")?,
+            ui::Drawer::Details => (size.0 - 160.0, 360.0),
+        };
+        let selected = rt.state.snapshot.selected.clone();
+        rt.touch(2, rune::TouchPhase::Started, x, y, 0.5);
+        rt.touch(2, rune::TouchPhase::Moved, x - dx, y + 6.0, 0.56);
+        step(&mut rt);
+        ensure!(rt.state.drawer_drag == Some((expected, 80.0)),
+            "Outward swipe from the drawer body should follow the finger");
+        rt.touch(2, rune::TouchPhase::Ended, x - dx, y + 6.0, 0.58);
         for _ in 0..20 { step(&mut rt); }
+        ensure!(rt.state.compact_drawer.is_none() && rt.state.snapshot.selected == selected,
+            "Dismissing the drawer should not activate its contents");
     }
     tap(&mut rt, "mobile-sessions")?;
     let opening = rt.presented("compact-drawer").context("Drawer entering")?.0;
