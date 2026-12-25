@@ -94,7 +94,11 @@ impl Drawer {
     }
 }
 
-const DRAWER_SWIPE_EDGE: f32 = 24.0;
+// Let a finger land just inside Android's Back gesture along the full workspace.
+// Keep the system exclusion narrow and confined to the top of each edge.
+const DRAWER_SWIPE_EDGE_DP: f32 = 128.0;
+#[cfg(target_os = "android")]
+const DRAWER_BACK_EXCLUSION: f32 = 24.0;
 
 // Use the same release curve for the draft sheet and both drawers.
 fn panel_settle() -> rune::Curve {
@@ -2078,10 +2082,6 @@ fn touch_workspace(
         let tight = width < 116.0 + 48.0 * actions as f32;
         let header = row()
             .key("compact-drawer-header")
-            // Keep list and inspector gestures local. The header yields to
-            // its inner toolbar scroller on particularly narrow screens.
-            .claims_drag_axis(true)
-            .on_drag(move |s: &mut State, drag, tx| drawer.drag(s, drag, tx, true))
             .w_full()
             .h(close_size)
             .gap(if tight { 0.0 } else { 4.0 })
@@ -2128,6 +2128,10 @@ fn touch_workspace(
         };
         let panel = col()
             .key("compact-drawer")
+            // A sideways swipe can start on a row or the header. Inner horizontal
+            // scrollers keep their gestures, and vertical pans stay in the list.
+            .claims_drag_axis(true)
+            .on_drag(move |s: &mut State, drag, tx| drawer.drag(s, drag, tx, true))
             .pin(left, Some(0.0), right, Some(0.0))
             .w(width)
             .fill(color(theme::PANEL))
@@ -2190,11 +2194,14 @@ fn touch_workspace(
             .clip_rounded(0.0)
             .children(drawer.into_iter().flatten()));
     if drawer_swipes_available(s) {
+        // Back uses device-independent pixels regardless of Collie's interface zoom.
+        // Leave at least the middle third of narrow terminals available for panning.
+        let edge = (DRAWER_SWIPE_EDGE_DP / crate::command_ui::ui_scale::factor(s)).min(width / 3.0);
         let workspace = workspace
-            .on_edge_drag(rune::SwipeEdge::Left, DRAWER_SWIPE_EDGE, |s, drag, tx| {
+            .on_edge_drag(rune::SwipeEdge::Left, edge, |s, drag, tx| {
                 Drawer::Sessions.drag(s, drag, tx, false)
             })
-            .on_edge_drag(rune::SwipeEdge::Right, DRAWER_SWIPE_EDGE, |s, drag, tx| {
+            .on_edge_drag(rune::SwipeEdge::Right, edge, |s, drag, tx| {
                 Drawer::Details.drag(s, drag, tx, false)
             });
         #[cfg(target_os = "android")]
@@ -2210,7 +2217,7 @@ fn touch_workspace(
                         y,
                         w,
                         h,
-                        DRAWER_SWIPE_EDGE * scale,
+                        DRAWER_BACK_EXCLUSION * scale,
                     ]));
                     tx.live_only();
                 }),

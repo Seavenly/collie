@@ -221,9 +221,12 @@ scroll when the keyboard takes space.
 Put the close control in the drawer's header with a full touch target and
 an accessible name. Scroll secondary controls before sacrificing Close.
 Keep the panel opaque while it slides and fade the scrim independently.
-An inward swipe previews the drawer under the finger. Wait until release
-to move focus. Respect Reduce Motion. Tapping the dimmed area also closes
-the drawer.
+An inward swipe previews the drawer under the finger. Accept starts within
+128 dp of either edge, capped at a third of the workspace per side to leave
+room for terminal panning. An outward swipe from the header or body closes
+the drawer. Preserve vertical scrolling, horizontal scrollers and long-press
+actions. Wait until release to move focus. Respect Reduce Motion.
+Tapping the dimmed area also closes the drawer.
 
 Android Back closes an open menu or filter first. It then closes the drawer and restores its launcher, or returns from the Review queue to Command.
 
