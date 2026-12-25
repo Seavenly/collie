@@ -17,7 +17,7 @@ pub(super) struct Preview {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    if !visible(s) {
+    if !visible(s) || s.chat.as_ref().is_none_or(|c| c.panel != Panel::Report) {
         return false;
     }
     let report = agent(s)
@@ -72,20 +72,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(super) fn card(s: &State, c: &Chat, touch: bool) -> Option<El> {
     let p = &c.report;
-    let report = p.report.as_ref()?;
-    if crate::reports::published(s, &agent(s)?.target) != Some(report) {
-        return None;
+    let report = crate::reports::published(s, &agent(s)?.target)?;
+    if p.report.as_ref() != Some(report) {
+        return Some(ui::label("Loading report…"));
     }
     let h = controls::target_size(touch, 30.);
     let expected = report.clone();
-    let mut heading = row()
-        .w_full()
-        .items_center()
-        .min_w(0.)
-        .child(ui::label("Task report").min_w(0.).grow(1.).truncate());
+    let mut heading = row().w_full().items_center().min_w(0.);
     if cfg!(collie_webview) || s.demo {
         heading = heading.child(
-            chrome_button("chat-report", "Open", false, move |s, tx| {
+            chrome_button("chat-report", "Open full report", false, move |s, tx| {
                 if visible(s) && crate::reports::published(s, &expected.target) == Some(&expected) {
                     command_ui::terminal_tools::open_report(s, &expected.target, tx);
                 }
@@ -160,6 +156,25 @@ pub(super) fn card(s: &State, c: &Chat, touch: bool) -> Option<El> {
                     .label("Report figure"),
             );
         }
+    } else {
+        card = card.child(ui::label(if p.pending.is_some() {
+            "Loading preview…"
+        } else {
+            "Report preview unavailable"
+        }));
     }
     Some(card)
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn fixture(report: hq::Report) -> Preview {
+    Preview {
+        report: Some(report),
+        teaser: Some(hq::chat::report::Teaser {
+            title: "Upload recovery".into(),
+            summary: "Uploads resume from the last confirmed byte after a network change.".into(),
+            figure: None,
+        }),
+        ..Default::default()
+    }
 }

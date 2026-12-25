@@ -13,7 +13,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     let target = state.snapshot.selected.clone().context("Demo terminal")?;
     state.attention.agents.retain(|a| a.target != target);
     state.attention.agents.push(serde_json::from_value(serde_json::json!({
-        "id":"chat-demo","provider":"codex","title":"Recover interrupted uploads","session":target.session,"block":target.block,"starting":false
+        "id":"chat-demo","cwd":"/workspace","provider":"codex","title":"Recover interrupted uploads","session":target.session,"block":target.block,"starting":false
     }))?);
     state
         .compact_drafts
@@ -30,6 +30,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     };
     let mut rt = rune::App::new(spec)
         .init(move || state)
+        .in_window_popup_menus(true)
+        .on_popup_menu(ui::show_popup_menu)
         .headless_runtime(size, Env::new(true, 1.));
     cpu_boot::attach_text(&mut rt.text.atlas);
     for _ in 0..10 {
@@ -92,8 +94,70 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     screenshot(&mut rt, &dir.join("chat-phone.png"))?;
-    tap(&mut rt, "chat-more/7/0")?;
-    tap(&mut rt, "chat-save/7/0")?;
+    rt.pointer_move(0., 0.);
+    let original_theme = rt.state.command.interface_theme();
+    let original_entries = rt.state.chat.as_ref().unwrap().entries.clone();
+    rt.update(|s,tx| {
+        let c = s.chat.as_mut().unwrap();
+        c.entries.retain(|e| matches!(e.kind,Kind::User|Kind::Assistant));
+        c.entries[1].text = "### Upload recovery\n\n**Resume from the confirmed byte.** The *only change* lives in `src/worker/upload.rs`. Run `cargo test upload` to verify it.\n\n```rust\nfn resume(bytes: u64) -> u64 {\n    // Skip the saved prefix\n    bytes.max(0)\n}\n```\n\n```diff\n-let start = 0;\n+let start = confirmed;\n```\n\nSee the [recovery notes](https://example.com/recovery) for details.".into();
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for appearance in crate::theme::Theme::ALL {
+        rt.update(|s, tx| command_ui::CommandView::set_interface_theme(s, appearance, tx));
+        for _ in 0..5 {
+            step(&mut rt);
+        }
+        ensure!(rt.find("chat-code/7/0/0").is_some());
+        screenshot(
+            &mut rt,
+            &dir.join(format!("chat-color-{}.png", appearance.key())),
+        )?;
+    }
+    rt.update(|s, tx| {
+        command_ui::CommandView::set_interface_theme(s, original_theme, tx);
+        s.chat.as_mut().unwrap().entries = original_entries;
+    });
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    let search_at = rt.find("chat-find");
+    rt.update(|s, _| {
+        s.attention
+            .agents
+            .iter_mut()
+            .find(|a| a.id == "chat-demo")
+            .unwrap()
+            .phase = AgentPhase::Working;
+    });
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    ensure!(rt.find("chat-stop").is_some() && rt.find("chat-find") == search_at);
+    // The CPU capture cannot draw a rotated layer. Exercise the moving
+    // ring above and capture its reduced-motion pose here.
+    rt.set_system_reduced_motion(true);
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    screenshot(&mut rt, &dir.join("chat-working.png"))?;
+    rt.set_system_reduced_motion(false);
+    tap(&mut rt, "chat-working")?;
+    ensure!(rt.state.chat.as_ref().unwrap().panel == Panel::Activity);
+    tap(&mut rt, "chat-panel-done")?;
+    rt.update(|s, _| {
+        s.attention
+            .agents
+            .iter_mut()
+            .find(|a| a.id == "chat-demo")
+            .unwrap()
+            .phase = AgentPhase::Done
+    });
+    step(&mut rt);
+    ensure!(rt.find("chat-stop").is_none());
+    message_actions(&mut rt, "chat-message/7/0", true)?;
+    screenshot(&mut rt, &dir.join("chat-actions.png"))?;
+    tap(&mut rt, "context-menu-item-chat-save")?;
     ensure!(
         rt.state
             .chat
@@ -103,6 +167,25 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             .marks
             .contains(&(7, 0))
     );
+    rt.update(|s, _| {
+        let report = hq::Report {
+            id: "a".repeat(48),
+            target: target.clone(),
+            revision: None,
+            modified: Some(1),
+        };
+        s.attention.reports.retain(|r| r.target != report.target);
+        s.attention.reports.push(report.clone());
+        s.chat.as_mut().unwrap().report = report::fixture(report);
+    });
+    step(&mut rt);
+    ensure!(rt.find("chat-report-preview").is_none());
+    tap(&mut rt, "chat-menu")?;
+    tap(&mut rt, "chat-task-report")?;
+    ensure!(rt.find("chat-report-preview").is_some());
+    screenshot(&mut rt, &dir.join("chat-report.png"))?;
+    tap(&mut rt, "chat-panel-done")?;
+    ensure!(rt.find("chat-report-preview").is_none());
     for name in ["saved", "changes", "agents"] {
         tap(&mut rt, "chat-menu")?;
         screenshot(&mut rt, &dir.join("chat-menu.png"))?;
@@ -123,7 +206,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..6 {
         step(&mut rt);
     }
-    tap(&mut rt, "chat-quote/7/0")?;
+    message_actions(&mut rt, "chat-message/7/0", true)?;
+    tap(&mut rt, "context-menu-item-chat-quote")?;
     ensure!(
         rt.state.compact_drafts[&target]
             .text
@@ -147,6 +231,17 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         }
         screenshot(&mut rt, &dir.join(format!("chat-{name}.png")))?;
     }
+    let (x, y) = rt.find("chat-message/0/0").context("Prompt")?;
+    rt.pointer_down(x - 280., y);
+    rt.pointer_move(x - 215., y);
+    rt.pointer_up(x - 215., y);
+    step(&mut rt);
+    ensure!(
+        rt.state.chat.as_ref().unwrap().selected.is_some(),
+        "Drag to select prompt text"
+    );
+    message_actions(&mut rt, "chat-message/0/0", false)?;
+    tap(&mut rt, "context-menu-item-chat-copy")?;
     rt.update(|s, tx| {
         let c = s.chat.as_mut().unwrap();
         for i in 0..5 {
@@ -168,6 +263,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(rt.find("chat-tool/18/0").is_some());
     tap(&mut rt, "chat-group/10/0")?;
     ensure!(rt.find("chat-tool/10/0").is_some());
+    tap(&mut rt, "chat-menu")?;
     tap(&mut rt, "chat-activity")?;
     ensure!(rt.find("chat-tool/10/0").is_none() && rt.find("chat-tool/18/0").is_some());
     rt.update(|s, tx| index::jump(s, 11, tx));
@@ -230,8 +326,11 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..5 {
         step(&mut rt);
     }
-    ensure!(rt.find("chat-archive-close").is_some() && rt.find("chat-quote/1/0").is_none());
+    ensure!(rt.find("chat-archive-close").is_some());
     screenshot(&mut rt, &dir.join("chat-archive.png"))?;
+    message_actions(&mut rt, "chat-message/1/0", true)?;
+    ensure!(rt.find("context-menu-item-chat-quote").is_none());
+    tap(&mut rt, "context-menu-item-chat-copy")?;
     tap(&mut rt, "chat-archive-close")?;
     println!("PASS Chat, tools, search, quote, draft and return to terminal");
     Ok(())
@@ -271,7 +370,10 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         .iter()
         .find(|e| e.images > 0)
         .context("Attachment")?;
+    ensure!(image.images == 5);
     let key = format!("chat-image/{}/0", image.offset);
+    let last = format!("chat-image/{}/4", image.offset);
+    ensure!(rt.find(&key).context("First image")?.1 == rt.find(&last).context("Last image")?.1);
     tap(rt, &key)?;
     wait(rt, |s| {
         s.chat
@@ -280,8 +382,42 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
             .is_some_and(|im| im.pixels.is_some())
     })
     .context("Decode image")?;
-    tap(rt, &key)?;
+    tap(rt, "chat-image-next")?;
+    wait(rt, |s| s.chat.as_ref().and_then(|c| c.image.as_ref()).is_some_and(|im| im.pixels.is_some()))?;
+    screenshot(rt, &dir.join("image-viewer.png"))?;
+    tap(rt, "chat-image-close")?;
     screenshot(rt, &dir.join("history.png"))?;
+    file_download(rt, dir)?;
+    wait(rt, ready)?;
+    tap(rt, "composer-attach-image")?;
+    ensure!(rt.file_dialog().is_some(), "Chat image picker");
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
+        "screen.png",
+        std::fs::read(dir.join("history.png"))?,
+    )))?;
+    wait(rt, |s| s.compact_images.values().flatten().any(|a| a.pixels.is_some()))
+    .context("Chat attachment thumbnail")?;
+    step(rt);
+    ensure!(rt.find("chat-remove-attachment").is_some());
+    let target = rt.state.snapshot.selected.clone().context("Draft target")?;
+    ensure!(rt.state.compact_drafts[&target].text.is_empty());
+    screenshot(rt, &dir.join("attached.png"))?;
+    tap(rt, "chat-preview-attachment/0")?;
+    wait(rt, crate::rex_ui::file_loaded).context("Open attached image")?;
+    screenshot(rt, &dir.join("draft-full.png"))?;
+    tap(rt, "rex-close")?;
+    tap(rt, "composer-attach-image")?;
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
+        "second.png", std::fs::read(dir.join("history.png"))?,
+    )))?;
+    wait(rt, |s| draft_images(s, false, &target).len() == 2)?;
+    step(rt);
+    screenshot(rt, &dir.join("multiple.png"))?;
+    let second = rt.state.compact_images[&target][1].path.clone();
+    tap(rt, "chat-remove-attachment")?;
+    ensure!(rt.state.compact_images[&target][0].path == second);
+    tap(rt, "chat-remove-attachment")?;
+    ensure!(rt.find("chat-remove-attachment").is_none());
     tap(rt, "chat-menu")?;
     tap(rt, "chat-agents")?;
     wait(rt, |s| {
@@ -354,10 +490,126 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     );
     ensure!(rt.state.compact_drafts.values().all(|d| d.text.is_empty()));
     screenshot(rt, &dir.join("live.png"))?;
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("Inspect this image".into()));
+    step(rt);
+    tap(rt, "composer-attach-image")?;
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
+        "screen.png",
+        std::fs::read(dir.join("history.png"))?,
+    )))?;
+    wait(rt, |s| {
+        s.compact_images.contains_key(&target)
+    })
+    .context("Attach to a typed draft")?;
+    ensure!(rt.state.compact_drafts[&target].text == "Inspect this image");
+    step(rt);
+    tap(rt, "compact-terminal-send")?;
+    wait(rt, |s| {
+        s.chat.as_ref().is_some_and(|c| {
+            c.outbox.is_empty()
+                && c.entries.last().is_some_and(|e| {
+                    e.text.starts_with("Inspect this image ") && c.ack == Some((e.offset, e.index))
+                })
+        })
+    })
+    .context("Sent attachment acknowledged")?;
+    step(rt);
+    let (offset, index) = rt.state.chat.as_ref().unwrap().ack.unwrap();
+    ensure!(
+        rt.find(&format!("chat-attached-preview/{offset}/{index}"))
+            .is_some()
+    );
+    ensure!(!rt.state.compact_images.contains_key(&target));
+    screenshot(rt, &dir.join("sent-image.png"))?;
+    tap(rt, &format!("sent-image/{offset}/{index}/0"))?;
+    wait(rt, crate::rex_ui::file_loaded).context("Open sent image")?;
+    tap(rt, "rex-close")?;
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
     println!(
-        "PASS {provider} history, inline image, historical agent output, send from history, acknowledgement and terminal"
+        "PASS {provider} history, image viewer, picker, removal, attachment send, historical agent output, send from history, acknowledgement and terminal"
     );
+    Ok(())
+}
+
+fn message_actions(rt: &mut rune::Runtime<State>, key: &str, touch: bool) -> Result<()> {
+    let (x, y) = rt.find(key).context("Message missing")?;
+    if touch {
+        rt.touch(2, rune::TouchPhase::Started, x, y, 1.0);
+        for _ in 0..44 {
+            step(rt);
+        }
+        rt.touch(2, rune::TouchPhase::Ended, x, y, 1.75);
+    } else {
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+    }
+    for _ in 0..3 {
+        step(rt);
+    }
+    ensure!(
+        rt.find("context-menu-item-chat-copy").is_some(),
+        "Missing actions for {key}"
+    );
+    Ok(())
+}
+
+fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
+    use crate::proof::wait;
+    let source = dir.join("Collie test.apk");
+    let destination = dir.join("saved.apk");
+    let bytes = vec![0x5a; 9 * 1024 * 1024];
+    std::fs::write(&source, &bytes)?;
+    let url = collie::terminal_screen::WebLink::file(&source)
+        .context("APK link")?
+        .url;
+    rt.update(|s, tx| terminal::links::open_chat(s, &url, tx));
+    wait(rt, crate::rex_ui::download_offered).context("Large APK metadata")?;
+    ensure!(rt.find("rex-save").is_some());
+    screenshot(rt, &dir.join("chat-download.png"))?;
+    tap(rt, "rex-save")?;
+    let (kind, options) = rt.file_dialog().context("Save picker")?;
+    ensure!(
+        kind == rune::FileDialogKind::Save
+            && options.file_name.as_deref() == Some("Collie test.apk")
+    );
+    rt.resolve_file_dialog_handle(None)?;
+    step(rt);
+    ensure!(rt.find("rex-save").is_some());
+    tap(rt, "rex-save")?;
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_path(&destination)))?;
+    wait(rt, |s| s.rex_details.is_none()).context("Save large APK")?;
+    ensure!(std::fs::read(&destination)? == bytes);
+    std::fs::remove_file(&destination)?;
+    std::fs::remove_file(source)?;
+    let notes = dir.join("notes.md");
+    std::fs::write(&notes, "# Release notes\n\n**File previews** open directly in Chat.\n\n- Read Markdown with formatting\n- View the entire image\n- Save a copy with `Download`")?;
+    for (path, name) in [(&notes, "text"), (&dir.join("history.png"), "image")] {
+        let url = path.to_str().context("Preview path")?;
+        rt.update(|s, tx| terminal::links::open_chat(s, url, tx));
+        wait(rt, crate::rex_ui::file_loaded).context("Direct file preview")?;
+        ensure!(rt.file_dialog().is_none() && rt.find("rex-save").is_some());
+        let tree = rt.elements();
+        let rect = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect);
+        let overlay = rect("rex-overlay").context("File overlay")?;
+        let viewport = rect("rex-scroll").context("File contents")?;
+        ensure!(viewport[2] >= overlay[2] - 2. && viewport[3] >= overlay[3] - 64.,
+            "Preview should fill the viewport below one toolbar: {viewport:?} in {overlay:?}");
+        if name == "text" {
+            ensure!(tree.iter().any(|e| e.text.as_deref() == Some("Release notes")),
+                "Markdown heading must render without source markers");
+        }
+        screenshot(rt, &dir.join(format!("chat-preview-{name}.png")))?;
+        tap(rt, "rex-save")?;
+        rt.resolve_file_dialog_handle(None)?;
+        step(rt);
+        ensure!(crate::rex_ui::file_loaded(&rt.state));
+        tap(rt, "rex-save")?;
+        rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_path(&destination)))?;
+        wait(rt, |s| s.rex_details.is_none()).context("Save from preview")?;
+        ensure!(std::fs::read(&destination)? == std::fs::read(path)?);
+        std::fs::remove_file(&destination)?;
+    }
     Ok(())
 }

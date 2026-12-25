@@ -14,9 +14,13 @@ pub(crate) mod brand;
 pub(crate) mod controls;
 pub(crate) mod command_header;
 pub(crate) mod motion;
+pub(crate) mod markdown;
 pub(crate) mod type_scale;
 pub(crate) mod question_details;
 mod draft_sheet;
+pub(crate) fn image_glyph() -> El {
+    draft_sheet::glyph(draft_sheet::ComposerIcon::Image)
+}
 pub(crate) mod sheet_keys;
 mod terminal_close;
 
@@ -741,6 +745,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(crate::rex_ui::view(s, bounds, touch), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
     push(crate::chat::archive_view(s, bounds, touch), DIM);
+    push(crate::chat::image_viewer(s, bounds, touch), DIM);
     push(crate::decisions::view(s, bounds, touch), DIM);
     push(crate::catch_up::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
@@ -2595,7 +2600,7 @@ pub(crate) fn compact_composer(
             if crate::chat::intercept(s, tx) || !crate::chat::ready(s) {
                 return;
             }
-            if !question_ready(s) && s.compact_drafts.get(&submit_target)
+            if !question_ready(s) && crate::chat::draft_images(s, review, &submit_target).is_empty() && s.compact_drafts.get(&submit_target)
                 .is_none_or(|draft| draft.text.trim().is_empty())
             {
                 return;
@@ -2640,7 +2645,8 @@ pub(crate) fn compact_composer(
     let attaching = !ready && terminal::composer::attaching(s, target);
     let sending = attaching || (!ready && terminal::composer::sending(s, review, target));
     let retry = terminal::composer::retry_needed(s, review, target);
-    let empty = draft.text.is_empty() && !draft.is_composing();
+    let has_images = !crate::chat::draft_images(s, review, target).is_empty();
+    let empty = !has_images && draft.text.is_empty() && !draft.is_composing();
     // Keep Return, Send and Retry the same size across folds and split panes.
     // A prepared question is an explicit handoff, not an editable draft.
     let caption = match (ready, tight && keys_open) {
@@ -2677,7 +2683,7 @@ pub(crate) fn compact_composer(
         terminal::transport_ready(s)
     };
     let can_attach = can_send && (!in_chat || crate::chat::ready(s));
-    let can_send = can_attach && (!in_chat || ready || draft.is_composing() || !draft.text.trim().is_empty());
+    let can_send = can_attach && (!in_chat || ready || has_images || draft.is_composing() || !draft.text.trim().is_empty());
     let send = with_availability(send, can_send && !sending && !(expanded && empty));
     let grow = phone_height.filter(|height| *height >= 200.0 && !keys_open && !ready);
     let entry = if ready {
@@ -2803,7 +2809,7 @@ pub(crate) fn compact_composer(
         .px(0.)
         .fill(rune::Color::TRANSPARENT)
         .label("Attach image")
-        .help("Choose a PNG or JPEG and paste its path without sending")
+        .help(if in_chat { "Attach a PNG or JPEG" } else { "Choose a PNG or JPEG and paste its path without sending" })
         .preserve_focus_on_press(true)
         .disable_action_if(!can_attach || sending || retry)
         .child(draft_sheet::composer_icon(draft_sheet::ComposerIcon::Image))
@@ -2944,6 +2950,7 @@ pub(crate) fn compact_composer(
         .w_full()
         .fill(color(theme::CHROME))
         .children((retry && !tight).then(|| terminal_retry_status(false)))
+        .children((has_images && !ready).then(|| crate::chat::image_strip(s, target, sending)))
         .child(deck.key("compact-composer-controls").w_full())
 }
 

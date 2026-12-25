@@ -495,10 +495,14 @@ impl CommandView {
         s.command.history = Default::default();
         s.compact_submissions.clear();
         s.compact_drafts.clear();
+        s.compact_images.clear();
         s.compact_review_drafts.clear();
         if let Some(drafts) = s.command.preferences.terminal_drafts.get(&scope) {
             for draft in drafts {
-                if draft.text.is_empty() {
+                if !draft.review && !draft.images.is_empty() {
+                    s.compact_images.insert(draft.target.clone(), draft.images.iter().map(|path|
+                        crate::chat::Attachment { path: path.clone(), pixels: None }).collect());
+                } else if draft.text.is_empty() {
                     continue;
                 }
                 let surface = if draft.review {
@@ -523,14 +527,15 @@ impl CommandView {
             &s.compact_drafts
         };
         let text = drafts.get(target).map_or("", |edit| edit.text.as_str());
-        let saved = s
-            .command
-            .saved_terminal_draft(review, target)
-            .map_or("", |entry| entry.text.as_str());
-        if text == saved {
+        let images: Vec<_> = crate::chat::draft_images(s, review, target).iter().map(|a| a.path.clone()).collect();
+        let saved = s.command.saved_terminal_draft(review, target);
+        if text == saved.map_or("", |entry| entry.text.as_str())
+            && images.as_slice() == saved.map_or(&[][..], |entry| entry.images.as_slice())
+        {
             return;
         }
         let draft = preferences::TerminalDraft {
+            images,
             target: target.clone(),
             review,
             text: text.to_owned(),
@@ -669,7 +674,7 @@ impl CommandView {
         self.preferences.interface_theme
     }
 
-    fn set_interface_theme(s: &mut State, theme: crate::theme::Theme, tx: &mut Tx) {
+    pub(crate) fn set_interface_theme(s: &mut State, theme: crate::theme::Theme, tx: &mut Tx) {
         if s.command.interface_theme() != theme {
             Self::change(s, move |prefs| prefs.interface_theme = theme);
             tx.announce(format!("{} theme", theme.name()), rune::LiveRegion::Polite);
@@ -2103,7 +2108,10 @@ fn terminal_identity<'a>(tab: Option<&'a Tab<'_>>) -> &'a str {
     }
 }
 
-fn terminal_status_mark(tab: &Tab<'_>) -> Option<El> {
+fn terminal_status_mark(s: &State, tab: &Tab<'_>) -> Option<El> {
+    if crate::chat::shows_activity(s) {
+        return None;
+    }
     let group = tab.group?;
     Some(task_row::status_mark(tab, color(group.tone()), 10.0, el())
         .key("terminal-task-status")
@@ -2155,7 +2163,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
         .color(color(theme::TEXT))
         .truncate()
         .help_when_truncated(title);
-    details = details.children(terminal_status_mark(tab));
+    details = details.children(terminal_status_mark(s, tab));
     if stacked && let Some(host) = server {
         // Keep both identifiers readable inside the existing toolbar height.
         return details.child(
@@ -2239,21 +2247,22 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
         _ if tab.is_none() && server.is_some() => host_identity(s, server.unwrap_or_default(), true),
         _ => {
             let metadata = crate::ui::type_scale::metadata();
-            let mut detail = if group.is_some() { format!("{state} · {space}") } else { space.to_owned() };
+            let show_state = group.is_some() && group != Some(Group::Working) && !crate::chat::shows_activity(s);
+            let mut detail = if show_state { format!("{state} · {space}") } else { space.to_owned() };
             if let Some(name) = server {
                 // Reserve the fixed panel and action targets before fitting optional context.
                 let actions = if has_switch { 4. } else { 3. };
                 let host = rune::text::advance(name, font(9.5, 550.)).min(54.);
                 let available = pane_sizes::terminal_toolbar_width(s) - actions * 47. - 56. - host;
-                if rune::text::advance(&detail, metadata) > available && group.is_some() {
+                if rune::text::advance(&detail, metadata) > available && show_state {
                     detail = state.to_owned();
                 }
-                if available < 32. || (group.is_some() && rune::text::advance(&detail, metadata) > available) {
+                if available < 32. || (show_state && rune::text::advance(&detail, metadata) > available) {
                     detail.clear();
                 }
             }
             row().w_full().gap(5.0).items_center()
-                .children(tab.and_then(terminal_status_mark))
+                .children(tab.and_then(|tab| terminal_status_mark(s, tab)))
                 .children((!detail.is_empty()).then(|| text(detail)
                     .font(metadata).color(color(theme::MUTED)).truncate().min_w(0.0).shrink()))
                 .children(server.map(|name| host_identity(s, name, true).ml(3.)))
@@ -2319,6 +2328,7 @@ fn workspace_modal_open(s: &State) -> bool {
         || s.retry_send.is_some()
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
+        || crate::chat::viewer_open(s)
         || s.archive_retention.is_some()
         || s.decisions.is_some()
         || s.catch_up.is_some()
@@ -2336,6 +2346,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::review_ui::drafts::open(s)
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
+        || crate::chat::viewer_open(s)
         || s.archive_retention.is_some()
         || s.decisions.is_some()
         || s.catch_up.is_some()

@@ -2,8 +2,10 @@
 
 Work from this repository root. Read README.md and the relevant checks in
 VERIFICATION.md. For interface work, follow DESIGN.md and inspect rendered
-results. Apply a design change to every surface that shares the treatment,
-through the shared control, unless DESIGN.md records an exception. Run server tests with `cargo test --locked --manifest-path server/Cargo.toml --workspace`.
+results. Check recurring actions and status against the icon-first guidance in
+DESIGN.md before adding visible labels. Apply a design change to every
+surface that shares the treatment through the shared control, unless
+DESIGN.md records an exception. Run server tests with `cargo test --locked --manifest-path server/Cargo.toml --workspace`.
 Use disposable state for integration tests. Keep existing profiles, credentials,
 hooks and rollback paths working. Never commit machine settings, signing
 materials or Firebase configuration. Release artifacts must exclude them.

@@ -749,17 +749,7 @@ fn description(pr: &Overview) -> Option<El> {
     if source.trim().is_empty() {
         return None;
     }
-    let style = rune_kit::MarkdownStyle::neutral(theme::active().is_dark())
-        .text(color(theme::TEXT))
-        .muted(color(theme::MUTED))
-        .heading_color(color(theme::TEXT))
-        .link(color(theme::LINK))
-        .link_hover(color(theme::INFO))
-        .inline_code_bg(color(theme::FIELD))
-        .code_block(color(theme::FIELD), color(theme::BORDER))
-        .quote(color(theme::BORDER), 2.0, 10.0, color(theme::MUTED))
-        .rule(color(theme::BORDER))
-        .body_font(font(13.0, 400.0).lh(19.0));
+    let style = crate::ui::markdown::style(font(13.0, 400.0).lh(19.0));
     Some(
         col()
             .key("review-description")

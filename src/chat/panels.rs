@@ -95,6 +95,11 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
             if !stats.is_empty() {
                 items = items.child(ui::label(stats.join(" · ")).wrap());
             }
+            if !c.archive && crate::reports::published(s, &a.target).is_some() {
+                items = items.child(line("chat-task-report", "Task report", h, |s, tx| {
+                    index::panel(s, Panel::Report, tx)
+                }));
+            }
             for (key, title, p) in [
                 ("changes", "Changes", Panel::Changes),
                 ("agents", "Activity", Panel::Activity),
@@ -104,6 +109,17 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                     index::panel(s, p, tx)
                 }));
             }
+            items = items.child(line(
+                "chat-activity",
+                if c.quiet { "Show tools" } else { "Hide tools" },
+                h,
+                |s, tx| {
+                    if let Some(c) = &mut s.chat {
+                        c.quiet = !c.quiet;
+                    }
+                    index::panel(s, Panel::None, tx);
+                },
+            ));
             if !c.archive {
                 let enabled = c.visit.permissions;
                 items = items
@@ -148,6 +164,11 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                     .h(h),
                 );
             }
+        }
+        Panel::Report => {
+            items = items.child(
+                report::card(s, c, touch).unwrap_or_else(|| ui::label("Report unavailable")),
+            );
         }
         Panel::Saved => {
             if c.visit.marks.is_empty() {
@@ -225,24 +246,40 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
             items = items.child(ui::label("Edits requested in this conversation").wrap());
         }
         Panel::Activity => {
+            if !c.archive
+                && a.phase == AgentPhase::Working
+                && let Some(elapsed) = a.phase_changed_at.and_then(|t| c.clock.checked_sub(t))
+            {
+                items = items.child(ui::label(format!(
+                    "Elapsed {}:{:02}",
+                    elapsed / 60,
+                    elapsed % 60
+                )));
+            }
             if let Some(d) = &a.delegation {
                 items = items.child(ui::label(format!(
                     "{} of {} agents returned",
                     d.returned, d.started
                 )));
                 for (n, child) in d.children.iter().enumerate() {
-                    let state = if child.returned != 0 {
-                        "Returned"
-                    } else {
-                        "Working"
-                    };
                     let title = s
                         .attention
                         .agents
                         .iter()
                         .find(|other| other.id == child.id)
                         .map_or_else(|| format!("Agent {}", n + 1), |a| a.title.clone());
-                    items = items.child(ui::label(format!("{state} · {title}")).wrap());
+                    let mark = if child.returned != 0 {
+                        text("✓").color(color(theme::MUTED)).label("Returned")
+                    } else {
+                        controls::activity_ring(12., color(theme::WORKING), None).label("Working")
+                    };
+                    items = items.child(
+                        row()
+                            .items_center()
+                            .gap(6.)
+                            .child(mark)
+                            .child(ui::label(title).grow(1.).min_w(0.).wrap()),
+                    );
                 }
             }
             let outputs = view::tools(c);

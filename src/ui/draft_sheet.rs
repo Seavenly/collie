@@ -218,6 +218,11 @@ pub(super) enum ComposerIcon {
 }
 
 pub(super) fn composer_icon(icon: ComposerIcon) -> El {
+    let inset = (ACTION_HEIGHT - 20.) / 2.;
+    glyph(icon).pin(Some(inset), Some(inset), None, None)
+}
+
+pub(super) fn glyph(icon: ComposerIcon) -> El {
     let ink = color(theme::LINK);
     let frame = "M4 2H16Q18 2 18 4V16Q18 18 16 18H4Q2 18 2 16V4Q2 2 4 2Z";
     let shape = rune::Shape::new().stroke_svg(frame, 1.5, rune::LineCap::Round, ink);
@@ -234,8 +239,7 @@ pub(super) fn composer_icon(icon: ComposerIcon) -> El {
             ("composer-keyboard-icon", keys.stroke_svg("M7 14H13", 1.5, rune::LineCap::Round, ink))
         }
     };
-    let inset = (ACTION_HEIGHT - 20.) / 2.;
-    rune::canvas(shape).key(key).pin(Some(inset), Some(inset), None, None)
+    rune::canvas(shape).key(key)
         .size(20., 20.).a11y_hidden()
 }
 

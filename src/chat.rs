@@ -4,7 +4,8 @@ mod attachments;
 mod changes;
 mod delivery;
 mod report;
-pub(crate) use attachments::attach;
+pub(crate) use attachments::{attach, Attachment, draft_images, view as image_strip};
+pub(crate) use images::{viewer as image_viewer, viewer_open};
 mod images;
 mod index;
 mod panels;
@@ -47,7 +48,6 @@ pub(crate) struct Chat {
     outbox: Vec<delivery::Outgoing>,
     ack: Option<(u64, u32)>,
     panel: Panel,
-    actions: Option<(u64, u32)>,
     reveal: Option<u64>,
     index: index::Index,
     usage: collie_protocol::chat::Usage,
@@ -112,6 +112,15 @@ pub(crate) fn active(s: &State) -> bool {
         })
 }
 
+pub(crate) fn shows_activity(s: &State) -> bool {
+    visible(s)
+        && s.chat
+            .as_ref()
+            .is_some_and(|c| !c.search && c.panel == Panel::None)
+        && agent(s).is_some_and(|a| a.phase == AgentPhase::Working)
+        && blocking(s).is_none()
+}
+
 pub(crate) fn visible(s: &State) -> bool {
     #[cfg(collie_webview)]
     if s.html.open() {
@@ -145,7 +154,9 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     if !visible(s) && !archive {
         return false;
     }
-    if s.chat
+    if s.chat.as_ref().is_some_and(|c| c.image.is_some()) {
+        images::close(s, tx);
+    } else if s.chat
         .as_ref()
         .is_some_and(|c| c.search || c.panel != Panel::None)
     {
@@ -239,7 +250,6 @@ impl Chat {
             self.expanded.clear();
             self.groups.clear();
             self.selected = None;
-            self.actions = None;
             self.generation = page.generation;
             self.start = page.start;
             self.end = page.end;
@@ -449,7 +459,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
-fn quote(s: &mut State, key: (u64, u32), tx: &mut Tx) {
+fn quote(s: &mut State, key: (u64, u32), selection: Option<&str>, tx: &mut Tx) {
     if !visible(s) {
         return;
     }
@@ -457,12 +467,7 @@ fn quote(s: &mut State, key: (u64, u32), tx: &mut Tx) {
     let Some(entry) = c.entries.iter().find(|e| (e.offset, e.index) == key) else {
         return;
     };
-    let source = c
-        .selected
-        .as_ref()
-        .filter(|(k, _)| *k == key)
-        .map(|(_, t)| t.as_str())
-        .unwrap_or(&entry.text);
+    let source = selection.unwrap_or(&entry.text);
     let quote = source
         .lines()
         .map(|line| format!("> {line}"))

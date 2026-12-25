@@ -338,6 +338,8 @@ pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct TerminalDraft {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
     pub target: Target,
     pub review: bool,
     pub text: String,
@@ -412,7 +414,7 @@ impl Preferences {
     }
 
     pub(super) fn set_terminal_draft(&mut self, scope: &str, draft: &TerminalDraft) {
-        if !draft.text.is_empty() {
+        if !draft.text.is_empty() || !draft.images.is_empty() {
             let entries = self.terminal_drafts.entry(scope.to_owned()).or_default();
             if let Some(entry) = entries.iter_mut().find(|entry| entry.matches(draft)) {
                 entry.clone_from(draft);
@@ -431,7 +433,7 @@ impl Preferences {
         if let Some(saved) = self.terminal_drafts.get_mut(scope).and_then(|entries| {
             entries
                 .iter_mut()
-                .find(|entry| entry.matches(draft) && entry.text == draft.text)
+                .find(|entry| entry.matches(draft) && entry.text == draft.text && entry.images == draft.images)
         }) {
             saved.send_unconfirmed = true;
         }

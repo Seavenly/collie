@@ -11,6 +11,7 @@ pub(super) enum Panel {
     Changes,
     Activity,
     Saved,
+    Report,
     Request,
 }
 #[derive(Default)]
@@ -248,7 +249,6 @@ pub(super) fn jump(s: &mut State, offset: u64, tx: &mut Tx) {
 
 pub(super) fn mark(s: &mut State, key: (u64, u32)) {
     if let Some(c) = &mut s.chat {
-        c.actions = None;
         if let Some(i) = c.visit.marks.iter().position(|m| *m == key) {
             c.visit.marks.remove(i);
         } else {

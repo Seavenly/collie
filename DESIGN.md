@@ -18,6 +18,36 @@ Use 4–6 logical points between adjacent controls, 8–12 for panel insets and 
 
 A Rune proof at `9d893ab` compared Inter and Geist with the same sizes, weights, palette, and monospace slot. The Finder prompt occupied less width in Geist at 125% scale. The long Today title wrapped on the same word, and both typefaces fit the report-linked Review header. Keep Inter for the live interface while evaluating the specimens.
 
+## Interaction cost
+
+Make the first tap do the obvious, reversible action. When someone opens
+a document, show its contents. Skip intermediate screens that only repeat
+the selection or ask someone to confirm an intent they already expressed.
+Keep the primary action and frequent alternatives within reach. Tuck rare
+actions into an existing menu or context gesture. Review both the taps to
+finish a task and the number of competing targets on each screen. Keep
+deliberate choices for destinations, permissions and irreversible actions.
+
+## Common actions and status
+
+Use icons by default for familiar actions and recurring status in toolbars,
+headers, composers and message rows. A person scanning the screen should
+recognize these controls without reading a repeated label. Use the shared
+`ui::controls::icon_button` and `ActionIcon` for actions. Give every icon
+an accessible name, hover help and the same full hit target as a text button.
+Keep controls in stable locations. Keep words in menus, for decisions and
+for unfamiliar actions where a symbol would leave the outcome unclear.
+
+Use the shared activity ring for work in progress and a filled rounded
+square for Stop. Show one activity indicator per task on a surface. Respect
+reduced motion and keep the static shape recognizable without color.
+Keep elapsed time and tool details available on demand. Reserve extra rows
+for information that needs attention.
+
+During UI review, check each persistent label against these rules. Inspect
+idle, active, disabled and reduced-motion states at narrow and wide sizes.
+Check the accessible name and help, and look for duplicate indicators.
+
 ## Command headers and action icons
 
 Use `ui::command_header` for folded terminal, report, file and web views.
@@ -88,7 +118,7 @@ unfolding makes room for several panes.
 | Kind | Treatment | Examples |
 | --- | --- | --- |
 | Main action | Filled, one per pane or dialog when needed | Start review, save a draft, confirm Park |
-| Secondary action | Quiet text or small icon with an accessible label and help | Copy, refresh, back, open tools |
+| Secondary action | Shared icon with an accessible label and help for common actions | Copy, refresh, back, open tools |
 | Selection or disclosure | Persistent selected state or visible disclosure glyph | Workspace tab, scope, expand history |
 | Destructive action | Quiet until a clear confirmation, then an explicit danger treatment | Close a terminal, delete drafts |
 | Feedback | Small, nearby text. Offer Undo when supported | Draft saved, action failed, queue item snoozed |
@@ -140,7 +170,7 @@ Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve 
 
 ### Dialog headers and placement
 
-Build every dialog header with `ui::controls::dialog_header`, or `header_row` and `header_title` when it leads with Back. A roomy header has 16 points from the dialog edge to the title and to the icon ink, and a 44-point row on desktop. Use the compact header when the dialog is narrow or short, such as above an on-screen keyboard. Draw secondary header actions as icons: `controls::close_button` for Close, and `controls::icon_button` for Refresh, Back and similar actions. Each icon is a 16-point vector in a square target, and the words go in its accessible name and help. A search bar takes the same Close. Keep words for decisions, such as Cancel beside a form's main action, and for actions an icon cannot name, such as Stop.
+Build every dialog header with `ui::controls::dialog_header`, or `header_row` and `header_title` when it leads with Back. A roomy header has 16 points from the dialog edge to the title and to the icon ink, and a 44-point row on desktop. Use the compact header when the dialog is narrow or short, such as above an on-screen keyboard. Draw secondary header actions as icons: `controls::close_button` for Close, and `controls::icon_button` for Refresh, Back and similar actions. Each icon is a 16-point vector in a square target, and the words go in its accessible name and help. A search bar takes the same Close. Keep words for decisions, such as Cancel beside a form's main action, and for actions without a familiar icon.
 
 Center reading and form dialogs, such as Agent usage, Catch up and the decision inbox, in the usable display area, and size them to their content up to the window height.
 
@@ -290,6 +320,35 @@ Place a parked task's countdown beside its name in Activity. Keep the exact dead
 
 Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep one connection error visible while Rex is offline and preserve cached space positions during recovery.
 
+### Markdown emphasis
+
+Use `ui::markdown::style` for Chat, Markdown previews and pull request
+descriptions. Keep paragraphs in the prose color. Reserve the theme accent for
+headings. Keep headings larger than body text so they remain distinct
+from bold sentences even without color. Use the dedicated `STRONG` color and
+heavier weight for bold. Choose a hue distinct from headings, prose, links,
+italics and inline code in every theme. Use iris for italics and the literal
+color for inline code. Keep links underlined. Chat can distinguish a file reference
+from a command when the path resolves against the current agent directory.
+Use the review syntax palette for fenced code and keep literal diff signs
+alongside the addition and deletion colors. Preserve the Markdown source
+for copying and quoting. Verify at least 4.5:1 text contrast in every theme.
+
+### File links
+
+Open supported files directly on the first tap in Chat and Terminal,
+regardless of link label. Render Markdown with Chat typography. Give the
+reader the full available viewport with a single compact filename toolbar
+for Refresh, Download and Close. Fit the entire image below it at the
+largest undistorted size, without a fixed dialog cap, cropping or scrolling
+to see the bottom. Let documents scroll beneath the toolbar. Inline
+conversation thumbnails stay compact to preserve the reading position.
+
+Keep host, path and size available as secondary details. Show them before
+downloading an installer, archive or other file that cannot be previewed.
+Use the system save picker and show transfer progress. Never launch the
+saved file automatically.
+
 ### Chat in Command
 
 Keep the task title, live status and terminal actions in the Command header.
@@ -299,13 +358,23 @@ resize action may take the shortcut slot before Chat opens. Keep the menu
 route available. Changing the reading surface must preserve the Rex grid.
 
 Center the conversation in a column up to 780 logical pixels wide. Use a
-field background for user prompts, the panel for answers and the existing
+theme-tinted fill and fine accent border for user prompts, the panel for
+answers and the existing
 type scale for labels and controls. Use 14/21 body text for long responses.
-Show the speaker in words. Reserve monospace for code, patches and tool data.
+Inset prompts from the left. Keep speaker and time in accessible labels
+and hover help. Use the context menu for Quote, Copy and Save. Keep task
+report previews in the Chat menu so they never displace messages.
+Reserve monospace for code, patches and tool data.
+
+Keep attached images separate from editable text. Give each draft thumbnail
+its own preview and remove targets. Group transcript images in one horizontal
+strip with a numbered icon for each. Load only the selected image. Use the
+full-window reader and keep adjacent images one tap away. Closing a preview
+must preserve the draft and the reading position.
 Collapse tool details, retain failures in quiet mode and pair outputs by call.
 Use the theme’s link and error roles and preserve literal patch signs.
 
-Keep Find and Latest near the top, requests just above the shared draft,
+Keep Find, Latest, the activity ring and Stop in the Chat toolbar, requests just above the shared draft,
 and touch actions at least 44 logical pixels high. Follow the tail only when
 the reader is near it. Keep earlier pages anchored. Quoting adds to a draft
 without sending. An empty Chat draft cannot submit a terminal Return.

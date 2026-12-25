@@ -39,7 +39,7 @@ impl Retry {
             && retry_needed(s, self.dest.review, &self.dest.target)
             && drafts
                 .get(&self.dest.target)
-                .is_some_and(|d| !d.is_composing() && d.text == self.text)
+                .is_some_and(|d| !d.is_composing() && super::payload(s, self.dest.review, &self.dest.target, &d.text) == self.text)
     }
 }
 
@@ -64,6 +64,7 @@ fn resolve(s: &mut State, tx: &mut Tx, resend: bool) {
         }
     } else if let Some(draft) = drafts_mut(s, retry.dest.review).get_mut(&retry.dest.target) {
         draft.clear();
+        if !retry.dest.review { s.compact_images.remove(&retry.dest.target); }
         super::draft_changed(s, retry.dest.review, &retry.dest.target);
     }
 }

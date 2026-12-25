@@ -699,6 +699,11 @@ pub(crate) enum ActionIcon {
     Refresh,
     /// Refresh while its request is in flight.
     Refreshing,
+    Stop,
+    Copy,
+    Search,
+    Latest,
+    Download,
     Close,
     Back,
     PreviousPage,
@@ -718,6 +723,15 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
              C10.3 13.5 12.2 12.1 13 10 M13.25 2.5V6.25H9.5",
         ),
         ActionIcon::Refreshing => activity_ring(13., ink, None).a11y_hidden(),
+        ActionIcon::Stop => {
+            rune::canvas(rune::Shape::new().rounded_rect([2.5, 2.5, 11., 11.], 2., ink))
+                .size(16., 16.)
+                .a11y_hidden()
+        }
+        ActionIcon::Copy => stroke("M5.5 5.5H14V14H5.5Z M2 10V2H10"),
+        ActionIcon::Search => super::search_icon().a11y_hidden(),
+        ActionIcon::Download => stroke("M8 2V10 M4.5 6.5L8 10L11.5 6.5 M2 10.5V14H14V10.5"),
+        ActionIcon::Latest => stroke("M8 2V11 M3.5 6.5L8 11L12.5 6.5 M3 14H13"),
         ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
         ActionIcon::Back | ActionIcon::PreviousPage => stroke("M10 3L5 8L10 13"),
         ActionIcon::NextPage => stroke("M6 3L11 8L6 13"),
@@ -727,7 +741,7 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
     }
 }
 
-/// A secondary action in a dialog header, drawn as a 16-point vector icon in
+/// A common action in a toolbar or dialog header, drawn as a 16-point vector icon in
 /// a square target. The accessible name and help carry the words instead.
 pub(crate) fn icon_button(
     key: &str,

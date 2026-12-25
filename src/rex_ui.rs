@@ -1,7 +1,7 @@
 //! On-demand terminal details. Each response belongs to one terminal visit.
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, form_overlay, label, terminal_for},
+    ui::{chrome_button, color, controls, divider, font, form_overlay, label, terminal_for},
 };
 use collie::{
     backend::Target,
@@ -13,7 +13,11 @@ use collie::{
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use tokio::sync::oneshot;
 
-use collie::worker::download::{Content, Request, Response};
+use collie::worker::download::{Content, Request, Response, Save};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 pub(super) struct Cache {
     target: Target,
@@ -21,6 +25,7 @@ pub(super) struct Cache {
     path: String,
     version: Option<String>,
     content: Display,
+    size: u64,
 }
 enum Display {
     Text(String),
@@ -28,7 +33,11 @@ enum Display {
 }
 struct File {
     path: String,
-    confirm: Option<u64>,
+    size: u64,
+    save_only: bool,
+    visit: Arc<()>,
+    progress: Option<Arc<AtomicU64>>,
+    received: u64,
     pending: Option<oneshot::Receiver<Result<Response, String>>>,
     ready: bool,
 }
@@ -55,7 +64,11 @@ pub(crate) fn preview(
         error: None,
         file: Some(File {
             path,
-            confirm: None,
+            save_only: false,
+            size: 0,
+            visit: Arc::new(()),
+            progress: None,
+            received: 0,
             pending: None,
             ready: false,
         }),
@@ -63,7 +76,45 @@ pub(crate) fn preview(
     download(s, tx);
 }
 
+fn choose_destination(s: &mut State, tx: &mut Tx) {
+    let Some(file) = s.rex_details.as_ref().and_then(|d| d.file.as_ref()) else {
+        return;
+    };
+    let visit = file.visit.clone();
+    let name = file.path.rsplit('/').next().unwrap_or_default();
+    if matches!(name, "" | "." | "..") || name.contains('\\') {
+        return;
+    }
+    let options = rune::FileDialogOptions {
+        title: "Download file".into(),
+        file_name: Some(name.to_owned()),
+        ..Default::default()
+    };
+    tx.pick_save_file(options, move |s: &mut State, result, tx| {
+        let Some(dialog) = &mut s.rex_details else {
+            return;
+        };
+        if dialog.epoch != s.snapshot.connection_epoch
+            || !dialog
+                .file
+                .as_ref()
+                .is_some_and(|f| Arc::ptr_eq(&f.visit, &visit) && f.pending.is_none())
+        {
+            return;
+        }
+        match result {
+            Ok(Some(destination)) => request_file(s, Some(destination), tx),
+            Ok(None) => (),
+            Err(error) => dialog.error = Some(format!("Could not choose a destination. {error}")),
+        }
+    });
+}
+
 fn download(s: &mut State, tx: &mut Tx) {
+    request_file(s, None, tx);
+}
+
+fn request_file(s: &mut State, destination: Option<rune::FileHandle>, tx: &mut Tx) {
     let Some(dialog) = &s.rex_details else { return };
     let Some(file) = &dialog.file else { return };
     let target = dialog.target.clone();
@@ -79,16 +130,28 @@ fn download(s: &mut State, tx: &mut Tx) {
             root: root.join("reading-v1"),
             server: crate::servers::reading_scope(s, id)?,
             label: crate::servers::name(s, id).unwrap_or("Rex").to_owned(),
-            force: file.ready || file.confirm.is_some(),
+            force: file.ready,
         })
     });
     #[cfg(not(target_os = "android"))]
     let saved = None;
+    let progress = destination.as_ref().map(|_| Arc::new(AtomicU64::new(0)));
+    let fresh = destination.is_some();
     let request = Request {
+        save: destination
+            .zip(progress.clone())
+            .map(|(destination, received)| Save {
+                expected_size: file.size,
+                destination,
+                received,
+            }),
         path: file.path.clone(),
-        version: if saved.is_some() || file.ready { None } else { version },
-        saved,
-        approved: file.confirm,
+        version: if fresh || saved.is_some() || file.ready {
+            None
+        } else {
+            version
+        },
+        saved: if fresh { None } else { saved },
     };
     let (reply, pending) = oneshot::channel();
     let sent = s.send(Command::Download {
@@ -98,9 +161,13 @@ fn download(s: &mut State, tx: &mut Tx) {
     });
     let dialog = s.rex_details.as_mut().unwrap();
     let file = dialog.file.as_mut().unwrap();
-    file.confirm = None;
     file.ready = false;
     file.pending = sent.then_some(pending);
+    file.progress = progress.filter(|_| sent);
+    file.received = 0;
+    if file.progress.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(100));
+    }
     dialog.error = (!sent).then(|| "Could not reach the Rex server.".into());
     tx.focus_when_shown("rex-close", tx.by_keys());
 }
@@ -195,16 +262,13 @@ pub(crate) fn active_previews(s: &State, touch: bool, compact: bool) -> Option<E
         .h(height)
         .min_w(44.)
         .border(1., color(theme::BORDER));
-        let stop = chrome_button(
+        let stop = controls::icon_button(
             &format!("preview-stop-{local}"),
-            "Stop",
-            false,
+            &format!("Stop forwarding {identity}"),
+            controls::ActionIcon::Stop,
+            touch,
             move |s, _| stop(s, local),
-        )
-        .label(format!("Stop forwarding {identity}"))
-        .h(height)
-        .min_w(44.)
-        .border(1., color(theme::BORDER));
+        );
         let actions = row().gap(6.);
         let card = if compact {
             col()
@@ -481,12 +545,37 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return false;
         };
         match pending.try_recv() {
-            Err(oneshot::error::TryRecvError::Empty) => return false,
+            Err(oneshot::error::TryRecvError::Empty) => {
+                if let Some(progress) = &file.progress {
+                    tx.wake_after(std::time::Duration::from_millis(100));
+                    let received = progress.load(Ordering::Relaxed);
+                    return std::mem::replace(&mut file.received, received) != received;
+                }
+                return false;
+            }
             Err(_) => dialog.error = Some("Transfer interrupted.".into()),
             Ok(Err(e)) => dialog.error = Some(e),
-            Ok(Ok(Response::Confirm(size))) => file.confirm = Some(size),
-            Ok(Ok(Response::Unchanged)) => file.ready = true,
-            Ok(Ok(Response::Loaded(version, data))) => {
+            Ok(Ok(Response::Saved(name))) => {
+                close(s, tx);
+                crate::command_ui::navigation::set_feedback(s, format!("Saved {name}"), tx);
+                return true;
+            }
+            Ok(Ok(Response::SaveOnly(size))) => {
+                if file.progress.is_some() {
+                    dialog.error =
+                        Some("File size changed. Check the new size before downloading.".into());
+                }
+                file.size = size;
+                file.save_only = true;
+            }
+            Ok(Ok(Response::Unchanged)) => {
+                if let Some(cache) = &s.rex_cache {
+                    file.size = cache.size;
+                    file.ready = true;
+                }
+            }
+            Ok(Ok(Response::Loaded(version, data, size))) => {
+                file.size = size;
                 let content = match data {
                     Content::Text(text) => Display::Text(text),
                     Content::Image {
@@ -501,9 +590,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     path: file.path.clone(),
                     version,
                     content,
+                    size,
                 });
                 file.ready = true;
             }
+        }
+        if file.progress.take().is_some() && dialog.error.is_some() {
+            file.save_only = true;
         }
         file.pending = None;
         return true;
@@ -536,12 +629,151 @@ fn line(value: impl Into<String>) -> El {
         .wrap_anywhere()
         .w_full()
 }
+fn document_link(s: &mut State, url: &str, tx: &mut Tx) {
+    use collie::terminal_screen::WebLink;
+    let Some(dialog) = &mut s.rex_details else {
+        return;
+    };
+    if url.starts_with("https://") || url.starts_with("http://") {
+        dialog.error = tx.open_url(url).err().map(|error| error.to_string());
+        return;
+    }
+    let Some(file) = &dialog.file else { return };
+    let link = WebLink::parse(url).filter(WebLink::is_file).or_else(|| {
+        let relative = url.split(['?', '#']).next()?;
+        if relative.is_empty() || relative.contains(':') || relative.starts_with("//") {
+            return None;
+        }
+        let path = percent_encoding::percent_decode_str(relative)
+            .decode_utf8()
+            .ok()?;
+        WebLink::file(
+            &std::path::Path::new(&file.path)
+                .parent()?
+                .join(path.as_ref()),
+        )
+    });
+    if let Some(link) = link {
+        let target = dialog.target.clone();
+        preview(s, &target, &link, tx);
+    } else {
+        dialog.error = Some("This link cannot be opened in Preview.".into());
+    }
+}
+
+fn reader(
+    cache: &Cache,
+    host: &str,
+    error: Option<&str>,
+    bounds: [f32; 4],
+    touch: bool,
+) -> El {
+    let path = std::path::Path::new(&cache.path);
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&cache.path);
+    let title = format!("{host} · {} · {}", cache.path, file_size(cache.size));
+    let toolbar = row()
+        .w_full()
+        .items_center()
+        .px(8.)
+        .py(2.)
+        .gap(4.)
+        .child(
+            text(name.to_owned())
+                .font(font(14., 600.))
+                .color(color(theme::TEXT))
+                .grow(1.)
+                .min_w(0.)
+                .truncate()
+                .help(&title),
+        )
+        .child(controls::icon_button(
+            "rex-refresh-file",
+            "Refresh",
+            controls::ActionIcon::Refresh,
+            touch,
+            download,
+        ))
+        .child(controls::icon_button(
+            "rex-save",
+            "Download",
+            controls::ActionIcon::Download,
+            touch,
+            choose_destination,
+        ))
+        .child(controls::close_button("rex-close", touch, close).press_on_return());
+    let area = col().key("rex-scroll").w_full().grow(1.).min_h(0.);
+    let content = match &cache.content {
+        Display::Image(pixels) => area
+            .pixels_fit(pixels, rune::SurfaceFit::Fit)
+            .label(name.to_owned()),
+        Display::Text(source) => {
+            let markdown = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ["md", "markdown", "mdown", "mkd"]
+                        .iter()
+                        .any(|s| ext.eq_ignore_ascii_case(s))
+                });
+            let document = if source.trim().is_empty() {
+                label("Empty file")
+            } else if markdown {
+                rune_kit::Markdown::new(source.as_str())
+                    .html_as_text(true)
+                    .selectable(true)
+                    .on_link_tx(document_link)
+                    .render(&crate::ui::markdown::style(font(14., 400.).lh(21.)))
+            } else {
+                line(source).font(font(13., 450.).mono()).selectable(true)
+            };
+            area.scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .key("rex-document")
+                    .w_full()
+                    .min_w(0.)
+                    .padding(14.)
+                    .child(document),
+            )
+        }
+    };
+    reader_frame(bounds, title, toolbar, content, error, close)
+}
+
+pub(crate) fn reader_frame(
+    bounds @ [_, _, w, h]: [f32; 4], title: String, toolbar: El, content: El,
+    error: Option<&str>, close: fn(&mut State, &mut Tx),
+) -> El {
+    form_overlay("rex-overlay", bounds).child(
+        controls::dialog("rex-dialog", title, theme::PANEL)
+            .modal_tx(true, close)
+            .size(w, h)
+            .radius(0.)
+            .border(0., color(theme::BORDER))
+            .child(toolbar)
+            .child(divider())
+            .children(error.map(|e| line(e).color(color(theme::ERROR_TEXT))))
+            .child(content),
+    )
+}
+
 pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> Option<El> {
     let dialog = s.rex_details.as_ref()?;
     let target = &dialog.target;
     let height = if touch || s.compact_layout { 44. } else { 30. };
     let title = if dialog.web.link.is_some() {
         "Web preview"
+    } else if dialog
+        .file
+        .as_ref()
+        .is_some_and(|f| f.save_only || f.progress.is_some())
+    {
+        "Download file"
     } else if dialog.file.is_some() {
         "File preview"
     } else {
@@ -553,6 +785,17 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
         .map(|c| c.host)
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "Local Rex".into());
+    if let Some(file) = &dialog.file
+        && file.ready
+        && !file.save_only
+        && file.progress.is_none()
+        && let Some(cache) = s
+            .rex_cache
+            .as_ref()
+            .filter(|c| c.path == file.path && c.target == *target && c.epoch == dialog.epoch)
+    {
+        return Some(reader(cache, &host, dialog.error.as_deref(), bounds, touch));
+    }
     body = body.child(label(host).wrap_anywhere());
     if let Some((port, suffix)) = &dialog.web.link {
         let path = suffix.split(['?', '#']).next().unwrap_or_default();
@@ -560,41 +803,26 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
     }
     if let Some(file) = &dialog.file {
         body = body.child(line(&file.path).selectable(true));
-        if let Some(size) = file.confirm {
+        let save =
+            || crate::ui::primary_button("rex-save", "Download", choose_destination).h(height);
+        if file.progress.is_some() {
+            let fraction = file.received as f32 / file.size.max(1) as f32;
             body = body
-                .child(line(format!("{} · PNG, JPEG or text", file_size(size))))
-                .child(
-                    crate::ui::primary_button("rex-download", "Download preview", download)
-                        .h(height),
-                );
-        } else if file.ready {
-            body = body.child(chrome_button("rex-refresh-file", "Refresh", false, download).h(height));
-            if let Some(cache) = s
-                .rex_cache
-                .as_ref()
-                .filter(|c| c.path == file.path && c.target == *target && c.epoch == dialog.epoch)
-            {
-                body =
-                    body.child(match &cache.content {
-                        Display::Text(content) => line(if content.is_empty() {
-                            "Empty file"
-                        } else {
-                            content
-                        })
-                        .font(font(12., 450.).mono())
-                        .selectable(true),
-                        Display::Image(pixels) => {
-                            let (x, y) = pixels.size();
-                            col()
-                                .w_full()
-                                .h((y as f32 * ((w - 60.).clamp(1., 488.) / x as f32))
-                                    .clamp(1., 3000.))
-                                .pixels_fit(pixels, rune::SurfaceFit::Fit)
-                        }
-                    });
-            }
+                .child(line(format!(
+                    "{} of {}",
+                    file_size(file.received),
+                    file_size(file.size)
+                )))
+                .child(controls::progress_track(fraction, color(theme::LINK)).w_full());
+        } else if file.save_only {
+            body = body.child(line(file_size(file.size))).child(save());
         } else {
-            body = body.child(line(dialog.error.as_deref().unwrap_or("Loading preview…")));
+            body = body.child(line(dialog.error.as_deref().unwrap_or("Checking file…")));
+        }
+        if (file.save_only || file.ready)
+            && let Some(error) = &dialog.error
+        {
+            body = body.child(line(error).color(color(theme::ERROR_TEXT)));
         }
     } else if let Some(info) = &dialog.details {
         if dialog.web.link.is_none() {
@@ -764,17 +992,17 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                                 .wrap(),
                         )
                         .child(
-                            chrome_button(
-                                "rex-close",
-                                if dialog.web.lease.is_some() {
-                                    "Stop"
-                                } else {
-                                    "Close"
-                                },
-                                false,
-                                close,
-                            )
-                            .h(height)
+                            if dialog.web.lease.is_some() {
+                                controls::icon_button(
+                                    "rex-close",
+                                    "Stop forwarding",
+                                    controls::ActionIcon::Stop,
+                                    touch,
+                                    close,
+                                )
+                            } else {
+                                controls::close_button("rex-close", touch, close)
+                            }
                             .press_on_return(),
                         ),
                 )
@@ -840,9 +1068,9 @@ pub(super) fn inspected(s: &State) -> bool {
 }
 
 #[cfg(feature = "desktop")]
-pub(super) fn file_confirm(s: &State) -> bool {
+pub(super) fn download_offered(s: &State) -> bool {
     s.rex_details
         .as_ref()
         .and_then(|d| d.file.as_ref())
-        .is_some_and(|f| f.confirm.is_some())
+        .is_some_and(|f| f.save_only && f.pending.is_none())
 }

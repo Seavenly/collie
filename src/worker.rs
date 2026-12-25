@@ -725,8 +725,8 @@ async fn connected(
                         uploads.spawn_local(async move {
                             tokio::select! {
                                 _ = reply.closed() => return,
-                                result = tokio::time::timeout(Duration::from_secs(35), download::read(&endpoint,&target,request)) => {
-                                    let _ = reply.send(result.map_err(|_|"Preview timed out.".to_owned()).and_then(|r|r.map_err(|e|e.to_string())));
+                                result = tokio::time::timeout(Duration::from_secs(if request.save.is_some() { 900 } else { 35 }), download::read(&endpoint,&target,request)) => {
+                                    let _ = reply.send(result.map_err(|_|"File transfer timed out.".to_owned()).and_then(|r|r.map_err(|e|e.to_string())));
                                     wake();
                                 }
                             }

@@ -162,6 +162,7 @@ palette! {
     QUIET: Quiet = ["#6e6a86", "#708b88", "#8a756b", "#817785", "#86868c", "#788677", "#83808e", "#667da0", "#966c78", "#73889c"];
     ACCENT: Accent = ["#ea9a97", "#91cfb9", "#eab497", "#995244", "#9daff4", "#75fb4c", "#7e9cd8", "#58dcf4", "#ff946a", "#006c87"];
     ACCENT_TEXT: AccentText = ["#efa7a3", "#9ad3bf", "#f1c3aa", "#834238", "#b2bfff", "#a5e48c", "#9cabca", "#83e9fc", "#ffb795", "#005674"];
+    STRONG: Strong = ["#8ddfd1", "#ffb2c3", "#89d8ce", "#076761", "#83daca", "#f6adc6", "#8ed5be", "#ffacc8", "#90dfd3", "#963958"];
     WORKING: Working = ["#f6c177", "#e6bd79", "#f0ca93", "#784d1d", "#ebc278", "#e8c887", "#e6c384", "#f6c77a", "#ffd089", "#804807"];
     BLOCKED: Blocked = ["#eb6f92", "#f38a97", "#f18f9a", "#8e3346", "#f38e93", "#ef9294", "#ff969a", "#ff8799", "#ff8196", "#a12547"];
     ERROR_TEXT: ErrorText = ["#e8a3b8", "#ffacb1", "#f5b1b6", "#842d42", "#f4abae", "#f7a9ac", "#f4a9af", "#ffafbb", "#ffb1bd", "#902039"];
@@ -297,6 +298,23 @@ mod tests {
         for surface in [PANEL, CHROME, OPTION_HOVER, SELECTED] {
             check(APPROVED, surface, 4.5);
             check(IN_REVIEW, surface, 3.0);
+        }
+    }
+
+    #[test]
+    fn markdown_remains_legible_across_themes() {
+        for theme in Theme::ALL {
+            for other in [TEXT, PROSE, ACCENT_TEXT, IRIS, LINK, INFO, SYNTAX_LITERAL] {
+                assert_ne!(STRONG.in_theme(theme), other.in_theme(theme), "{theme:?}: {other:?}");
+            }
+        }
+        for surface in [PANEL, FIELD] {
+            for ink in [
+                PROSE, TEXT, MUTED, ACCENT_TEXT, STRONG, IRIS, LINK, INFO, SYNTAX_LITERAL, SYNTAX_NAME,
+                SYNTAX_KEYWORD, SYNTAX_STRING, ANSI_BRIGHT_GREEN, ERROR_TEXT,
+            ] {
+                check(ink, surface, 4.5);
+            }
         }
     }
 

@@ -1,10 +1,12 @@
-//! One bounded, user-initiated remote file preview. No paths on the client.
+//! Preview bounded content or save an explicitly selected file from Rex.
 use super::*;
 use crate::protocol::connect_socket;
 use anyhow::{bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use image::{ImageFormat, ImageReader};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::io::AsyncWriteExt;
 use tokio_tungstenite::tungstenite::Message;
 
 mod saved;
@@ -20,15 +22,23 @@ pub enum Content {
     },
 }
 pub enum Response {
-    Confirm(u64),
+    SaveOnly(u64),
+    Saved(String),
     Unchanged,
-    Loaded(Option<String>, Content),
+    Loaded(Option<String>, Content, u64),
 }
 #[derive(Debug)]
+pub struct Save {
+    pub expected_size: u64,
+    pub destination: rune::FileHandle,
+    pub received: Arc<AtomicU64>,
+}
+
+#[derive(Debug)]
 pub struct Request {
+    pub save: Option<Save>,
     pub path: String,
     pub version: Option<String>,
-    pub approved: Option<u64>,
     pub saved: Option<Saved>,
 }
 
@@ -68,14 +78,26 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Content> {
     }
 }
 
-async fn transfer(endpoint: &Endpoint, ticket: &str, size: u64) -> Result<Vec<u8>> {
+// Stage downloads on disk so a disconnect, cancellation or size mismatch
+// cannot truncate a previously saved file. Only previews allocate by size.
+async fn transfer(
+    endpoint: &Endpoint,
+    ticket: &str,
+    size: u64,
+    mut output: Option<(&mut tokio::fs::File, &AtomicU64)>,
+) -> Result<Vec<u8>> {
     let ticket = URL_SAFE_NO_PAD.decode(ticket)?;
     ensure!(ticket.len() == 16, "Invalid ticket.");
     let mut socket = connect_socket(endpoint, "/api/data", "rex.data.bytes.v1").await?;
     let mut hello = vec![1];
     hello.extend(ticket);
     socket.send(Message::Binary(hello.into())).await?;
-    let mut data = Vec::with_capacity(size as usize);
+    let mut data = if output.is_none() {
+        Vec::with_capacity(size as usize)
+    } else {
+        Vec::new()
+    };
+    let mut received = 0u64;
     let mut welcome = false;
     while let Some(frame) = socket.next().await {
         match frame? {
@@ -89,20 +111,41 @@ async fn transfer(endpoint: &Endpoint, ticket: &str, size: u64) -> Result<Vec<u8
                 welcome = true;
             }
             Message::Binary(msg) if msg.is_empty() => {
-                ensure!(data.len() as u64 == size, "File changed during download.");
+                ensure!(received == size, "File changed during download.");
                 return Ok(data);
             }
             Message::Binary(msg) => {
                 ensure!(
-                    data.len() + msg.len() <= size as usize,
+                    msg.len() as u64 <= size - received,
                     "File grew during download."
                 );
-                data.extend_from_slice(&msg);
+                received += msg.len() as u64;
+                if let Some((file, progress)) = &mut output {
+                    file.write_all(&msg).await?;
+                    progress.store(received, Ordering::Relaxed);
+                } else {
+                    data.extend_from_slice(&msg);
+                }
             }
             _ => bail!("Incomplete download."),
         }
     }
     bail!("Connection closed during download.")
+}
+
+fn previewable(path: &str, size: u64) -> bool {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "apk" | "aab" | "ipa" | "dmg" | "pkg" | "exe" | "msi" | "deb" | "rpm" | "zip" | "tar"
+        | "gz" | "xz" | "bz2" | "7z" | "rar" | "zst" | "jar" | "bin" | "pdf" | "docx" | "xlsx"
+        | "pptx" | "mp4" | "mp3" | "mov" | "wav" => false,
+        "png" | "jpg" | "jpeg" => size <= LIMIT,
+        _ => size <= 256 * 1024,
+    }
 }
 
 pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> Result<Response> {
@@ -115,6 +158,12 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
     let mut backend = Backend::connect_reader(endpoint).await?;
     backend.attach(&target.session).await?;
     let mut args = json!({"path":req.path,"ref":format!("download:{}",uuid::Uuid::new_v4())});
+    if req.save.is_some() {
+        ensure!(
+            req.saved.is_none() && req.version.is_none(),
+            "Choose a download destination first."
+        );
+    }
     let saved = req.saved.clone();
     let path = req.path.clone();
     let cached = if let Some(store) = saved {
@@ -139,59 +188,80 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
                 if let Some(store) = req.saved {
                     store.reused(&req.path, bytes.len());
                 }
-                Ok(Response::Loaded(Some(tag), content))
+                Ok(Response::Loaded(Some(tag), content, bytes.len() as u64))
             })
             .await?;
         }
         return Ok(Response::Unchanged);
     }
     let size = answer["size"].as_u64().context("File size unavailable.")?;
-    ensure!(size <= LIMIT, "File exceeds the 8 MiB preview limit.");
-    let extension = std::path::Path::new(&req.path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    ensure!(
-        size <= 256 * 1024
-            || !matches!(
-                extension.as_str(),
-                "txt"
-                    | "md"
-                    | "log"
-                    | "patch"
-                    | "diff"
-                    | "json"
-                    | "rs"
-                    | "py"
-                    | "toml"
-                    | "csv"
-                    | "html"
-            ),
-        "Text previews are limited to 256 KiB."
-    );
-    if req.approved != Some(size) {
-        return Ok(Response::Confirm(size));
+    if req.save.is_none() && !previewable(&req.path, size) {
+        return Ok(Response::SaveOnly(size));
+    }
+    if req
+        .save
+        .as_ref()
+        .is_some_and(|save| save.expected_size != size)
+    {
+        return Ok(Response::SaveOnly(size));
     }
     let ticket = answer["ticket"].as_str().context("Missing ticket.")?;
-    let pending = transfer(endpoint, ticket, size);
-    tokio::pin!(pending);
-    let bytes = loop {
-        tokio::select! {
-            result = &mut pending => break result?,
-            event = backend.control.service_idle() => event?,
-        }
+    let mut stage = if req.save.is_some() {
+        #[cfg(target_os = "android")]
+        let file = tempfile::tempfile_in(
+            crate::ssh::private_directory().context("Private storage is unavailable")?,
+        )?;
+        #[cfg(not(target_os = "android"))]
+        let file = tempfile::tempfile()?;
+        Some(tokio::fs::File::from_std(file))
+    } else {
+        None
     };
+    let bytes = {
+        let output = stage
+            .as_mut()
+            .zip(req.save.as_ref().map(|save| save.received.as_ref()));
+        let pending = transfer(endpoint, ticket, size, output);
+        tokio::pin!(pending);
+        let bytes = loop {
+            tokio::select! {
+                result = &mut pending => break result?,
+                event = backend.control.service_idle() => event?,
+            }
+        };
+        bytes
+    };
+    if let (Some(mut stage), Some(save)) = (stage, req.save) {
+        stage.flush().await?;
+        let mut file = stage.into_std().await;
+        return tokio::task::spawn_blocking(move || {
+            use std::io::{Seek, Write};
+            file.rewind()?;
+            let mut writer = save
+                .destination
+                .writer()
+                .context("Could not open the selected destination")?;
+            ensure!(
+                std::io::copy(&mut file, &mut writer)? == size,
+                "Incomplete file."
+            );
+            writer.flush()?;
+            Ok(Response::Saved(save.destination.name().to_owned()))
+        })
+        .await?;
+    }
     let version = answer["version"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let content = decode(&bytes)?;
+        let Ok(content) = decode(&bytes) else {
+            return Ok(Response::SaveOnly(size));
+        };
         if let (Some(store), Some(tag)) = (req.saved, &version) {
             let _ = store.store(&req.path, tag, &bytes);
         }
-        Ok(Response::Loaded(version, content))
+        Ok(Response::Loaded(version, content, size))
     })
     .await?
 }
@@ -199,6 +269,15 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn files_that_need_saving_skip_decoding() {
+        assert!(!previewable("app.APK", 1));
+        assert!(!previewable("archive.tar.gz", 12));
+        assert!(previewable("notes.md", 256 * 1024));
+        assert!(!previewable("notes.md", 256 * 1024 + 1));
+        assert!(previewable("photo.jpg", LIMIT));
+        assert!(!previewable("photo.jpg", LIMIT + 1));
+    }
     #[test]
     fn inert_and_bounded() {
         assert!(matches!(

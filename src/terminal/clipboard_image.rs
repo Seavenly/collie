@@ -74,8 +74,12 @@ pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool 
 
 pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let revision = s.terminal_interaction_revision;
-    let from_draft = super::picker_from_draft(s, tx);
-    let owner = crate::chat::agent(s).filter(|_| crate::chat::active(s)).map(|a| a.id.clone());
+    let owner = crate::chat::agent(s)
+        .filter(|a| crate::chat::visible(s) && &a.target == visit.target())
+        .map(|a| a.id.clone());
+    // Chat replaces the terminal surface. Its composer is the only valid
+    // return target even when the image button was tapped before typing.
+    let from_draft = owner.is_some() || super::picker_from_draft(s, tx);
     let options =
         rune::FileDialogOptions::new().filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
     tx.pick_file(options, move |s: &mut State, result, tx| {
@@ -271,7 +275,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !pending.from_picker && !focused {
         return was_visible;
     }
-    if result.is_ok() && (!focused || s.terminal_interaction_revision != pending.revision) {
+    // A picker can finish before Android restores focus. Chat only edits
+    // a draft and rechecks the owner and target in attach(). Direct terminal
+    // input and clipboard pastes still require their original focus.
+    let chat_picker = pending.from_picker && pending.chat_owner.is_some();
+    if result.is_ok() && ((!focused && !chat_picker) || s.terminal_interaction_revision != pending.revision) {
         navigation::set_feedback(
             s,
             "Terminal input changed. Image saved on Rex but not attached.".into(),
@@ -283,7 +291,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Ok((path,thumb)) => {
             if let Some(owner)=pending.chat_owner {
                 let pixels=thumb.map(|(w,h,rgba)|rune::Pixels::from_rgba(w,h,rgba));
-                if !crate::chat::attach(s,pending.visit.target(),&owner,quote_path(&path),pixels,tx){
+                if !crate::chat::attach(s,pending.visit.target(),&owner,path,pixels,tx){
                     navigation::set_feedback(s,"Image saved on Rex. Reattach from the original Chat draft.".into(),tx);
                 }
                 return true;
@@ -311,7 +319,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-fn quote_path(path: &str) -> String {
+pub(crate) fn quote_path(path: &str) -> String {
     if path
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))

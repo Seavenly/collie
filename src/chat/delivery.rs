@@ -19,6 +19,13 @@ pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) {
         .as_mut()
         .filter(|c| !c.archive && c.target.as_ref() == Some(target))
     {
+        if let Some(images) = s.compact_images.get(target) {
+            for image in images {
+                c.attached.retain(|a| a.path != image.path);
+                c.attached.push(image.clone());
+            }
+            c.attached.drain(..c.attached.len().saturating_sub(24));
+        }
         c.outbox.push(Outgoing {
             text: text.to_owned(),
             offset: c.source_end,

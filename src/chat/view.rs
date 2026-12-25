@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::controls::{ActionIcon, icon_button};
 use crate::{
     theme,
     ui::{self, chrome_button, color, controls, font, type_scale},
@@ -166,74 +167,150 @@ pub(super) fn activity(e: &Entry, result: Option<&Entry>, open: bool, touch: boo
     card
 }
 
-fn message(c: &Chat, e: &Entry, name: &str, touch: bool, style: &rune_kit::MarkdownStyle) -> El {
+fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &mut Tx) {
+    use rune::{PopupItem, PopupMenu};
+    let Some(c) = s.chat.as_ref() else { return };
+    let identity = (
+        c.scope.clone(),
+        c.owner.clone(),
+        c.generation.clone(),
+        c.archive,
+    );
+    let selected = c
+        .selected
+        .as_ref()
+        .filter(|(k, _)| *k == key)
+        .map(|(_, t)| t.clone());
+    let mut menu = PopupMenu::new();
+    if !c.archive {
+        menu = menu.item(PopupItem::new(
+            "chat-quote",
+            if selected.is_some() {
+                "Quote selection"
+            } else {
+                "Quote"
+            },
+        ));
+    }
+    menu = menu
+        .item(PopupItem::new(
+            "chat-copy",
+            if selected.is_some() {
+                "Copy selection"
+            } else {
+                "Copy"
+            },
+        ))
+        .item(PopupItem::new(
+            "chat-save",
+            if c.visit.marks.contains(&key) {
+                "Unsave"
+            } else {
+                "Save"
+            },
+        ));
+    tx.popup_menu(menu, press, move |s: &mut State, action, tx| {
+        let Some(c) = s.chat.as_ref() else { return };
+        if c.scope != identity.0
+            || c.owner != identity.1
+            || c.generation != identity.2
+            || c.archive != identity.3
+            || (!c.archive && !visible(s))
+            || reader(s).is_none()
+        {
+            return;
+        }
+        let Some(e) = c.entries.iter().find(|e| (e.offset, e.index) == key) else {
+            return;
+        };
+        match action {
+            Some("chat-save") => index::mark(s, key),
+            Some("chat-quote") if !c.archive => quote(s, key, selected.as_deref(), tx),
+            Some("chat-copy") => command_ui::navigation::copy_and_announce(
+                tx,
+                selected.unwrap_or_else(|| e.text.clone()),
+                "Copied",
+            ),
+            _ => {}
+        }
+    });
+}
+
+fn prompt_fill() -> rune::Color {
+    color(theme::PANEL).mix(color(theme::ACCENT), 0.12)
+}
+
+fn prompt_surface(content: El) -> El {
+    col()
+        .w_full()
+        .min_w(0.)
+        .pl(22.)
+        .child(content
+            .fill(prompt_fill())
+            .border(1., color(theme::ACCENT).alpha(0.45))
+            .radius(9.).px(12.).py(9.))
+}
+
+// Only resolve standalone, file-shaped code spans. Never probe a path on
+// the client. Opening a link still goes through the active Rex visit.
+fn file_reference(cwd: &str, value: &str) -> Option<String> {
+    use std::path::{Component, Path};
+    let path = Path::new(value);
+    if !value.contains('/')
+        || value.contains("//")
+        || value.starts_with('~')
+        || value
+            .chars()
+            .any(|c| !(c.is_alphanumeric() || "/._-".contains(c)))
+        || path.components().any(|c| c == Component::ParentDir)
+        || path.extension()?.is_empty()
+        || value.ends_with('/')
+    {
+        return None;
+    }
+    let absolute = Path::new(cwd).join(path);
+    collie::terminal_screen::WebLink::file(&absolute).map(|link| link.url)
+}
+
+fn message(
+    c: &Chat,
+    e: &Entry,
+    agent: &hq::Agent,
+    touch: bool,
+    style: &rune_kit::MarkdownStyle,
+) -> El {
     let key = (e.offset, e.index);
     let user = e.kind == Kind::User;
-    let label = if c.ack == Some(key) {
-        "You ✓"
-    } else if user {
-        "You"
-    } else {
-        name
-    };
+    let speaker = if user { "You" } else { agent.provider.name() };
     let time = e.time.get(11..16).unwrap_or("");
-    let time = if e.time.ends_with('Z') {
-        format!("{time} UTC")
-    } else {
-        time.to_owned()
-    };
-    let h = if touch { 44. } else { 26. };
-    let head = row()
-        .items_center()
-        .w_full()
-        .gap(4.)
-        .child(
-            text(label)
-                .font(type_scale::section())
-                .color(color(if user { theme::LINK } else { theme::TEXT })),
-        )
-        .child(
-            text(time)
-                .font(type_scale::metadata())
-                .color(color(theme::MUTED))
-                .truncate()
-                .min_w(0.)
-                .grow(1.),
-        )
-        .child(
-            controls::more_button(
-                &format!("chat-more/{}/{}", key.0, key.1),
-                c.actions == Some(key),
-                move |s, _| {
-                    if let Some(c) = &mut s.chat {
-                        c.actions = (c.actions != Some(key)).then_some(key);
-                    }
-                },
-            )
-            .label("Message actions")
-            .help("Copy or save message")
-            .h(h)
-            .min_w(if touch { 44. } else { 28. })
-            .px(4.),
-        )
-        .children((!c.archive).then(|| {
-            chrome_button(
-                &format!("chat-quote/{}/{}", key.0, key.1),
-                "Quote",
-                false,
-                move |s, tx| quote(s, key, tx),
-            )
-            .h(h)
-            .help("Add the selection or message to your draft")
-        }));
+    let mut label = speaker.to_owned();
+    if !time.is_empty() {
+        label.push_str(&format!(" · {time}"));
+        if e.time.ends_with('Z') {
+            label.push_str(" UTC");
+        }
+    }
+    if c.ack == Some(key) {
+        label.push_str(" · Confirmed");
+    }
+    // A path sent through Rex can appear as plain text in the transcript.
+    // Only substitute thumbnails this visit already owns. Never read paths
+    // supplied by transcript text. Copy and Quote keep the original prompt.
+    let (prompt, previews) = attachments::display(c, &e.text);
     let content = if user {
-        text(&e.text)
+        text(prompt.as_ref())
             .font(font(14., 400.).lh(20.))
-            .color(color(theme::TEXT))
+            .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
             .wrap()
             .selectable(true)
     } else {
-        rune_kit::Markdown::new(e.text.as_str())
+        let mut markdown = rune_kit::Markdown::new(e.text.as_str());
+        if !c.archive {
+            let cwd = agent.cwd.clone();
+            markdown =
+                markdown.code_link(color(theme::INFO), move |value| file_reference(&cwd, value));
+        }
+        markdown
             .selectable(true)
             .code_frame_key(key)
             .code_frame(move |block, frame| {
@@ -251,105 +328,80 @@ fn message(c: &Chat, e: &Entry, name: &str, touch: bool, style: &rune_kit::Markd
                                     .grow(1.)
                                     .truncate(),
                             )
-                            .child(
-                                chrome_button(
-                                    &format!("chat-code/{}/{}/{}", key.0, key.1, frame.index),
-                                    "Copy code",
-                                    false,
-                                    move |_, tx| {
-                                        command_ui::navigation::copy_and_announce(
-                                            tx,
-                                            source.clone(),
-                                            "Code copied",
-                                        );
-                                    },
-                                )
-                                .h(h),
-                            ),
+                            .child(icon_button(
+                                &format!("chat-code/{}/{}/{}", key.0, key.1, frame.index),
+                                "Copy code",
+                                ActionIcon::Copy,
+                                touch,
+                                move |_, tx| {
+                                    command_ui::navigation::copy_and_announce(
+                                        tx,
+                                        source.clone(),
+                                        "Code copied",
+                                    );
+                                },
+                            )),
                     )
                     .child(block)
             })
             .on_link_tx(terminal::links::open_chat)
             .render(style)
     };
-    let mut card =
-        col()
-            .key(format!("chat-message/{}/{}", key.0, key.1))
-            .w_full()
-            .min_w(0.)
-            .gap(4.)
-            .px(10.)
-            .py(8.)
-            .radius(6.)
-            .child(head)
-            .children((c.actions == Some(key)).then(|| {
-                row()
-                    .key("message-actions")
-                    .w_full()
-                    .justify_end()
-                    .items_center()
-                    .child(
-                        chrome_button(
-                            &format!("chat-save/{}/{}", key.0, key.1),
-                            if c.visit.marks.contains(&key) {
-                                "Unsave"
-                            } else {
-                                "Save"
-                            },
-                            c.visit.marks.contains(&key),
-                            move |s, _| index::mark(s, key),
-                        )
-                        .h(h)
-                        .px(5.),
-                    )
-                    .child(
-                        chrome_button(
-                            &format!("chat-copy/{}/{}", key.0, key.1),
-                            "Copy",
-                            false,
-                            move |s, tx| {
-                                if let Some(c) = &mut s.chat {
-                                    c.actions = None;
-                                }
-                                if let Some(entry) = s.chat.as_ref().and_then(|c| {
-                                    c.entries.iter().find(|e| (e.offset, e.index) == key)
-                                }) {
-                                    command_ui::navigation::copy_and_announce(
-                                        tx,
-                                        entry.text.clone(),
-                                        "Message copied",
-                                    );
-                                }
-                            },
-                        )
-                        .h(h),
-                    )
-            }))
-            .child(
-                col()
-                    .w_full()
-                    .min_w(0.)
-                    .selection_group(true)
-                    .on_selection_change(move |s: &mut State, change, _| {
-                        if let Some(c) = &mut s.chat
-                            && let Some(selection) =
-                                change.selection().filter(|sel| !sel.text().is_empty())
-                        {
-                            c.selected = Some((key, selection.text().to_string()));
-                        }
-                    })
-                    .child(content),
-            );
+    let mut card = col()
+        .key(format!("chat-message/{}/{}", key.0, key.1))
+        .w_full()
+        .min_w(0.)
+        .gap(4.)
+        .focusable(true)
+        .role("group")
+        .label(&label)
+        .help(&label)
+        .on_secondary_press(move |s: &mut State, press, tx| message_menu(s, key, press, tx))
+        .selection_group(true)
+        .on_selection_change(move |s: &mut State, change, _| {
+            if let Some(c) = &mut s.chat {
+                if let Some(sel) = change.selection().filter(|sel| !sel.text().is_empty()) {
+                    c.selected = Some((key, sel.text().to_string()));
+                } else if c.selected.as_ref().is_some_and(|(k, _)| *k == key) {
+                    c.selected = None;
+                }
+            }
+        });
     if user {
-        card = card.fill(color(theme::FIELD));
+        card = card.child(
+            row()
+                .w_full()
+                .min_w(0.)
+                .gap(5.)
+                .items_end()
+                .child(content.grow(1.).min_w(0.))
+                .children((c.ack == Some(key)).then(|| {
+                    text("✓")
+                        .font(type_scale::metadata())
+                        .color(color(theme::LINK))
+                        .label("Confirmed")
+                })),
+        );
         if e.images > 0 {
             card = card.child(images::view(c, e, touch));
+        } else if !previews.is_empty() {
+            let mut strip = row()
+                .key(format!("chat-attached-preview/{}/{}", key.0, key.1))
+                .w_full()
+                .gap(4.)
+                .scroll_x();
+            for (i, image) in previews.iter().enumerate() {
+                strip = strip.child(attachments::tile(&format!("sent-image/{}/{}/{i}",key.0,key.1), image, c.target.as_ref().unwrap(), i));
+            }
+            card = card.child(strip);
         }
+        prompt_surface(card)
+    } else {
+        card.px(4.).py(5.).child(content)
     }
-    card
 }
 
-fn toolbar(c: &Chat, touch: bool) -> El {
+fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
     let h = if touch { 44. } else { 28. };
     let bar = row()
         .w_full()
@@ -382,7 +434,7 @@ fn toolbar(c: &Chat, touch: bool) -> El {
                 }),
             )
             .child(
-                chrome_button("chat-search-done", "Done", false, |s, tx| {
+                controls::finish_search("chat-search-done", "Close search", touch, |s, tx| {
                     back(s, tx);
                 })
                 .h(h),
@@ -394,63 +446,93 @@ fn toolbar(c: &Chat, touch: bool) -> El {
             Panel::Changes => "Changes",
             Panel::Activity => "Activity",
             Panel::Saved => "Saved",
+            Panel::Report => "Task report",
             Panel::Request => "Request",
             _ => "",
         };
         return bar
             .child(ui::label(title).grow(1.).min_w(0.).truncate())
             .child(
-                chrome_button("chat-panel-done", "Done", false, |s, tx| {
+                controls::close_button("chat-panel-done", touch, |s, tx| {
                     index::panel(s, Panel::None, tx)
                 })
                 .h(h),
             );
     }
-    let mut bar = bar
-        .child(
-            chrome_button("chat-menu", "Chat ▾", false, |s, tx| {
-                index::panel(s, Panel::Menu, tx)
+    let mut bar = bar.child(
+        chrome_button("chat-menu", "Chat ▾", false, |s, tx| {
+            index::panel(s, Panel::Menu, tx)
+        })
+        .h(h)
+        .px(5.)
+        .help("Changes, activity, saved messages and preferences"),
+    );
+    let working = shows_activity(s);
+    if working {
+        bar = bar.child(
+            chrome_button("chat-working", "", false, |s, tx| {
+                index::panel(s, Panel::Activity, tx)
             })
-            .h(h)
-            .px(5.)
-            .help("Changes, activity, saved messages and preferences"),
-        )
-        .child(rune::el().grow(1.).min_w(0.));
+            .size(h, h)
+            .px(0.)
+            .center()
+            .label("Working · Open activity")
+            .help("Working · Open activity")
+            .child(controls::activity_ring(14., color(theme::WORKING), None).a11y_hidden()),
+        );
+        let revision = a.phase_revision;
+        let owner = a.id.clone();
+        let stopped = c.stopped == Some(revision);
+        bar = bar.child(ui::with_availability(
+            icon_button(
+                "chat-stop",
+                if stopped { "Stopping…" } else { "Stop" },
+                ActionIcon::Stop,
+                touch,
+                move |s, tx| stop(s, &owner, revision, tx),
+            )
+            .help(if stopped {
+                "Stopping…"
+            } else {
+                "Send Escape to this working agent"
+            }),
+            !stopped && ready(s),
+        ));
+    }
+    bar = bar.child(rune::el().grow(1.).min_w(0.));
     if c.away || c.history {
         let caption = if c.unread > 0 {
-            format!("{} new", c.unread)
+            format!("Latest · {} new", c.unread)
         } else {
             "Latest".into()
         };
-        bar = bar.child(
-            chrome_button("chat-latest", &caption, false, latest)
-                .h(h)
-                .px(4.),
-        );
+        let mut latest_button =
+            icon_button("chat-latest", &caption, ActionIcon::Latest, touch, latest);
+        if c.unread > 0 {
+            latest_button = latest_button.child(
+                rune::el()
+                    .pin(None, Some(4.), Some(3.), None)
+                    .size(5., 5.)
+                    .radius(2.5)
+                    .fill(color(theme::LINK)),
+            );
+        }
+        bar = bar.child(latest_button);
     }
-    bar.child(
-        chrome_button(
-            "chat-activity",
-            if c.quiet { "Show tools" } else { "Hide tools" },
-            false,
-            |s, _| {
-                if let Some(c) = &mut s.chat {
-                    c.quiet = !c.quiet;
-                }
-            },
-        )
-        .h(h),
-    )
-    .child(
-        chrome_button("chat-find", "Find", false, |s, tx| {
+    bar = bar.child(icon_button(
+        "chat-find",
+        "Find in chat",
+        ActionIcon::Search,
+        touch,
+        |s, tx| {
             if let Some(c) = &mut s.chat {
                 c.search = true;
                 c.reset_index(tx);
                 tx.focus_when_shown(QUERY, false);
             }
-        })
-        .h(h),
-    )
+        },
+    ));
+    bar
 }
 
 pub(crate) fn body(s: &State, touch: bool) -> El {
@@ -470,21 +552,10 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .min_h(0.)
             .min_w(0.)
             .fill(color(theme::PANEL))
-            .child(toolbar(c, touch))
+            .child(toolbar(s, c, a, touch))
             .child(panels::content(s, c, a, touch));
     }
-    let working = !c.archive && a.phase == AgentPhase::Working;
-    let style = rune_kit::MarkdownStyle::neutral(theme::active().is_dark())
-        .text(color(theme::TEXT))
-        .muted(color(theme::MUTED))
-        .heading_color(color(theme::TEXT))
-        .link(color(theme::LINK))
-        .link_hover(color(theme::INFO))
-        .inline_code_bg(color(theme::FIELD))
-        .code_block(color(theme::FIELD), color(theme::BORDER))
-        .quote(color(theme::BORDER), 2., 10., color(theme::MUTED))
-        .rule(color(theme::BORDER))
-        .body_font(font(14., 400.).lh(21.));
+    let style = crate::ui::markdown::style(font(14., 400.).lh(21.));
     let mut log = col()
         .key(LOG)
         .grow(1.)
@@ -604,9 +675,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .copied()
             .filter(|_| e.kind != Kind::Result);
         let item = match e.kind {
-            Kind::User | Kind::Assistant | Kind::Progress => {
-                message(c, e, a.provider.name(), touch, &style)
-            }
+            Kind::User | Kind::Assistant | Kind::Progress => message(c, e, a, touch, &style),
             Kind::Notice => {
                 ui::label(&e.title).key(format!("chat-notice/{}/{}", e.offset, e.index))
             }
@@ -673,31 +742,25 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         );
     }
     if !c.history && !c.archive {
-        if let Some(card) = report::card(s, c, touch) {
-            list = list.child(card);
-        }
         for (i, m) in c.outbox.iter().enumerate() {
-            list = list.child(
+            list = list.child(prompt_surface(
                 col()
                     .key(format!("chat-outgoing/{i}"))
                     .w_full()
                     .min_w(0.)
-                    .padding(10.)
-                    .gap(5.)
-                    .radius(6.)
-                    .fill(color(theme::FIELD))
+                    .gap(4.)
                     .child(ui::label(if m.delivered {
-                        "You · Delivered to terminal"
+                        "Delivered to terminal"
                     } else {
-                        "You · Sending…"
+                        "Sending…"
                     }))
                     .child(
-                        text(&m.text)
+                        text(attachments::display(c, &m.text).0.into_owned())
                             .font(type_scale::body())
-                            .color(color(theme::TEXT))
+                            .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
                             .wrap(),
                     ),
-            );
+            ));
         }
     }
     log = log.child(list);
@@ -707,7 +770,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .min_w(0.)
         .w_full()
         .fill(color(theme::PANEL))
-        .child(toolbar(c, touch))
+        .child(toolbar(s, c, a, touch))
         .child(log);
     if let Some(error) = &c.error {
         body = body.child(
@@ -733,72 +796,8 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     if c.archive {
         return body;
     }
-    if let Some(strip) = attachments::view(s, c) {
-        body = body.child(strip);
-    }
     if !s.demo && c.error.is_none() && !c.generation.is_empty() && !ready(s) {
         body = body.child(ui::label("Waiting for a live connection to send").wrap());
-    }
-    if working && blocking(s).is_none() {
-        let revision = a.phase_revision;
-        let owner = a.id.clone();
-        let stopped = c.stopped == Some(revision);
-        let mut progress = "Working".to_owned();
-        if let Some(elapsed) = a.phase_changed_at.and_then(|t| c.clock.checked_sub(t)) {
-            progress.push_str(&format!(" · {}:{:02}", elapsed / 60, elapsed % 60));
-        }
-        if let Some(d) = &a.delegation {
-            progress.push_str(&format!(" · {}/{} agents returned", d.returned, d.started));
-        } else if let Some(e) = c.entries.iter().rev().find(|e| {
-            matches!(
-                e.kind,
-                Kind::Tool | Kind::Patch | Kind::Agent | Kind::Assistant | Kind::User
-            )
-        }) && !e.call.is_empty()
-            && !results.contains_key(e.call.as_str())
-        {
-            progress.push_str(&format!(
-                " · {} {}",
-                e.title,
-                e.text.lines().next().unwrap_or("")
-            ));
-        }
-        body = body.child(
-            row()
-                .w_full()
-                .items_center()
-                .px(10.)
-                .gap(6.)
-                .child(
-                    chrome_button("chat-working", "", false, |s, tx| {
-                        index::panel(s, Panel::Activity, tx)
-                    })
-                    .grow(1.)
-                    .min_w(0.)
-                    .h(controls::target_size(touch, 28.))
-                    .child(
-                        text(progress)
-                            .font(type_scale::control())
-                            .color(color(theme::WORKING))
-                            .grow(1.)
-                            .min_w(0.)
-                            .truncate(),
-                    ),
-                )
-                .child(ui::with_availability(
-                    chrome_button(
-                        "chat-stop",
-                        if stopped { "Stopping…" } else { "Stop" },
-                        false,
-                        move |s, tx| {
-                            stop(s, &owner, revision, tx);
-                        },
-                    )
-                    .h(if touch { 44. } else { 28. })
-                    .help("Send Escape to this working agent"),
-                    !stopped && ready(s),
-                )),
-        );
     }
     if let Some(card) = inline {
         return body
@@ -836,4 +835,33 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         );
     }
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_reference;
+
+    #[test]
+    fn inline_file_references_require_a_concrete_path() {
+        assert_eq!(
+            file_reference("/project", "src/main.rs").as_deref(),
+            Some("file:///project/src/main.rs")
+        );
+        assert_eq!(
+            file_reference("", "/project/src/main.rs").as_deref(),
+            Some("file:///project/src/main.rs")
+        );
+        assert!(file_reference("", "src/main.rs").is_none());
+        for value in [
+            "../private.txt",
+            "cargo test",
+            "https://example.test/a.rs",
+            "x/y",
+            "a.rs",
+            "src/*.rs",
+            "foo/bar.rs/",
+        ] {
+            assert!(file_reference("/project", value).is_none(), "{value}");
+        }
+    }
 }

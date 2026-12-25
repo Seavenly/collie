@@ -46,8 +46,25 @@ image decode, a historical subagent result and a jump back more than
 live end, acknowledge only the new prompt and show one response before
 returning to Rex. The server suite also exercises live permission
 hooks against mismatched IDs, repeat answers and handoff to Terminal.
-Inspect phone, narrow, keyboard, fold and wide captures. Check that an
-approval returns to Terminal with the draft intact. Inspect saved messages,
+Check a remote APK larger than 8 MiB with the live Chat fixture. Cancel the
+save picker, reopen it and compare the saved bytes with the original. Check
+that Markdown and PNG links open directly in Preview, even with a Download
+label. Check that the heading renders without Markdown markers and the
+entire portrait image fits below one toolbar with no clipped bottom edge.
+Use the download icon in each preview, cancel once, then save and
+compare the bytes with the original.
+Compare the same reply in each `chat-color-*.png` capture. Check emphasis,
+headings, file paths, commands, fenced code, diff signs and underlined links.
+Inspect phone, narrow, keyboard, fold and wide captures. Long-press and
+right-click messages to check Quote, Copy and Save. Verify published reports
+appear only on request and closing the preview restores the conversation.
+Check that the activity ring opens Activity, stays still with reduced motion
+and shares the toolbar with Stop without moving messages or the draft.
+Verify five images share one row. Open the first, advance and close.
+Preview a draft thumbnail and remove it without changing the composer text.
+Attach another image to a typed prompt. Open the sent thumbnail
+and compare the file referenced by the recording terminal with the original.
+Check that an approval returns to Terminal with the draft intact. Inspect saved messages,
 search excerpts, changes, activity and the one-time permission panel.
 Open an archived chat without resuming it. Check that the composer and
 live actions are absent. Verify completion routing, bookmarks and reading
@@ -535,7 +552,7 @@ from gesture, background and timing claims.
 
 - Run `cargo test --locked --lib` and `cargo test --locked --lib -- --ignored --test-threads=2` on a Linux host with Rex. The disposable server test verifies the size owner, empty recovery state, consent, exact file bytes, conditional reuse, changed size and missing file.
 - Run `python3 scripts/test-rex-preview.py` with OpenSSH server tools and Rex available. It creates temporary host and client keys, starts an isolated SSH daemon on loopback and serves a sample file in a disposable Rex session. Two independent instances of the shared embedded SSH client forward the same port simultaneously. The test checks the body, then stops one listener at a time and checks each port is released.
-- Run `python3 scripts/test-terminal-exit.py target/debug/collie --menu`. Inspect the compact details, file confirmation and text preview captures. The sample includes literal script markup.
+- Run `python3 scripts/test-terminal-exit.py target/debug/collie --menu`. Inspect the compact details and text preview captures. The sample includes literal script markup.
 - Run `python3 scripts/test-hq-sessions.py`. Both providers must distinguish a missing transcript, an unrelated conversation in the expected filename and a matching transcript. Restart and archive tests use disposable conversations.
 - Build `rex-latency` with `cargo build --locked --no-default-features --bin rex-latency`. Run `python3 scripts/test-rex-catalog.py target/debug/rex-latency --typing --delay 22 --typing-limit 350` against the baseline and changed worker. With 48 sessions, 56 blocks and four runs each, median saved-terminal readiness moved from 382 to 273 ms and median recovery from 830 to 723 ms. Worst recovery moved from 832 to 737 ms. The idle catalog exchange stayed at 4,500 bytes before SSH. The proxy adds 22 ms in each direction. These timings measure the worker and exclude phone rendering and physical network variation.
 

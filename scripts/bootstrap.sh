@@ -11,11 +11,25 @@ rune_revision() {
   fi
 }
 
+# Keep emphasis on the same renderer and span precedence as other Markdown.
+prepare_markdown() {
+  local patch="$PWD/scripts/patches/rune-markdown-emphasis.patch"
+  if git apply --reverse --check --directory=.deps/rune "$patch" 2>/dev/null; then
+    return
+  fi
+  if [[ -e .deps/rune/.git || -L .deps/rune ]]; then
+    echo "Apply $patch to the custom Rune checkout before building." >&2
+    exit 1
+  fi
+  git apply --directory=.deps/rune "$patch"
+}
+
 if [[ "${1:-}" == --check-rune ]]; then
   if [[ "$(rune_revision)" != "$revision" ]]; then
     echo "Rune source does not match the pinned revision. Run scripts/bootstrap.sh before building." >&2
     exit 1
   fi
+  prepare_markdown
   exit 0
 fi
 
@@ -65,6 +79,7 @@ elif [[ "$(rune_revision)" != "$revision" ]]; then
   rmdir "$lock"
   trap 'rm -rf "$stage"' EXIT
 fi
+prepare_markdown
 if ! rustup run 1.99.1 rustc --version >/dev/null 2>&1; then
   rustup toolchain install 1.99.1 --profile minimal
 fi

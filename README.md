@@ -1067,16 +1067,22 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
 - **Find** shows a timeline of prompts. Type to search messages and tool
   output across the log. Continue the search in batches on long sessions.
   Select a result to jump there. **Latest** returns to the live end.
-- Expand a tool to inspect its input, patch or output. **Hide tools** keeps
-  failures visible. **Activity** shows delegated work. **Changes** groups
+- Expand a tool to inspect its input, patch or output. Choose **Hide tools**
+  in the Chat menu to keep only failures visible. Tap the activity ring for
+  elapsed time, running tools and delegated work. **Changes** groups
   recorded edits by file. Use Review for the current staged or unstaged
   diff and comments. Recorded edits may have failed or been reverted.
-- Open the message menu to copy or save a message. **Quote** adds selected
-  text or a message to the draft. Code blocks have their own copy control.
-  Inspect attachments before sending and open report previews for details.
+- Long-press or right-click a message to copy or save it. **Quote** adds
+  the message or selected text to the draft. Code blocks have a copy control.
+  Tap a thumbnail above the draft to preview it or use its × to remove it.
+  Collie includes the uploaded file path only when sending. Tap an image
+  in conversation history to open it full screen. Use the arrows to browse
+  other images from the same message.
+  When a report is available, choose
+  **Task report** from the Chat menu to preview it.
 - Delivery to Rex and a matching prompt in the provider log are separate
   confirmations. Collie never automatically resends an uncertain message.
-  **Stop** sends Escape to the working agent.
+  The square **Stop** button sends Escape to the working agent.
 - Use the existing decision editor for Collie questions. **Answer approvals
   in Chat** opts this task into one-time approval or denial while Chat is
   open. Start a fresh provider session with updated hooks for this feature.
@@ -1372,14 +1378,19 @@ port and a TCP listener Rex associates with this terminal on 127.0.0.1 or
 usual behavior. Apps with hard-coded origins or ports may need adjustment.
 For static overviews, a task report works without a running server.
 
-**Preview a remote file.** Choose a `file:///` link or a recognized absolute
+**Preview or download a remote file.** Choose a `file:///` link or a recognized absolute
 artifact path such as `/tmp/result.png` or `/tmp/review.patch`. Use an explicit
-file URI for spaces and unusual names. Check the host, path and size before
-choosing **Download preview**. UTF-8 text is displayed literally (up to
-256 KiB). PNG and JPEG previews accept up to 8 MiB and 12 million pixels.
+file URI for spaces and unusual names. Supported files open in a full-window
+reader. Markdown uses Chat formatting, plain text stays selectable and
+images fit the available space without cropping. Use the download icon beside Refresh to save a copy. Installers,
+archives and files Collie cannot preview open a download dialog with the
+host, path and size. Choose **Download** and select a destination in the
+system file picker. Collie stages the bytes privately before writing the selected file.
+Saving an installer never launches it. UTF-8 text previews accept up to
+256 KiB. PNG and JPEG previews accept up to 8 MiB and 12 million pixels.
 Collie keeps one versioned preview in memory, scoped to this connection,
-terminal and path. Reopening checks the version with Rex. A changed file
-needs fresh approval. A file without a version is discarded on close.
+terminal and path. Reopening checks the version with Rex. Changed previews reload.
+If the size changes before saving, choose Download again. A file without a version is discarded on close.
 **Copy link address** remains available on older servers.
 
 **Check recovery before closing a task.** Terminal details asks the matching

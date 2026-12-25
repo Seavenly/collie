@@ -1,0 +1,61 @@
+//! Semantic Markdown colors shared by Chat and pull request descriptions.
+use super::{TextStyle, color};
+use crate::theme;
+use rune_kit::{
+    MarkdownStyle,
+    syntax::{Syntax, SyntaxTheme},
+};
+
+pub(crate) fn style(body: TextStyle) -> MarkdownStyle {
+    let dark = theme::active().is_dark();
+    let added = color(theme::ANSI_BRIGHT_GREEN);
+    let removed = color(theme::ERROR_TEXT);
+    let syntax = SyntaxTheme::neutral(dark)
+        .with(Syntax::Keyword, color(theme::SYNTAX_KEYWORD))
+        .with(Syntax::String, color(theme::SYNTAX_STRING))
+        .with(Syntax::Regex, color(theme::SYNTAX_STRING))
+        .with(Syntax::Number, color(theme::SYNTAX_LITERAL))
+        .with(Syntax::Comment, color(theme::MUTED))
+        .with(Syntax::Type, color(theme::SYNTAX_NAME))
+        .with(Syntax::Function, color(theme::SYNTAX_NAME))
+        .with(Syntax::Property, color(theme::SYNTAX_NAME))
+        .with(Syntax::Attribute, color(theme::SYNTAX_NAME))
+        .with(Syntax::Parameter, color(theme::PROSE))
+        .with(Syntax::Variable, color(theme::PROSE))
+        .with(Syntax::Punctuation, color(theme::PROSE))
+        .with(Syntax::Operator, color(theme::PROSE))
+        .with(Syntax::Inserted, added)
+        .with(Syntax::Deleted, removed)
+        .with(Syntax::Heading, color(theme::ACCENT_TEXT))
+        .with(Syntax::Link, color(theme::LINK));
+    // Keep even a third-level heading larger than an adjacent bold sentence.
+    let heading = |extra: f32| TextStyle {
+        size: body.size + extra,
+        weight: 650.,
+        line_height: body.line_height + extra,
+        ..body
+    };
+    MarkdownStyle::neutral(dark)
+        .body_font(body)
+        .text(color(theme::PROSE))
+        .muted(color(theme::MUTED))
+        .strong_weight(650.)
+        .strong_color(color(theme::STRONG))
+        .emphasis_color(color(theme::IRIS))
+        .heading_font(1, heading(6.))
+        .heading_font(2, heading(4.))
+        .heading_font(3, heading(2.))
+        .heading_font(4, heading(1.))
+        .heading_color(color(theme::ACCENT_TEXT))
+        .link(color(theme::LINK))
+        .link_hover(color(theme::INFO))
+        .inline_code_bg(color(theme::FIELD))
+        .inline_code_text(color(theme::SYNTAX_LITERAL))
+        .code_block(color(theme::FIELD), color(theme::BORDER))
+        .code_block_text(color(theme::TEXT))
+        .syntax_theme(syntax)
+        .diff(added.alpha(0.07), removed.alpha(0.07))
+        .diff_text(added, removed)
+        .quote(color(theme::BORDER), 2., 10., color(theme::MUTED))
+        .rule(color(theme::BORDER))
+}

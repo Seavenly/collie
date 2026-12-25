@@ -896,25 +896,21 @@ async fn rex_details_and_conditional_preview() -> Result<()> {
         "{info:?}"
     );
     ensure!(info.recovery == inspect::Recovery::Empty, "{info:?}");
-    let request = |approved, version| Request {
+    let request = |version| Request {
+        save: None,
         path: file.display().to_string(),
         saved: None,
-        approved,
         version,
     };
     sleep(Duration::from_millis(1550)).await;
-    ensure!(matches!(
-        read(&endpoint, &target, request(None, None)).await?,
-        Response::Confirm(6)
-    ));
-    let Response::Loaded(Some(version), Content::Text(data)) =
-        read(&endpoint, &target, request(Some(6), None)).await?
+    let Response::Loaded(Some(version), Content::Text(data), 6) =
+        read(&endpoint, &target, request(None)).await?
     else {
         anyhow::bail!("Missing preview")
     };
     ensure!(data == "sample");
     ensure!(matches!(
-        read(&endpoint, &target, request(None, Some(version.clone()))).await?,
+        read(&endpoint, &target, request(Some(version.clone()))).await?,
         Response::Unchanged
     ));
     let saved = crate::worker::download::Saved {
@@ -923,21 +919,21 @@ async fn rex_details_and_conditional_preview() -> Result<()> {
         label: "Local".to_owned(),
         force: false,
     };
-    let disk = |approved| Request { saved: Some(saved.clone()), ..request(approved, None) };
-    read(&endpoint, &target, disk(Some(6))).await?;
-    ensure!(matches!(read(&endpoint, &target, disk(None)).await?,
-        Response::Loaded(_, Content::Text(ref data)) if data == "sample"));
+    let disk = || Request { saved: Some(saved.clone()), ..request(None) };
+    read(&endpoint, &target, disk()).await?;
+    ensure!(matches!(read(&endpoint, &target, disk()).await?,
+        Response::Loaded(_, Content::Text(ref data), 6) if data == "sample"));
     ensure!(fs::read_to_string(saved.root.join("file-savings"))? == "6");
-    let mut other = disk(None);
+    let mut other = disk();
     other.saved.as_mut().unwrap().server = "other".to_owned();
-    ensure!(matches!(read(&endpoint, &target, other).await?, Response::Confirm(6)));
+    ensure!(matches!(read(&endpoint, &target, other).await?, Response::Loaded(_, Content::Text(_), 6)));
     fs::write(&file, "replaced")?;
     ensure!(matches!(
-        read(&endpoint, &target, request(Some(6), Some(version))).await?,
-        Response::Confirm(8)
+        read(&endpoint, &target, request(Some(version))).await?,
+        Response::Loaded(_, Content::Text(ref data), 8) if data == "replaced"
     ));
     fs::remove_file(&file)?;
-    ensure!(read(&endpoint, &target, request(None, None)).await.is_err());
+    ensure!(read(&endpoint, &target, request(None)).await.is_err());
     Ok(())
 }
 

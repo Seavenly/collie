@@ -172,6 +172,7 @@ pub struct State {
     file_upload: terminal::file_upload::Upload,
     compact_drawer: Option<ui::Drawer>,
     drawer_drag: Option<(ui::Drawer, f32)>,
+    compact_images: HashMap<Target, Vec<crate::chat::Attachment>>,
     compact_drafts: HashMap<Target, TextEdit>,
     compact_review_drafts: HashMap<Target, TextEdit>,
     retry_send: Option<terminal::composer::retry::Retry>,
@@ -1797,6 +1798,7 @@ fn init() -> State {
         file_upload: Default::default(),
         compact_drawer: None,
         drawer_drag: None,
+        compact_images: HashMap::new(),
         compact_drafts: HashMap::new(),
         compact_review_drafts: HashMap::new(),
         retry_send: None,
@@ -2084,13 +2086,14 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
                         && m.catalog_loaded && m.catalog_error.is_none()
                         && matches!(m.connection, Connection::Online(_)))
                 });
-                if !keep && !draft.text.is_empty() {
+                if !keep && (!draft.text.is_empty() || (!review && s.compact_images.contains_key(target))) {
                     removed.push((review, target.clone()));
                 }
                 keep
             });
         }
         for (review, target) in removed {
+            if !review { s.compact_images.remove(&target); }
             command_ui::CommandView::save_terminal_draft(s, review, &target);
         }
     }

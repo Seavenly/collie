@@ -67,6 +67,17 @@ pub(crate) struct Destination {
     pub valid: Box<dyn Fn(&State, &Target) -> bool>,
 }
 
+fn payload(s: &State, review: bool, target: &Target, text: &str) -> String {
+    let mut message = text.to_owned();
+    for image in crate::chat::draft_images(s, review, target) {
+        if !message.is_empty() && !message.ends_with(char::is_whitespace) {
+            message.push(' ');
+        }
+        message.push_str(&super::clipboard_image::quote_path(&image.path));
+    }
+    message
+}
+
 pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
     let review = dest.review;
     let target = &dest.target;
@@ -76,9 +87,8 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
     if attaching(s, target) || sending(s, review, target) {
         return;
     }
-    let text = drafts_mut(s, review)
-        .get(target)
-        .map_or_else(String::new, |draft| draft.text.clone());
+    let drafts = if review { &s.compact_review_drafts } else { &s.compact_drafts };
+    let text = payload(s, review, target, drafts.get(target).map_or("", |d| d.text.as_str()));
     if text.is_empty() {
         super::compact_key(s, review, Key::Enter.into(), tx);
         return;
@@ -113,13 +123,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Err(oneshot::error::TryRecvError::Empty) => s.compact_submissions.push(submission),
             Ok(true) => {
                 if !submission.review { crate::chat::receipt(s,&submission.target,&submission.text,true); }
+                let drafts = if submission.review { &s.compact_review_drafts } else { &s.compact_drafts };
                 if !submission.draft_edited
-                    && let Some(draft) =
-                        drafts_mut(s, submission.review).get_mut(&submission.target)
-                    && draft.text == submission.text
+                    && let Some(draft) = drafts.get(&submission.target)
                     && !draft.is_composing()
+                    && payload(s, submission.review, &submission.target, &draft.text) == submission.text
                 {
-                    draft.clear();
+                    drafts_mut(s, submission.review).get_mut(&submission.target).unwrap().clear();
+                    if !submission.review { s.compact_images.remove(&submission.target); }
                     CommandView::save_terminal_draft(s, submission.review, &submission.target);
                 }
                 changed = true;
@@ -158,6 +169,32 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 mod tests {
     use super::*;
     use rune::{Env, Runtime, el};
+
+    #[test]
+    fn image_only_payload_is_scoped_and_survives_a_failed_receipt() {
+        let target = Target { session: "session:fixture".into(), block: "block:fixture".into() };
+        let mut runtime = Runtime::new(crate::init(), |_, _| el(), (390., 680.), Env::new(true, 1.));
+        runtime.update(|s, tx| {
+            s.compact_drafts.entry(target.clone()).or_default();
+            s.compact_images.insert(target.clone(), vec![crate::chat::Attachment {
+                path: "/tmp/one file.png".into(), pixels: None,
+            }]);
+            assert_eq!(payload(s, true, &target, "Review"), "Review");
+            assert_eq!(payload(s, false, &target, "See"), "See '/tmp/one file.png'");
+            for ok in [false, true] {
+                let text = payload(s, false, &target, "");
+                assert_eq!(text, "'/tmp/one file.png'");
+                let (reply, receipt) = oneshot::channel();
+                s.compact_submissions.push(Submission {
+                    review: false, target: target.clone(), text, draft_edited: false, receipt,
+                });
+                reply.send(ok).unwrap();
+                assert!(poll(s, tx));
+                assert_eq!(s.compact_images.contains_key(&target), !ok);
+                assert!(s.compact_drafts[&target].text.is_empty());
+            }
+        });
+    }
 
     #[test]
     fn an_unconfirmed_send_keeps_the_draft_and_a_receipt_clears_only_the_original_text() {

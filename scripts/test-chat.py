@@ -1,6 +1,7 @@
 """Real Rex and Collie Server, with private provider logs and a recording terminal."""
 
 import json
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -15,6 +16,10 @@ from pathlib import Path
 def run(app, server, captures, provider, root, stack):
     rex = shutil.which("rex")
     assert rex, "Rex CLI required"
+    # Clipboard uploads ask the server to verify the active Rex process.
+    tools = root / ".local/bin"
+    tools.mkdir(parents=True)
+    (tools / "rex").symlink_to(Path(rex).resolve())
     socket = root / "rex.sock"
     config = root / "init.lua"
     config.touch()
@@ -101,6 +106,8 @@ def run(app, server, captures, provider, root, stack):
         prompt["message"]["content"].append(
             {"type": "image", "source": {"type": "base64", "data": image}}
         )
+    parts = prompt["payload" if provider == "codex" else "message"]["content"]
+    parts.extend([parts[-1]] * 4)
     if provider == "codex":
         delegated = [
             {
@@ -166,11 +173,18 @@ def run(app, server, captures, provider, root, stack):
     )
     fake = root / "provider.py"
     fake.write_text("""from pathlib import Path
-import sys,time
+import json,sys,time
 line = input()
 Path(sys.argv[1]).write_text(line)
 with open(sys.argv[2], 'a') as stream:
     stream.write(sys.argv[3]+'\\n'+sys.argv[4]+'\\n')
+line = input()
+Path(sys.argv[1]+".image").write_text(line)
+record = json.loads(sys.argv[3])
+item = record.get("payload", record.get("message"))
+item["content"][0]["text"] = line
+with open(sys.argv[2], 'a') as stream:
+    stream.write(json.dumps(record)+'\\n')
 time.sleep(40)
 """)
     command = [
@@ -223,6 +237,11 @@ time.sleep(40)
     assert (root / "sent").read_text() == "Please verify recovery.", (
         "Wrong terminal input"
     )
+    prompt = shlex.split((root / "sent.image").read_text())
+    assert prompt[:-1] == ["Inspect", "this", "image"]
+    uploaded = Path(prompt[-1])
+    assert uploaded.parent == hq / "clipboard-images"
+    assert uploaded.read_bytes() == (captures / provider / "history.png").read_bytes()
 
 
 if __name__ == "__main__":
