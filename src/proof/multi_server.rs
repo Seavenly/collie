@@ -415,6 +415,19 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         step(rt);
         ensure!(rt.state.launch.server == owner);
         screenshot(rt, &dir.join("launch.png"))?;
+        rt.set_touch_controls(true);
+        for width in [320., 390.] {
+            rt.set_viewport((width, 800.), 1.);
+            step(rt);
+            visible_controls(rt, &[
+                "launch-server/", &format!("launch-server/{owner}"),
+                "choose-claude", "choose-codex", "choose-shell",
+            ])?;
+            screenshot(rt, &dir.join(format!("launch-hosts-{width}.png")))?;
+        }
+        rt.set_viewport(original_viewport, 1.);
+        rt.set_touch_controls(false);
+        step(rt);
         // Simulate losing the selected destination while the form is open.
         rt.update(|s, _| s.launch.server.clear());
         step(rt);
