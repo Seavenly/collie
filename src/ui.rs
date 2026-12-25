@@ -94,7 +94,11 @@ impl Drawer {
     }
 }
 
-const DRAWER_SWIPE_EDGE: f32 = 24.0;
+// Let a finger land just inside Android's Back gesture along the full workspace.
+// Keep the system exclusion narrow and confined to the top of each edge.
+const DRAWER_SWIPE_EDGE_DP: f32 = 64.0;
+#[cfg(target_os = "android")]
+const DRAWER_BACK_EXCLUSION: f32 = 24.0;
 
 // Use the same release curve for the draft sheet and both drawers.
 fn panel_settle() -> rune::Curve {
@@ -2183,11 +2187,14 @@ fn touch_workspace(
             .clip_rounded(0.0)
             .children(drawer.into_iter().flatten()));
     if drawer_swipes_available(s) {
+        // Back uses device-independent pixels regardless of Collie's interface zoom.
+        // Leave at least the middle half of narrow terminals available for panning.
+        let edge = (DRAWER_SWIPE_EDGE_DP / crate::command_ui::ui_scale::factor(s)).min(width / 4.0);
         let workspace = workspace
-            .on_edge_drag(rune::SwipeEdge::Left, DRAWER_SWIPE_EDGE, |s, drag, tx| {
+            .on_edge_drag(rune::SwipeEdge::Left, edge, |s, drag, tx| {
                 Drawer::Sessions.drag(s, drag, tx, false)
             })
-            .on_edge_drag(rune::SwipeEdge::Right, DRAWER_SWIPE_EDGE, |s, drag, tx| {
+            .on_edge_drag(rune::SwipeEdge::Right, edge, |s, drag, tx| {
                 Drawer::Details.drag(s, drag, tx, false)
             });
         #[cfg(target_os = "android")]
@@ -2203,7 +2210,7 @@ fn touch_workspace(
                         y,
                         w,
                         h,
-                        DRAWER_SWIPE_EDGE * scale,
+                        DRAWER_BACK_EXCLUSION * scale,
                     ]));
                     tx.live_only();
                 }),
