@@ -170,7 +170,11 @@ internal class ColliePush(
         }
         if (eligible.isEmpty()) { changed(false); return }
         if (!storeChanged() && lastTry - renewed in 0L..86400000L &&
-            eligible.all { stored.getJSONObject(it).optBoolean("active") }) {
+            eligible.all { id ->
+                // Older installs inferred the transport from the server role.
+                val device = stored.getJSONObject(id)
+                device.optBoolean("active") && device.has("relayed")
+            }) {
             for (id in eligible) statuses.put(id, deliveryMode(stored.getJSONObject(id)))
             home = stored.optJSONObject("")?.optBoolean("registrar") == true
             ready = eligible.size == servers.size
