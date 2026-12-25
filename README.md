@@ -1560,6 +1560,17 @@ with the installed harness version. It does not install upgrades or restore
 running processes. Archiving or moving the conversation to another pane
 clears the request.
 
+To bring existing Codex CLI conversations into Collie on Linux, run
+`collie-hq adopt --dry-run` on the Rex host to preview eligible titles.
+Run `collie-hq adopt` to register all matches in a single scan. Collie
+only scans for adoption when you run one of these commands.
+
+An idle conversation qualifies when the Rex foreground process holds one
+exclusive Codex thread writer lock matching a saved CLI transcript. Shells,
+busy agents, ambiguous matches and previously registered conversations are
+left alone. Adoption preserves the open terminal and its title. Archive is
+available immediately. Provider hooks start on the next Collie launch or resume.
+
 In **Sessions**, right-click or hold a tracked agent and choose **Archive
 session…**. You can also choose **Archive task…** from the tracked terminal's
 **Actions** menu. Confirm the conversation name to close it. The
