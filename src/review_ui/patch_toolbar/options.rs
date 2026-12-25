@@ -5,7 +5,7 @@ use rune::{El, Key, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
-    ui::{chrome_button, color, font, keycap, menu_control},
+    ui::{controls, color, font, keycap, menu_control},
 };
 
 type Activate = Rc<dyn Fn(&mut State, &mut Tx)>;
@@ -78,22 +78,16 @@ impl Item {
 
     fn radio(&self, row_height: f32) -> El {
         let action = self.action.clone();
-        let button = chrome_button(self.key, &self.title, self.selected, move |s, tx| {
+        let button = controls::segment(self.key, &self.title, self.selected, row_height >= 44., move |s, tx| {
             action(s, tx)
         })
         .role("menuitemradio")
-        .checked(self.selected)
         .focus_selected(self.selected)
         .h(row_height)
         .w(0.0)
         .min_w(0.0)
         .grow(1.0)
-        .px(2.0)
-        .fill(color(if self.selected {
-            theme::SELECTED
-        } else {
-            theme::FIELD
-        }));
+        .px(2.0);
         if let Some(help) = self.help {
             button.help(help)
         } else {
@@ -193,10 +187,10 @@ fn choice_row(title: &str, items: &[Item; 3], row_height: f32) -> El {
                 .color(color(theme::MUTED)),
         )
         .child(
-            row()
+            controls::segmented_group(title)
+                .role("group")
                 .w_full()
                 .min_w(0.0)
-                .gap(3.0)
                 .children(items.iter().map(|item| item.radio(row_height))),
         )
 }

@@ -7,7 +7,7 @@ use super::notification_dot;
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, label, search_overlay, terminal_for, with_availability,
+        chrome_button, color, controls, divider, label, search_overlay, terminal_for, with_availability,
     },
 };
 
@@ -978,8 +978,24 @@ pub(crate) fn view(
         }
     }
     let cover = width < 240.;
-    let all_label = format!("All · {all}");
-    let needs_label = format!("Needs you · {requests}");
+    let mut filter = controls::segmented_group("Notification type").py(if short { 0. } else { 2. });
+    for (key, title, requests_only, count) in [
+        ("notification-all", "All", false, all),
+        ("notification-needs-you", "Needs you", true, requests),
+    ] {
+        let active = s.notification_needs_you == requests_only;
+        filter = filter.child(
+            controls::segment(key, title, active, touch, move |s, tx| select_scope(s, tx, requests_only))
+                .px(if cover { 2. } else { 6. })
+                .label(format!("{title}, {count} notifications"))
+                .help(if requests_only {
+                    "Show questions and approvals from agents. Press A to switch back to All."
+                } else {
+                    "Show all notifications"
+                })
+                .children((!cover).then(|| controls::count_badge(format!("{key}/count"), count))),
+        );
+    }
     let scope = |button: El| {
         button
             .h(control_height)
@@ -992,27 +1008,7 @@ pub(crate) fn view(
         .gap(if cover { 2. } else { 6. })
         .items_center()
         .flex_wrap()
-        .child(
-            scope(chrome_button(
-                "notification-all",
-                if cover { "All" } else { &all_label },
-                !s.notification_needs_you,
-                |s, tx| select_scope(s, tx, false),
-            ))
-            .label(all_label)
-            .checked(!s.notification_needs_you),
-        )
-        .child(
-            scope(chrome_button(
-                "notification-needs-you",
-                if cover { "Needs you" } else { &needs_label },
-                s.notification_needs_you,
-                |s, tx| select_scope(s, tx, true),
-            ))
-            .label(needs_label)
-            .checked(s.notification_needs_you)
-            .help("Show questions and approvals from agents. Press A to switch back to All."),
-        )
+        .child(filter)
         .child(el().grow(1.0))
         .child(
             scope(chrome_button(

@@ -12,7 +12,7 @@ use crate::{
     command_ui::{AgentBadge, CommandView, match_words},
     pane_resize::{self, Edge, Limits},
     theme,
-    ui::{chrome_button, color, divider, font, form_field, label, relative_age, unix_time},
+    ui::{color, divider, font, form_field, label, relative_age, unix_time},
 };
 
 pub(super) const INPUT: &str = "epic-index-search";
@@ -447,9 +447,8 @@ pub(super) fn view(
                 .gap(3.0)
                 .child(query.grow(1.0).min_w(0.0))
                 .children(filtered.then(|| {
-                    chrome_button("epic-index-clear", "×", false, |s, tx| {
+                    crate::ui::controls::clear_search("epic-index-clear", INPUT, touch, |s, tx| {
                         clear_search(s, tx, false);
-                        focus_search(tx);
                     })
                     .size(size, size)
                     // Escape already clears the query. Keep Tab on the first result.

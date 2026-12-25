@@ -548,14 +548,14 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let pad = if narrow || short { 6. } else { 14. };
     let servers = servers::list(s);
     let find = |id: &str| servers.iter().find(|item| item.id == id);
-    let cancel = || chrome_button("server-cancel", "Cancel", false, back).h(control);
+    let cancel = || controls::secondary_button("server-cancel", "Cancel", touch, back).h(control);
     let footer = |left: El, right: El| {
         row()
             .w_full()
             .items_center()
             .justify_between()
             .px(pad)
-            .py(if short { 2. } else { 8. })
+            .py(controls::action_inset(short))
             .child(left)
             .child(
                 right
@@ -569,7 +569,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             "Servers",
             directory(s, &servers, narrow, touch).children(crate::rex_ui::active_previews(s, touch, width < 350.)),
             Some(footer(
-                chrome_button("server-settings-home", "Settings", false, home).h(control),
+                controls::secondary_button("server-settings-home", "Settings", touch, home).h(control),
                 primary_button(
                     "server-add",
                     if narrow { "Add" } else { "Add server" },

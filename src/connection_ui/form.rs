@@ -5,7 +5,7 @@ use crate::{
     State,
     servers::{self, Config},
     theme,
-    ui::{chrome_button, color, divider, form_field, label},
+    ui::{chrome_button, controls, color, divider, form_field, label},
 };
 use rune::{El, TextEdit, col};
 
@@ -98,7 +98,7 @@ fn appearance(style: servers::Style, touch: bool) -> El {
         (true, "Device icon", &["Desktop", "Laptop", "Server"][..]),
         (false, "Name color", &["Blue", "Violet", "Mint", "Peach"][..]),
     ] {
-        let mut choices = rune::row().w_full().gap(3.);
+        let mut choices = controls::segmented_group(caption).w_full().flex_wrap();
         for (index, name) in names.iter().enumerate() {
             let value = index as u8;
             let selected = value == if icons { style.icon } else { style.tint };
@@ -109,15 +109,12 @@ fn appearance(style: servers::Style, touch: bool) -> El {
                     .fill(color(servers::Style { tint: value, ..style }.ink()))
             };
             let key = format!("server-style-{name}");
-            let mut choice = chrome_button(&key, "", selected, move |s, _| {
+            let choice = controls::segment(&key, "", selected, touch, move |s, _| {
                 if let Some(form) = &mut s.connection_details.form {
                     if icons { form.style.icon = value; } else { form.style.tint = value; }
                 }
-            }).label(format!("{caption} {name}")).help(*name).role("radio").checked(selected)
-                .grow(1.).min_w(0.).px(0.).h(if touch { 44. } else { 32. }).child(sample);
-            if selected {
-                choice = choice.border(1., color(theme::TEXT));
-            }
+            }).label(format!("{caption} {name}")).help(*name)
+                .grow(1.).px(0.).child(sample);
             choices = choices.child(choice);
         }
         panel = panel.child(label(caption)).child(choices);
@@ -174,10 +171,20 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
         return body.child(name);
     }
     if s.connection_details.device.is_none() && !form.editing {
-        body = body.child(super::setup::actions(compact,
-            Some(chrome_button("server-embedded", "Collie SSH", embedded, |s, _| set_embedded(s, true))),
-            Some(chrome_button("server-local", "Local socket", !embedded, |s, _| set_embedded(s, false))),
-        ).key("server-transport"));
+        let mut transport = controls::segmented_group("Connection type")
+            .key("server-transport")
+            .w_full()
+            .flex_wrap();
+        for (key, title, ssh) in [
+            ("server-embedded", "Collie SSH", true),
+            ("server-local", "Local socket", false),
+        ] {
+            transport = transport.child(
+                controls::segment(key, title, embedded == ssh, touch, move |s, _| set_embedded(s, ssh))
+                    .grow(1.),
+            );
+        }
+        body = body.child(transport);
     }
     if embedded && !form.editing {
         let paste = chrome_button("server-paste", "Paste setup code", false, paste);

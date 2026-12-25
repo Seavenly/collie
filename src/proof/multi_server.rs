@@ -84,7 +84,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         ensure!(
             rt.elements()
                 .iter()
-                .any(|item| item.text.as_deref() == Some("All · 1")),
+                .any(|item| item.key.as_deref() == Some("notification-all/count")
+                    && item.text.as_deref() == Some("1")),
             "Notification count should match the filtered list"
         );
         let dismiss = format!("notification-dismiss/{note}");

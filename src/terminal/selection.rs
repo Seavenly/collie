@@ -331,11 +331,11 @@ pub(crate) fn touch_actions_overlay(s: &State) -> Option<El> {
             .opacity(if forwarding { 0.0 } else { 1.0 })
             .child(action.on_drag(drag_through))
             .child(
-                ui::chrome_button("terminal-touch-cancel", "×", false, |s, tx| {
+                ui::controls::close_button("terminal-touch-cancel", true, |s, tx| {
                     cancel_touch(s, tx, true);
                 })
                 .label("Cancel text selection")
-                .size(44.0, 44.0)
+                .help("Cancel text selection")
                 .on_drag(drag_through),
             )
             .anchored(anchor, rune::Side::Top, rune::Align::Center, 12.0)

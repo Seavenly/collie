@@ -10676,6 +10676,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.find(TEAM).is_some() && rt.find(MINE).is_some() && rt.find(BETA).is_some(),
         "Grouped queue missing expected pulls"
     );
+    let (pixels, width) = crate::proof::capture(rt, &dir.join("review-queue-status.png"))?;
     let elements = rt.elements();
     for (row, news, verdict, reason) in [
         (
@@ -10693,11 +10694,22 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     ] {
         let half = |part: &str, expected| {
             let key = format!("{row}/{part}");
-            // Each half is a circle drawn by one thick side border (review_ui::status).
+            // The status is a canvas. Sample inside each painted half, away from the gap.
+            let [r, g, b, _] = crate::ui::color(expected).premul_srgb(1.);
             elements.iter().any(|item| {
-                item.key.as_deref() == Some(&key)
-                    && item.border_color == Some(crate::ui::color(expected))
-                    && item.visible[2] > 0.0
+                if item.key.as_deref() != Some(&key) || item.visible[2] <= 0. {
+                    return false;
+                }
+                let [x, y, w, h] = item.rect;
+                let fraction = if part == "news" { 0.25 } else { 0.75 };
+                let col = ((x + w * fraction) * rt.zoom()) as usize;
+                let line = ((y + h * 0.5) * rt.zoom()) as usize;
+                let start = (line * width as usize + col) * 4;
+                pixels.get(start..start + 3).is_some_and(|rgb| {
+                    rgb.iter().zip([r, g, b]).all(|(&actual, channel)| {
+                        actual.abs_diff((channel * 255.).round() as u8) <= 3
+                    })
+                })
             })
         };
         ensure!(
@@ -11799,11 +11811,13 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     }
     tap(rt, "review-agent-input")?;
     rt.key(terminal_prefix_chord());
-    rt.key(Key::Text("i".into()).into());
+    let mut shifted = rune::KeyEvent::from(Key::Text("I".into()));
+    shifted.mods.shift = true;
+    rt.key(shifted);
     step(rt);
     ensure!(
-        rt.state.show_notifications,
-        "The optional Ctrl-A prefix did not open the inbox from the linked agent terminal"
+        rt.state.show_notifications && rt.state.decisions.is_none(),
+        "Ctrl-A Shift-I did not open notifications from the linked agent terminal"
     );
     rt.paste("REVIEW_OVERLAY_BLOCKED");
     rt.key(Key::Escape.into());

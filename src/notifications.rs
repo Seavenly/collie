@@ -303,7 +303,7 @@ fn toast(s: &State, event: &Notification, touch: bool, width: f32, height: f32) 
                 ),
         )
         .child(
-            chrome_button(&format!("toast-dismiss/{id}"), "×", false, move |s, tx| {
+            crate::ui::controls::close_button(&format!("toast-dismiss/{id}"), touch, move |s, tx| {
                 if s.dismiss_notification(Some(&id), tx) && tx.by_keys() {
                     tx.focus_when_shown("show-notifications", true);
                 }
@@ -389,7 +389,7 @@ pub(super) fn toasts(
     }
     stack = stack
         .children(crate::command_ui::recorder_failure(s))
-        .children(archive::card(s))
+        .children(archive::card(s, touch))
         .children(today);
     for event in s
         .attention

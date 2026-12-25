@@ -5,7 +5,7 @@ use rune::{El, Tx, col, row, text};
 
 use crate::{
     State, theme,
-    ui::{chrome_button, color, controls::target_size, label, primary_button, with_availability},
+    ui::{color, controls::target_size, label, primary_button, with_availability},
 };
 
 const PRESENT_FOR: Duration = Duration::from_secs(5);
@@ -178,7 +178,7 @@ fn undo_button(s: &State, offer: &Offer, touch: bool) -> El {
 }
 
 fn dismiss_button(touch: bool) -> El {
-    chrome_button("today-toast-dismiss", "×", false, |s, tx| {
+    crate::ui::controls::close_button("today-toast-dismiss", touch, |s, tx| {
         restore_focus(s, tx);
         dismiss(s);
     })

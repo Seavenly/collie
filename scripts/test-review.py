@@ -2834,7 +2834,8 @@ def run_waits(root, binary, artifacts, env, request, targets, restart_service, r
     with ExitStack() as stack:
         ui = subprocess.Popen(
             [str(binary), "--proof", str(artifacts)],
-            env=dict(env, COLLIE_PR_WAIT_TARGETS=json.dumps(targets)),
+            env=dict(env, COLLIE_PR_WAIT_TARGETS=json.dumps(targets),
+                     COLLIE_WAIT_INSPECTED=str(root / "wait-inspected")),
         )
         stack.callback(lambda: stop(ui) if ui.poll() is None else None)
 
@@ -2853,6 +2854,7 @@ def run_waits(root, binary, artifacts, env, request, targets, restart_service, r
         snapshot("2026-02-04T11:00:00Z", login="stale-approval")
         time.sleep(1.5)
         assert active(lambda wait: True), "Stale PR read completed an active wait"
+        eventually(lambda: (root / "wait-inspected").exists())
         snapshot(next_clock, login="reviewer")
         assert ui.wait(timeout=35) == 0
     final = request("/v1/attention")

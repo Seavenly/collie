@@ -2196,31 +2196,23 @@ fn draft_preview(value: &str, limit: usize) -> String {
 }
 
 fn kind_picker(current: Kind, touch: bool) -> El {
-    row()
-        .role("group")
-        .label("Draft type")
+    crate::ui::controls::segmented_group("Draft type")
+        .self_start()
         .flex_wrap()
-        .gap(5.0)
         .children(Kind::ALL.into_iter().map(|kind| {
             let caption = kind.label();
             let key = format!("review-draft-kind/{}", caption.to_ascii_lowercase());
-            touch_action(
-                chrome_button(&key, caption, kind == current, move |s, _| {
-                    if let Some(Panel {
-                        page: Page::Editor(editor),
-                        ..
-                    }) = &mut s.review.draft_panel
-                    {
-                        editor.copy_request = None;
-                        editor.kind = kind;
-                    }
-                    remember_editor_buffer(s);
-                })
-                .role("radio")
-                .checked(kind == current)
-                .press_on_return(),
-                touch,
-            )
+            crate::ui::controls::segment(&key, caption, kind == current, touch, move |s, _| {
+                if let Some(Panel {
+                    page: Page::Editor(editor),
+                    ..
+                }) = &mut s.review.draft_panel
+                {
+                    editor.copy_request = None;
+                    editor.kind = kind;
+                }
+                remember_editor_buffer(s);
+            })
         }))
 }
 
@@ -2354,7 +2346,7 @@ fn compact_editor(
         .child(el().grow(1.0))
         .children(footer_manage)
         .child(action(
-            draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"),
+            crate::ui::controls::secondary_button("review-draft-cancel", "Cancel", touch, close).shortcut_hint("Escape"),
         ))
         .child(action(save_action("Save", provider.is_some())))
         .children(provider.map(|provider| {
@@ -2520,9 +2512,10 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 content,
                 row()
                     .gap(7.0)
-                    .child(draft_action("review-draft-move-cancel", "Cancel", close))
+                    .child(crate::ui::controls::secondary_button("review-draft-move-cancel", "Cancel", touch, close))
                     .child(
                         primary_button("review-draft-move-confirm", "Move draft", confirm_move)
+                            .h(crate::ui::controls::target_size(touch, 30.))
                             .disable_action_if(!available),
                     ),
             )
@@ -2699,7 +2692,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     .items_center()
                     .gap(if tight_question { 4.0 } else { 7.0 })
                     .children(footer_capacity)
-                    .child(action(draft_action("review-draft-cancel", "Cancel", close)))
+                    .child(action(crate::ui::controls::secondary_button("review-draft-cancel", "Cancel", touch, close)))
                     .child(action(
                         save_action(
                             if short_labels { "Save" } else { "Save draft" },

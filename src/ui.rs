@@ -2100,7 +2100,7 @@ fn touch_workspace(
                 }
             }))
             .child(
-                chrome_button("close-compact-drawer", "×", false, move |s, tx| {
+                controls::close_button("close-compact-drawer", true, move |s, tx| {
                     drawer.toggle(s, tx)
                 })
                 .size(close_size, close_size)

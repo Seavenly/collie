@@ -116,6 +116,18 @@ identity colors and icons visible in either state. Wrap whole choices
 when space is tight. Show a fixed value as plain content. Use a picker
 when the list can grow beyond a few options.
 
+Use the same treatment for mutually exclusive filters, including Finder,
+Notifications and the Today inbox. Keep independent toggles such as History
+outside the group. Tabs that navigate between panes keep their tab semantics
+and keyboard behavior. When a badge would crowd a filter on a narrow screen,
+keep the label and the full count in its accessible name. Reuse the host's
+device icon and name color in both launch choices and usage tabs.
+
+Above a tall keyboard, reclaim outer dialog space before reducing the space
+around actions. At 125% on a hinge, verify that the focused field and every
+footer action each have at least 44 visible points of height. For touch Find
+in a report or patch, use Done to end editing. Desktop Find uses Close.
+
 Keep Return and Escape predictable. The shared chrome, primary, and danger buttons activate with Return when focused. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.

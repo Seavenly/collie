@@ -9,7 +9,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, font, form_overlay, label, primary_button, relative_age, unix_time,
+        color, divider, font, form_overlay, label, primary_button, relative_age, unix_time,
         with_availability,
     },
 };
@@ -255,14 +255,12 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             ),
         )
         .child(with_availability(
-            chrome_button(
+            crate::ui::controls::secondary_button(
                 CLOSE,
                 if hidden.is_some() { "Close" } else { "Cancel" },
-                false,
+                touch,
                 close,
-            )
-            .h(if touch { 44.0 } else { 28.0 })
-            .press_on_return(),
+            ),
             !busy,
         ))
         .children(hidden.is_none().then(|| {

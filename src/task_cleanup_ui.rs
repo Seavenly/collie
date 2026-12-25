@@ -1015,8 +1015,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         };
         actions
             .child(
-                chrome_button("cleanup-step-keep", "Keep as is", false, decide(false))
-                    .h(secondary_height)
+                crate::ui::controls::secondary_button("cleanup-step-keep", "Keep as is", touch, decide(false))
                     .shortcut_hint("Escape"),
             )
             .child(
@@ -1027,14 +1026,12 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     } else {
         actions
             .children((!busy || dialog.error.is_some()).then(|| {
-                chrome_button(
+                crate::ui::controls::secondary_button(
                     CANCEL,
                     if finished || busy { "Close" } else { "Cancel" },
-                    false,
+                    touch,
                     restore_focus,
                 )
-                .h(secondary_height)
-                .press_on_return()
             }))
             .children(can_recheck(s, dialog).then(|| {
                 primary_button(

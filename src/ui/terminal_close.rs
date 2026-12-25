@@ -122,14 +122,12 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         .children(footer_check)
         .child(el().grow(1.0))
         .child(
-            chrome_button(
+            super::controls::secondary_button(
                 "cancel-close",
                 "Cancel",
-                false,
+                touch,
                 State::cancel_terminal_close,
-            )
-            .h(secondary_height)
-            .press_on_return(),
+            ),
         )
         .children(action.map(|title| {
             danger_button("confirm-close", title, move |s, _| {

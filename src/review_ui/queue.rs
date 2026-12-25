@@ -1728,13 +1728,11 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) ->
             .help("Connect to Collie Server to refresh reviews.");
     }
     control.child(
-        text("↻")
-            .font(font(13.0, 600.0))
-            .opacity(if r.worker.is_none() { 0.45 } else { 1.0 })
-            .color(color(
-                status.as_ref().map_or(theme::MUTED, |(_, tone)| *tone),
-            ))
-            .a11y_hidden(),
+        crate::ui::controls::action_icon(
+            crate::ui::controls::ActionIcon::Refresh,
+            color(status.as_ref().map_or(theme::MUTED, |(_, tone)| *tone)),
+        )
+        .opacity(if r.worker.is_none() { 0.45 } else { 1.0 }),
     )
 }
 

@@ -764,7 +764,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let refresh = || {
         chrome_button(
             "repo-picker-refresh",
-            if inline && width < 390. { "↻" } else { "Rescan" },
+            "Rescan",
             false,
             |s, _| s.command.repositories.request(true),
         )

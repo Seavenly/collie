@@ -5,7 +5,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use crate::{
     State, WaitMode, WaitWrite, theme,
     ui::{
-        chrome_button, color, divider, font, form_field, form_overlay, label, primary_button, terminal_for,
+        chrome_button, color, controls, divider, font, form_field, form_overlay, label, primary_button, terminal_for,
         with_availability,
     },
 };
@@ -138,16 +138,7 @@ fn section(title: &str, note: Option<&str>) -> El {
 
 /// How the task comes back, as one segmented control.
 fn methods(s: &State, touch: bool) -> El {
-    let mut modes = row()
-        .role("radiogroup")
-        .label("When to return")
-        .w_full()
-        .h(if touch { 50.0 } else { 30.0 })
-        .padding(2.0)
-        .gap(2.0)
-        .radius(6.0)
-        .fill(color(theme::FIELD))
-        .border(1.0, color(theme::BORDER));
+    let mut modes = controls::segmented_group("When to return").w_full().flex_wrap();
     for (key, title, mode, focus) in [
         ("wait-mode-manual", "Until cleared", WaitMode::Manual, NOTE),
         ("wait-mode-time", "At a time", WaitMode::Timer, TIME),
@@ -155,18 +146,13 @@ fn methods(s: &State, touch: bool) -> El {
     ] {
         let current = s.wait_mode == mode;
         modes = modes.child(
-            chrome_button(key, title, current, move |s, tx| {
+            controls::segment(key, title, current, touch, move |s, tx| {
                 s.wait_mode = mode;
                 s.wait_error = None;
                 tx.focus_when_shown(focus, false);
             })
-            .press_on_return()
             .grow(1.0)
-            .min_w(0.0)
-            .h(if touch { 44.0 } else { 24.0 })
             .px(6.0)
-            .role("radio")
-            .checked(current)
             .disable_action_if(s.wait_pending.is_some()),
         );
     }
@@ -292,16 +278,12 @@ fn pull(s: &State, touch: bool) -> El {
         ("wait-for-change", PrCondition::Change),
     ]
     .map(|(key, condition)| {
-        chip(
-            s,
-            key,
-            condition.label(),
-            s.wait_condition == condition,
-            move |s, _| {
-                s.wait_condition = condition;
-                s.wait_error = None;
-            },
-        )
+        controls::segment(key, condition.label(), s.wait_condition == condition, touch, move |s, _| {
+            s.wait_condition = condition;
+            s.wait_error = None;
+        })
+        .grow(1.)
+        .disable_action_if(s.wait_pending.is_some())
     });
     let ending = match s.wait_condition {
         PrCondition::Approval => {
@@ -325,7 +307,7 @@ fn pull(s: &State, touch: bool) -> El {
             |s| &mut s.wait_pr,
         ))
         .children(branch::view(s))
-        .child(chips(conditions, touch))
+        .child(controls::segmented_group("Pull request condition").flex_wrap().children(conditions))
         .child(label(ending).wrap())
 }
 
@@ -433,36 +415,32 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     });
     let can_write = s.wait_pending.is_none() && s.hq_worker.is_some() && terminal.is_some();
     let writing = s.wait_pending.as_ref().map(|pending| pending.write);
-    let secondary_height = if touch { 44.0 } else { 28.0 };
     let primary_height = if touch { 44.0 } else { 30.0 };
     let actions = row()
         .w_full()
-        .h(if short { 50.0 } else { 56.0 })
+        .h(controls::action_row_height(touch, 30., short))
+        .shrink_by(0.)
         .px(if short { 12.0 } else { 16.0 })
         .gap(8.0)
         .items_center()
         .children(waiting.then(|| {
             with_availability(
-                chrome_button(
+                controls::secondary_button(
                     "wait-clear",
                     if writing == Some(WaitWrite::Clear) {
                         "Clearing…"
                     } else {
                         "Clear wait"
                     },
-                    false,
+                    touch,
                     State::clear_edited_wait,
-                )
-                .press_on_return()
-                .h(secondary_height),
+                ),
                 can_write,
             )
         }))
         .child(el().grow(1.0))
         .child(
-            chrome_button("wait-cancel", "Cancel", false, cancel)
-                .press_on_return()
-                .h(secondary_height)
+            controls::secondary_button("wait-cancel", "Cancel", touch, cancel)
                 .disable_action_if(s.wait_pending.is_some()),
         )
         .child(with_availability(

@@ -293,14 +293,11 @@ pub(super) fn switch(
     let entries = triage.inbox.as_ref()?;
     let height = target_size(touch, 24.0);
     if s.today.inbox.open {
-        let today = if count == 0 {
-            "‹ Today".to_owned()
-        } else {
-            format!("‹ Today · {count}")
-        };
         return Some(
-            chrome_button(BACK, &today, false, |s, tx| s.today.close_inbox(tx))
-                .label("Back to today's triage")
+            chrome_button(BACK, "‹ Today", false, |s, tx| s.today.close_inbox(tx))
+                .gap(4.)
+                .children((count > 0).then(|| crate::ui::controls::count_badge("today-inbox-back/count", count)))
+                .label(format!("Back to today's triage, {count} items"))
                 .help("Back to today's triage (I or Escape)")
                 .shortcut_hint("Escape")
                 .h(height)
@@ -378,29 +375,20 @@ pub(super) fn filters(s: &State, width: f32, touch: bool) -> Option<El> {
         .filter(|entry| matches_query(&entry.item, &browser.query.text))
         .collect();
     let narrow = width < 300.0;
-    let tags = row()
+    let tags = crate::ui::controls::segmented_group("Filter the inbox by tag")
         .key("today-inbox-tags")
-        .role("group")
-        .label("Filter the inbox by tag")
         .flex_wrap()
-        .gap(if narrow { 2.0 } else { 4.0 })
-        .items_center()
         .children(Tag::ALL.into_iter().map(|tag| {
             let count = matching
                 .iter()
                 .filter(|entry| tag.includes(&entry.item.tag))
                 .count();
             let selected = browser.tag == tag;
-            let caption = if narrow {
-                tag.caption().to_owned()
-            } else {
-                format!("{} · {count}", tag.caption())
-            };
-            chrome_button(&tag.key(), &caption, selected, move |s, tx| {
+            crate::ui::controls::segment(&tag.key(), tag.caption(), selected, touch, move |s, tx| {
                 s.today.inbox.tag = tag;
                 s.today.filter_changed(tx);
             })
-            .checked(selected)
+            .children((!narrow).then(|| crate::ui::controls::count_badge(format!("{}/count", tag.key()), count)))
             .label(format!("{}, {count} items", tag.caption()))
             .help(match tag {
                 Tag::All => "Show every open inbox item".to_owned(),

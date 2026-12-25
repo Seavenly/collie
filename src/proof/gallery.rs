@@ -76,7 +76,7 @@ fn sheet<const ZOOM: u8>(_: &State, cx: &mut Cx<State>) -> El {
             row()
                 .gap(8.)
                 .child(ui::primary_button("save", "Save", noop).h(h))
-                .child(ui::chrome_button("cancel", "Cancel", false, noop).h(h))
+                .child(secondary_button("cancel", "Cancel", touch, noop).h(h))
                 .child(ui::danger_button("delete", "Delete", noop).h(h))
                 .child(ui::with_availability(
                     ui::chrome_button("unavailable", "Disabled", false, noop).h(h),

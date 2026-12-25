@@ -1082,7 +1082,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         return prove_review_alerts(&mut rt, dir, &alerts);
     }
     if let Ok(event) = std::env::var("COLLIE_PR_ALERT_RESUME_PROOF") {
-        return prove_wait_resume(&mut rt, &event);
+        return prove_wait_resume(&mut rt, dir, &event);
     }
     if std::env::var_os("COLLIE_PR_WAIT_PROOF").is_some() {
         return prove_pr_wait(&mut rt, dir);
@@ -18231,6 +18231,16 @@ fn prove_archive(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
             );
             visible_controls(rt, &["archive-undo", "archive-undo-dismiss"])?;
             screenshot(rt, &dir.join("archive-undo.png"))?;
+            rt.set_touch_controls(true);
+            step(rt);
+            visible_controls(rt, &["archive-undo", "archive-undo-dismiss"])?;
+            for key in ["archive-undo", "archive-undo-dismiss"] {
+                let ([_, _, width, height], _) = rt.presented(key).context("Missing Undo action")?;
+                ensure!(width >= 43.99 && height >= 43.99, "Small {key}: {width} by {height}");
+            }
+            screenshot(rt, &dir.join("archive-undo-touch.png"))?;
+            rt.set_touch_controls(false);
+            step(rt);
             rt.key(palette_chord());
             step(rt);
             rt.paste("Undo task archive");
@@ -19788,7 +19798,7 @@ fn prove_review_alerts(rt: &mut Runtime<State>, dir: &Path, alerts: &str) -> Res
     Ok(())
 }
 
-fn prove_wait_resume(rt: &mut Runtime<State>, id: &str) -> Result<()> {
+fn prove_wait_resume(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Result<()> {
     wait(rt, |s| {
         s.attention.notifications.iter().any(|event| event.id == id)
     })?;
@@ -19799,14 +19809,17 @@ fn prove_wait_resume(rt: &mut Runtime<State>, id: &str) -> Result<()> {
     tap(rt, "show-notifications")?;
     tap(rt, "notification-filter")?;
     tap(rt, &format!("notification-agent/{id}"))?;
-    wait(rt, |s| {
+    let resumed = wait(rt, |s| {
         !s.show_notifications
             && s.snapshot
                 .frame
                 .as_ref()
                 .is_some_and(|frame| frame.contents().contains("CODEX_REVIEW_RESUME"))
-    })
-    .context("Notification did not resume Codex in a new terminal")
+    });
+    if resumed.is_err() {
+        screenshot(rt, &dir.join("notification-resume-error.png"))?;
+    }
+    resumed.context("Notification did not resume Codex in a new terminal")
 }
 
 fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
@@ -20007,7 +20020,6 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_display_features([]);
     rt.set_viewport(viewport, 1.0);
     step(rt);
-    wait(rt, |s| s.attention.notifications.len() == 2)?;
     let wait_id = rt
         .state
         .attention
@@ -20017,7 +20029,7 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .context("Expected the parked Claude task in Command")?
         .id
         .clone();
-    // The task can already be settled when both wait alerts have arrived.
+    // Opening a ready task clears its wait. Inspect it before the fixture fires.
     rt.update(|s, tx| s.show_task(&codex, tx));
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(&codex))?;
     select_inspector_panel(rt, "inspector-activity")?;
@@ -20059,6 +20071,10 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS Command can inspect a parked agent from the keyboard and leave its wait in place"
     );
+    if let Some(path) = std::env::var_os("COLLIE_WAIT_INSPECTED") {
+        std::fs::write(path, b"inspected")?;
+    }
+    wait(rt, |s| s.attention.notifications.len() == 2)?;
     let event = |s: &State, key: &str| {
         s.attention
             .notifications
