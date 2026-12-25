@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, form_overlay, label, primary_button, terminal_for},
+    ui::{color, divider, font, form_overlay, label, primary_button, terminal_for},
 };
 
 const FIELD: &str = "rename-value";
@@ -286,7 +286,6 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     if let Some(error) = &editor.error {
         form = form.child(label(error).wrap().color(color(theme::WORKING)));
     }
-    let secondary_height = if touch { 44.0 } else { 28.0 };
     let primary_height = if touch { 44.0 } else { 30.0 };
     let actions = row().w_full().gap(6.0).items_center().child(el().grow(1.0));
     let actions = if busy {
@@ -294,19 +293,15 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     } else {
         actions
             .children(editor.subject.allows_default().then(|| {
-                chrome_button("rename-default", "Use default", false, |s, tx| {
+                crate::ui::controls::secondary_button("rename-default", "Use default", touch, |s, tx| {
                     if let Some(editor) = &mut s.command.rename {
                         editor.value.replace_text("");
                     }
                     save(s, tx);
                 })
-                .press_on_return()
-                .h(secondary_height)
             }))
             .child(
-                chrome_button("rename-cancel", "Cancel", false, |s, _| close(s))
-                    .press_on_return()
-                    .h(secondary_height),
+                crate::ui::controls::secondary_button("rename-cancel", "Cancel", touch, |s, _| close(s)),
             )
             .child(primary_button("rename-save", "Save", save).h(primary_height))
     };
@@ -318,7 +313,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .child(divider())
         .child(
             actions
-                .padding(if short { 6.0 } else { 9.0 })
+                .px(if short { 9. } else { 14. })
+                .py(crate::ui::controls::action_inset(short))
                 .shrink_by(0.0),
         );
     let dialog = if let Some(trigger) = editor.menu_trigger {

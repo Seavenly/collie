@@ -346,15 +346,12 @@ pub(super) fn view(outline: &Outline, touch: bool) -> El {
         .items_center()
         .child(query)
         .child(
-            button(CLOSE, "×", |s, tx| {
+            crate::ui::controls::close_button(CLOSE, touch, |s, tx| {
                 dismiss(s, tx);
             })
-            .press_on_return()
+            .help("Close report outline")
             .label("Close report outline")
-            .shortcut_hint("Escape")
-            .h(if touch { 44.0 } else { 25.0 })
-            .min_w(if touch { 44.0 } else { 0.0 })
-            .px(8.0),
+            .shortcut_hint("Escape"),
         );
     let list = col()
         .key(LIST)

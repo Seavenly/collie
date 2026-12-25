@@ -168,6 +168,13 @@ pub(crate) fn close(s: &mut State) {
     crate::local_html::sync_cover(s);
 }
 
+pub(crate) fn device_label(name: &str, style: servers::Style) -> El {
+    row().items_center().gap(5.).min_w(0.).shrink()
+        .child(device_icon(style))
+        .child(text(name).font(crate::ui::type_scale::control())
+            .color(color(style.ink())).min_w(0.).truncate_middle())
+}
+
 // Show the server and its status together wherever the text label will not fit.
 pub(crate) fn device_icon(style: servers::Style) -> El {
     let ink = color(style.ink());

@@ -259,7 +259,9 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
     let button_min_width = target_size(touch, 0.0);
     let compact = width < if touch || earlier { 600.0 } else { 500.0 };
     let two_rows = touch && width < 252.0;
-    let stacked = touch && !two_rows && width < 350.0;
+    // Reserve the same space for the date and arrows on both days, including
+    // the Today action that appears when browsing history.
+    let stacked = touch && !two_rows && width < 380.0;
     let choose = |title: &str| {
         chrome_button("engineering/switch", title, s.today.choosing_brief, |s, tx| {
             s.today.choosing_brief = true;

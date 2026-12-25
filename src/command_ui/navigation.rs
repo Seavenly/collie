@@ -659,8 +659,7 @@ pub(crate) fn notice(s: &State, touch: bool, height: f32) -> Option<El> {
     let lines = ((height * 0.25 - 12.) / 15.).floor().clamp(2., 10.);
     let expected = s.notice.clone();
     let dismiss = (expected != crate::SELECTION_PENDING_STATUS).then(|| {
-        let size = crate::ui::controls::target_size(touch, 28.0);
-        crate::ui::chrome_button("notice-dismiss", "×", false, move |s, tx| {
+        crate::ui::controls::close_button("notice-dismiss", touch, move |s, tx| {
             if s.notice == expected {
                 s.notice.clear();
                 tx.animated();
@@ -668,8 +667,6 @@ pub(crate) fn notice(s: &State, touch: bool, height: f32) -> Option<El> {
         })
         .label("Dismiss message")
         .help("Dismiss message")
-        .size(size, size)
-        .px(2.0)
         .preserve_focus_on_press(true)
     });
     Some(

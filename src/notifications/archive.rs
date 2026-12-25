@@ -99,7 +99,7 @@ pub(crate) fn undo_archive(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn card(s: &State) -> Option<El> {
+pub(super) fn card(s: &State, touch: bool) -> Option<El> {
     let (id, archived_at) = undo_identity(s)?;
     let id = id.to_owned();
     let undo = s.archive_undo.as_ref()?;
@@ -133,17 +133,14 @@ pub(super) fn card(s: &State) -> Option<El> {
                     }
                 })
                 .press_on_return()
-                .h(26.0)
+                .h(crate::ui::controls::target_size(touch, 26.))
                 .label("Undo task archive")
                 .help("Resume the archived conversation"),
             )
             .child(
-                chrome_button("archive-undo-dismiss", "×", false, |s, _| {
+                crate::ui::controls::close_button("archive-undo-dismiss", touch, |s, _| {
                     s.archive_undo = None;
                 })
-                .press_on_return()
-                .size(24.0, 24.0)
-                .px(0.0)
                 .label("Dismiss archive notice")
                 .help("Dismiss archive notice"),
             ),

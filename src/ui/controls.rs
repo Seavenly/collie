@@ -209,7 +209,7 @@ pub(crate) fn segmented_group(label: &str) -> El {
         .padding(2.)
         .radius(6.)
         .fill(super::color(crate::theme::FIELD))
-        .role("group")
+        .role("radiogroup")
         .label(label)
 }
 
@@ -672,10 +672,13 @@ pub(crate) fn more_button(
         .child(rune::canvas(shape).size(16., 16.).a11y_hidden())
 }
 
+pub(crate) fn action_inset(short: bool) -> f32 {
+    if short { 6. } else { 10. }
+}
+
 /// Leave space above and below the buttons without reducing their touch targets.
 pub(crate) fn action_row_height(touch: bool, desktop: f32, short: bool) -> f32 {
-    let inset = if short { 6. } else { 10. };
-    target_size(touch, desktop) + 2. * inset
+    target_size(touch, desktop) + 2. * action_inset(short)
 }
 
 /// Secondary form actions keep a visible boundary beside a filled submit button.
@@ -703,22 +706,13 @@ pub(crate) enum ActionIcon {
     List,
 }
 
-/// A secondary action in a dialog header, drawn as a 16-point vector icon in
-/// a square target. The accessible name and help carry the words instead.
-pub(crate) fn icon_button(
-    key: &str,
-    name: &str,
-    icon: ActionIcon,
-    touch: bool,
-    action: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    let ink = super::color(crate::theme::MUTED);
+pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
     let stroke = |path| {
         rune::canvas(rune::Shape::new().stroke_svg(path, 1.5, rune::LineCap::Round, ink))
             .size(16., 16.)
             .a11y_hidden()
     };
-    let glyph = match icon {
+    match icon {
         ActionIcon::Refresh => stroke(
             "M13 6C12.1 3.9 10.2 2.5 8 2.5C5 2.5 2.5 5 2.5 8C2.5 11 5 13.5 8 13.5\
              C10.3 13.5 12.2 12.1 13 10 M13.25 2.5V6.25H9.5",
@@ -730,7 +724,19 @@ pub(crate) fn icon_button(
         ActionIcon::List => stroke(
             "M2 3.5H2.5 M5.5 3.5H14 M2 8H2.5 M5.5 8H14 M2 12.5H2.5 M5.5 12.5H14",
         ),
-    };
+    }
+}
+
+/// A secondary action in a dialog header, drawn as a 16-point vector icon in
+/// a square target. The accessible name and help carry the words instead.
+pub(crate) fn icon_button(
+    key: &str,
+    name: &str,
+    icon: ActionIcon,
+    touch: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let glyph = action_icon(icon, super::color(crate::theme::MUTED));
     let size = target_size(touch, 28.);
     let target = chrome_button(key, "", false, action)
         .size(size, size)
@@ -764,6 +770,21 @@ pub(crate) fn close_button(
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     icon_button(key, "Close", ActionIcon::Close, touch, action).press_on_return()
+}
+
+/// Touch search uses Done to finish editing. Desktop uses the shared Close icon.
+pub(crate) fn finish_search(
+    key: &str,
+    name: &str,
+    touch: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let button = if touch {
+        chrome_button(key, "Done", false, action).size(44., 44.).px(0.)
+    } else {
+        close_button(key, false, action)
+    };
+    button.label(name).help(name).shortcut_hint("Escape")
 }
 
 /// The header row dialogs share: the title, then quiet actions at the end.

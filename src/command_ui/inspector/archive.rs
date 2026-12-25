@@ -472,19 +472,17 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
         .px(10.0)
         .pb(10.0)
         .gap(7.0);
-    let mut filters = row().w_full().flex_wrap().gap(5.0).items_center();
+    let mut providers = crate::ui::controls::segmented_group("Archive provider").flex_wrap().grow(1.).min_w(0.);
     for (provider, key, title) in [
         (None, "archive-all", "All"),
         (Some(Provider::Claude), "archive-claude", "Claude"),
         (Some(Provider::Codex), "archive-codex", "Codex"),
     ] {
         let selected = archive.provider == provider;
-        filters = filters.child(
-            chrome_button(key, title, selected, move |s, tx| {
+        providers = providers.child(
+            crate::ui::controls::segment(key, title, selected, touch, move |s, tx| {
                 change_provider(s, tx, provider)
             })
-            .press_on_return()
-            .checked(selected)
             .preserve_focus_on_press(touch)
             .grow(1.0)
             .h(target_size(touch, 25.0))
@@ -492,6 +490,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
             .px(6.0),
         );
     }
+    let mut filters = row().w_full().flex_wrap().gap(5.0).items_center().child(providers);
     if archive.hidden || s.archive.visible.len() != s.archive.agents.len() {
         filters = filters.child(
             chrome_button("archive-hidden", "Hidden", archive.hidden, toggle_hidden)

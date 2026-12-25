@@ -528,14 +528,9 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
     } else {
         status
     };
-    let close = chrome_button("diff-find-close", if touch { "Done" } else { "×" }, false, |s, tx| {
+    let close = crate::ui::controls::finish_search("diff-find-close", "Close patch search", touch, |s, tx| {
         s.review.close_find(tx, true);
-    })
-    .label("Close patch search")
-    .help("Close patch search")
-    .shortcut_hint("Escape")
-    .px(0.0)
-    .size(button_height, button_height);
+    });
     let available = !touch || (!r.finder.edit.text.trim().is_empty()
         && (!r.finder.current(r) || !r.finder.matches.is_empty()));
     let matches = row()

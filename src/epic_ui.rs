@@ -28,7 +28,7 @@ use crate::{
     theme,
     ui::{
         anchored_menu, chrome_button, color,
-        controls::{pane_tab, target_size},
+        controls::{self, ActionIcon, pane_tab, target_size},
         divider, font, label, menu_item, terminal_for, with_availability,
     },
 };
@@ -1194,11 +1194,13 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
     let connected = s.epic.worker.is_some();
     let reading = width < 340.0
         && (s.epic.pending || s.epic.model().is_some_and(|model| model.sources_pending));
-    let refresh = match (icon_only, reading) {
-        (true, true) => "…",
-        (true, false) => "↻",
-        (false, true) => "Updating",
-        (false, false) => "Refresh",
+    let refresh = if icon_only {
+        let icon = if reading { ActionIcon::Refreshing } else { ActionIcon::Refresh };
+        controls::icon_button("epic-refresh", "Refresh epic evidence", icon, touch, State::refresh_epic_evidence)
+            .size(size, size)
+    } else {
+        chrome_button("epic-refresh", if reading { "Updating" } else { "Refresh" }, false, State::refresh_epic_evidence)
+            .h(size).w(66.).px(4.)
     };
     row()
         .key("epic-graph-actions")
@@ -1233,10 +1235,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
             .help(format!("Scroll to {key}"))
         }))
         .child(
-            chrome_button("epic-refresh", refresh, false, State::refresh_epic_evidence)
-                .h(size)
-                .w(if icon_only { size } else { 66.0 })
-                .px(4.0)
+            refresh
                 .disable_action_if(!connected)
                 .shortcut_hint("G in graph")
                 .label(if reading {

@@ -255,11 +255,6 @@ fn destination(s: &State, touch: bool, width: f32) -> El {
             continue;
         }
         let style = crate::servers::style(s, Some(&id));
-        let name = text(&server.name)
-            .font(type_scale::control())
-            .color(color(style.ink()))
-            .min_w(0.)
-            .truncate_middle();
         let host = if fixed {
             row().items_center()
         } else {
@@ -270,9 +265,7 @@ fn destination(s: &State, touch: bool, width: f32) -> El {
         };
         picker = picker.child(
             host.max_w((width - 4.).min(250.))
-                .gap(5.)
-                .child(crate::connection_ui::device_icon(style))
-                .child(name)
+                .child(crate::connection_ui::device_label(&server.name, style))
                 .help(&server.name),
         );
     }
@@ -381,10 +374,13 @@ pub(crate) fn view(
     let short = touch && window_height < 240.0;
     let narrow = width < 300.0;
     let inset = if short || narrow { 6.0 } else { 12.0 };
+    // At 125% with a tall keyboard the viewport can be only 144 points high.
+    // Give the focused field a full touch target before reserving outer space.
+    let vertical_inset = if short { 4. } else { inset };
     let header_height = if short { 32.0 } else { 44.0 };
     let content_pad = if narrow { 8.0 } else { 16.0 };
     let actions_height = controls::action_row_height(touch, 30., short);
-    let field_space = (window_height - header_height - actions_height - 2.0 * inset - 4.0)
+    let field_space = (window_height - header_height - actions_height - 2.0 * vertical_inset - 4.0)
         .max(if touch { 0.0 } else { 80.0 });
     let heading = if draft.split.is_some() {
         if draft.shell {
@@ -803,11 +799,11 @@ pub(crate) fn view(
         |review| format!("{heading} for {review}"),
     );
     Some(
-        form_overlay("launch-overlay", bounds).padding(inset).child(
+        form_overlay("launch-overlay", bounds).px(inset).py(vertical_inset).child(
             crate::ui::controls::dialog("launch-dialog", dialog_label, crate::theme::CHROME)
                 .w_full()
                 .max_w(610.0)
-                .max_h((window_height - 2.0 * inset).max(0.0))
+                .max_h((window_height - 2.0 * vertical_inset).max(0.0))
                 .modal_tx(true, dismiss)
                 .child(title)
                 .child(divider())

@@ -200,20 +200,9 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
         .tab_index(-1)
     });
     let field = controls::find_field(query, clear, touch);
-    let close = chrome_button(
-        "browser-find-close",
-        if touch { "Done" } else { "×" },
-        false,
-        |s, tx| {
-            dismiss(s, tx);
-        },
-    )
-    .press_on_return()
-    .label("Close Find")
-    .shortcut_hint("Escape")
-    .h(control_height)
-    .min_w(if touch { control_height } else { 0.0 })
-    .px(if touch { 2. } else { 8. });
+    let close = controls::finish_search("browser-find-close", "Close Find", touch, |s, tx| {
+        dismiss(s, tx);
+    }).h(control_height);
     if inline {
         let [previous, next] = navigation;
         let counter = status().unwrap_or_else(|| text(""));

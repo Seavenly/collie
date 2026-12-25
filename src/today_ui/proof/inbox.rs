@@ -384,8 +384,8 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let mine = INBOX.iter().filter(|line| line.tag == "mine").count();
     ensure!(
-        text_of(rt, "today-inbox-tag/mine")
-            .is_some_and(|caption| caption == format!("Mine · {mine}"))
+        text_of(rt, "today-inbox-tag/mine").as_deref() == Some("Mine")
+            && text_of(rt, "today-inbox-tag/mine/count") == Some(mine.to_string())
     );
     visible_controls(
         rt,

@@ -1672,9 +1672,17 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 let active = scope == dialog.scope;
                 let key = tab_key(&scope);
                 let target = scope.clone();
-                crate::ui::controls::pane_tab(&key, &name, active, move |s, tx| {
+                let host = match &scope {
+                    Scope::Host(id) => Some(crate::connection_ui::device_label(
+                        &name, servers::style(s, Some(id)),
+                    )),
+                    Scope::All => None,
+                };
+                let title = if host.is_some() { "" } else { &name };
+                crate::ui::controls::pane_tab(&key, title, active, move |s, tx| {
                     select_scope(s, target.clone(), tx)
                 })
+                .children(host)
                 .label(if scope == Scope::All {
                     format!("Usage on all hosts{}", if active { ", selected" } else { "" })
                 } else {

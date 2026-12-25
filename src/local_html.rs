@@ -1944,10 +1944,9 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         let back = if showing_tools {
             secondary("browser-back", "Back one page", go_back)
         } else {
-            action("browser-back", "‹", go_back)
-                .label("Back")
-                .px(4.0)
-                .w(if touch { 44.0 } else { 31.0 })
+            crate::ui::controls::icon_button(
+                "browser-back", "Back", crate::ui::controls::ActionIcon::Back, touch, go_back,
+            )
         }
         .help("Go back one page");
         controls.push(if view.in_review() {
@@ -1974,11 +1973,9 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         } else if showing_tools {
             secondary("reload-html", "Reload page", reload)
         } else {
-            action("reload-html", "↻", reload)
-                .label("Reload page")
-                .help("Reload the page")
-                .px(4.0)
-                .w(if touch { 44.0 } else { 31.0 })
+            crate::ui::controls::icon_button(
+                "reload-html", "Reload page", crate::ui::controls::ActionIcon::Refresh, touch, reload,
+            )
         };
         let reload_button = with_availability(
             reload_button.shortcut_hint(browser_chord("R")),

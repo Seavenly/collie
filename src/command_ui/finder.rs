@@ -211,37 +211,31 @@ impl Scope {
 
 fn filters(active: Scope, touch: bool, width: f32, inbox: usize) -> El {
     let scroll = width < 225.;
-    let mut filters = row()
+    let mut filters = crate::ui::controls::segmented_group("Filter tasks")
         .key("finder-scopes")
-        .role("group")
-        .label("Filter tasks")
-        .w_full()
-        .px(7.0)
-        .gap(2.0)
-        .items_center();
+        .self_start()
+        .max_w(width - 14.);
     for scope in [Scope::All, Scope::Inbox, Scope::Pinned, Scope::Working] {
         let key = scope.key();
-        let name = if scope == Scope::Inbox && width >= 310.0 {
-            format!("Inbox {}", inbox)
-        } else {
-            scope.caption().to_owned()
-        };
-        let filter = chrome_button(key, &name, active == scope, move |s, tx| {
+        let filter = crate::ui::controls::segment(key, scope.caption(), active == scope, touch, move |s, tx| {
             scope.select(s, tx);
             if scroll {
                 tx.scroll_into_view_in("finder-scopes", key);
             }
         })
-        .press_on_return()
-        .h(if touch { 44.0 } else { 27.0 })
         .px(if width < 310.0 { 4.0 } else { 8.0 })
-        .min_w(if touch { 44.0 } else { 0.0 })
         .help(match scope {
             Scope::Inbox => "Requests, ready waits and unread replies",
             Scope::All => "All tasks and archived sessions",
             Scope::Pinned => "Pinned agents",
             Scope::Working => "Agents at work",
         });
+        let filter = if scope == Scope::Inbox {
+            filter.label(format!("Inbox, {inbox} tasks"))
+                .children((width >= 310.).then(|| crate::ui::controls::count_badge("finder-inbox-count", inbox)))
+        } else {
+            filter
+        };
         filters = filters.child(if scroll { filter.shrink_by(0.) } else { filter.shrink() });
     }
     if scroll {
@@ -1168,7 +1162,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
                     .all()
                     .filter(|tab| Scope::Inbox.includes(s, tab))
                     .count();
-                filters(finder.scope, touch, dialog_width, inbox)
+                row().px(7.).child(filters(finder.scope, touch, dialog_width, inbox))
             }))
             .child(divider())
             .child(
