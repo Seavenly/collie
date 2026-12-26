@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
 
 #[derive(Clone, Default)]
-struct Host(Arc<AtomicUsize>);
+struct Host(Arc<AtomicUsize>, Option<(String, Identity)>);
 
 impl server::Server for Host {
     type Handler = Self;
@@ -22,8 +22,11 @@ impl server::Handler for Host {
     async fn auth_publickey(
         &mut self,
         _: &str,
-        _: server::VerifiedPublicKey<'_>,
+        key: server::VerifiedPublicKey<'_>,
     ) -> Result<server::Auth, Self::Error> {
+        if let Some((_, identity)) = &self.1 && key.public_key != identity.0.public_key() {
+            return Ok(server::Auth::reject());
+        }
         Ok(server::Auth::Accept)
     }
 
@@ -39,6 +42,15 @@ impl server::Handler for Host {
         reply: server::ChannelOpenHandle,
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if let Some((socket, _)) = &self.1 {
+            assert_eq!(path, socket);
+            let mut upstream = tokio::net::UnixStream::connect(socket).await?;
+            reply.accept().await;
+            tokio::spawn(async move {
+                let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut upstream).await;
+            });
+            return Ok(());
+        }
         assert_eq!(path, "/fixture.sock");
         reply.accept().await;
         tokio::spawn(async move {
@@ -72,6 +84,38 @@ impl server::Handler for Host {
         });
         Ok(())
     }
+}
+
+#[cfg(feature = "client")]
+pub(crate) async fn measured_rex(socket: &str) -> Result<(Endpoint, impl Fn() -> u64)> {
+    static METER: Counter = Counter::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+    let profile = SshProfile {
+        host: "127.0.0.1".into(),
+        port: listener.local_addr()?.port(),
+        user: "fixture".into(),
+        socket: socket.into(),
+        fingerprint: key.public_key().fingerprint(HashAlg::Sha256).to_string(),
+    };
+    let config = Arc::new(server::Config {
+        keys: vec![key],
+        preferred: Preferred {
+            compression: Cow::Borrowed(&[russh::compression::ZLIB_LEGACY]),
+            ..Preferred::default()
+        },
+        nodelay: true,
+        ..Default::default()
+    });
+    let identity = Identity::generate()?;
+    let mut server = Host(Default::default(), Some((socket.into(), identity.clone())));
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(async move { server.run_on_socket(config, &listener).await });
+    let connection = authenticated(&profile, &identity, &METER).await?;
+    Ok((Endpoint::Ssh(connection), move || {
+        let _keep_alive = &tasks;
+        METER.total()
+    }))
 }
 
 async fn trial(shared: bool, nodelay: bool) -> Result<()> {

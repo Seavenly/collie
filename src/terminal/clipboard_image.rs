@@ -23,6 +23,14 @@ struct Pending {
     reply: oneshot::Receiver<Result<(String, Option<Thumbnail>), String>>,
 }
 
+fn current(s: &State, visit: &RoutedTerminal, owner: Option<&str>) -> bool {
+    if let (RoutedTerminal::Main(v), Some(owner)) = (visit, owner) {
+        return v.epoch == s.snapshot.connection_epoch && v.selection == s.selection_request
+            && crate::chat::ready(s) && crate::chat::input_owner(s, &v.target) == Some(owner);
+    }
+    visit.current(s)
+}
+
 impl Paste {
     pub(crate) fn set_wake(&mut self, wake: Waker) {
         self.wake = Some(wake);
@@ -44,7 +52,7 @@ pub(crate) fn uploading_here(s: &State) -> bool {
         && s.clipboard_image
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.visit.current(s))
+            .is_some_and(|pending| current(s, &pending.visit, pending.chat_owner.as_deref()))
 }
 
 pub(super) fn stage(
@@ -93,7 +101,7 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
                 return;
             }
         };
-        if !visit.current(s) || s.terminal_interaction_revision != revision {
+        if !current(s, &visit, owner.as_deref()) || s.terminal_interaction_revision != revision {
             navigation::set_feedback(s, "Terminal changed. Select the image again.".into(), tx);
             return;
         }
@@ -259,7 +267,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .pending
         .take()
         .expect("clipboard image request");
-    if !pending.visit.current(s) {
+    if !current(s, &pending.visit, pending.chat_owner.as_deref()) {
         if pending.from_picker {
             navigation::set_feedback(s, "Terminal changed. Image not attached.".into(), tx);
             return true;

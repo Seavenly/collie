@@ -15,10 +15,29 @@ pub struct AttachmentImage {
 
 type Response = ureq::http::Response<ureq::Body>;
 
+type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct Options {
+    compact: bool,
+    watch: Option<tokio::sync::SemaphorePermit<'static>>,
+    wake: Option<Wake>,
+}
+
 fn request<T: Send + 'static>(
     client: Client,
     url: String,
     query: Option<String>,
+    read: impl FnOnce(Response) -> Result<T> + Send + 'static,
+) -> Result<Pending<T>> {
+    fetch(client, url, query, Options::default(), read)
+}
+
+fn fetch<T: Send + 'static>(
+    client: Client,
+    url: String,
+    query: Option<String>,
+    options: Options,
     read: impl FnOnce(Response) -> Result<T> + Send + 'static,
 ) -> Result<Pending<T>> {
     let (send, receive) = mpsc::channel();
@@ -26,21 +45,26 @@ fn request<T: Send + 'static>(
     std::thread::Builder::new()
         .name("hq-chat".into())
         .spawn(move || {
+            let _permit = options.watch;
+            let wait = _permit.is_some();
             let fetch = || -> Result<T> {
                 let request = client
                     .agent
                     .get(url)
                     .config()
-                    .timeout_global(Some(Duration::from_secs(8)))
+                    .timeout_global(Some(Duration::from_secs(if wait { 28 } else { 8 })))
                     .build()
                     .header("Authorization", &client.authorization);
+                let request = if options.compact { request.header("collie-chat-compact", "1") } else { request };
+                let request = if wait { request.header("collie-chat-wait", "1") } else { request };
                 let response = match query {
                     Some(query) => request.header("collie-chat-find", query).call()?,
                     None => request.call()?,
                 };
                 read(response)
             };
-            let _ = send.send(fetch().map_err(|_| failure.to_owned()));
+            if send.send(fetch().map_err(|_| failure.to_owned())).is_ok()
+                && let Some(wake) = options.wake { wake(); }
         })?;
     Ok(receive)
 }
@@ -112,12 +136,32 @@ impl Worker {
         )
     }
 
-    pub fn chat_page(&self, agent: &str, cursor: Option<(&str, u64, bool)>) -> Result<Pending> {
+    /// Only the main transcript opts into compact results. Explicit lookups
+    /// and searches keep the full projection, including on older servers.
+    pub fn transcript(&self, agent: &str, cursor: Option<(&str, u64, bool)>, wait: bool,
+        wake: Option<Wake>) -> Result<Pending<(Page, bool)>> {
+        // Navigating away drops the receiver. Bound abandoned blocking reads.
+        static WATCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+        let watch = wait.then(|| WATCHES.try_acquire().ok()).flatten();
+        let url = self.page_url(agent, cursor)?;
+        fetch(url.0, url.1, None, Options { compact: true, watch, wake }, move |response| {
+            let waited = response.headers().get("collie-chat-wait").is_some_and(|v| v == "1");
+            let available = !wait && response.headers().contains_key("collie-chat-watch");
+            Ok((decode(response, 2 * 1024 * 1024)?, waited || available))
+        })
+    }
+
+    fn page_url(&self, agent: &str, cursor: Option<(&str, u64, bool)>) -> Result<(Client, String)> {
         let (client, mut url) = self.chat_url(agent, cursor.map(|c| c.0))?;
         if let Some((_, offset, older)) = cursor {
             let direction = if older { "before" } else { "after" };
             url.push_str(&format!("&{direction}={offset}"));
         }
+        Ok((client, url))
+    }
+
+    pub fn chat_page(&self, agent: &str, cursor: Option<(&str, u64, bool)>) -> Result<Pending> {
+        let (client, url) = self.page_url(agent, cursor)?;
         request(client, url, None, |response| {
             decode(response, 2 * 1024 * 1024)
         })

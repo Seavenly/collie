@@ -1,5 +1,6 @@
 """Exercise the authenticated Chat API against disposable provider homes."""
 
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import sqlite3
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
+import zlib
 from pathlib import Path
 
 root = Path.home()
@@ -14,12 +16,13 @@ token = (root / "token").read_text().strip()
 db = sqlite3.connect(root / "attention.sqlite3")
 
 
-def read(agent, query="", auth=token, status=200, find="", plain=False):
+def read(agent, query="", auth=token, status=200, find="", plain=False, compact=False, wait=False):
     conn = http.client.HTTPConnection(sys.argv[1], timeout=6)
     conn.request(
         "GET",
         f"/v1/agents/{agent}/chat{query}",
-        headers={"Authorization": f"Bearer {auth}", "collie-chat-find": find},
+        headers={"Authorization": f"Bearer {auth}", "collie-chat-find": find,
+                 "collie-chat-compact": str(int(compact)), "collie-chat-wait": str(int(wait))},
     )
     response = conn.getresponse()
     raw = response.read()
@@ -265,6 +268,58 @@ for provider in ("claude", "codex"):
     assert item["text"].endswith("… [truncated]")
     query = f"?generation={page['generation']}&detail={item['offset']}&part={item['index']}"
     assert read(task, query, plain=True) == full
+    preview = read(task, compact=True)["entries"][-1]
+    assert len(preview["text"].encode()) < 550 and preview["text"].endswith("… [truncated]")
+    assert read(task, query, plain=True, compact=True) == full
+    assert read(task, "?index=output", find="A1", compact=True)["entries"][-1]["text"] == item["text"]
+    # A long wait must release scarce read permits and see the next complete
+    # record. The same generation and cursor must still work for legacy reads.
+    after = f"?generation={page['generation']}&after={page['end']}"
+    if sys.platform.startswith("linux"):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(read, task, after, wait=True, compact=True)
+            time.sleep(0.15)
+            assert not pending.done()
+            assert not read(task, after)["entries"]
+            with source.open("a") as stream:
+                stream.write(json.dumps(message) + "\n")
+            assert pending.result(timeout=4)["entries"] == read(task, after)["entries"]
+    # Measure actual response bodies separately from the encrypted Rex
+    # benchmark. Use distinct source slices, not a repeated compressible line.
+    sample = (Path(__file__).parent / "live.rs").read_text()
+    before = read(task)
+    cursor = f"?generation={before['generation']}&after={before['end']}"
+    with source.open("a") as stream:
+        for part in range(8):
+            fragment = sample[part * 3072 : (part + 1) * 3072].strip()
+            assert len(fragment) > 1024
+            if provider == "codex":
+                output["payload"]["output"] = fragment
+            else:
+                output["message"]["content"][0]["content"] = fragment
+            stream.write(json.dumps(output) + "\n")
+    legacy = read(task, cursor, plain=True).encode()
+    reduced = read(task, cursor, plain=True, compact=True).encode()
+    pages = json.loads(reduced)
+    assert len(pages["entries"]) == 8 and all(e["preview"] for e in pages["entries"])
+    assert pages["end"] == json.loads(legacy)["end"]
+    last = pages["entries"][-1]
+    detail = f"?generation={pages['generation']}&detail={last['offset']}&part={last['index']}"
+    assert read(task, detail, plain=True) == fragment
+    reuse = read(task, f"?generation={pages['generation']}&after={pages['end']}", plain=True, compact=True)
+    assert not json.loads(reuse)["entries"]
+    sizes = [len(zlib.compress(wire)) for wire in (legacy, reduced, reuse.encode())]
+    assert sizes[1] < sizes[0] * 0.6 and sizes[2] < sizes[1], sizes
+    print(f"{provider} compressed JSON bytes, eight results. Full {sizes[0]}, compact {sizes[1]}, unchanged cursor {sizes[2]}")
+    failed = "Process exited with code 1\n" + "é" * 2000
+    if provider == "codex":
+        output["payload"]["output"] = failed
+    else:
+        output["message"]["content"][0].update(content=failed, is_error=True)
+    with source.open("a") as stream:
+        stream.write(json.dumps(output) + "\n")
+    failure = read(task, compact=True)["entries"][-1]
+    assert failure["failed"] and failure["text"] == failed
     read(task, query, auth="wrong", status=404)
     read(task, query.replace(page["generation"], "0" * 24), status=404)
     read(task, query + "&image=1", status=400)

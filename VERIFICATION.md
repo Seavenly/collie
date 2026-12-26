@@ -73,6 +73,50 @@ HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
 python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
 ```
 
+### Chat network regression checks
+
+The server workspace suite verifies that both provider formats return identical
+full results on demand, keep failures visible and wake on a complete append.
+Look for the compressed JSON byte counts for eight source excerpts, compact
+results and an unchanged conversation. These exclude headers and SSH.
+The client suite checks selection changes and stale connection epochs,
+including when no grid has been received.
+
+Run the loopback SSH comparison with a disposable Rex process and the
+Android compression preference. The test prints both directions after a
+warm attach, during redraws and after reopening Terminal. It requires a
+quiet visit to stay attached and sustained output to save at least half
+including reattachment. A burst can already be buffered when Chat pauses.
+
+```sh
+cargo test --locked --lib chat_preview_traffic -- --ignored --nocapture
+```
+
+Three local Linux runs using delayed SSH compression measured the following
+median Rex preview bytes. Each workload rewrote the same terminal area
+with source text. The paced run slept 60 ms between 32 KiB writes. The
+test shortens the grace period to 100 ms and starts after it elapses.
+
+| Output | Terminal live | Chat hidden stream | Chat including return |
+| --- | ---: | ---: | ---: |
+| Paced | 177,872 | 18,344 | 21,892 |
+| Burst | 177,640 | 76,480 | 80,000 |
+
+In a separate server test, eight successful source reads used 6,050 bytes
+of compressed JSON for Codex and 6,046 for Claude. Compact pages used
+1,813 and 1,812 bytes respectively. Revalidating an unchanged cursor used
+127 bytes in either format. These figures omit the initial connection,
+other app traffic, image downloads and subsequent detail requests.
+
+For a device comparison, use **Settings → Data usage**. Start a fresh
+measurement for Terminal, Chat and Chat followed by a return to Terminal.
+Repeat the same task and compare Rex, Collie Server and Android totals over
+equal intervals. Include a quiet turn, repeated output and a reconnect.
+Confirm Stop, attachments, approvals and a new message work with Data saver
+on and off. Loopback measurements do not represent carrier billing.
+
+### Chat layout and interaction
+
 Check the narrow and wide table captures for distinct rows, including
 wrapped cells. Check the inset decision bar at cover, phone and desktop
 widths. One tap opens the decision editor. Selecting an option leaves the

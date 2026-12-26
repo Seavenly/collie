@@ -22,6 +22,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn start(marker: &str) -> Result<(Self, Backend, Target)> {
+        Self::command(marker, r#"printf '%s' "$1"; exec /bin/cat"#).await
+    }
+
+    async fn command(marker: &str, script: &str) -> Result<(Self, Backend, Target)> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("rex.sock");
         let socket = path
@@ -59,7 +63,7 @@ impl Fixture {
         let mut client = Backend::connect(&fixture.socket).await?;
         let created = client.control.call("session.create",json!({"initial_windows":[{"layout":{"block":{
             "flavor":"com.superlogical.terminal.shell",
-            "options":{"shell":"none","command":["/bin/sh","-c","printf '%s' \"$1\"; exec /bin/cat","sh",marker],"cwd":fixture._dir.path()}
+            "options":{"shell":"none","command":["/bin/sh","-c",script,"sh",marker],"cwd":fixture._dir.path()}
         }}}]})).await?;
         let target = Target {
             session: created["session_id"].as_str().context("session ID")?.into(),
@@ -729,10 +733,12 @@ async fn check_hidden_preview(case: PreviewCase) -> Result<()> {
                 visible: true,
                 saver: true,
                 command_hidden: false,
+                chat: false,
             };
             let hidden = PreviewInterest {
                 visible: another_workspace,
                 command_hidden: another_workspace,
+                chat: false,
                 saver: true,
             };
             let (activity, interest) = watch::channel(visible);
@@ -1019,4 +1025,72 @@ async fn isolated_ssh_web_preview() -> Result<()> {
         ensure!(worker.active_server() == "other");
         Ok(())
     }).await?
+}
+
+#[cfg(all(feature = "embedded-ssh", not(target_os = "android")))]
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn chat_preview_traffic_including_return_to_terminal() -> Result<()> {
+    use crate::polling::PreviewInterest;
+    let trial = |chat: bool, paced: bool| async move {
+        let (rex, _client, target) = Fixture::command(
+            if paced { "paced" } else { "burst" },
+            r#"printf READY
+               while [ ! -f go ]; do sleep 0.02; done
+               for part in redraw-*; do
+                   cat "$part"
+                   if [ "$1" = paced ]; then sleep 0.06; fi
+               done
+               printf '\nFINISHED'; touch done; exec /bin/cat"#,
+        ).await?;
+        // Redraw the same terminal area with varied source text. Batch the
+        // same bytes on each run and include the cost of a fresh snapshot.
+        let source = include_str!("../../worker.rs");
+        let mut data = String::new();
+        for row in source.lines().cycle().take(16000) {
+            data.push_str("\r\x1b[2K");
+            data.extend(row.chars().take(60));
+        }
+        for (i, part) in data.as_bytes().chunks(32768).enumerate() {
+            fs::write(rex._dir.path().join(format!("redraw-{i:02}")), part)?;
+        }
+        let (endpoint, meter) = crate::ssh::benchmark::measured_rex(&rex.socket).await?;
+        let visible = PreviewInterest { visible: true, ..Default::default() };
+        let (activity, interest) = watch::channel(visible);
+        let mut reader = PreviewReader::start_observing(
+            &endpoint, Arc::new(|| {}), interest, Duration::from_millis(100), true,
+        );
+        reader.select(Some(target.clone()));
+        timeout(Duration::from_secs(4), reader.frames.wait_for(|v| matches!(v, Some((_, Ok(f))) if f.contents().contains("READY")))).await.context("first frame")??;
+        let start = meter();
+        activity.send_replace(PreviewInterest { chat, command_hidden: chat, ..visible });
+        sleep(Duration::from_millis(160)).await;
+        ensure!(!reader.paused(), "Quiet chat paid a reattachment cost");
+        fs::write(rex._dir.path().join("go"), "")?;
+        while !rex._dir.path().join("done").exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        reader.frames.wait_for(|v| matches!(v, Some((_, Ok(f))) if
+            if chat { f.paused } else { f.contents().contains("FINISHED") })).await?;
+        sleep(Duration::from_millis(80)).await;
+        let hidden = meter() - start;
+        println!("chat={chat}, bytes before return {hidden}");
+        activity.send_replace(visible);
+        reader.frames.wait_for(|v| matches!(v, Some((_, Ok(f))) if
+            f.live_for(&target) && f.contents().contains("FINISHED"))).await?;
+        Ok::<_, anyhow::Error>((hidden, meter() - start))
+    };
+    let local = tokio::task::LocalSet::new();
+    timeout(Duration::from_secs(30), local.run_until(async {
+        for paced in [false, true] {
+            let (_, terminal) = trial(false, paced).await?;
+            let (hidden, returned) = trial(true, paced).await?;
+            println!("Encrypted Rex preview bytes (paced={paced}). Terminal {terminal}, Chat {hidden}, Chat including return {returned}");
+            // A single burst can already be queued in the SSH receive window.
+            if paced {
+                ensure!(returned < terminal / 2, "Sustained output saved less than half including reattachment");
+            }
+        }
+        Ok(())
+    })).await?
 }

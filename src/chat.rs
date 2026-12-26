@@ -42,6 +42,7 @@ const QUERY: &str = "chat-query";
 #[derive(Default)]
 pub(crate) struct Chat {
     scope: String,
+    cached: Option<visits::Cached>,
     archive: bool,
     bridge: permission::Bridge,
     report: report::Preview,
@@ -81,7 +82,9 @@ pub(crate) struct Chat {
     start: u64,
     end: u64,
     source_end: u64,
-    pending: Option<hq::chat::Pending>,
+    pending: Option<hq::chat::Pending<(Page, bool)>>,
+    waiting: bool,
+    fallback_until: Option<Instant>,
     due: Option<Instant>,
     revision: u64,
     error: Option<String>,
@@ -201,7 +204,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             let _ = w.chat_permission(&c.owner, Some(&q.id), "terminal");
         }
         visits::save(s, Some(false));
-        s.chat = None;
+        visits::retire(s);
         tx.focus_when_shown("terminal", false);
     } else if let Some(a) = agent(s).cloned() {
         visits::open(s, a, true, false, tx);
@@ -273,6 +276,9 @@ enum ReadPage {
 
 impl ReadPage {
     fn cursor(self, chat: &Chat) -> Option<(&str, u64, bool)> {
+        if self == Self::Next && let Some(cached) = &chat.cached {
+            return Some((&cached.page.generation, cached.page.end, false));
+        }
         if chat.generation.is_empty() {
             return None;
         }
@@ -291,7 +297,7 @@ fn read_page(s: &mut State, request: ReadPage, tx: &mut Tx) {
     if s.demo || c.launching {
         return;
     }
-    if c.pending.is_some() {
+    if c.pending.is_some() && !c.waiting {
         if c.request == request {
             return;
         }
@@ -304,8 +310,12 @@ fn read_page(s: &mut State, request: ReadPage, tx: &mut Tx) {
     // response must never move the reader away from the new destination.
     c.request = request;
     c.queue_older = false;
+    c.waiting = request == ReadPage::Next && c.validated && !c.history && !c.archive
+        && c.end == c.source_end && c.error.is_none()
+        && c.fallback_until.is_none_or(|t| Instant::now() >= t)
+        && s.chat_routing.wake.is_some();
     c.pending = s.hq_worker.as_ref().and_then(|w| {
-        w.chat_page(&c.owner, request.cursor(c)).ok()
+        w.transcript(&c.owner, request.cursor(c), c.waiting, s.chat_routing.wake.clone()).ok()
     });
     if c.pending.is_none() {
         c.error = Some(match request {
@@ -336,6 +346,17 @@ impl Chat {
     }
 
     fn merge(&mut self, mut page: Page) -> bool {
+        let mut restored = false;
+        if let Some(cached) = self.cached.take()
+            && self.request == ReadPage::Next
+            && cached.page.generation == page.generation
+            && cached.page.end == page.start && page.source_end >= cached.page.end
+        {
+            self.merge(cached.page);
+            self.thumbnails = cached.thumbnails;
+            self.away = self.restore.is_some();
+            restored = true;
+        }
         let previous = (
             self.usage.model.clone(),
             self.usage.tokens,
@@ -385,7 +406,7 @@ impl Chat {
                 self.usage.window = page.usage.window;
             }
             if self.request == ReadPage::Next
-                && (self.away || self.entries.is_empty() || self.history)
+                && (restored || self.away || self.entries.is_empty() || self.history)
             {
                 let boundary = self.visit.read_through.unwrap_or(self.end);
                 if self.visit.read_through.is_some() || (!replaced && self.away) {
@@ -424,7 +445,7 @@ impl Chat {
             self.away = false;
             self.history = false;
         }
-        let changed = reset || !page.entries.is_empty() || self.start > page.start;
+        let changed = restored || reset || !page.entries.is_empty() || self.start > page.start;
         if self.request == ReadPage::Earlier && !reset {
             self.start = page.start;
             page.entries.append(&mut self.entries);
@@ -563,7 +584,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(pending) = &c.pending {
         let result = match pending.try_recv() {
             Err(TryRecvError::Empty) => {
-                tx.wake_after(Duration::from_millis(80));
+                if !c.waiting { tx.wake_after(Duration::from_millis(80)); }
                 return false;
             }
             Err(TryRecvError::Disconnected) => Err("The chat connection closed.".into()),
@@ -573,7 +594,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let mut changed = c.request != ReadPage::Next || c.error.is_some();
         let mut resolution_error = None;
         let delay = match result {
-            Ok(page) => {
+            Ok((page, watch_available)) => {
                 let newer = page.newer;
                 c.error = None;
                 if c.request == ReadPage::Latest {
@@ -603,15 +624,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         resolution_error = Some(error.to_string());
                     }
                 }
-                if reopening && c.first_unread.is_some() {
+                if reopening && c.restore.is_none() && c.first_unread.is_some() {
                     tx.scroll_center_in_instant(LOG, "chat-unread");
                 }
                 if c.index.due.is_some() {
                     tx.wake_after(Duration::ZERO);
                 }
                 c.request = ReadPage::Next;
-                if let Some(at) = jump {
-                    c.history = newer;
+                let cached_anchor = c.restore.filter(|_| reopening).map(|(at, _)| at);
+                if let Some(at) = jump.or(cached_anchor) {
+                    if jump.is_some() {
+                        c.history = newer;
+                    }
                     if !c.entries.iter().any(|e| e.offset == at) {
                         c.restore = None;
                     }
@@ -633,7 +657,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     c.history = false;
                     changed = true;
                 }
-                if newer && !c.history {
+                if !c.history && (newer || (watch_available && !c.archive && c.end == c.source_end
+                    && s.chat_routing.wake.is_some() && c.fallback_until.is_none_or(|t| now >= t))) {
                     Duration::ZERO
                 } else if working
                     || c.outbox
@@ -645,12 +670,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     Duration::from_secs(12)
                 }
             }
+            Err(_) if c.waiting => {
+                // A proxy may time out long requests. Retry a normal page
+                // immediately without disabling the validated composer.
+                c.fallback_until = Some(now + Duration::from_secs(120));
+                Duration::ZERO
+            }
             Err(error) => {
                 changed = true;
                 c.error = Some(error);
                 Duration::from_secs(10)
             }
         };
+        c.waiting = false;
         if std::mem::take(&mut c.queue_older) && c.start > 0 {
             read_page(s, ReadPage::Earlier, tx);
             return true;
@@ -744,11 +776,10 @@ pub(crate) fn ready(s: &State) -> bool {
             } else {
                 c.validated && !c.generation.is_empty() && c.error.is_none()
             })
-        && terminal::can_input(s)
-        && s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|f| s.snapshot.selected.as_ref().is_some_and(|t| f.live_for(t)))
+        && terminal::input_allowed(s)
+        && s.selecting.is_none()
+        && s.snapshot.selected.as_ref().is_some_and(|t|
+            s.snapshot.chat_control(t, s.snapshot.connection_epoch, s.selection_request))
 }
 
 pub(crate) fn intercept(s: &mut State, tx: &mut Tx) -> bool {
@@ -836,6 +867,7 @@ mod tests {
                     failed: false,
                     images: 0,
                     recorded: false,
+                    preview: false,
                 })
                 .collect(),
         }

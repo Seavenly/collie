@@ -82,6 +82,18 @@ pub struct Snapshot {
     /// Display-only rows from the last catalog while a new control connection loads.
     pub cached_sessions: Option<Arc<[Session]>>,
 }
+impl Snapshot {
+    pub fn chat_control(&self, target: &Target, epoch: u64, selection: u64) -> bool {
+        matches!(self.connection, Connection::Online(_))
+            && self.connection_epoch == epoch
+            && self.selection_ack == selection
+            && self.selected.as_ref() == Some(target)
+            && self.terminal_error.is_none()
+            && self.catalog_loaded && self.catalog_error.is_none()
+            && selection::locate(&self.sessions, target).is_some()
+    }
+}
+
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
@@ -323,6 +335,8 @@ pub type ClipboardText = Result<Option<String>, String>;
 pub enum InputRequirement {
     Frame,
     Selection(u64),
+    /// Only a validated chat submission or interrupt may bypass the renderer.
+    Chat(u64),
 }
 
 #[derive(Debug)]
@@ -350,6 +364,17 @@ pub enum SearchAction {
     Move(isize),
     Close,
 }
+impl TerminalInput {
+    pub fn chat_action(&self) -> bool {
+        match self {
+            Self::Submit(text, _) => !text.is_empty(),
+            Self::Event(e) => e["type"] == "key" && e["payload"]["key"] == "escape"
+                && e["payload"]["mods"] == "" && e["payload"]["action"] == "press",
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum TerminalInput {
     Event(Value),
@@ -889,12 +914,14 @@ async fn connected(
                     }
                     Command::Input(target, input, epoch, requirement)
                         if state.connection_epoch == epoch && state.selected.as_ref() == Some(&target)
-                            && !readers.preview.paused()
-                            && state.frame.as_ref().is_none_or(|frame| !frame.paused)
+                            && (matches!(requirement, InputRequirement::Chat(_))
+                                || (!readers.preview.paused() && state.frame.as_ref().is_none_or(|frame| !frame.paused)))
                             && (!matches!(input, TerminalInput::WheelNotches { .. })
                                 || state.frame.as_ref().is_some_and(|frame| frame.target == target
                                     && frame.wheel == crate::terminal_screen::WheelBehavior::Mouse))
                             && match requirement {
+                                InputRequirement::Chat(serial) => state.chat_control(&target, epoch, serial)
+                                    && input.chat_action(),
                                 InputRequirement::Frame => state.frame.as_ref().is_some_and(|frame| frame.target == target),
                                 InputRequirement::Selection(serial) => state.selection_ack == serial && state.terminal_error.is_none(),
                             } => {
@@ -1447,4 +1474,34 @@ async fn foreground_wakes_offline_servers_without_saving_retries() {
         .unwrap();
     assert_eq!(retry.await, Some(true));
     drop(tx);
+}
+
+#[test]
+fn chat_input_needs_current_control_and_catalog_but_no_renderer() {
+    let target = Target { session: "s".into(), block: "b".into() };
+    let mut state = Snapshot {
+        connection: Connection::Online("fixture".into()),
+        connection_epoch: 4,
+        selection_ack: 12,
+        selected: Some(target.clone()),
+        catalog_loaded: true,
+        sessions: vec![serde_json::from_value(json!({
+            "session_id":"s","label":"test",
+            "blocks":[{"block_id":"b","creator_name":"com.superlogical.terminal"}]
+        })).unwrap()].into(),
+        ..Default::default()
+    };
+    assert!(state.chat_control(&target, 4, 12));
+    assert!(!state.chat_control(&target, 3, 12));
+    assert!(!state.chat_control(&target, 4, 11));
+    assert!(!state.chat_control(&Target { block: "other".into(), ..target.clone() }, 4, 12));
+    state.terminal_error = Some("lost".into());
+    assert!(!state.chat_control(&target, 4, 12));
+    state.terminal_error = None;
+    state.sessions = Arc::default();
+    assert!(!state.chat_control(&target, 4, 12));
+    assert!(TerminalInput::Submit("hello".into(), oneshot::channel().0).chat_action());
+    assert!(!TerminalInput::Submit(String::new(), oneshot::channel().0).chat_action());
+    assert!(!TerminalInput::Event(json!({"type":"paste"})).chat_action());
+    assert!(!TerminalInput::Event(json!({"type":"key","payload":{"key":"enter"}})).chat_action());
 }

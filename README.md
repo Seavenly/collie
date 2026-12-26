@@ -1109,6 +1109,9 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
 - Two or more adjacent calls with results can share a row such as
   **2 reads · 1 search**. Counts refer to calls, including repeated reads.
   Tap the stacked layers row to see each tool, then tap a tool for its input and output.
+  Chat requests short previews for successful tool output. Opening a tool
+  fetches the rest automatically when it fits the normal inline limit.
+  Reported errors and patches keep their usual detail.
   For long results and patches, use the section arrows. **Load full detail**
   retrieves the longer version of an abbreviated tool record on demand.
   Edits, reported failures, images and calls awaiting a result stay separate.
@@ -1167,7 +1170,11 @@ does not launch a second agent or call a model.
 Conversation text, tool output and images can contain private information.
 The server accepts a tracked agent ID and checks the provider session and
 working directory. It serves bounded pages over the authenticated connection.
-Chat keeps a window in memory. Quoted text follows the usual draft storage
+Chat keeps up to three recent conversation windows and their small thumbnails
+in memory. Returning to the latest messages checks the transcript identity
+and position before displaying cached content. Compatible Linux servers
+notify Chat of writes to the verified log. Other servers and connections that
+cannot hold a request open use periodic reads. Quoted text follows the usual draft storage
 rules. If the log is missing, ambiguous or unsupported, use Terminal.
 Very large records may be skipped and long outputs shortened.
 

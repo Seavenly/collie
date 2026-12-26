@@ -2671,12 +2671,13 @@ pub(crate) fn compact_composer(
             .child(draft_sheet::action_tile(true))
             .child(draft_sheet::send_icon(icon))
     };
-    let can_send = if review {
+    let can_attach = if review {
         s.review_agent_route().is_some_and(|route| &route.target == target)
+    } else if in_chat {
+        crate::chat::ready(s)
     } else {
         terminal::transport_ready(s)
     };
-    let can_attach = can_send && (!in_chat || crate::chat::ready(s));
     let can_send = can_attach && (!in_chat || ready || has_images || draft.is_composing() || !draft.text.trim().is_empty());
     let send = with_availability(send, can_send && !sending && !(expanded && empty));
     // A separate button identity keeps a Return or a press that began on Send

@@ -1493,8 +1493,15 @@ pub(crate) fn compact_input(
     tx: &mut Tx,
     input: TerminalInput,
 ) -> bool {
-    if !review && crate::chat::active(s) && (crate::chat::guarded(s) || !crate::chat::ready(s)) {
-        return false;
+    if !review && crate::chat::active(s) {
+        if crate::chat::guarded(s) || !crate::chat::ready(s) {
+            return false;
+        }
+        if input.chat_action() {
+            let Some(target) = s.snapshot.selected.clone() else { return false };
+            return s.send(Command::Input(target, input, s.snapshot.connection_epoch,
+                InputRequirement::Chat(s.selection_request)));
+        }
     }
     if review {
         let Some(route) = s.review_agent_route().cloned() else {
@@ -1570,7 +1577,12 @@ fn picker_from_draft(s: &State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn attach_image(s: &mut State, tx: &mut Tx) {
-    if let Some((target, _)) = keyboard_target(s) {
+    let target = if crate::chat::active(s) {
+        s.snapshot.selected.clone().filter(|_| crate::chat::ready(s))
+    } else {
+        keyboard_target(s).map(|v| v.0)
+    };
+    if let Some(target) = target {
         let visit = routes::RoutedTerminal::Main(TerminalVisit::capture(s, target));
         clipboard_image::pick(s, visit, tx);
     } else {
@@ -1583,6 +1595,10 @@ fn paste_clipboard(s: &mut State, visit: TerminalVisit, tx: &mut Tx) {
 }
 
 pub(super) fn can_input(s: &State) -> bool {
+    input_allowed(s) && transport_ready(s)
+}
+
+pub(super) fn input_allowed(s: &State) -> bool {
     #[cfg(collie_webview)]
     if s.html.open() {
         return false;
@@ -1592,7 +1608,6 @@ pub(super) fn can_input(s: &State) -> bool {
         && s.task_cleanup.is_none()
         && s.rex_details.is_none()
         && s.archive_retention.is_none()
-        && transport_ready(s)
 }
 
 fn input_target(s: &State) -> Option<Target> {

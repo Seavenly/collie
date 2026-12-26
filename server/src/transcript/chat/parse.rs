@@ -190,6 +190,7 @@ pub(super) fn project(
             failed,
             images: 0,
             recorded: false,
+            preview: false,
         });
     };
     if codex {

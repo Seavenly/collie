@@ -18,9 +18,50 @@ pub(crate) struct Visit {
 
 #[derive(Default)]
 pub(crate) struct Routing {
+    pub(crate) wake: Option<rune::Waker>,
     current: Option<(String, Target, String)>,
+    recent: std::collections::VecDeque<Cached>,
     pending: bool,
     completion: Option<(String, Target, Instant)>,
+}
+
+// Keep only completed tail windows, never UI actions, requests, drafts or
+// credentials. The cursor is usable before validation, the content is not.
+pub(super) struct Cached {
+    scope: String,
+    owner: String,
+    target: Target,
+    pub(super) page: Page,
+    pub(super) thumbnails: images::Thumbnails,
+}
+
+impl Cached {
+    fn matches(&self, chat: &Chat) -> bool {
+        self.scope == chat.scope && self.owner == chat.owner
+            && Some(&self.target) == chat.target.as_ref()
+    }
+}
+
+pub(super) fn retire(s: &mut State) {
+    let Some(mut c) = s.chat.take() else { return };
+    if c.archive || c.launching || !c.validated || c.history || c.error.is_some()
+        || c.entries.is_empty() || c.generation.is_empty() || c.end != c.source_end
+    {
+        return;
+    }
+    let recent = &mut s.chat_routing.recent;
+    recent.retain(|item| !item.matches(&c) && item.scope == c.scope);
+    let Some(target) = c.target else { return };
+    c.thumbnails.park();
+    recent.push_front(Cached {
+        scope: c.scope, owner: c.owner, target, thumbnails: c.thumbnails,
+        page: Page {
+            generation: c.generation, start: c.start, end: c.end,
+            source_end: c.source_end, newer: false, entries: c.entries, usage: c.usage,
+        },
+    });
+    // Each window is already bounded to 300 entries / 1 MiB plus one record.
+    recent.truncate(3);
 }
 
 pub(crate) fn completed(s: &mut State, id: String, target: Target) {
@@ -98,7 +139,16 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
         s.chat_routing.current = Some((c.scope.clone(), a.target, a.id));
         terminal::search::reset(s);
     }
-    if jump.is_some() {
+    retire(s);
+    if !archive && !latest
+        && let Some(i) = s.chat_routing.recent.iter().position(|item| item.matches(&c)
+            && item.page.generation == c.visit.generation
+            && jump.is_none_or(|at| item.page.entries.iter().any(|entry| entry.offset == at)))
+    {
+        c.cached = s.chat_routing.recent.remove(i);
+    }
+    let fetch_anchor = jump.filter(|_| c.cached.is_none());
+    if fetch_anchor.is_some() {
         c.generation = c.visit.generation.clone();
     }
     s.chat = Some(c);
@@ -106,7 +156,7 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
         save(s, Some(true));
     }
     tx.focus_when_shown(LOG, false);
-    if let Some(offset) = jump {
+    if let Some(offset) = fetch_anchor {
         super::jump(s, offset, tx);
     } else {
         read_page(
@@ -118,7 +168,9 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
             },
             tx,
         );
-        tx.scroll_to_bottom_instant(LOG);
+        if jump.is_none() {
+            tx.scroll_to_bottom_instant(LOG);
+        }
     }
 }
 
@@ -177,7 +229,7 @@ pub(crate) fn route(s: &mut State, tx: &mut Tx) -> bool {
     let changed = current != s.chat_routing.current;
     if changed {
         save(s, None);
-        s.chat = None;
+        retire(s);
         s.chat_routing.current = current.clone();
         s.chat_routing.pending = current.is_some();
     }
@@ -225,4 +277,31 @@ pub(crate) fn route(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     changed
+}
+
+#[test]
+fn cached_rows_stay_private_until_a_matching_cursor_is_confirmed() {
+    let make = || Chat {
+        cached: Some(Cached {
+            target: Target { session: "s".into(), block: "b".into() },
+            owner: "agent".into(),
+            scope: "server".into(),
+            page: super::tests::page(8, 10),
+            thumbnails: Default::default(),
+        }),
+        ..Default::default()
+    };
+    let mut chat = make();
+    assert!(chat.entries.is_empty() && !chat.validated);
+    assert_eq!(ReadPage::Next.cursor(&chat), Some(("original", 10, false)));
+    assert!(chat.merge(super::tests::page(10, 11)));
+    assert_eq!(chat.entries.len(), 3);
+    let mut replaced = make();
+    let mut other = super::tests::page(10, 11);
+    other.generation = "replacement".into();
+    replaced.merge(other);
+    assert_eq!(replaced.entries.len(), 1);
+    let mut truncated = make();
+    truncated.merge(super::tests::page(0, 1));
+    assert_eq!(truncated.entries.len(), 1);
 }

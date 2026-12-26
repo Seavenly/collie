@@ -31,6 +31,7 @@ impl Retry {
             && !super::attaching(s, &self.dest.target)
             && (self.dest.valid)(s, &self.dest.target)
             && (self.dest.review
+                || crate::chat::ready(s)
                 || (super::super::can_input(s)
                     && s.snapshot
                         .frame

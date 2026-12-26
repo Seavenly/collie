@@ -178,6 +178,22 @@ fn pages(mut body: &str) -> Vec<&str> {
     parts
 }
 
+fn load_detail(s: &mut State, key: (u64, u32), tx: &mut Tx) {
+    let Some(c) = s.chat.as_mut() else { return };
+    if c.detail.key == Some(key) && (c.detail.pending.is_some() || c.detail.full.is_some()) {
+        return;
+    }
+    let pending = s.hq_worker.as_ref().and_then(|w|
+        w.chat_detail(&c.owner, &c.generation, key.0, key.1).ok());
+    c.detail = Detail {
+        key: Some(key),
+        failed: pending.is_none(),
+        pending,
+        ..Default::default()
+    };
+    tx.wake_after(Duration::from_millis(60));
+}
+
 fn page(c: &Chat, e: &Entry, touch: bool) -> (String, Option<El>, Option<El>) {
     let key = (e.offset, e.index);
     let state = (c.detail.key == Some(key)).then_some(&c.detail);
@@ -262,18 +278,7 @@ fn page(c: &Chat, e: &Entry, touch: bool) -> (String, Option<El>, Option<El>) {
                 label,
                 false,
                 move |s, tx| {
-                    let Some(c) = s.chat.as_mut() else { return };
-                    let pending = s
-                        .hq_worker
-                        .as_ref()
-                        .and_then(|w| w.chat_detail(&c.owner, &c.generation, key.0, key.1).ok());
-                    c.detail = Detail {
-                        key: Some(key),
-                        failed: pending.is_none(),
-                        pending,
-                        ..Default::default()
-                    };
-                    tx.wake_after(Duration::from_millis(60));
+                    load_detail(s, key, tx);
                 },
             )
             .h(controls::target_size(touch, 30.))
@@ -317,6 +322,8 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
         Kind::Patch => ActionIcon::Edit,
         _ => op.icon(),
     };
+    let excerpt = result.filter(|entry| entry.preview).or_else(|| e.preview.then_some(e))
+        .map(|entry| (entry.offset, entry.index));
     let action = chrome_button(
         &format!("chat-tool/{}/{}", key.0, key.1),
         "",
@@ -327,6 +334,9 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
                 && !c.expanded.remove(&key)
             {
                 c.expanded.insert(key);
+                if let Some(output) = excerpt {
+                    load_detail(s, output, tx);
+                }
             }
         },
     )
@@ -366,12 +376,13 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
     if open {
         let mut detail = col().radius(5.).fill(color(theme::FIELD)).px(10.).py(8.).gap(4.).min_w(0.).w_full();
         if name != e.title && !e.title.is_empty() {
-            detail = detail.child(ui::label(&e.title).wrap());
+            detail = detail.child(ui::label(&e.title).key(format!("chat-title/{}/{}", key.0, key.1)).wrap());
         }
         for entry in std::iter::once(e).chain(result) {
             if entry.kind == Kind::Result {
                 detail = detail.child(
                     text("Output")
+                        .key(format!("chat-output/{}/{}", key.0, key.1))
                         .font(type_scale::section())
                         .color(color(accent)),
                 )

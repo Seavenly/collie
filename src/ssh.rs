@@ -9,7 +9,7 @@ pub(crate) mod handoff;
 #[cfg(all(feature = "client", not(target_os = "android")))]
 mod desktop;
 #[cfg(all(test, not(target_os = "android")))]
-mod benchmark;
+pub(crate) mod benchmark;
 #[cfg(all(test, feature = "client", not(target_os = "android")))]
 mod recovery;
 use crate::protocol::Endpoint;

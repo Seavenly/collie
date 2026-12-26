@@ -26,10 +26,13 @@ pub(crate) fn preview_interest() -> watch::Receiver<PreviewInterest> {
     PREVIEW.subscribe()
 }
 
-pub(crate) fn set_command_hidden(hidden: bool) {
-    if PREVIEW.borrow().command_hidden != hidden {
-        PREVIEW.send_modify(|state| state.command_hidden = hidden);
-    }
+pub(crate) fn set_command_hidden(hidden: bool, chat: bool) {
+    PREVIEW.send_if_modified(|state| {
+        let changed = (state.command_hidden, state.chat) != (hidden, chat);
+        state.command_hidden = hidden;
+        state.chat = chat;
+        changed
+    });
 }
 
 pub(crate) fn refresh_preview_policy() {

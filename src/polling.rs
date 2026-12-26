@@ -6,12 +6,13 @@ use std::time::Duration;
 pub(crate) struct PreviewInterest {
     pub visible: bool,
     pub command_hidden: bool,
+    pub chat: bool,
     pub saver: bool,
 }
 
 impl PreviewInterest {
     pub fn live(self, command: bool) -> bool {
-        !self.saver || (self.visible && !(command && self.command_hidden))
+        !(command && self.chat) && (!self.saver || (self.visible && !(command && self.command_hidden)))
     }
 }
 
@@ -214,6 +215,7 @@ fn reading_review_keeps_its_own_terminal_live() {
     let review = PreviewInterest {
         visible: true,
         command_hidden: true,
+        chat: false,
         saver: true,
     };
     assert!(!review.live(true));
@@ -229,4 +231,12 @@ fn reading_review_keeps_its_own_terminal_live() {
     };
     assert!(!stopped.live(true));
     assert!(!stopped.live(false));
+}
+
+#[test]
+fn chat_only_suspends_command_output_even_without_data_saver() {
+    let chat = PreviewInterest { visible: true, chat: true, ..Default::default() };
+    assert!(!chat.live(true));
+    assert!(chat.live(false));
+    assert!(PreviewInterest { chat: false, ..chat }.live(true));
 }

@@ -1,4 +1,4 @@
-//! One full image and a bounded, visit-local cache of small previews.
+//! One full image and a bounded, memory cache of small previews.
 use super::*;
 use crate::ui::ActionAvailability;
 use crate::{
@@ -19,6 +19,13 @@ pub(super) struct Thumbnails {
 }
 
 impl Thumbnails {
+    pub(super) fn park(&mut self) {
+        self.pending = None;
+        self.wanted.clear();
+        self.cache.retain(|(_, pixels)| pixels.is_some());
+        self.cache.truncate(8);
+    }
+
     pub(super) fn start(
         &mut self,
         worker: Option<&hq::Worker>,

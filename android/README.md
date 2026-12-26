@@ -661,8 +661,14 @@ seconds. Today and Epic check every thirty seconds instead of fifteen.
 Command checks Epic progress once a minute while Sessions is visible and
 has active agents. Closing the drawer stops these periodic checks.
 Visible terminal streams, keystrokes and explicit requests stay live.
-With Data saver on, the grace period starts when the preview leaves the
-screen. After 15 seconds, Collie pauses the stream once hidden output
+While you read Chat, Collie can pause the hidden Command terminal even when
+Data saver is off. A newly opened Chat can skip the initial terminal snapshot.
+Rex still delivers messages and interrupts over its control connection. Chat
+checks the current agent, connection and selected terminal before sending.
+Permissions go through Collie Server. Switching back restores the terminal.
+
+For Chat, and for other hidden previews with Data saver on, the grace period
+starts when the preview leaves the screen. After 15 seconds, Collie pauses the stream once hidden output
 reaches 64 KiB or the size of the last terminal snapshot, whichever is
 larger. During those first 15 seconds, only a large burst pauses the stream.
 It must reach both 1 MiB and twice the last snapshot size. These thresholds

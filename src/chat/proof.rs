@@ -109,6 +109,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 failed: false,
                 images: 0,
                 recorded: false,
+                preview: false,
             });
         }
         c.merge(page);
@@ -788,6 +789,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             failed: false,
             images: 0,
             recorded: false,
+            preview: false,
         });
     });
     for _ in 0..5 {
@@ -1110,6 +1112,8 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     rt.update(toggle);
     step(rt);
     rt.update(toggle);
+    ensure!(rt.state.chat.as_ref().is_some_and(|c| c.cached.is_some() && c.entries.is_empty()),
+        "Reopening should validate the cached passage before showing it");
     wait(rt, |s| {
         s.chat
             .as_ref()
@@ -1151,7 +1155,14 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         ensure!(rt.find("chat-answer").is_none() && active(&rt.state));
         screenshot(rt, &dir.join("reply-question.png"))?;
     }
+    // Model the Android reader parking its last screen while Chat is visible.
+    let frame = rt.state.snapshot.frame.take().context("Live preview before Chat pause")?;
+    rt.state.offline_screen = Some(frame);
+    ensure!(ready(&rt.state), "Chat lost control when its grid was hidden");
     tap(rt, "compact-terminal-send")?;
+    if rt.state.snapshot.frame.is_none() {
+        rt.state.snapshot.frame = rt.state.offline_screen.take();
+    }
     ensure!(rt.state.chat.as_ref().is_some_and(|c| c.panel == Panel::None && (!c.outbox.is_empty() || !c.history)),
         "Send was redirected to a question instead of submitting the draft");
     wait(rt, |s| {
@@ -1253,7 +1264,12 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         rt.key(rune::Key::Enter.into());
         step(rt);
         ensure!(rt.state.chat.as_ref().unwrap().stopped.is_none());
+        rt.state.offline_screen = rt.state.snapshot.frame.take();
+        ensure!(ready(&rt.state), "Stop requires a terminal renderer");
         tap(rt, "chat-stop")?;
+        if rt.state.snapshot.frame.is_none() {
+            rt.state.snapshot.frame = rt.state.offline_screen.take();
+        }
         wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.stopped.is_some()))
             .context("Stop after sending")?;
     }

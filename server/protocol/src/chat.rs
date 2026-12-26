@@ -30,6 +30,9 @@ pub struct Entry {
     /// A completed operation reported separately from the enclosing tool call.
     #[serde(default)]
     pub recorded: bool,
+    /// A compact successful output that fits the normal inline detail budget.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

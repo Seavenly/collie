@@ -1847,6 +1847,7 @@ fn setup(s: &mut State, waker: Waker) {
     if s.demo {
         return;
     }
+    s.chat_routing.wake = Some(waker.clone());
     s.clipboard_image.set_wake(waker.clone());
     let syntax_waker = waker.clone();
     s.review.start_syntax(move || syntax_waker());

@@ -29,6 +29,7 @@ struct Cursor {
     after: Option<u64>,
     generation: String,
     scan: Option<Scan>,
+    compact: bool,
 }
 
 enum Scan {
@@ -69,6 +70,27 @@ fn record(file: &mut File, offset: u64) -> Result<serde_json::Value> {
     Ok(serde_json::from_slice(&line)?)
 }
 
+enum ChatRead {
+    Response(Response),
+    Watch(std::os::fd::OwnedFd),
+}
+
+// Watch the verified open inode, never a client-provided path. Arming before
+// the second size check closes the append race. No database handle, worker
+// thread or page-read permit is held while waiting for the provider.
+#[cfg(target_os = "linux")]
+fn watch(file: &File) -> Option<std::os::fd::OwnedFd> {
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    use std::os::fd::AsRawFd;
+    let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok()?;
+    inotify::add_watch(&fd, format!("/proc/self/fd/{}", file.as_raw_fd()),
+        WatchFlags::MODIFY | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF | WatchFlags::ATTRIB).ok()?;
+    Some(fd)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn watch(_: &File) -> Option<std::os::fd::OwnedFd> { None }
+
 pub(crate) async fn get(
     service: &Service,
     headers: &HeaderMap,
@@ -78,7 +100,48 @@ pub(crate) async fn get(
     if !snapshot::authorized(headers, &service.authorization) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let mut cursor = Cursor::default();
+    static WATCHES: Semaphore = Semaphore::const_new(32);
+    let permit = headers.get("collie-chat-wait").filter(|v| *v == "1")
+        .and_then(|_| WATCHES.try_acquire().ok());
+    let mut waited = false;
+    let mut armed = permit.is_some();
+    loop {
+        match read(service, headers, agent, query, armed).await? {
+            ChatRead::Response(mut response) => {
+                if cfg!(target_os = "linux") && !waited && permit.is_none() {
+                    response.headers_mut().insert("collie-chat-watch", header::HeaderValue::from_static("1"));
+                }
+                if waited {
+                    response.headers_mut().insert("collie-chat-wait", header::HeaderValue::from_static("1"));
+                }
+                response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+                return Ok(response);
+            }
+            ChatRead::Watch(fd) => {
+                armed = false;
+                use std::time::Duration;
+                // SAFETY: The owned inotify descriptor moves into AsyncFd and
+                // cannot be replaced or closed until the registration drops.
+                if let Ok(watcher) = unsafe { tokio::io::unix::AsyncFd::register(fd) } {
+                    match tokio::time::timeout(Duration::from_secs(20), watcher.readable()).await {
+                        Ok(Ok(_)) => tokio::time::sleep(Duration::from_millis(250)).await,
+                        Err(_) => (),
+                        Ok(Err(_)) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                    }
+                    waited = true;
+                }
+            }
+        }
+    }
+}
+
+async fn read(service: &Service, headers: &HeaderMap, agent: &str, query: &str, wait: bool)
+    -> Result<ChatRead, StatusCode>
+{
+    let mut cursor = Cursor {
+        compact: headers.get("collie-chat-compact").is_some_and(|v| v == "1"),
+        ..Default::default()
+    };
     let mut image: Option<u64> = None;
     let mut part: usize = 0;
     let mut thumbnail = false;
@@ -139,7 +202,7 @@ pub(crate) async fn get(
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let agent = agent.to_owned();
     let root = service.root.clone();
-    let mut response = database::with_connection(&service.root, move |db| {
+    database::with_connection(&service.root, move |db| {
         let _permit = permit;
         let (provider, id, cwd): (String, String, String) = db.query_row(
             "SELECT provider,agent_id,cwd FROM agent_sessions
@@ -179,7 +242,7 @@ pub(crate) async fn get(
                 ),
                 "Expected tool activity"
             );
-            return Ok(text.text.into_response());
+            return Ok(ChatRead::Response(text.text.into_response()));
         }
         if let Some(offset) = image {
             ensure!(generation == cursor.generation, "Attachment changed");
@@ -191,22 +254,23 @@ pub(crate) async fn get(
                 part,
                 thumbnail.then_some(root.as_path()),
             )?;
-            return Ok(if thumbnail {
+            return Ok(ChatRead::Response(if thumbnail {
                 images::thumbnail(&bytes)?
             } else {
                 bytes
             }
-            .into_response());
+            .into_response()));
         }
-        Ok(Json(page(&mut file, &id, codex, generation, cursor)?).into_response())
+        if wait && cursor.scan.is_none() && generation == cursor.generation
+            && cursor.after == Some(meta.len()) && let Some(fd) = watch(&file)
+            && file.metadata()?.len() == meta.len()
+        {
+            return Ok(ChatRead::Watch(fd));
+        }
+        Ok(ChatRead::Response(Json(page(&mut file, &id, codex, generation, cursor)?).into_response()))
     })
     .await
-    .map_err(|_| StatusCode::NOT_FOUND)?;
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("no-store"),
-    );
-    Ok(response)
+    .map_err(|_| StatusCode::NOT_FOUND)
 }
 
 fn page(
@@ -290,6 +354,15 @@ fn page(
                         &e.text[start..end],
                         if end < e.text.len() { "…" } else { "" }
                     );
+                }
+            }
+        }
+        if cursor.compact && cursor.scan.is_none() {
+            for e in &mut entries {
+                if e.kind == collie_protocol::chat::Kind::Result && !e.failed && e.text.len() > 768 {
+                    e.preview = !e.text.ends_with("\n… [truncated]");
+                    e.text.truncate(e.text.floor_char_boundary(512));
+                    e.text.push_str("\n… [truncated]");
                 }
             }
         }
