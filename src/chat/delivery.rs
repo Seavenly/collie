@@ -9,18 +9,26 @@ pub(super) struct Outgoing {
     pub offset: u64,
     pub delivered: bool,
     pub sent_at: Instant,
+    reply_to: Option<String>,
 }
 
 pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) {
     if !visible(s) {
         return;
     }
+    let open_question = blocking(s).filter(|q| q.asynchronous).map(|q| q.id.clone());
     if let Some(c) = s
         .chat
         .as_mut()
         .filter(|c| !c.archive && c.target.as_ref() == Some(target))
     {
+        let reply_to = if c.panel == Panel::Request {
+            c.reply_to.take().filter(|id| Some(id) == open_question.as_ref())
+        } else {
+            None
+        };
         c.outbox.push(Outgoing {
+            reply_to,
             text: text.to_owned(),
             images: s.compact_images.get(target).cloned().unwrap_or_default(),
             offset: c.source_end,
@@ -61,6 +69,9 @@ impl Chat {
                 })
             {
                 let sent = self.outbox.remove(i);
+                if let Some(id) = sent.reply_to {
+                    self.confirmed_replies.push(id);
+                }
                 let key = (e.offset, e.index);
                 self.ack = Some(key);
                 if !sent.images.is_empty() && e.images == 0 {

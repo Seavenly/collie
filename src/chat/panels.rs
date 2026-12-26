@@ -291,12 +291,14 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 if let Some(details) = &q.details {
                     items = items.child(ui::question_details::view(details, &q.id, true));
                 }
-                let expected = q.clone();
-                items = items.child(line("chat-answer", "Open in Terminal", h, move |s, tx| {
-                    if visible(s) && blocking(s) == Some(&expected) {
-                        toggle(s, tx);
-                    }
-                }));
+                if !q.asynchronous {
+                    let expected = q.clone();
+                    items = items.child(line("chat-answer", "Open in Terminal", h, move |s, tx| {
+                        if visible(s) && blocking(s) == Some(&expected) {
+                            toggle(s, tx);
+                        }
+                    }));
+                }
             } else {
                 items = items.child(ui::label("Request closed"));
             }

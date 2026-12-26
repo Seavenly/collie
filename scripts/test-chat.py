@@ -272,7 +272,7 @@ time.sleep(40)
         if provider == "codex":
             db.execute(
                 """INSERT INTO questions(id,session,block,event_key,body,created,kind,agent)
-                   VALUES ('async-test',?,?,?, 'Choose the build contents', ?, 'question', ?)""",
+                   VALUES ('acacacacacacacacacacacacacacacac',?,?,?, 'Choose the build contents', ?, 'question', ?)""",
                 (created["session_id"], created["initial_windows"][0]["block_ids"][0],
                  f"codex-async:{native}:turn:fixture", int(time.time()), task),
             )

@@ -466,6 +466,7 @@ fn toolbar(s: &State, c: &Chat, touch: bool) -> El {
             Panel::Activity => "Activity",
             Panel::Saved => "Saved",
             Panel::Report => "Task report",
+            Panel::Request if c.reply_to.is_some() => "Reply",
             Panel::Request => "Request",
             _ => "",
         };
@@ -567,7 +568,14 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         }))
     .then(|| blocking(s).and_then(|q| permission::card(c, q, controls::target_size(touch, 30.))))
     .flatten();
-    if c.search || (c.panel != Panel::None && inline.is_none()) {
+    let reply = blocking(s).filter(|q| {
+        c.panel == Panel::Request
+            && c.reply_to.as_ref() == Some(&q.id)
+            && q.details.is_none()
+            && q.body.chars().count() <= 180
+            && q.body.lines().count() <= 3
+    });
+    if c.search || (c.panel != Panel::None && inline.is_none() && reply.is_none()) {
         return col()
             .grow(1.)
             .w_full()
@@ -891,6 +899,30 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .child(ui::divider())
             .child(card.px(10.).py(6.).fill(color(theme::FIELD)));
     }
+    if let Some(q) = reply {
+        return body.child(ui::divider()).child(
+            row()
+                .items_center()
+                .w_full()
+                .min_w(0.)
+                .px(8.)
+                .py(4.)
+                .gap(8.)
+                .fill(color(theme::FIELD))
+                .child(command_ui::question_icon(16.))
+                .child(
+                    text(&q.body)
+                        .font(type_scale::body())
+                        .color(color(theme::TEXT))
+                        .min_w(0.)
+                        .grow(1.)
+                        .wrap(),
+                )
+                .child(controls::close_button("chat-panel-done", touch, |s, tx| {
+                    index::panel(s, Panel::None, tx)
+                })),
+        );
+    }
     if let Some(q) = blocking(s) {
         let id = q.id.clone();
         let caption = if q.kind == "approval" {
@@ -912,12 +944,14 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .label(&title)
             .w_full()
             .h(44.)
+            .gap(7.)
+            .children((q.kind == "question").then(|| command_ui::question_icon(16.)))
             .child(
-                text(&title)
+                text(if q.kind == "question" { &q.body } else { &title })
                     .truncate()
                     .min_w(0.)
                     .font(type_scale::section())
-                    .color(color(theme::LINK)),
+                    .color(color(if q.kind == "question" { theme::TEXT } else { theme::LINK })),
             ),
         );
     }

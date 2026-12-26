@@ -345,14 +345,7 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
     .gap(7.)
     .px(8.)
     .child(disclosure(open))
-    .child(controls::action_icon(
-        icon,
-        color(if failed {
-            theme::ERROR_TEXT
-        } else {
-            theme::LINK
-        }),
-    ))
+    .child(controls::action_icon(icon, color(accent)))
     .child(
         text(&title)
             .font(type_scale::control())

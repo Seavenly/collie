@@ -125,6 +125,9 @@ pub(super) fn input_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> b
 pub(super) fn panel(s: &mut State, panel: Panel, tx: &mut Tx) {
     if let Some(c) = s.chat.as_mut() {
         c.panel = panel;
+        if panel != Panel::Request {
+            c.reply_to = None;
+        }
         c.search = false;
         c.reset_index(tx);
         tx.focus_when_shown(

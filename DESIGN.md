@@ -419,7 +419,13 @@ Preserve the reading position when switching surfaces. Display a context
 gauge only with verified usage and capacity from the same provider sample.
 A share, annotation or second opinion always ends in an editable draft.
 Keep question choices attached to their exact revision until review.
+Use the sidebar reply icon beside the question above the draft. Opening a
+background question focuses the Chat composer. Resolve that specific
+question only after the provider records the reply. Ordinary messages
+leave questions alone. Keep terminal actions for real terminal prompts.
 
+Use the same muted icon and label color for routine individual and grouped
+tool calls. Reserve error color for failed operations.
 Pair outputs by call ID. Use a full-row disclosure with an operation icon
 and an accessible name. Group adjacent calls with results unless they
 include a reported failure, image, edit, plan, delegated work or search

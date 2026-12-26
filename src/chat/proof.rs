@@ -959,6 +959,9 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     if provider == "codex" {
         ensure!(rt.find("chat-request").is_some() && ready(&rt.state));
         screenshot(rt, &dir.join("open-question.png"))?;
+        tap(rt, "chat-request")?;
+        ensure!(rt.find("chat-answer").is_none() && active(&rt.state));
+        screenshot(rt, &dir.join("reply-question.png"))?;
     }
     tap(rt, "compact-terminal-send")?;
     ensure!(rt.state.chat.as_ref().is_some_and(|c| c.panel == Panel::None && (!c.outbox.is_empty() || !c.history)),
@@ -990,6 +993,10 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         "Unreconciled follow-up"
     );
     ensure!(rt.state.compact_drafts.values().all(|d| d.text.is_empty()));
+    if provider == "codex" {
+        wait(rt, |s| blocking(s).is_none()).context("Resolve confirmed Chat reply")?;
+        ensure!(rt.find("chat-request").is_none());
+    }
     screenshot(rt, &dir.join("live.png"))?;
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Inspect this image".into()));

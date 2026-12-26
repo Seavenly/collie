@@ -60,6 +60,8 @@ pub(crate) struct Chat {
     request: ReadPage,
     outbox: Vec<delivery::Outgoing>,
     ack: Option<(u64, u32)>,
+    reply_to: Option<String>,
+    confirmed_replies: Vec<String>,
     panel: Panel,
     reveal: Option<u64>,
     index: index::Index,
@@ -299,6 +301,8 @@ impl Chat {
             self.thumbnails = Default::default();
             self.detail = Default::default();
             self.ack = None;
+            self.reply_to = None;
+            self.confirmed_replies.clear();
             self.outbox.clear();
             self.attached.clear();
             self.index = Default::default();
@@ -512,6 +516,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         };
         c.pending = None;
         let mut changed = c.request != ReadPage::Next || c.error.is_some();
+        let mut resolution_error = None;
         let delay = match result {
             Ok(page) => {
                 let newer = page.newer;
@@ -530,6 +535,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 };
                 let reopening = !c.validated && c.request == ReadPage::Next;
                 changed |= c.merge(page);
+                for id in c.confirmed_replies.drain(..) {
+                    if let Some(worker) = &s.hq_worker
+                        && s.attention.questions.iter().any(|q| {
+                            q.id == id && q.asynchronous && q.kind == "question"
+                                && q.decision().is_none()
+                                && q.agent.as_deref() == Some(&c.owner)
+                                && Some(&q.target) == c.target.as_ref()
+                        })
+                        && let Err(error) = worker.resolve(&id)
+                    {
+                        resolution_error = Some(error.to_string());
+                    }
+                }
                 if reopening && c.first_unread.is_some() {
                     tx.scroll_center_in_instant(LOG, "chat-unread");
                 }
@@ -581,6 +599,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_after(delay);
         if c.revision != revision {
             tx.wake_after(Duration::ZERO)
+        }
+        if let Some(error) = resolution_error {
+            command_ui::navigation::set_feedback(s, error, tx);
         }
         return changed;
     }
@@ -692,7 +713,12 @@ fn open_request(s: &mut State, id: &str, tx: &mut Tx) {
     {
         toggle(s, tx);
     } else {
+        let reply = q.asynchronous && q.kind == "question" && q.decision().is_none();
+        s.chat.as_mut().unwrap().reply_to = reply.then(|| id.to_owned());
         index::panel(s, Panel::Request, tx);
+        if reply {
+            tx.focus_when_shown("compact-terminal-input", false);
+        }
     }
 }
 

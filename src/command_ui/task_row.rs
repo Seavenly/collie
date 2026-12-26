@@ -434,6 +434,12 @@ fn approval_preview(target: &Target, question: &Question, size: f32) -> El {
     .grow(1.0)
 }
 
+pub(crate) fn question_icon(size: f32) -> El {
+    rune::icon(&REPLY_ICON, size)
+        .color(color(Group::NeedsYou.tone()))
+        .shrink_by(0.0)
+}
+
 fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
     let first = tab.questions.oldest_question?;
     let count = tab.questions.questions;
@@ -445,9 +451,7 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
     Some(request_control(
         target,
         first,
-        rune::icon(&REPLY_ICON, size)
-            .color(color(Group::NeedsYou.tone()))
-            .shrink_by(0.0),
+        question_icon(size),
         &label,
         &format!("{label}\n{}", first.body),
     ))
