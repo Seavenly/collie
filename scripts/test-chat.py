@@ -1,5 +1,6 @@
 """Real Rex and Collie Server, with private provider logs and a recording terminal."""
 
+import base64
 import json
 import shlex
 import shutil
@@ -237,6 +238,7 @@ time.sleep(40)
     assert (root / "sent").read_text() == "Please verify recovery.", (
         "Wrong terminal input"
     )
+    assert (captures / provider / "original.png").read_bytes() == base64.b64decode(image)
     prompt = shlex.split((root / "sent.image").read_text())
     assert prompt[:-1] == ["Inspect", "this", "image"]
     uploaded = Path(prompt[-1])

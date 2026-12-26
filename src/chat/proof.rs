@@ -438,6 +438,26 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, "chat-image-next")?;
     wait(rt, |s| s.chat.as_ref().and_then(|c| c.image.as_ref()).is_some_and(|im| im.pixels.is_some()))?;
     screenshot(rt, &dir.join("image-viewer.png"))?;
+    tap(rt, "chat-image-save")?;
+    let (kind, options) = rt.file_dialog().context("Image destination")?;
+    ensure!(kind == rune::FileDialogKind::Save
+        && options.file_name.as_deref().is_some_and(|name| name.ends_with("-2.png")));
+    rt.resolve_file_dialog_handle(None)?;
+    step(rt);
+    ensure!(rt.find("chat-image-save").is_some());
+    let destination = dir.join("original.png");
+    tap(rt, "chat-image-save")?;
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_path(&destination)))?;
+    wait(rt, |s| s.chat.as_ref().and_then(|c| c.image.as_ref()).is_some_and(|im| im.saved))?;
+    screenshot(rt, &dir.join("image-saved.png"))?;
+    rt.key(rune::Key::Left.into());
+    step(rt);
+    wait(rt, |s| s.chat.as_ref().and_then(|c| c.image.as_ref())
+        .is_some_and(|im| im.index == 0 && im.pixels.is_some() && !im.saved)).context("Previous image key")?;
+    rt.key(rune::Key::Right.into());
+    step(rt);
+    wait(rt, |s| s.chat.as_ref().and_then(|c| c.image.as_ref())
+        .is_some_and(|im| im.index == 1 && im.pixels.is_some())).context("Next image key")?;
     tap(rt, "chat-image-close")?;
     screenshot(rt, &dir.join("history.png"))?;
     file_download(rt, dir)?;

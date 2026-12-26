@@ -2342,11 +2342,13 @@ pub(crate) fn showing_sidebar_archive_ages(s: &State) -> bool {
 }
 
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::chat::viewer_open(s) {
+        return crate::chat::image_key(s, event, tx);
+    }
     if s.connection_details.open
         || crate::review_ui::drafts::open(s)
         || s.task_cleanup.is_some()
         || s.rex_details.is_some()
-        || crate::chat::viewer_open(s)
         || s.archive_retention.is_some()
         || s.decisions.is_some()
         || s.catch_up.is_some()

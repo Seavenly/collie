@@ -7,12 +7,17 @@ use crate::{
 };
 use collie::worker::download::Content;
 use rune::{El, col};
+use std::sync::{Arc, mpsc};
 
 pub(super) struct Image {
     offset: u64,
-    index: u8,
+    pub(super) index: u8,
     count: u8,
-    loading: Option<hq::chat::Pending<Content>>,
+    loading: Option<hq::chat::Pending<hq::chat::AttachmentImage>>,
+    original: Option<(Arc<[u8]>, &'static str)>,
+    saving: Option<mpsc::Receiver<bool>>,
+    pub(super) saved: bool,
+    error: Option<&'static str>,
     pub(super) pixels: Option<rune::Pixels>,
 }
 
@@ -20,6 +25,21 @@ pub(super) fn poll(c: &mut Chat, tx: &mut Tx) -> bool {
     let Some(image) = &mut c.image else {
         return false;
     };
+    if let Some(pending) = &image.saving {
+        match pending.try_recv() {
+            Err(TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(80));
+                return false;
+            }
+            Ok(true) => {
+                image.saved = true;
+                tx.announce("Image saved", rune::LiveRegion::Polite);
+            }
+            _ => image.error = Some("Couldn’t save the image. Choose a different destination."),
+        }
+        image.saving = None;
+        return true;
+    }
     let Some(pending) = &image.loading else {
         return false;
     };
@@ -28,14 +48,95 @@ pub(super) fn poll(c: &mut Chat, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis(80));
             return false;
         }
-        Ok(Ok(Content::Image {
-            width,
-            height,
-            rgba,
-        })) => image.pixels = Some(rune::Pixels::from_rgba(width, height, rgba)),
+        Ok(Ok(attachment)) => {
+            image.original = Some((attachment.original, attachment.extension));
+            if let Some(Content::Image {
+                width,
+                height,
+                rgba,
+            }) = attachment.preview
+            {
+                image.pixels = Some(rune::Pixels::from_rgba(width, height, rgba));
+            }
+        }
         _ => {}
     }
     image.loading = None;
+    true
+}
+
+fn save(s: &mut State, tx: &mut Tx) {
+    let Some(im) = s.chat.as_ref().and_then(|c| c.image.as_ref()) else {
+        return;
+    };
+    let Some((bytes, ext)) = &im.original else {
+        return;
+    };
+    let bytes = bytes.clone();
+    let options = rune::FileDialogOptions {
+        title: "Download image".into(),
+        file_name: Some(format!(
+            "collie-image-{}-{}.{}",
+            im.offset,
+            im.index + 1,
+            ext
+        )),
+        ..Default::default()
+    };
+    tx.pick_save_file(options, move |s: &mut State, result, tx| {
+        let Some(im) = s.chat.as_mut().and_then(|c| c.image.as_mut()) else {
+            return;
+        };
+        // Discard a stale picker result after navigation or visit replacement.
+        if im.saving.is_some()
+            || !im
+                .original
+                .as_ref()
+                .is_some_and(|(b, _)| Arc::ptr_eq(b, &bytes))
+        {
+            return;
+        }
+        let file = match result {
+            Ok(Some(file)) => file,
+            Ok(None) => return,
+            Err(_) => {
+                im.error = Some("Couldn’t choose a destination.");
+                return;
+            }
+        };
+        let (send, receive) = mpsc::channel();
+        im.saved = false;
+        im.error = None;
+        let task = std::thread::Builder::new()
+            .name("chat-image-save".into())
+            .spawn(move || {
+                let _ = send.send(file.write_bytes(&bytes).is_ok());
+            });
+        if task.is_ok() {
+            im.saving = Some(receive);
+            tx.wake_after(Duration::from_millis(50));
+        } else {
+            im.error = Some("Couldn’t start saving the image.");
+        }
+    });
+}
+
+pub(crate) fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods != Default::default() {
+        return false;
+    }
+    let Some(im) = s.chat.as_ref().and_then(|c| c.image.as_ref()) else {
+        return false;
+    };
+    let next = match event.key {
+        rune::Key::Left => im.index.saturating_sub(1),
+        rune::Key::Right => (im.index + 1).min(im.count - 1),
+        _ => return false,
+    };
+    if next != im.index && !tx.key_repeat() {
+        let (offset, count) = (im.offset, im.count);
+        open(s, offset, next, count, tx);
+    }
     true
 }
 
@@ -65,6 +166,10 @@ fn open(s: &mut State, offset: u64, index: u8, count: u8, tx: &mut Tx) {
         count,
         loading,
         pixels: None,
+        original: None,
+        saving: None,
+        saved: false,
+        error: None,
     });
     tx.wake_after(Duration::from_millis(80));
 }
@@ -112,7 +217,9 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
 }
 
 pub(crate) fn viewer_open(s: &State) -> bool {
-    s.chat.as_ref().is_some_and(|c| c.image.is_some() && (c.archive || visible(s)))
+    s.chat
+        .as_ref()
+        .is_some_and(|c| c.image.is_some() && (c.archive || visible(s)))
 }
 
 pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
@@ -161,6 +268,19 @@ pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 .disable_action_if(index + 1 == count),
             );
     }
+    if im.original.is_some() {
+        let (label, icon) = if im.saving.is_some() {
+            ("Saving image", ActionIcon::Refreshing)
+        } else if im.saved {
+            ("Saved · Download again", ActionIcon::Check)
+        } else {
+            ("Download image", ActionIcon::Download)
+        };
+        bar = bar.child(
+            icon_button("chat-image-save", label, icon, touch, save)
+                .disable_action_if(im.saving.is_some()),
+        );
+    }
     bar = bar.child(controls::close_button("chat-image-close", touch, close).press_on_return());
     let area = col()
         .key("chat-image-area")
@@ -175,15 +295,26 @@ pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             controls::action_icon(ActionIcon::Refreshing, color(theme::LINK))
                 .label("Loading image"),
         )
+    } else if im.original.is_some() {
+        area.child(
+            ui::label("Preview unavailable. Download to view the original.")
+                .wrap()
+                .px(12.),
+        )
     } else {
-        area.child(chrome_button(
-            "chat-image-retry",
-            "Image unavailable · Retry",
-            false,
-            move |s, tx| open(s, offset, index, count, tx),
-        ))
+        area.child(
+            rune::row()
+                .items_center()
+                .gap(6.)
+                .child(ui::label("Image unavailable"))
+                .child(icon_button(
+                    "chat-image-retry",
+                    "Retry",
+                    ActionIcon::Refresh,
+                    touch,
+                    move |s, tx| open(s, offset, index, count, tx),
+                )),
+        )
     };
-    Some(crate::rex_ui::reader_frame(
-        bounds, title, bar, content, None, close,
-    ))
+    Some(crate::rex_ui::reader_frame(bounds, title, bar, content, im.error, close))
 }

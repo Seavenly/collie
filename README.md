@@ -1086,7 +1086,9 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   Tap a thumbnail above the draft to preview it or use its × to remove it.
   Collie includes the uploaded file path only when sending. Tap an image
   in conversation history to open it full screen. Use the arrows to browse
-  other images from the same message.
+  other images from the same message. Left and Right work on a keyboard.
+  Download saves the original PNG or JPEG, including when the preview is
+  scaled down.
   When a report is available, choose
   **Task report** from the Chat menu to preview it.
 - Delivery to Rex and a matching prompt in the provider log are separate

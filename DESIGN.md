@@ -376,7 +376,9 @@ Reserve monospace for code, patches and tool data.
 Keep attached images separate from editable text. Give each draft thumbnail
 its own preview and remove targets. Group transcript images in one horizontal
 strip with a numbered icon for each. Load only the selected image. Use the
-full-window reader and keep adjacent images one tap away. Closing a preview
+full-window reader and keep adjacent images one tap away. Its download
+control saves the original attachment and stays available even if the image
+exceeds the preview dimensions. Closing a preview
 must preserve the draft and the reading position.
 Collapse tool details, retain failures in quiet mode and pair outputs by call.
 Use the theme’s link and error roles and preserve literal patch signs.

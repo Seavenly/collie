@@ -6,7 +6,7 @@ mod delivery;
 mod report;
 mod saved;
 pub(crate) use attachments::{attach, Attachment, draft_images, view as image_strip};
-pub(crate) use images::{viewer as image_viewer, viewer_open};
+pub(crate) use images::{navigate as image_key, viewer as image_viewer, viewer_open};
 mod images;
 mod index;
 mod panels;

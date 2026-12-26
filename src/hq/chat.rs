@@ -7,6 +7,12 @@ use collie_protocol::chat::Page;
 use std::{sync::mpsc, time::Duration};
 
 pub type Pending<T = Page> = mpsc::Receiver<Result<T, String>>;
+pub struct AttachmentImage {
+    pub original: std::sync::Arc<[u8]>,
+    pub extension: &'static str,
+    pub preview: Option<crate::worker::download::Content>,
+}
+
 type Response = ureq::http::Response<ureq::Body>;
 
 fn request<T: Send + 'static>(
@@ -101,7 +107,7 @@ impl Worker {
         generation: &str,
         offset: u64,
         index: u8,
-    ) -> Result<Pending<crate::worker::download::Content>> {
+    ) -> Result<Pending<AttachmentImage>> {
         let (client, url) = self.chat_url(agent, Some(generation))?;
         request(
             client,
@@ -113,7 +119,18 @@ impl Worker {
                     .with_config()
                     .limit(4 * 1024 * 1024)
                     .read_to_vec()?;
-                crate::worker::download::decode(&bytes)
+                let extension = match image::guess_format(&bytes)? {
+                    image::ImageFormat::Png => "png",
+                    image::ImageFormat::Jpeg => "jpg",
+                    _ => anyhow::bail!("Unsupported attachment"),
+                };
+                // An image can exceed the decoder's dimension limit yet still
+                // be safe to download. Never export the scaled preview.
+                Ok(AttachmentImage {
+                    preview: crate::worker::download::decode(&bytes).ok(),
+                    original: bytes.into(),
+                    extension,
+                })
             },
         )
     }
