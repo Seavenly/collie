@@ -568,7 +568,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    project folder. You can compose an optional multiline first message for
    either provider. **Command-Return** starts the task. If Codex opens at an
    empty prompt, it can defer saving the conversation until the first message.
-   Send that message in Terminal to register the task for Chat and Archive.
+   When Rex identifies the idle Collie launcher, you can send that first
+   message directly in Chat. The conversation and Archive controls become
+   available once Codex registers the task.
    Choose **Shell** or press **Ctrl-T** in the dialog to open a plain terminal
    in the selected folder. With the terminal prefix enabled, **Ctrl-A** then
    **Shift-C** opens the terminal dialog directly.
@@ -1102,7 +1104,7 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   other provider or an existing task on the same server.
 - Two or more adjacent calls with results can share a row such as
   **2 reads · 1 search**. Counts refer to calls, including repeated reads.
-  Tap the row to see each tool, then tap a tool for its input and output.
+  Tap the stacked layers row to see each tool, then tap a tool for its input and output.
   For long results and patches, use the section arrows. **Load full detail**
   retrieves the longer version of an abbreviated tool record on demand.
   Edits, reported failures, images and calls awaiting a result stay separate.

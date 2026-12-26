@@ -82,9 +82,16 @@ Data Saver with a fresh visit. On Android, share a URL and multiple files
 from another app on cold and warm starts. Cancel, retry and verify only
 the selected task receives a draft. Check that HTML still opens directly.
 
+Inspect `chat-before-registration.png` for the first-message composer.
+In a fresh Collie-launched Codex task with no initial prompt, send from
+Chat. Confirm the message appears once after registration and the view
+stays in Chat. A plain shell named Codex must not enable this action.
+
 Inspect the demo captures `chat-tools-256.png`, `chat-tools-412.png`,
 `chat-tools-1380.png` and `chat-tool-detail.png`. Repeated reads and searches
 should share one row. A failed command and an unmatched call stay separate.
+Check for transparent rows, a layers icon on groups and operation icons
+on single calls. Only expanded details should have a shaded background.
 Nested Codex listings should appear alongside the generic call count.
 Opaque calls should show their script only after expansion. Check that Find
 reveals the matching output even with tools hidden.
