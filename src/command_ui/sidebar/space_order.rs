@@ -194,7 +194,6 @@ pub(super) fn more(s: &State, session: &str, height: f32) -> El {
     })
     .size(height, height)
     .shrink_by(0.)
-    .label("Space actions")
     .help("Space actions")
 }
 

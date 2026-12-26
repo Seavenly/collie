@@ -47,6 +47,9 @@ fn inventory(s: &State, session: &str, closed: &[Pane]) -> Result<Vec<Pane>, Str
             continue;
         }
         let owner = tab.agent;
+        if owner.is_none() && !tab.block.warning.is_empty() {
+            return Err(format!("Can’t verify “{}”. Reconnect and try again.", tab.title()));
+        }
         if owner.is_some_and(|agent| agent.background_viewer) {
             return Err(format!(
                 "Close the viewer for “{}” or move it to another Space first. Its background job will keep running.",

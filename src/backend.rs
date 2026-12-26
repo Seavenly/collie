@@ -670,14 +670,21 @@ impl Backend {
             let blocks = reply.get_mut("blocks").context("Missing Rex blocks")?.take();
             let blocks: Vec<Block> = serde_json::from_value::<Option<_>>(blocks)?.unwrap_or_default();
             anyhow::ensure!(
-                blocks.len() == shells.len() && blocks.iter().all(|block| {
-                    block.terminal() && shells.contains(&block.block_id)
-                        && !block.statuses.iter().any(|r| matches!(r.application(), "codex" | "claude" | "claude-code"))
-                }),
+                blocks.len() == shells.len()
+                    && blocks.iter().all(|b| b.terminal() && shells.contains(&b.block_id)),
                 "The contents of this Space changed. Review it before removing it."
             );
             let Some(block) = shells.pop() else { break };
-            self.close(&Target { session: session.into(), block }).await?;
+            // list_blocks only returns identity. Recheck provider status on the
+            // exact pane immediately before closing it, just as the catalog does.
+            let target = Target { session: session.into(), block };
+            let mut status = self.terminal_call(&target, "program_status", json!({})).await?;
+            let reports: Vec<ProgramStatus> = serde_json::from_value(status["records"].take())?;
+            anyhow::ensure!(
+                !reports.iter().any(|r| matches!(r.application(), "codex" | "claude" | "claude-code")),
+                "An agent started in this Space. Move it to another Space first."
+            );
+            self.close(&target).await?;
         }
         self.control.call("session.destroy", json!({"session_id": session})).await?;
         Ok(())

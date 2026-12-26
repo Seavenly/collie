@@ -1323,19 +1323,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             "PASS: hiding the Command inspector expands the live terminal at minimum window size"
         );
         prove_panes(&mut rt, dir)?;
-        command(
-            &mut rt,
-            "printf '\\033]7501;app=collie-proof:state=blocked:kind=question:msg=UmVhZHkgZm9yIHlvdXIgaW5wdXQ=\\007'; sleep 30",
-        )?;
-        wait(&mut rt, |s| {
-            s.snapshot
-                .sessions
-                .iter()
-                .flat_map(|s| &s.blocks)
-                .any(|b| b.block_id == target.block && b.activity() == "blocked")
-        })?;
-        screenshot(&mut rt, &dir.join("live.png"))?;
-        println!("PASS: structured agent attention appears in the actual Collie inspector");
+        if rt.find("space-filter").is_some() && rt.find("command-spaces-scroll").is_none() {
+            tap(&mut rt, "collapse-spaces")?;
+        }
         tap(&mut rt, "new-terminal")?;
         wait(&mut rt, |s| {
             s.snapshot.interactive
@@ -12280,6 +12270,21 @@ fn prove_finder(
         }
         wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| &frame.target == target))?;
         ensure!(focused(rt, "terminal"), "Previous task lost terminal focus");
+        if keyboard {
+            command(
+                rt,
+                "printf '\\033]7501;app=collie-proof:state=blocked:kind=question:msg=UmVhZHkgZm9yIHlvdXIgaW5wdXQ=\\007'",
+            )?;
+            wait(rt, |s| {
+                s.snapshot
+                    .sessions
+                    .iter()
+                    .flat_map(|s| &s.blocks)
+                    .any(|b| b.block_id == first.block && b.activity() == "blocked")
+            })?;
+            screenshot(rt, &dir.join("live.png"))?;
+            println!("PASS: structured agent attention appears in the actual Collie inspector");
+        }
     }
     println!("PASS Finder returns to the last live terminal by keyboard and tap");
     if std::env::var_os("COLLIE_TEST_COMMAND_PALETTE").is_some() {
@@ -12369,7 +12374,7 @@ fn prove_finder(
         step(rt);
     }
     ensure!(
-        focused(rt, &format!("space/{}", second.session)),
+        focused(rt, &sidebar_space_key(rt, &second.session)),
         "Focus shortcut did not reach the sidebar"
     );
     rt.key(app_chord('\\'));
@@ -12448,6 +12453,10 @@ fn prove_finder(
         focused(rt, "terminal"),
         "Finder result did not focus terminal"
     );
+    // Clear the simulated request before using the shell shortcut.
+    command(rt, "printf '\\033]7501;app=collie-proof:state=idle\\007'")?;
+    wait(rt, |s| s.snapshot.sessions.iter().flat_map(|space| &space.blocks)
+        .any(|b| b.block_id == first.block && b.activity() == "idle"))?;
     let tab = {
         let space = rt
             .state
@@ -12719,6 +12728,14 @@ fn prove_compact_sidebar(
     Ok(())
 }
 
+fn sidebar_space_key(rt: &Runtime<State>, session: &str) -> String {
+    if rt.find("space-filter").is_some() {
+        "space-filter".to_owned()
+    } else {
+        format!("space/{session}")
+    }
+}
+
 fn prove_panes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use crate::command_ui::pane_sizes::{Pane, width};
     let initial = width(&rt.state, Pane::Inspector);
@@ -12777,11 +12794,7 @@ fn prove_panes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         active(&pixels, width_px, terminal) && !active(&pixels, width_px, sidebar),
         "Terminal focus should paint only its workspace frame"
     );
-    let sidebar_target = if rt.find("space-filter").is_some() {
-        "space-filter".to_owned()
-    } else {
-        format!("space/{}", target.session)
-    };
+    let sidebar_target = sidebar_space_key(rt, &target.session);
     rt.update(|_, tx| tx.focus(sidebar_target, true));
     let (pixels, width_px) = capture(rt, &dir.join("command-sidebar-focus.png"))?;
     ensure!(
