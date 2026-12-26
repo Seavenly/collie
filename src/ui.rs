@@ -954,13 +954,13 @@ fn work_column(
             controls = controls.child(action(command_header::report_button(s, &target, false)
                 .px(if narrow { 4. } else { 8. }).h(26.)));
         }
-        if crate::chat::visible(s) {
+        if crate::chat::visible(s) && !crate::chat::launching(s) {
             controls = controls
                 .child(action(crate::chat::search_button(touch_controls)))
                 .child(action(crate::chat::menu_button(s, touch_controls)));
         }
         // On a cover display, Chat’s menu also offers Show terminal.
-        if !s.today.open && crate::chat::agent(s).is_some() && !(narrow && crate::chat::visible(s)) {
+        if !s.today.open && crate::chat::available(s) && !(narrow && crate::chat::visible(s) && !crate::chat::launching(s)) {
             controls = controls.child(action(crate::chat::button(s, narrow)));
         }
         let layout_in_menu = crate::command_ui::terminal_tools::layout_in_menu(s);
@@ -2568,8 +2568,7 @@ pub(crate) fn compact_composer(
             .is_some_and(|(draft_review, draft_target)| *draft_review == review && draft_target == target);
     let input_key = "compact-terminal-input";
     let submit_target = target.clone();
-    let chat_owner = (!review && crate::chat::visible(s))
-        .then(|| crate::chat::agent(s).map(|a| a.id.clone())).flatten();
+    let chat_owner = (!review).then(|| crate::chat::input_owner(s, target).map(str::to_owned)).flatten();
     let question_ready = move |s: &State| {
         if review {
             navigation::review_handoff_pending(s)
@@ -2587,7 +2586,7 @@ pub(crate) fn compact_composer(
             return;
         }
         if let Some(owner) = &chat_owner {
-            if !crate::chat::visible(s) || crate::chat::agent(s).is_none_or(|a| &a.id != owner) {
+            if crate::chat::input_owner(s, &submit_target) != Some(owner.as_str()) {
                 return;
             }
             if crate::chat::intercept(s, tx) || !crate::chat::ready(s) {
@@ -2619,7 +2618,7 @@ pub(crate) fn compact_composer(
                     s.snapshot.selected.as_ref() == Some(expected)
                         && s.snapshot.selection_ack == selection
                         && owner.as_ref().is_none_or(|id| crate::chat::ready(s)
-                            && crate::chat::agent(s).is_some_and(|a| a.id == *id)
+                            && crate::chat::input_owner(s, expected) == Some(id.as_str())
                             && !crate::chat::guarded(s))
                 }
             }),

@@ -310,7 +310,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     if terminal_commands && !s.today.open && !s.review.open && !s.epic.open
         && !s.show_notifications && visit.terminal.is_some()
     {
-        if crate::chat::agent(s).is_some() {
+        if crate::chat::available(s) {
             commands.push(command(
                 "chat-toggle",
                 if crate::chat::active(s) { "Return to terminal" } else { "Open chat" },

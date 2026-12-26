@@ -65,6 +65,8 @@ pub struct Block {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct ProgramStatus {
+    #[serde(default)]
+    pub owner: Option<ProgramOwner>,
     pub state: String,
     #[serde(default)]
     pub id: String,
@@ -81,6 +83,13 @@ pub struct ProgramStatus {
     pub kind: String,
     #[serde(default)]
     pub updated_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ProgramOwner {
+    pub name: String,
+    pub pid: u64,
 }
 
 impl ProgramStatus {

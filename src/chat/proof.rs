@@ -12,9 +12,17 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
     let target = state.snapshot.selected.clone().context("Demo terminal")?;
     state.attention.agents.retain(|a| a.target != target);
-    state.attention.agents.push(serde_json::from_value(serde_json::json!({
+    let registered = serde_json::from_value(serde_json::json!({
         "id":"chat-demo","cwd":"/workspace","provider":"codex","title":"Recover interrupted uploads","session":target.session,"block":target.block,"starting":false
-    }))?);
+    }))?;
+    let previous = state.snapshot.sessions[0].blocks[0].statuses.clone();
+    Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses = serde_json::from_value(serde_json::json!([{
+        "app":"codex","effective_app":"codex","state":"idle","owner":{"name":"collie-server","pid":1234}
+    }]))?;
+    let status = &mut Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0];
+    let owner = status.owner.take();
+    ensure!(!available(&state), "An app name alone must not enable Chat");
+    Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].owner = owner;
     state
         .compact_drafts
         .insert(target.clone(), TextEdit::new("Keep my notes"));
@@ -37,20 +45,28 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..10 {
         step(&mut rt);
     }
-    if rt.find("chat-toggle").is_some() {
-        tap(&mut rt, "chat-toggle")?;
-    } else {
-        tap(&mut rt, "terminal-actions")?;
-        tap(&mut rt, "terminal-chat")?;
-    }
-    ensure!(visible(&rt.state));
+    ensure!(rt.find("chat-toggle").is_some(), "New Codex launch has no Chat button before registration");
+    tap(&mut rt, "chat-toggle")?;
+    ensure!(visible(&rt.state) && rt.find("compact-terminal-input").is_some());
+    screenshot(&mut rt, &dir.join("chat-before-registration.png"))?;
+    const FIRST: &str = "Can we resume an upload after the phone switches networks?";
+    rt.update(|s, tx| {
+        sent(s, &target, FIRST, tx);
+        receipt(s, &target, FIRST, true);
+        Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses[0].state = "working".into();
+    });
+    for _ in 0..6 { step(&mut rt); }
+    ensure!(visible(&rt.state) && rt.find("chat-outgoing/0").is_some());
+    rt.update(move |s, _| {
+        Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses = previous;
+        s.attention.agents.push(registered);
+    });
+    for _ in 0..6 { step(&mut rt); }
+    ensure!(visible(&rt.state) && rt.state.chat.as_ref().unwrap().owner == "chat-demo");
+    ensure!(rt.state.compact_drafts[&target].text == "Keep my notes");
+    ensure!(rt.state.chat.as_ref().unwrap().outbox.len() == 1);
     let entries = [
-        (
-            Kind::User,
-            "",
-            "Can we resume an upload after the phone switches networks?",
-            "",
-        ),
+        (Kind::User, "", FIRST, ""),
         (
             Kind::Progress,
             "",
@@ -76,8 +92,13 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ];
     rt.update(move |s, _| {
         let c = s.chat.as_mut().unwrap();
+        let mut page = Page {
+            generation: "first".into(), start: 0, end: entries.len() as u64,
+            source_end: entries.len() as u64, newer: false,
+            entries: vec![], usage: Default::default(),
+        };
         for (index, (kind, title, body, call)) in entries.into_iter().enumerate() {
-            c.entries.push(Entry {
+            page.entries.push(Entry {
                 kind,
                 title: title.into(),
                 text: body.into(),
@@ -90,7 +111,10 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 recorded: false,
             });
         }
+        c.merge(page);
     });
+    let chat = rt.state.chat.as_ref().unwrap();
+    ensure!(chat.outbox.is_empty() && chat.entries.iter().filter(|e| e.text == FIRST).count() == 1);
     for _ in 0..8 {
         step(&mut rt);
     }

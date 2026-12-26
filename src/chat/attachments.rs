@@ -31,7 +31,7 @@ pub(crate) fn attach(
     pixels: Option<rune::Pixels>,
     tx: &mut Tx,
 ) -> bool {
-    if !visible(s) || !agent(s).is_some_and(|a| a.id == owner && a.target == *target) {
+    if input_owner(s, target) != Some(owner) {
         return false;
     }
     s.compact_drafts.entry(target.clone()).or_default();

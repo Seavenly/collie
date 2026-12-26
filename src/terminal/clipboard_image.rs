@@ -74,9 +74,7 @@ pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool 
 
 pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let revision = s.terminal_interaction_revision;
-    let owner = crate::chat::agent(s)
-        .filter(|a| crate::chat::visible(s) && &a.target == visit.target())
-        .map(|a| a.id.clone());
+    let owner = crate::chat::input_owner(s, visit.target()).map(str::to_owned);
     // Chat replaces the terminal surface. Its composer is the only valid
     // return target even when the image button was tapped before typing.
     let from_draft = owner.is_some() || super::picker_from_draft(s, tx);
@@ -101,7 +99,7 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
         }
         if let Some(id) = &owner
             && (!crate::chat::ready(s) || !hq_available(s, visit.target())
-                || crate::chat::agent(s).is_none_or(|a| &a.id != id))
+                || crate::chat::input_owner(s, visit.target()) != Some(id.as_str()))
         {
             navigation::set_feedback(s, "Reconnect to the same chat and select the image again.".into(), tx);
             return;
@@ -206,7 +204,7 @@ fn stage_image(
         navigation::set_feedback(s, "Connect to Collie Server to paste an image.".into(), tx);
         return;
     };
-    let chat_owner=crate::chat::agent(s).filter(|a|crate::chat::visible(s) && &a.target==visit.target()).map(|a|a.id.clone());
+    let chat_owner = crate::chat::input_owner(s, visit.target()).map(str::to_owned);
     let preview=chat_owner.is_some();
     let destination = worker.image_destination();
     let wake = wake.clone();

@@ -558,8 +558,50 @@ fn latest_button(c: &Chat, touch: bool) -> Option<El> {
         .border(1.,color(theme::BORDER)).pin(None,None,Some(10.),Some(8.)))
 }
 
+fn outgoing(mut list: El, c: &Chat) -> El {
+    for (i, m) in c.outbox.iter().enumerate() {
+        let (icon, label) = if m.delivered {
+            (ActionIcon::Terminal, "Delivered to terminal · Waiting for confirmation")
+        } else {
+            (ActionIcon::Refreshing, "Sending")
+        };
+        let status = Some(delivery_icon(icon, label));
+        let caption = attachments::without_uploads(&m.text, &m.images);
+        let card = col()
+            .key(format!("chat-outgoing/{i}"))
+            .w_full()
+            .min_w(0.)
+            .gap(4.)
+            .role("group")
+            .label(format!("You · {label}"));
+        let strip = c.target.as_ref().filter(|_| !m.images.is_empty()).map(|target| {
+            attachments::strip(
+                format!("chat-outgoing-images/{i}"),
+                &format!("chat-outgoing-image/{i}"),
+                &m.images,
+                target,
+                None,
+            )
+        });
+        list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));
+    }
+    list
+}
+
 pub(crate) fn body(s: &State, touch: bool) -> El {
     let c = s.chat.as_ref().unwrap();
+    if c.launching {
+        let mut list = col().key(LOG).w_full().grow(1.).min_h(0.)
+            .scroll(ScrollSpec::stick_bottom()).padding(10.).gap(6.);
+        if c.outbox.is_empty() {
+            list = list.child(ui::label(if ready(s) {
+                "Send a message to start chatting with Codex"
+            } else {
+                "Waiting for a live connection to send"
+            }).wrap());
+        }
+        return outgoing(list, c);
+    }
     let a = reader(s).unwrap();
     let inline = (c.panel == Panel::Request
         && s.expanded_terminal_draft.is_none()
@@ -806,32 +848,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         );
     }
     if !c.history && !c.archive {
-        for (i, m) in c.outbox.iter().enumerate() {
-            let (icon, label) = if m.delivered {
-                (ActionIcon::Terminal, "Delivered to terminal · Waiting for confirmation")
-            } else {
-                (ActionIcon::Refreshing, "Sending")
-            };
-            let status = Some(delivery_icon(icon, label));
-            let caption = attachments::without_uploads(&m.text, &m.images);
-            let card = col()
-                .key(format!("chat-outgoing/{i}"))
-                .w_full()
-                .min_w(0.)
-                .gap(4.)
-                .role("group")
-                .label(format!("You · {label}"));
-            let strip = c.target.as_ref().filter(|_| !m.images.is_empty()).map(|target| {
-                attachments::strip(
-                    format!("chat-outgoing-images/{i}"),
-                    &format!("chat-outgoing-image/{i}"),
-                    &m.images,
-                    target,
-                    None,
-                )
-            });
-            list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));
-        }
+        list = outgoing(list, c);
     }
     log = log.child(list);
     let mut body = col()

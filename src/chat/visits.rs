@@ -29,6 +29,9 @@ pub(crate) fn completed(s: &mut State, id: String, target: Target) {
 
 pub(super) fn save(s: &mut State, mode: Option<bool>) {
     let Some(c) = &s.chat else { return };
+    if c.launching {
+        return;
+    }
     let id = c.owner.clone();
     let mut v = c.visit.clone();
     if let Some(mode) = mode
@@ -59,6 +62,18 @@ pub(super) fn save(s: &mut State, mode: Option<bool>) {
         s.chat.as_mut().unwrap().visit = v.clone();
         CommandView::save_chat(s, scope, id, v);
     }
+}
+
+pub(super) fn open_launch(s: &mut State, owner: String, tx: &mut Tx) {
+    let Some(target) = s.snapshot.selected.clone() else { return };
+    let scope = s.command.chat_scope();
+    s.chat_routing.current = Some((scope.clone(), target.clone(), owner.clone()));
+    s.chat_routing.pending = false;
+    terminal::search::reset(s);
+    s.chat = Some(Chat {
+        scope, target: Some(target), owner, launching: true, ..Default::default()
+    });
+    tx.focus_when_shown("compact-terminal-input", false);
 }
 
 pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx: &mut Tx) {
@@ -136,7 +151,29 @@ pub(crate) fn route(s: &mut State, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    let current = agent(s).map(|a| (s.command.chat_scope(), a.target.clone(), a.id.clone()));
+    let launch = launch_owner(s);
+    let current = agent(s)
+        .map(|a| (s.command.chat_scope(), a.target.clone(), a.id.clone()))
+        .or_else(|| Some((s.command.chat_scope(), s.snapshot.selected.clone()?, launch.clone()?)));
+    // Adopt the registered owner in place. Keep the first send and its
+    // receipt until the provider confirms it. Never submit it a second time.
+    if let Some(a) = agent(s).filter(|a| a.provider == hq::Provider::Codex)
+        && let Some(c) = s.chat.as_ref().filter(|c| c.launching)
+        && c.scope == s.command.chat_scope()
+        && c.target.as_ref() == Some(&a.target)
+    {
+        let owner = a.id.clone();
+        let revision = a.phase_revision;
+        let c = s.chat.as_mut().unwrap();
+        c.owner = owner;
+        c.revision = revision;
+        c.launching = false;
+        s.chat_routing.current = current;
+        s.chat_routing.pending = false;
+        save(s, Some(true));
+        read_page(s, ReadPage::Next, tx);
+        return true;
+    }
     let changed = current != s.chat_routing.current;
     if changed {
         save(s, None);
@@ -163,6 +200,13 @@ pub(crate) fn route(s: &mut State, tx: &mut Tx) -> bool {
         return changed;
     }
     let restore = std::mem::take(&mut s.chat_routing.pending);
+    if let Some(owner) = launch {
+        if restore && !s.demo && s.command.chat_default() {
+            open_launch(s, owner, tx);
+            return true;
+        }
+        return changed;
+    }
     if notify {
         s.chat_routing.completion = None;
     }

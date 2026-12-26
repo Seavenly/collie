@@ -70,6 +70,7 @@ pub(crate) struct Chat {
     clock: u64,
     saved_at: Option<Instant>,
     owner: String,
+    launching: bool,
     target: Option<Target>,
     history: bool,
     queue_older: bool,
@@ -92,6 +93,45 @@ pub(crate) struct Chat {
     quiet: bool,
     stopped: Option<u64>,
     selected: Option<((u64, u32), String)>,
+}
+
+// Before Codex creates a conversation, Rex still identifies the live
+// Collie launcher. Never infer ownership from a tab label or terminal text.
+fn launch_owner(s: &State) -> Option<String> {
+    let target = s.snapshot.selected.as_ref()?;
+    if s.attention.agents.iter().any(|a| a.target == *target && a.archived_at.is_none())
+        || s.attention.questions.iter().any(|q| q.target == *target)
+    {
+        return None;
+    }
+    let block = crate::ui::terminal_for(s, target)?;
+    let [status] = block.statuses.as_slice() else { return None };
+    let owner = status.owner.as_ref()?;
+    if !block.warning.is_empty() || status.application() != "codex"
+        || owner.name != "collie-server" || owner.pid == 0
+    {
+        return None;
+    }
+    let id = format!("launch/{}", owner.pid);
+    // A working status can race ahead of registration after the first send.
+    let waiting = status.state == "working" && s.chat.as_ref().is_some_and(|c| {
+        c.launching && c.owner == id && c.target.as_ref() == Some(target)
+            && c.scope == s.command.chat_scope() && !c.outbox.is_empty()
+    });
+    (status.state == "idle" || waiting).then_some(id)
+}
+
+pub(crate) fn available(s: &State) -> bool {
+    agent(s).is_some() || launch_owner(s).is_some()
+}
+
+pub(crate) fn input_owner<'a>(s: &'a State, target: &Target) -> Option<&'a str> {
+    let c = s.chat.as_ref()?;
+    (visible(s) && c.target.as_ref() == Some(target)).then_some(c.owner.as_str())
+}
+
+pub(crate) fn launching(s: &State) -> bool {
+    s.chat.as_ref().is_some_and(|c| c.launching) && visible(s)
 }
 
 pub(crate) fn agent(s: &State) -> Option<&hq::Agent> {
@@ -122,7 +162,12 @@ pub(crate) fn active(s: &State) -> bool {
         && !s.review.open
         && s.chat.as_ref().is_some_and(|c| {
             !c.archive
-                && agent(s).is_some_and(|a| a.id == c.owner && Some(&a.target) == c.target.as_ref())
+                && c.target == s.snapshot.selected
+                && if c.launching {
+                    launch_owner(s).as_ref() == Some(&c.owner)
+                } else {
+                    agent(s).is_some_and(|a| a.id == c.owner)
+                }
         })
 }
 
@@ -160,11 +205,13 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
         tx.focus_when_shown("terminal", false);
     } else if let Some(a) = agent(s).cloned() {
         visits::open(s, a, true, false, tx);
+    } else if let Some(owner) = launch_owner(s) {
+        visits::open_launch(s, owner, tx);
     }
 }
 
 pub(crate) fn can_find(s: &State) -> bool {
-    (visible(s) || s.chat.as_ref().is_some_and(|c| c.archive && reader(s).is_some()))
+    ((visible(s) && !launching(s)) || s.chat.as_ref().is_some_and(|c| c.archive && reader(s).is_some()))
         && !viewer_open(s)
 }
 
@@ -240,7 +287,7 @@ impl ReadPage {
 
 fn read_page(s: &mut State, request: ReadPage, tx: &mut Tx) {
     let Some(c) = s.chat.as_mut() else { return };
-    if s.demo {
+    if s.demo || c.launching {
         return;
     }
     if c.pending.is_some() {
@@ -303,7 +350,9 @@ impl Chat {
             self.ack = None;
             self.reply_to = None;
             self.confirmed_replies.clear();
-            self.outbox.clear();
+            if !self.generation.is_empty() {
+                self.outbox.clear();
+            }
             self.attached.clear();
             self.index = Default::default();
             if self.mode().is_some() {
@@ -679,7 +728,11 @@ pub(crate) fn ready(s: &State) -> bool {
         })
         && s.chat
             .as_ref()
-            .is_some_and(|c| c.validated && !c.generation.is_empty() && c.error.is_none())
+            .is_some_and(|c| if c.launching {
+                c.outbox.is_empty()
+            } else {
+                c.validated && !c.generation.is_empty() && c.error.is_none()
+            })
         && terminal::can_input(s)
         && s.snapshot
             .frame
