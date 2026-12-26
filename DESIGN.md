@@ -428,7 +428,9 @@ question only after the provider records the reply. Ordinary messages
 leave questions alone. Keep terminal actions for real terminal prompts.
 
 Use the same muted icon and label color for routine individual and grouped
-tool calls. Reserve error color for failed operations.
+tool calls. Keep both rows transparent at rest. Use a stack of layers for
+groups and the operation icon for single calls. Shade only the expanded
+details. Reserve error color for failed operations.
 Pair outputs by call ID. Use a full-row disclosure with an operation icon
 and an accessible name. Group adjacent calls with results unless they
 include a reported failure, image, edit, plan, delegated work or search

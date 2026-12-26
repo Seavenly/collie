@@ -53,7 +53,7 @@ impl Operation {
     }
 }
 
-fn summary(batch: &[&Entry]) -> (ActionIcon, String) {
+fn summary(batch: &[&Entry]) -> String {
     let recorded = batch.iter().any(|e| e.recorded);
     let mut counts = Vec::with_capacity(5);
     for e in batch {
@@ -70,20 +70,16 @@ fn summary(batch: &[&Entry]) -> (ActionIcon, String) {
         counts.sort_by_key(|(op, _)| *op == Operation::Other);
     }
     match counts.as_slice() {
-        [(op, n)] => (op.icon(), op.count(*n)),
-        [(a, n), (b, m)] if *a != Operation::Other && *b != Operation::Other => (
-            ActionIcon::List,
-            format!("{} · {}", a.count(*n), b.count(*m)),
-        ),
-        _ if recorded => (
-            ActionIcon::List,
-            counts
-                .iter()
-                .map(|(op, n)| op.count(*n))
-                .collect::<Vec<_>>()
-                .join(" · "),
-        ),
-        _ => (ActionIcon::List, Operation::Other.count(batch.len())),
+        [(op, n)] => op.count(*n),
+        [(a, n), (b, m)] if *a != Operation::Other && *b != Operation::Other => {
+            format!("{} · {}", a.count(*n), b.count(*m))
+        }
+        _ if recorded => counts
+            .iter()
+            .map(|(op, n)| op.count(*n))
+            .collect::<Vec<_>>()
+            .join(" · "),
+        _ => Operation::Other.count(batch.len()),
     }
 }
 
@@ -95,7 +91,7 @@ fn disclosure(open: bool) -> El {
 }
 
 pub(super) fn group(batch: &[&Entry], open: bool, touch: bool) -> El {
-    let (icon, title) = summary(batch);
+    let title = summary(batch);
     let key = (batch[0].offset, batch[0].index);
     let members: Vec<_> = if open {
         batch.iter().map(|e| (e.offset, e.index)).collect()
@@ -127,7 +123,7 @@ pub(super) fn group(batch: &[&Entry], open: bool, touch: bool) -> El {
     .gap(7.)
     .px(8.)
     .child(disclosure(open))
-    .child(controls::action_icon(icon, color(theme::MUTED)))
+    .child(controls::action_icon(ActionIcon::Layers, color(theme::MUTED)))
     .child(
         text(title)
             .font(type_scale::control())
@@ -323,7 +319,7 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
     let action = chrome_button(
         &format!("chat-tool/{}/{}", key.0, key.1),
         "",
-        open,
+        false,
         move |s, tx| {
             tx.wake_after(Duration::ZERO);
             if let Some(c) = &mut s.chat
@@ -356,7 +352,7 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
     .child(
         text(summary)
             .font(type_scale::control())
-            .color(color(theme::TEXT))
+            .color(color(theme::MUTED))
             .truncate()
             .grow(1.)
             .min_w(0.),
@@ -365,11 +361,9 @@ pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touc
         .key(format!("chat-activity/{}/{}", key.0, key.1))
         .w_full()
         .min_w(0.)
-        .radius(5.)
-        .fill(color(theme::FIELD))
         .child(action);
     if open {
-        let mut detail = col().px(10.).py(8.).gap(4.).min_w(0.).w_full();
+        let mut detail = col().radius(5.).fill(color(theme::FIELD)).px(10.).py(8.).gap(4.).min_w(0.).w_full();
         if name != e.title && !e.title.is_empty() {
             detail = detail.child(ui::label(&e.title).wrap());
         }
