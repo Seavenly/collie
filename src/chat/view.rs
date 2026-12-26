@@ -280,25 +280,12 @@ fn prompt_surface(content: El) -> El {
             .radius(9.).px(12.).py(9.))
 }
 
-// Only resolve standalone, file-shaped code spans. Never probe a path on
-// the client. Opening a link still goes through the active Rex visit.
+// Inline code needs a directory component to distinguish it from ordinary text.
 fn file_reference(cwd: &str, value: &str) -> Option<String> {
-    use std::path::{Component, Path};
-    let path = Path::new(value);
-    if !value.contains('/')
-        || value.contains("//")
-        || value.starts_with('~')
-        || value
-            .chars()
-            .any(|c| !(c.is_alphanumeric() || "/._-".contains(c)))
-        || path.components().any(|c| c == Component::ParentDir)
-        || path.extension()?.is_empty()
-        || value.ends_with('/')
-    {
+    if !value.contains('/') {
         return None;
     }
-    let absolute = Path::new(cwd).join(path);
-    collie::terminal_screen::WebLink::file(&absolute).map(|link| link.url)
+    terminal::links::chat_file(cwd, value).map(|link| link.url)
 }
 
 fn message(

@@ -228,6 +228,38 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             "Image buttons should fill {strip:?}: {first:?} to {last:?}");
     }
     rt.set_viewport((412., 820.), 1.);
+    // A demo visit deliberately disables link activation. Use the fixture's online
+    // snapshot without a worker so we can inspect the exact requested Rex path.
+    let notice = rt.state.notice.clone();
+    rt.update(|s, _| s.demo = false);
+    for url in [
+        "file:///workspace/artifacts/navigation/workspace-390-command.png",
+        "artifacts/navigation/workspace-390-command.png",
+    ] {
+        rt.update(|s, tx| {
+            let message = s.chat.as_mut().unwrap().entries.last_mut().unwrap();
+            message.text = format!("[Preview the updated drawer]({url})");
+            tx.scroll_to_bottom_instant(LOG);
+        });
+        for _ in 0..5 {
+            step(&mut rt);
+        }
+        let (x, y) = rt.find(url).context("Rendered Markdown preview link")?;
+        rt.touch(42, rune::TouchPhase::Started, x, y, 0.);
+        rt.touch(42, rune::TouchPhase::Ended, x, y, 0.05);
+        for _ in 0..4 {
+            step(&mut rt);
+        }
+        ensure!(rt.elements().iter().any(|e| e.text.as_deref() ==
+            Some("/workspace/artifacts/navigation/workspace-390-command.png")),
+            "Tapping {url} should open the preview in the agent's working directory");
+        tap(&mut rt, "rex-close")?;
+    }
+    rt.update(|s, _| {
+        s.demo = true;
+        s.notice = notice;
+    });
+    println!("PASS tapping absolute and relative Markdown links selects the same Rex file");
     rt.update(|s,tx| {
         let c = s.chat.as_mut().unwrap();
         c.entries.retain(|e| matches!(e.kind,Kind::User|Kind::Assistant));
@@ -347,6 +379,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     tap(&mut rt, "chat-agents")?;
     ensure!(rt.state.chat.as_ref().unwrap().panel == Panel::Activity);
     tap(&mut rt, "chat-panel-done")?;
+    ensure!(rt.state.chat.as_ref().unwrap().panel == Panel::None, "Activity did not close");
     rt.update(|s, _| {
         s.attention
             .agents
@@ -1323,7 +1356,7 @@ fn interrupt_and_retry(
 }
 
 fn message_actions(rt: &mut rune::Runtime<State>, key: &str, touch: bool) -> Result<()> {
-    let (x, y) = rt.find(key).context("Message missing")?;
+    let (x, y) = rt.find(key).with_context(|| format!("Message missing: {key}"))?;
     if touch {
         rt.touch(2, rune::TouchPhase::Started, x, y, 1.0);
         for _ in 0..44 {

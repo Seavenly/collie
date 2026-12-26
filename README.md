@@ -1517,8 +1517,10 @@ usual behavior. Apps with hard-coded origins or ports may need adjustment.
 For static overviews, a task report works without a running server.
 
 **Preview or download a remote file.** Choose a `file:///` link or a recognized absolute
-artifact path such as `/tmp/result.png` or `/tmp/review.patch`. Use an explicit
-file URI for spaces and unusual names. Supported files open in a full-window
+artifact path such as `/tmp/result.png` or `/tmp/review.patch`. In a live Chat,
+Markdown links such as `[Preview](artifacts/result.png)` resolve from the
+agent's working directory on Rex. Use an absolute file URI for paths with
+spaces, unusual characters or parent directory steps. Supported files open in a full-window
 reader. Markdown uses Chat formatting, plain text stays selectable and
 images fit the available space without cropping. Pinch or use Ctrl + wheel
 to zoom around a detail, then drag to move around the image. Double-tap

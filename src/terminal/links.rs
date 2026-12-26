@@ -94,6 +94,25 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     open_default(s, &visit.terminal, &visit.link, tx);
 }
 
+/// Resolve concrete filenames on the task host without probing the client filesystem.
+pub(crate) fn chat_file(cwd: &str, value: &str) -> Option<WebLink> {
+    use std::path::{Component, Path};
+    let path = Path::new(value);
+    if value.contains("//")
+        || value.starts_with('~')
+        || value
+            .chars()
+            .any(|c| !(c.is_alphanumeric() || "/._-".contains(c)))
+        || path.components().any(|c| c == Component::ParentDir)
+        || path.extension()?.is_empty()
+        || value.ends_with('/')
+    {
+        return None;
+    }
+    let absolute = Path::new(cwd).join(path);
+    WebLink::file(&absolute)
+}
+
 /// Chat renders the same links as a terminal. Carry the selected visit through
 /// the normal report, localhost, session and remote-file checks.
 pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {
@@ -102,7 +121,13 @@ pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {
         navigation::set_feedback(s, "Reconnect to open this link.".into(), tx);
         return;
     }
-    let Some(link) = WebLink::parse(url).or_else(|| WebLink::file(std::path::Path::new(url))) else { return };
+    let Some(link) = WebLink::parse(url)
+        .or_else(|| WebLink::file(std::path::Path::new(url)))
+        .or_else(|| chat_file(&crate::chat::agent(s)?.cwd, url))
+    else {
+        navigation::set_feedback(s, "Can't open this link. Use a full URL or an absolute file path.".into(), tx);
+        return;
+    };
     let terminal = RoutedTerminal::Main(TerminalVisit::capture(s, target));
     if link.is_file() {
         crate::rex_ui::preview(s, terminal.target(), &link, tx);

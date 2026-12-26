@@ -160,6 +160,8 @@ on single calls. Only expanded details should have a shaded background.
 Nested Codex listings should appear alongside the generic call count.
 Opaque calls should show their script only after expansion. Check that Find
 reveals the matching output even with tools hidden.
+The demo checks that tapping a relative Markdown link and an absolute file URI
+opens the same path on the active agent’s Rex host.
 
 The live check uses disposable Rex and Collie Server instances, synthetic
 provider records and a recording process. Check both providers for history,
