@@ -255,6 +255,10 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
         if (!guidance.is_empty() || (primary && event == "UserPromptSubmit" && hook.eligible()?))
             && let Some(agent) = hook.agent.as_deref()
         {
+            // Already-running and implicitly registered sessions can miss SessionStart.
+            if event == "UserPromptSubmit" && briefs::explicit_only() {
+                text.push_str("Use collie-hq ask --decision for choices and missing input instead of request_user_input, request_user_input_async or AskUserQuestion. Keep permissions native. See collie-hq skill.\n");
+            }
             let pending = super::decisions::pending(&tx, agent)?;
             if !pending.is_empty() {
                 text.push_str(&format!(

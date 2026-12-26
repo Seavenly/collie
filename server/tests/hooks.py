@@ -43,6 +43,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
 def check(root, provider):
+    config = root / ".config/collie"
+    config.mkdir(parents=True)
+    (config / "turn-briefs.json").write_text('{"decision_inbox":false}')
     env = dict(HOME=str(root), PATH="/missing", COLLIE_HQ_STATE=str(root), PYTHONDONTWRITEBYTECODE="1",
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     session = str(uuid4())
@@ -271,7 +274,7 @@ def reply_parity(root, provider):
         home = root / ("rust" if native else "python")
         config = home / ".config/collie"
         config.mkdir(parents=True)
-        (config / "turn-briefs.json").write_text(json.dumps(dict(enabled=True, sources=["codex", "claude"])))
+        (config / "turn-briefs.json").write_text(json.dumps(dict(enabled=True, decision_inbox=False, sources=["codex", "claude"])))
         env = dict(HOME=str(home), PATH="/missing", COLLIE_HQ_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
                    **address)
         program = [SERVER] if native else [sys.executable, WORKER]

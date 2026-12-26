@@ -27,6 +27,10 @@ def get(uri=path, auth=token, **headers):
         connection.close()
 
 
+assert json.loads(get()[2])["decision_inbox"] is True
+config = root / ".config/collie"
+config.mkdir(parents=True, exist_ok=True)
+(config / "turn-briefs.json").write_text('{"decision_inbox":false}')
 assert get("/internal/runtime")[0] == 404
 assert get(auth="wrong", **{"If-None-Match": "*"})[0] == 404
 page = root / "notes.md"
@@ -241,7 +245,7 @@ verify_commands()
 def verify_dismissals():
     config = root / ".config/collie"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "turn-briefs.json").write_text(json.dumps({"enabled": True, "sources": []}))
+    (config / "turn-briefs.json").write_text(json.dumps({"enabled": True, "decision_inbox": False, "sources": []}))
     transcript = root / ".claude/projects/example/excerpt.jsonl"
     transcript.parent.mkdir(parents=True)
     entries = [

@@ -46,7 +46,7 @@ pub(super) fn settings() -> Result<Option<Settings>> {
     parse_settings(&configuration()?)
 }
 fn parse_settings(value: &Value) -> Result<Option<Settings>> {
-    if value["enabled"] != true || value["decision_inbox"] == true {
+    if value["enabled"] != true || super::inbox_enabled(value) {
         return Ok(None);
     }
     let option = |key: &str, fallback: &str| -> Result<String> {

@@ -583,6 +583,12 @@ async fn native_attention_and_missed_stop_survive_stalled_maintenance() -> Resul
     let root = support::tempdir()?;
     let dir = root.path();
     use std::os::unix::fs::PermissionsExt;
+    // This fixture verifies recovery of inferred questions on opted-out hosts.
+    fs::create_dir_all(dir.join(".config/collie"))?;
+    fs::write(
+        dir.join(".config/collie/turn-briefs.json"),
+        r#"{"decision_inbox":false}"#,
+    )?;
     let bin = dir.join("fixture-bin");
     fs::create_dir(&bin)?;
     let cli = bin.join("tuicr");

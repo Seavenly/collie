@@ -22,12 +22,16 @@ or folder.
 
 ## Publish outstanding decisions
 
-With the decision inbox enabled, before asking the user in chat for a
-choice or missing input needed for the work, publish each independent
-question once. This includes nonblocking requests at the end of a status
-update. Skip optional offers, rhetorical questions, tool approvals, and
-questions already captured by a native prompt. Keep working where possible.
+The decision inbox is on by default in tracked Claude and Codex sessions.
+Unless disabled, use `collie-hq ask --decision` first for each independent
+choice or missing input, including nonblocking questions in status updates.
+Use it instead of `request_user_input`, `request_user_input_async` or
+`AskUserQuestion` when you control how to ask. For free text omit both
+options and the recommendation. Verify the returned ID. Report delivery
+failures. Never duplicate a published question. Skip optional offers and
+rhetorical questions. Keep working where possible.
 
+Keep required provider prompts and approvals native.
 Collie Chat can answer a live provider permission request once when the
 user opts in. Leave approval to the user in Chat or Terminal. Never turn a
 permission request into a decision or send approval keys on the user's behalf.

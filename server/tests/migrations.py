@@ -219,7 +219,10 @@ with tempfile.TemporaryDirectory() as directory:
     payload = dict(hook_event_name="SessionStart", source="startup", cwd=directory, session_id=other)
     result = subprocess.run([binary, "codex-hook"], env=env, cwd=root, input=json.dumps(payload),
                             text=True, capture_output=True, timeout=20)
-    assert result.returncode == 0 and result.stdout == "{}\n", result.stderr
+    assert result.returncode == 0, result.stderr
+    context = json.loads(result.stdout)["hookSpecificOutput"]
+    assert context["hookEventName"] == "SessionStart"
+    assert "collie-hq ask --decision" in context["additionalContext"]
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == host["hq_schema"].VERSION
     with host["open_db"](root) as db:

@@ -117,7 +117,7 @@ fn writer() -> Option<Value> {
         return None;
     }
     let options: Value = serde_json::from_reader(file.take(65536)).ok()?;
-    if options["enabled"] != true {
+    if options["enabled"] != true || crate::terminal::hooks::briefs::inbox_enabled(&options) {
         return None;
     }
     let setting = |name: &str, default: &str| {

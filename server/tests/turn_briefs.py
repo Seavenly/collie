@@ -65,7 +65,7 @@ def until(check):
 
 def configure(name):
     tmp = settings.with_suffix(".new")
-    tmp.write_text(json.dumps(dict(enabled=True, provider=name, sources=[name], model="fixture")))
+    tmp.write_text(json.dumps(dict(enabled=True, decision_inbox=False, provider=name, sources=[name], model="fixture")))
     tmp.replace(settings)
 
 def agent(provider):

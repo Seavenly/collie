@@ -18,6 +18,10 @@ CLAUDE, CODEX = str(uuid4()), str(uuid4())
 
 def compare(home, native, main, linked):
     home.mkdir()
+    # Compare with the pre-inbox Python host in legacy mode.
+    config = home / ".config/collie"
+    config.mkdir(parents=True)
+    (config / "turn-briefs.json").write_text('{"decision_inbox":false}')
     tools = home / "bin"
     tools.mkdir()
     (tools / "git").symlink_to(shutil.which("git"))
@@ -164,11 +168,14 @@ hq_review.save_feed_cache(Path.home() / 'review-feed.json', settings.feed_key(),
     {'else/repo#9': {'key': 'else/repo#9', 'updated': 'now'}})
 """], cwd=Path(WORKER).parent, check=True, env=env)
 
-    def emit(turn, prompt):
+    def emit(turn, prompt, *, replay=False):
         payload = dict(hook_event_name="UserPromptSubmit", session_id=CODEX, cwd=str(home),
                        turn_id=turn, prompt=prompt)
         output = subprocess.check_output([SERVER, "codex-hook"], env=env, input=json.dumps(payload), text=True)
-        assert json.loads(output) == {}
+        if replay:
+            assert json.loads(output) == {}  # Duplicate turn
+        else:
+            assert "collie-hq ask --decision" in json.loads(output)["hookSpecificOutput"]["additionalContext"]
 
     emit("implicit", "No explicit SessionStart before this prompt")
     with sqlite3.connect(home / "attention.sqlite3") as db:
@@ -187,7 +194,7 @@ hq_review.save_feed_cache(Path.home() / 'review-feed.json', settings.feed_key(),
         assert role() == "org/repo#7"
         emit("linked", "/monitor-pr 9")
         assert role() == "else/repo#9"
-        emit("linked", "/review-flow org/other#3")
+        emit("linked", "/review-flow org/other#3", replay=True)
         assert role() == "else/repo#9"
         for i, prompt in enumerate((
             "/review-flow #7 #8", " /review-flow org/repo#7", "/review-flow #7 --focus",
@@ -227,7 +234,9 @@ def handoffs(home):
                                   text=True, input=json.dumps(payload), capture_output=True).stdout
 
         event = dict(hook_event_name="SessionStart", source="startup", session_id=identity, cwd=str(home))
-        settings.write_text('{"agent_handoffs":true,"enabled":false}')
+        settings.write_text('{"enabled":false}')
+        assert "collie-hq ask --decision" in run(provider + "-hook", payload=event)
+        settings.write_text('{"agent_handoffs":true,"enabled":false,"decision_inbox":false}')
         response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
         assert response["hookEventName"] == "SessionStart"
         assert "collie-hq update-task" in response["additionalContext"]
@@ -243,7 +252,7 @@ def handoffs(home):
         assert standing["handoff"]["summary"] == "Preserve the goal"
         assert standing["handoff"]["decisions"] == ["Keep the worker disabled"]
         assert run(provider + "-hook", payload=dict(event, source="fork")) == ("{}\n" if provider == "codex" else "")
-        settings.write_text('{"agent_handoffs":false}')
+        settings.write_text('{"agent_handoffs":false,"decision_inbox":false}')
         assert run(provider + "-hook", payload=dict(event, source="compact")) == ("{}\n" if provider == "codex" else "")
         assert run(provider + "-hook", payload=event) == ("{}\n" if provider == "codex" else "")
 

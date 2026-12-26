@@ -14,7 +14,8 @@ with tempfile.TemporaryDirectory() as folder:
     home = Path(folder).resolve()
     config = home / ".config/collie"
     config.mkdir(parents=True)
-    (config / "turn-briefs.json").write_text('{"agent_handoffs":true,"decision_inbox":true,"enabled":false}')
+    # Exercise both providers with no host configuration.
+    assert not (config / "turn-briefs.json").exists()
     env = dict(HOME=str(home), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(home),
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     def run(*args, payload=None, fail=False):
@@ -51,6 +52,7 @@ with tempfile.TemporaryDirectory() as folder:
 
             assert not context("compact")
             start = context("startup")
+            assert "request_user_input_async" in start and "AskUserQuestion" in start
             assert "MUST publish" in start and "collie-hq ask --decision" in start
             assert "collie-hq skill" in start and "collie-hq update-task" in start
             agent = db.execute("SELECT id FROM agent_sessions WHERE block=?", (env["REX_BLOCK"],)).fetchone()[0]
@@ -137,6 +139,7 @@ with tempfile.TemporaryDirectory() as folder:
             other = run("ask", "--decision", "--context", "Deploy", "Where?")
             prompt = dict(event, hook_event_name="UserPromptSubmit", turn_id=str(uuid4()), prompt="Test")
             reminder = run(provider+"-hook", payload=prompt)
+            assert "collie-hq ask --decision" in reminder
             assert other in reminder and q not in reminder, reminder
             # A mid-turn compaction must not reset activity, register a different
             # conversation or expose the pending decision to delegated work.

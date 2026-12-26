@@ -815,7 +815,8 @@ A session start requires a valid identity. Both providers ignore missing IDs
 on later events. Codex rejects a malformed ID string and Claude ignores it.
 
 The native turn brief monitor reads `turn-briefs.json` every two seconds.
-Generation stays off unless explicitly enabled. Claude is the default source.
+Generation requires both `"decision_inbox": false` and `"enabled": true`.
+Claude is the default source.
 Codex replies require an explicit source selection and a Codex writer also
 requires a model. Claude excerpts include recent prompts, agent text and
 short tool descriptions. The monitor excludes tool results, hidden notes and

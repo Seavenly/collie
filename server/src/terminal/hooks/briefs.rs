@@ -13,13 +13,19 @@ use std::{
     time::Duration,
 };
 
+pub(crate) fn inbox_enabled(config: &Value) -> bool {
+    config["decision_inbox"] != false
+}
+
 pub fn explicit_only() -> bool {
-    writer::configuration().is_ok_and(|c| c["decision_inbox"] == true)
+    writer::configuration().is_ok_and(|c| inbox_enabled(&c))
 }
 
 pub(super) fn agent_guidance() -> &'static str {
-    let config = writer::configuration().unwrap_or_default();
-    if config["decision_inbox"] == true {
+    let Ok(config) = writer::configuration() else {
+        return "";
+    };
+    if inbox_enabled(&config) {
         concat!(include_str!("inbox.txt"), include_str!("handoff.txt"))
     } else if config["agent_handoffs"] == true {
         include_str!("handoff.txt")

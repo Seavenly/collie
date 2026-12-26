@@ -1180,13 +1180,14 @@ on Mac also opens it directly. When you return to a session, the dialog
 highlights changes since you left it in this window. Visit times stay in
 memory. Open a linked PR or related live session directly from the dialog.
 
-To try agent-written handoffs on a Rex host, add `"agent_handoffs": true`
-to its `turn-briefs.json` (see below). This option is independent of the
+The decision inbox enables agent-written handoffs by default. To keep
+handoffs with the inbox off, add `"agent_handoffs": true` alongside
+`"decision_inbox": false` in the Rex host's `turn-briefs.json` (see below). This option is independent of the
 background writer's `enabled` flag. On the next tracked Claude or Codex
 start or resume, Collie asks the primary agent to use `collie-hq update-task`
 at meaningful milestones. Each call replaces the prior summary and its
 decisions. Existing conversations can publish immediately with the same
-command. Remove the flag to stop adding the instruction to new sessions.
+command. With the inbox off, remove the handoff flag to stop adding that instruction.
 
 ### Collie agent skill
 
@@ -1238,15 +1239,23 @@ current question, context, options and recommendation. Both views share
 one draft. A revision change prevents sending an outdated choice. **Close** dismisses the inbox.
 You can leave other decisions unanswered. **Send answer**
 queues the answer for acknowledgement. Drafts stay in this window and belong
-to the exact request revision. Native prompts always open in their terminal.
+to the exact request revision. In Chat, tap the reply bubble above the
+composer to open the pending question. For a Collie decision, choose
+**Write an answer** or **Review answer** to continue in the decision inbox.
+For a Codex background question, send from the opened question to resolve
+it once the reply appears in the transcript. A regular message leaves it
+open. Provider prompts that require terminal input still open in Terminal.
 **Dismiss** closes an explicit decision without recording an answer.
 
-On each Rex host, set `"decision_inbox": true` in
-`~/.config/collie/turn-briefs.json`. This enables agent handoffs, replaces
+The decision inbox is on by default for tracked Claude and Codex sessions.
+Set `"decision_inbox": false` in `~/.config/collie/turn-briefs.json` on a
+Rex host to opt out. With the inbox on, Collie enables agent handoffs, replaces
 the sidebar summaries with shortcuts, and skips both inference from replies
 and the background brief writer. No extra model runs on opening or switching.
-Start or resume Claude or Codex to load the instructions. The primary agent
-publishes only genuine decisions. It handles the dialogue in the existing
+Primary agents receive full instructions at start, resume and compaction,
+and a short reminder on the next user prompt. For choices and missing
+input they use Collie decisions in preference to provider question tools.
+Permissions and required provider prompts stay native. It handles the dialogue in the existing
 conversation. The host batches new follow-ups and submitted answers for each
 agent. Once the provider is idle and the live Rex prompt looks empty, Collie
 submits one fixed notice via Rex terminal input. The prompt hook lists IDs.
@@ -1298,6 +1307,7 @@ Collie configuration directory:
 
 ```json
 {
+  "decision_inbox": false,
   "enabled": true,
   "sources": ["claude", "codex"],
   "provider": "claude",
