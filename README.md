@@ -367,9 +367,10 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Use the **Spaces** disclosure to give Agents more room. It remembers its
    state per profile. On desktop, shell tabs remain above the terminal.
    Tracked Claude and Codex tasks move to **Working** after a prompt. An open
-   inbox decision keeps its solid reply bubble beside the working ring. Hover
-   for the question count or select the bubble to open the oldest question.
-   The red diamond returns when the turn ends if the decision is still open.
+   inbox decision or asynchronous Codex question keeps its solid reply bubble
+   beside the working ring. Hover for the question count or select the bubble
+   to open the oldest question. The red diamond returns when the turn ends
+   if a question or decision is still open.
    Terminal prompts and approvals still take priority. Otherwise a completed reply
    appears under **Done** until you open the task or click its terminal.
    The time beside a tracked task shows how long it has been working or how

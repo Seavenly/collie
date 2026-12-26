@@ -382,6 +382,8 @@ pub struct Question {
     pub review: Option<crate::review::Focus>,
     #[serde(default)]
     pub details: Option<QuestionDetails>,
+    #[serde(default)]
+    pub asynchronous: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

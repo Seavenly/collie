@@ -904,7 +904,8 @@ struct Questions<'a> {
 
 impl<'a> Questions<'a> {
     fn add(&mut self, question: &'a hq::Question) {
-        if question.decision().is_none()
+        if !question.asynchronous
+            && question.decision().is_none()
             && self.terminal_request.is_none_or(|old| question.created < old.created)
         {
             self.terminal_request = Some(question);
@@ -1206,7 +1207,7 @@ impl<'a> Catalog<'a> {
                     Some(Background::Shells { title }) => Some(title),
                     _ => None,
                 };
-                // Inbox decisions can span turns. Keep their question cue, but let
+                // Decisions and async prompts can span turns. Keep their cue, but let
                 // the active turn drive the status unless the terminal needs input.
                 let active_turn = phase == hq::AgentPhase::Working
                     || background == Some(hq::BackgroundPhase::Working);
