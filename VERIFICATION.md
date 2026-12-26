@@ -52,10 +52,10 @@ COLLIE_TEST_REMOVE_SPACE=1 COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-s
 ```
 
 With the same server build, verify provisioning on empty and populated hosts,
-reuse of an existing Default, and stable ownership after renaming and restarting.
+reuse of both `default` and `Default`, and stable ownership after renaming and restarting.
 
 ```sh
-for mode in fresh existing reuse; do
+for mode in fresh existing reuse legacy; do
   COLLIE_TEST_DEFAULT_SPACE="$mode" COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server" \
     python3 scripts/test-hq-sessions.py
 done

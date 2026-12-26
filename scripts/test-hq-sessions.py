@@ -604,8 +604,9 @@ module["main"]()
     defaults_test = os.environ.get("COLLIE_TEST_DEFAULT_SPACE")
     if defaults_test and not server:
         raise ValueError("Default Space checks require COLLIE_TEST_SERVER.")
-    if defaults_test == "reuse":
-        existing = rpc("session.create", {"label": "Default"})["session_id"]
+    default_label = "Default" if defaults_test == "legacy" else "default"
+    if defaults_test in ("reuse", "legacy"):
+        existing = rpc("session.create", {"label": default_label})["session_id"]
     if defaults_test == "existing" or (server and os.environ.get("COLLIE_TEST_REMOVE_SPACE")):
         existing = rpc("session.create", {"label": "Design"})["session_id"]
     service = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env)
@@ -624,9 +625,9 @@ module["main"]()
         def catalog():
             return {s["session_id"]: s["label"] for s in rpc("session.list", {})["sessions"]}
         expected = {existing: "Design"} if defaults_test == "existing" else {}
-        if defaults_test == "reuse":
+        if defaults_test in ("reuse", "legacy"):
             assert home == existing
-        assert catalog() == {**expected, home: "Default"}, catalog()
+        assert catalog() == {**expected, home: default_label}, catalog()
         assert not rpc("session.list_blocks", {"session_id": home})["blocks"]
         rpc("session.set_label", {"session_id": home, "label": "Home"})
         stop(service)

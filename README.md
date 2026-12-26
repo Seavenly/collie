@@ -390,8 +390,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Open **…** beside a Space in the picker, right-click it or hold it on touch.
    Choose **Rename space**, change its color for this profile, reorder it on
    Rex or choose **Set as default space**.
-   At startup, Collie Server reuses a Space named **Default** or creates
-   an empty one, even on a host with existing Spaces. It remembers the Rex
+   At startup, Collie Server creates an empty **default** Space or reuses
+   an existing **default** or **Default** Space. It remembers the Rex
    ID through renames and reordering. Existing agents and shells stay put.
    Each profile can override the host default. Older profiles adopt the host
    default on upgrade because they saved automatic and manual choices alike.

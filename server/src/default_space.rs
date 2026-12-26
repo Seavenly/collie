@@ -48,13 +48,18 @@ async fn ensure(root: &Path) -> Result<String> {
     {
         return rex::target("session", Some(id));
     }
-    let session = match sessions.iter().find(|s| s["label"] == "Default") {
+    // Prefer the current spelling, but reuse a pre-upgrade Space without renaming it.
+    let existing = sessions
+        .iter()
+        .find(|s| s["label"] == "default")
+        .or_else(|| sessions.iter().find(|s| s["label"] == "Default"));
+    let session = match existing {
         Some(s) => rex::target("session", s["session_id"].as_str())?,
         None => {
             let key = format!("collie-default-{}", saved.as_deref().unwrap_or("initial"));
             let result = rex::call(
                 "session.create",
-                json!({"label":"Default","idempotency_key":key}),
+                json!({"label":"default","idempotency_key":key}),
             )
             .await?;
             rex::target("session", result["session_id"].as_str())?
