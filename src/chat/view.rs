@@ -600,7 +600,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .gap(6.)
         .shrink_by(0.);
     if c.start > 0 {
-        let loading = c.earlier && c.pending.is_some();
+        let loading = c.request == ReadPage::Earlier && c.pending.is_some();
         list = list.child(
             chrome_button(
                 "chat-older",
@@ -610,7 +610,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                     "Load earlier messages"
                 },
                 false,
-                |s, tx| refresh(s, true, tx),
+                |s, tx| read_page(s, ReadPage::Earlier, tx),
             )
             .h(if touch { 44. } else { 30. }),
         );
@@ -740,7 +740,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     if c.history {
         list = list.child(
             chrome_button("chat-newer", "Load later messages", false, |s, tx| {
-                refresh(s, false, tx)
+                read_page(s, ReadPage::Next, tx)
             })
             .h(if touch { 44. } else { 30. }),
         );
@@ -781,20 +781,27 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             row()
                 .items_center()
                 .px(8.)
-                .py(6.)
+                .py(if touch { 0. } else { 3. })
                 .gap(6.)
                 .fill(color(theme::ERROR_PANEL))
                 .child(
                     text(error)
+                        .py(4.)
                         .wrap()
                         .grow(1.)
                         .min_w(0.)
                         .font(type_scale::control())
                         .color(color(theme::ERROR_TEXT)),
                 )
-                .child(chrome_button("chat-retry", "Retry", false, |s, tx| {
-                    refresh(s, false, tx)
-                })),
+                .child(
+                    icon_button(
+                        "chat-retry",
+                        if c.pending.is_some() { "Retrying" } else { "Retry" },
+                        if c.pending.is_some() { ActionIcon::Refreshing } else { ActionIcon::Refresh },
+                        touch,
+                        retry_page,
+                    ).disabled(c.pending.is_some()),
+                ),
         );
     }
     if c.archive {

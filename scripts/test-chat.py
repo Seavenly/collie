@@ -165,7 +165,7 @@ def run(app, server, captures, provider, root, stack):
                 header,
                 message("user", "Please verify recovery."),
                 *delegated,
-                *(message("assistant", f"Earlier check {i}") for i in range(105)),
+                *(message("assistant", f"Earlier check {i}") for i in range(315)),
                 prompt,
                 message("assistant", "Resume from the **last confirmed byte**."),
             ]

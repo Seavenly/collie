@@ -38,7 +38,7 @@ pub(super) fn save(s: &mut State, mode: Option<bool>) {
         && c.generation == v.generation
         && !c.search
         && c.panel == Panel::None
-        && c.jump.is_none()
+        && !matches!(c.request, ReadPage::Jump(_) | ReadPage::Latest)
     {
         v.reading = if c.away || c.history {
             c.anchor.or_else(|| c.entries.first().map(|e| e.offset))
@@ -86,7 +86,7 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
     if let Some(offset) = jump {
         super::jump(s, offset, tx);
     } else {
-        refresh(s, false, tx);
+        read_page(s, ReadPage::Next, tx);
         tx.scroll_to_bottom_instant(LOG);
     }
 }

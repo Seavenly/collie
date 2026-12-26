@@ -501,16 +501,32 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     .context("Earlier prompt")?;
     let prompt = &rt.state.chat.as_ref().unwrap().index.hits[1];
     let key = format!("chat-hit/{}/{}", prompt.offset, prompt.index);
+    interrupt_and_retry(rt, &key, dir, "jump")?;
+    wait(rt, in_early_history).context("Retry jump to older history")?;
+    for _ in 0..10 {
+        step(rt);
+    }
+    interrupt_and_retry(rt, "chat-latest", dir, "latest")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        !c.history && c.pending.is_none() && c.error.is_none()
+            && c.entries.last().is_some_and(|e| e.text.contains("last confirmed byte"))
+    })).context("Retry latest page")?;
+
+    let start = rt.state.chat.as_ref().unwrap().start;
+    ensure!(start > 0);
+    rt.update(|_, tx| tx.scroll_to_y(LOG, 0.));
+    for _ in 0..24 {
+        step(rt);
+    }
+    interrupt_and_retry(rt, "chat-older", dir, "older")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.start < start && c.pending.is_none() && c.error.is_none()
+    })).context("Retry earlier page")?;
+
+    tap(rt, "chat-find")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.index.hits.len() == 2))?;
     tap(rt, &key)?;
-    wait(rt, |s| {
-        s.chat.as_ref().is_some_and(|c| {
-            c.history
-                && c.entries
-                    .first()
-                    .is_some_and(|e| e.text == "Please verify recovery.")
-        })
-    })
-    .context("Jump to older history")?;
+    wait(rt, in_early_history).context("Jump to older history")?;
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Please verify recovery.".into()));
     step(rt);
@@ -584,6 +600,35 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         "PASS {provider} history, image viewer, picker, removal, attachment send, historical agent output, send from history, acknowledgement and terminal"
     );
     Ok(())
+}
+
+fn in_early_history(s: &State) -> bool {
+    s.chat.as_ref().is_some_and(|c| {
+        c.history && c.error.is_none() && c.entries.first()
+            .is_some_and(|e| e.text == "Please verify recovery.")
+    })
+}
+
+// Drop the transport for the tap only. The real server is available again
+// when Retry is pressed, so the next page verifies the requested direction.
+fn interrupt_and_retry(
+    rt: &mut rune::Runtime<State>, key: &str, dir: &Path, name: &str,
+) -> Result<()> {
+    let anchor = rt.state.chat.as_ref().unwrap().anchor;
+    let worker = rt.state.hq_worker.take();
+    tap(rt, key)?;
+    rt.state.hq_worker = worker;
+    step(rt);
+    ensure!(rt.find("chat-retry").is_some(), "Missing retry after interrupted {name}");
+    if name == "latest" {
+        for _ in 0..18 {
+            step(rt);
+        }
+        ensure!(rt.state.chat.as_ref().unwrap().anchor == anchor,
+            "A failed Latest request displaced the reader");
+    }
+    screenshot(rt, &dir.join(format!("interrupted-{name}.png")))?;
+    tap(rt, "chat-retry")
 }
 
 fn message_actions(rt: &mut rune::Runtime<State>, key: &str, touch: bool) -> Result<()> {

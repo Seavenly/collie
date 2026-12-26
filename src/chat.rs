@@ -44,7 +44,7 @@ pub(crate) struct Chat {
     visit: Visit,
     anchor: Option<u64>,
     viewport_top: f32,
-    jump: Option<u64>,
+    request: ReadPage,
     outbox: Vec<delivery::Outgoing>,
     ack: Option<(u64, u32)>,
     panel: Panel,
@@ -66,7 +66,6 @@ pub(crate) struct Chat {
     end: u64,
     source_end: u64,
     pending: Option<hq::chat::Pending>,
-    earlier: bool,
     due: Option<Instant>,
     revision: u64,
     error: Option<String>,
@@ -189,27 +188,71 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-fn refresh(s: &mut State, older: bool, tx: &mut Tx) {
-    let Some(chat) = s.chat.as_mut() else { return };
-    if chat.pending.is_some() || s.demo {
-        chat.queue_older |= older && !chat.earlier;
+// Keep the request until its page actually arrives. A retry after losing
+// the connection must use the same direction and destination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ReadPage {
+    #[default]
+    Next,
+    Earlier,
+    Latest,
+    Jump(u64),
+}
+
+impl ReadPage {
+    fn cursor(self, chat: &Chat) -> Option<(&str, u64, bool)> {
+        if chat.generation.is_empty() {
+            return None;
+        }
+        let offset = match self {
+            Self::Latest => return None,
+            Self::Earlier => chat.start,
+            Self::Next => chat.end,
+            Self::Jump(at) => at,
+        };
+        Some((&chat.generation, offset, self == Self::Earlier))
+    }
+}
+
+fn read_page(s: &mut State, request: ReadPage, tx: &mut Tx) {
+    let Some(c) = s.chat.as_mut() else { return };
+    if s.demo {
         return;
     }
-    let cursor = (!chat.generation.is_empty()).then_some((
-        chat.generation.as_str(),
-        if older { chat.start } else { chat.end },
-        older,
-    ));
-    chat.earlier = older;
-    chat.pending = s
-        .hq_worker
-        .as_ref()
-        .and_then(|w| w.chat_page(&chat.owner, cursor).ok());
-    if chat.pending.is_none() {
-        chat.error = Some("Connect Collie Server to read this conversation.".into());
-        chat.due = Some(Instant::now() + Duration::from_secs(8));
+    if c.pending.is_some() {
+        if c.request == request {
+            return;
+        }
+        if request == ReadPage::Earlier && c.request == ReadPage::Next {
+            c.queue_older = true;
+            return;
+        }
+    }
+    // A deliberate navigation replaces the previous receiver. Its late
+    // response must never move the reader away from the new destination.
+    c.request = request;
+    c.queue_older = false;
+    c.pending = s.hq_worker.as_ref().and_then(|w| {
+        w.chat_page(&c.owner, request.cursor(c)).ok()
+    });
+    if c.pending.is_none() {
+        c.error = Some(match request {
+            ReadPage::Jump(_) => "Reconnect to open this message.",
+            ReadPage::Latest => "Reconnect to load the latest messages.",
+            ReadPage::Earlier => "Reconnect to load earlier messages.",
+            ReadPage::Next => "Connect Collie Server to read this conversation.",
+        }.into());
+        let delay = Duration::from_secs(8);
+        c.due = Some(Instant::now() + delay);
+        tx.wake_after(delay);
     } else {
         tx.wake_after(Duration::from_millis(60));
+    }
+}
+
+fn retry_page(s: &mut State, tx: &mut Tx) {
+    if let Some(c) = &s.chat {
+        read_page(s, c.request, tx);
     }
 }
 
@@ -232,7 +275,7 @@ impl Chat {
             self.visit.marks.clear();
             self.visit.reading = None;
         }
-        if !self.earlier && self.jump.is_none() {
+        if matches!(self.request, ReadPage::Next | ReadPage::Latest) {
             if page.usage.model.is_some() {
                 self.usage.model = page.usage.model.take();
             }
@@ -258,8 +301,8 @@ impl Chat {
             self.acknowledge(&page);
         }
         let reset = replaced
-            || self.jump.is_some()
-            || (if self.earlier {
+            || matches!(self.request, ReadPage::Jump(_) | ReadPage::Latest)
+            || (if self.request == ReadPage::Earlier {
                 page.end != self.start
             } else {
                 page.start != self.end
@@ -277,7 +320,7 @@ impl Chat {
             self.history = false;
         }
         let changed = reset || !page.entries.is_empty() || self.start > page.start;
-        if self.earlier && !reset {
+        if self.request == ReadPage::Earlier && !reset {
             self.start = page.start;
             page.entries.append(&mut self.entries);
             self.entries = page.entries;
@@ -286,7 +329,7 @@ impl Chat {
             self.entries.extend(page.entries);
         }
         if changed {
-            self.trim_window(!reset && (self.earlier || (self.away && !self.history)));
+            self.trim_window(!reset && (self.request == ReadPage::Earlier || (self.away && !self.history)));
         }
         changed
     }
@@ -337,26 +380,15 @@ impl Chat {
 
 fn latest(s: &mut State, tx: &mut Tx) {
     if let Some(c) = &mut s.chat {
+        c.queue_older = false;
+        if c.history || matches!(c.request, ReadPage::Jump(_) | ReadPage::Earlier | ReadPage::Latest) {
+            // Keep the current passage visible until the tail actually arrives.
+            read_page(s, ReadPage::Latest, tx);
+            return;
+        }
         c.unread = 0;
         c.away = false;
         c.anchor = None;
-        c.jump = None;
-    }
-    if let Some(c) = &mut s.chat
-        && c.history
-    {
-        c.pending = None;
-        c.queue_older = false;
-        c.history = false;
-        c.earlier = false;
-        c.pending = s
-            .hq_worker
-            .as_ref()
-            .and_then(|w| w.chat_page(&c.owner, None).ok());
-        if c.pending.is_none() {
-            c.error = Some("Reconnect to load the latest messages.".into());
-        }
-        tx.wake_after(Duration::from_millis(60));
     }
     tx.scroll_to_bottom(LOG);
 }
@@ -417,18 +449,27 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(result) => result,
         };
         c.pending = None;
-        let mut changed = c.earlier;
+        let mut changed = c.request != ReadPage::Next || c.error.is_some();
         let delay = match result {
             Ok(page) => {
                 let newer = page.newer;
-                changed |= c.error.take().is_some();
-                let advancing = c.history && !c.earlier;
-                let jump = c.jump.filter(|_| c.generation == page.generation);
+                c.error = None;
+                if c.request == ReadPage::Latest {
+                    c.unread = 0;
+                    c.away = false;
+                    c.anchor = None;
+                    tx.scroll_to_bottom_instant(LOG);
+                }
+                let advancing = c.history && c.request == ReadPage::Next;
+                let jump = match c.request {
+                    ReadPage::Jump(at) if c.generation == page.generation => Some(at),
+                    _ => None,
+                };
                 changed |= c.merge(page);
                 if c.index.due.is_some() {
                     tx.wake_after(Duration::ZERO);
                 }
-                c.jump = None;
+                c.request = ReadPage::Next;
                 if let Some(at) = jump {
                     c.history = newer;
                     c.anchor = Some(at);
@@ -452,13 +493,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
             Err(error) => {
-                changed |= c.error.as_ref() != Some(&error);
+                changed = true;
                 c.error = Some(error);
                 Duration::from_secs(10)
             }
         };
         if std::mem::take(&mut c.queue_older) && c.start > 0 {
-            refresh(s, true, tx);
+            read_page(s, ReadPage::Earlier, tx);
             return true;
         }
         c.due = Some(now + delay);
@@ -468,13 +509,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return changed;
     }
-    if c.history || (c.archive && !c.generation.is_empty() && c.error.is_none()) {
+    if c.error.is_none() && (c.history || (c.archive && !c.generation.is_empty())) {
         return false;
     }
     if c.revision != revision || c.due.is_none_or(|t| now >= t) {
         c.revision = revision;
-        refresh(s, false, tx);
-        return s.chat.as_ref().is_some_and(|c| c.pending.is_none());
+        let retrying = c.error.is_some();
+        retry_page(s, tx);
+        return retrying || s.chat.as_ref().is_some_and(|c| c.pending.is_none());
     }
     false
 }
@@ -623,7 +665,7 @@ mod tests {
     fn history_window_can_be_read_both_ways_without_splitting_records() {
         let mut c = Chat::default();
         c.merge(page(100, 400));
-        c.earlier = true;
+        c.request = ReadPage::Earlier;
         let mut earlier = page(0, 100);
         let mut second = earlier.entries[99].clone();
         second.index = 1;
@@ -631,7 +673,7 @@ mod tests {
         c.merge(earlier);
         assert!(c.history);
         assert_eq!((c.start, c.end, c.entries.len()), (0, 299, 300));
-        c.earlier = false;
+        c.request = ReadPage::Next;
         c.merge(page(299, 399));
         assert_eq!((c.start, c.end), (100, 399));
         assert!(c.entries.iter().map(|e| e.offset).eq(100..399));

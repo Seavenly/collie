@@ -47,7 +47,10 @@ python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-serv
 The live check uses disposable Rex and Collie Server instances, synthetic
 provider records and a recording process. Check both providers for history,
 image decode, a historical subagent result and a jump back more than
-100 messages. Sending the same prompt from history must return to the
+300 messages. The live fixture temporarily detaches the HQ worker while
+opening a result, returning to Latest and paging backward. Retry must reach
+the intended page each time. A failed Latest must preserve the current
+passage. Sending the same prompt from history must return to the
 live end, acknowledge only the new prompt and show one response before
 returning to Rex. The server suite also exercises live permission
 hooks against mismatched IDs, repeat answers and handoff to Terminal.

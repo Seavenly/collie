@@ -289,28 +289,22 @@ pub(super) fn jump(s: &mut State, offset: u64, tx: &mut Tx) {
                 .find(|e| e.kind != Kind::Result && !e.call.is_empty() && e.call == result.call)
         })
         .map_or(offset, |e| e.offset);
-    c.anchor = Some(offset);
-    c.reveal_at(offset);
     tx.focus_when_shown(LOG, false);
     if c.entries.iter().any(|e| e.offset == offset) {
+        c.anchor = Some(offset);
+        c.reveal_at(offset);
+        if matches!(c.request, ReadPage::Jump(_) | ReadPage::Latest) {
+            c.pending = None;
+            c.request = ReadPage::Next;
+            c.error = None;
+        }
         tx.scroll_center_in_instant(LOG, format!("chat-row/{offset}"));
         return;
     }
     if c.generation.is_empty() {
         return;
     }
-    c.pending = s.hq_worker.as_ref().and_then(|w| {
-        w.chat_page(&c.owner, Some((&c.generation, offset, false)))
-            .ok()
-    });
-    if c.pending.is_none() {
-        c.error = Some("Reconnect to open this message.".into());
-        return;
-    }
-    c.jump = Some(offset);
-    c.earlier = false;
-    c.queue_older = false;
-    tx.wake_after(Duration::from_millis(50));
+    read_page(s, ReadPage::Jump(offset), tx);
 }
 
 pub(super) fn mark(s: &mut State, key: (u64, u32)) {
