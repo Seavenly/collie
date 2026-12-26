@@ -35,7 +35,6 @@ use crate::{
 #[derive(Default)]
 pub(super) struct View {
     pub open: bool,
-    pub(crate) updates: crate::updates::Updates,
     pub(crate) direct_updates: bool,
     copy: crate::ui::controls::CopyState,
     next_sample: Option<std::time::Instant>,
@@ -165,6 +164,7 @@ pub(crate) fn from_settings(s: &mut State, tx: &mut Tx, about: bool) {
 }
 
 pub(crate) fn close(s: &mut State) {
+    s.updates.dismiss();
     s.connection_details = View::default();
     #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);

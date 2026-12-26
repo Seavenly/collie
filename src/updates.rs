@@ -4,15 +4,13 @@ mod catalog;
 #[cfg(not(target_os = "android"))]
 mod desktop;
 mod host;
+mod panel;
 pub(crate) use host::SSH_COMMAND;
+pub(crate) use panel::panel;
 
-use crate::{
-    State, servers,
-    ui::{chrome_button, color, controls, divider, font, label, primary_button},
-    worker::Connection,
-};
+use crate::{State, servers};
 use catalog::Release;
-use rune::{El, Tx, col, row};
+use rune::Tx;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -36,7 +34,14 @@ fn target() -> &'static str {
 
 #[derive(Default)]
 pub(crate) struct Updates {
-    preview: bool,
+    next_check: Option<std::time::Instant>,
+    operation: Option<Receiver<Event>>,
+    queue: std::collections::VecDeque<Plan>,
+    active: Option<Plan>,
+    review: Vec<Plan>,
+    expanded: Option<String>,
+    result: String,
+    desktop_staged: bool,
     releases: Vec<Release>,
     rex: Option<String>,
     hosts: BTreeMap<String, (servers::Config, Result<host::Status, String>)>,
@@ -48,47 +53,156 @@ enum Event {
     Catalog(Result<Vec<Release>, String>),
     Rex(Option<String>),
     Host(String, servers::Config, Result<host::Status, String>),
-    Done(String),
+    #[cfg(not(target_os = "android"))]
+    Done(Result<String, String>),
 }
 type SendEvent = mpsc::Sender<Event>;
 
 fn state(s: &mut State) -> &mut Updates {
-    &mut s.connection_details.updates
+    &mut s.updates
+}
+
+#[derive(Clone)]
+struct Plan {
+    id: String,
+    name: String,
+    config: servers::Config,
+    request: Value,
+    expected: Option<String>,
+}
+
+impl Plan {
+    fn verified(&self, st: &host::Status) -> bool {
+        st.verified
+            && self.request["operation"]
+                .as_str()
+                .is_some_and(|id| st.operation.as_deref() == Some(id))
+            && !st.busy
+            && st.running.is_some()
+            && self
+                .expected
+                .as_ref()
+                .is_none_or(|v| Some(v) == st.running.as_ref())
+    }
+}
+
+const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+
+pub(crate) fn setup(s: &mut State) {
+    if !s.demo {
+        if s.command
+            .client_versions()
+            .first()
+            .is_none_or(|(_, v)| v != crate::CLIENT_VERSION)
+        {
+            crate::command_ui::CommandView::record_client_version(s);
+        }
+        s.updates.next_check = Some(std::time::Instant::now() + Duration::from_secs(15));
+    }
+}
+
+fn automatic(s: &mut State, tx: &mut Tx) {
+    let Some(next) = s.updates.next_check else {
+        return;
+    };
+    let remaining = next.saturating_duration_since(std::time::Instant::now());
+    if !remaining.is_zero() {
+        tx.wake_after(remaining);
+        return;
+    }
+    #[cfg(target_os = "android")]
+    if !crate::android_host::interest().visible {
+        return;
+    }
+    if crate::polling::current().saver
+        || s.connection_details.open
+        || s.updates.operation.is_some()
+        || s.updates.pending.is_some()
+    {
+        tx.wake_after(Duration::from_secs(60));
+        return;
+    }
+    check(s, None, tx);
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let u = state(s);
-    let Some(rx) = &u.pending else { return false };
+    automatic(s, tx);
     let mut changed = false;
-    loop {
+    while let Some(rx) = &s.updates.pending {
         match rx.try_recv() {
             Ok(Event::Catalog(result)) => match result {
                 Ok(releases) => {
-                    u.note = if releases.is_empty() {
+                    s.updates.note = if releases.is_empty() {
                         "No signed releases on this channel.".into()
                     } else {
                         String::new()
                     };
-                    u.releases = releases;
+                    s.updates.releases = releases;
                 }
-                Err(e) => u.note = format!("Couldn’t check GitHub Releases. {e}"),
+                Err(e) => s.updates.note = format!("Couldn’t check GitHub Releases. {e}"),
             },
-            Ok(Event::Rex(version)) => u.rex = version,
+            Ok(Event::Rex(version)) => s.updates.rex = version,
             Ok(Event::Host(id, config, result)) => {
-                u.hosts.insert(id, (config, result));
+                s.updates.hosts.insert(id, (config, result));
             }
-            Ok(Event::Done(text)) => u.note = text,
-            Err(mpsc::TryRecvError::Empty) => {
-                tx.wake_after(Duration::from_millis(150));
-                return changed;
+            #[cfg(not(target_os = "android"))]
+            Ok(Event::Done(_)) => unreachable!(),
+            Err(mpsc::TryRecvError::Empty) => break,
+            Err(mpsc::TryRecvError::Disconnected) => s.updates.pending = None,
+        }
+        changed = true;
+    }
+    changed |= poll_operation(s, start_next);
+    if s.updates.pending.is_some() || s.updates.operation.is_some() {
+        tx.wake_after(Duration::from_millis(150));
+    }
+    changed
+}
+
+fn poll_operation(s: &mut State, next: fn(&mut State)) -> bool {
+    let mut changed = false;
+    while let Some(rx) = &s.updates.operation {
+        match rx.try_recv() {
+            Ok(Event::Host(id, cfg, result)) => {
+                let busy = result.as_ref().is_ok_and(|st| st.busy);
+                let verified = result
+                    .as_ref()
+                    .is_ok_and(|st| s.updates.active.as_ref().is_some_and(|p| p.verified(st)));
+                s.updates.hosts.insert(id, (cfg, result));
+                if !busy {
+                    let name = s.updates.active.take().unwrap().name;
+                    s.updates.operation = None;
+                    if verified {
+                        if s.updates.queue.is_empty() {
+                            s.updates.result = format!("Verified {name} · Update complete");
+                        } else {
+                            next(s);
+                        }
+                    } else {
+                        s.updates.queue.clear();
+                        s.updates.result =
+                            format!("Stopped at {name}. Check server status before retrying.");
+                    }
+                }
             }
+            #[cfg(not(target_os = "android"))]
+            Ok(Event::Done(result)) => {
+                s.updates.desktop_staged = result.is_ok();
+                s.updates.result = result.unwrap_or_else(|e| format!("Desktop update failed. {e}"));
+                s.updates.operation = None;
+            }
+            Ok(_) => unreachable!(),
+            Err(mpsc::TryRecvError::Empty) => break,
             Err(mpsc::TryRecvError::Disconnected) => {
-                u.pending = None;
-                return true;
+                s.updates.operation = None;
+                s.updates.active = None;
+                s.updates.queue.clear();
+                s.updates.result = "Lost contact. Refresh to check the outcome.".into();
             }
         }
         changed = true;
     }
+    changed
 }
 
 fn spawn_host(s: &State, id: String, cfg: servers::Config, request: Value, tx: SendEvent) {
@@ -115,17 +229,27 @@ fn spawn_host(s: &State, id: String, cfg: servers::Config, request: Value, tx: S
 }
 
 pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
-    let previews = state(s).preview;
+    s.updates.dismiss();
+    if s.updates.operation.is_some() {
+        return;
+    }
+    let previews = s.command.update_preview();
     let (sender, rx) = mpsc::channel();
-    *state(s) = Updates {
-        preview: previews,
-        pending: Some(rx),
-        note: "Checking GitHub Releases…".into(),
-        ..Default::default()
-    };
+    let u = &mut s.updates;
+    u.pending = Some(rx);
+    u.releases.clear();
+    if let Some(id) = filter {
+        u.hosts.remove(id);
+    } else {
+        u.hosts.clear();
+    }
+    u.note = "Checking GitHub Releases…".into();
+    if !u.desktop_staged {
+        u.result.clear();
+    }
     if s.demo {
-        state(s).pending = None;
-        state(s).note = "Demo · No downloads or changes".into();
+        u.pending = None;
+        u.note = "Demo · No downloads or changes".into();
         for server in servers::list(s) {
             if let Ok(config) = servers::config(s, &server.id) {
                 state(s).hosts.insert(
@@ -136,6 +260,12 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
                             target: TARGETS[0].into(),
                             running: Some("0.1.10".into()),
                             recovery: Some("demo".into()),
+                            history: vec![host::Entry {
+                                at: 1798243200,
+                                previous: Some("0.1.9".into()),
+                                version: "0.1.10".into(),
+                                rollback: false,
+                            }],
                             ..Default::default()
                         }),
                     ),
@@ -146,9 +276,12 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
             "schema":1, "tag":"server-v0.1.11","commit":"a".repeat(40),
             "assets":[{"name":"collie-server-aaaaaaaaaaaa-x86_64-unknown-linux-gnu.tar.gz","sha256":"b".repeat(64),"bytes":13000000}]
         })).expect("demo release"));
+        state(s).releases[0].notes = "• Improved server recovery and workspace checks.".into();
         state(s).rex = Some("1.0.1".into());
         return;
     }
+    s.updates.next_check = Some(std::time::Instant::now() + INTERVAL);
+    tx.wake_after(INTERVAL);
     for server in servers::list(s) {
         if server.hq
             && server.enabled
@@ -170,42 +303,97 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     tx.wake_after(Duration::from_millis(100));
 }
 
-fn perform(s: &mut State, id: &str, rollback: bool, tx: &mut Tx) {
-    let u = &s.connection_details.updates;
-    let Some((cfg, Ok(status))) = u.hosts.get(id) else {
-        return;
-    };
-    if s.demo
-        || u.pending.is_some()
-        || !servers::is_enabled(s, id)
+fn plan(s: &State, id: &str, rollback: bool) -> Option<Plan> {
+    let u = &s.updates;
+    let (cfg, result) = u.hosts.get(id)?;
+    let status = result.as_ref().ok()?;
+    if !servers::is_enabled(s, id)
         || servers::config(s, id).as_ref().ok() != Some(cfg)
         || status.busy
     {
-        state(s).note = "Server changed. Check again.".into();
+        return None;
+    }
+    let (request, expected) = if rollback {
+        (
+            json!({"action":"rollback","current":status.running,"recovery":status.recovery.as_ref()?}),
+            None,
+        )
+    } else {
+        let r = u.server_release(status)?;
+        (
+            json!({"action":"install","tag":r.tag,"commit":r.commit,"asset":r.asset(&status.target)?,"current":status.running}),
+            Some(r.version().to_owned()),
+        )
+    };
+    Some(Plan {
+        id: id.into(),
+        name: servers::name(s, id).unwrap_or("Server").to_owned(),
+        config: cfg.clone(),
+        request,
+        expected,
+    })
+}
+
+fn eligible(s: &State) -> Vec<Plan> {
+    servers::list(s)
+        .into_iter()
+        .filter(|h| h.enabled && h.hq)
+        .filter_map(|h| plan(s, &h.id, false))
+        .collect()
+}
+
+fn start_next(s: &mut State) {
+    let Some(mut item) = s.updates.queue.pop_front() else {
+        return;
+    };
+    // Recheck profile identity, channel target and current version immediately
+    // before each restart, even if the dialog has since been closed.
+    if plan(s, &item.id, item.expected.is_none())
+        .is_none_or(|p| p.config != item.config || p.request != item.request)
+    {
+        s.updates.result = format!("{} changed. Check again.", item.name);
+        s.updates.queue.clear();
         return;
     }
-    let request = if rollback {
-        if status.recovery.is_none() {
-            return;
-        }
-        json!({"action":"rollback","current":status.running,"recovery":status.recovery})
-    } else {
-        let Some(release) = u.server_release(status) else {
-            return;
-        };
-        json!({"action":"install","tag":release.tag,"commit":release.commit,"asset":release.asset(&status.target),"current":status.running})
-    };
+    item.request["operation"] = json!(uuid::Uuid::new_v4().to_string());
     let (sender, rx) = mpsc::channel();
-    spawn_host(s, id.to_string(), cfg.clone(), request, sender);
-    let u = state(s);
-    u.pending = Some(rx);
-    u.confirm = None;
-    u.hosts.remove(id);
+    spawn_host(
+        s,
+        item.id.clone(),
+        item.config.clone(),
+        item.request.clone(),
+        sender,
+    );
+    s.updates.hosts.remove(&item.id);
+    s.updates.result = format!(
+        "Updating {} · {} remaining",
+        item.name,
+        s.updates.queue.len()
+    );
+    s.updates.operation = Some(rx);
+    s.updates.active = Some(item);
+}
+
+fn begin(s: &mut State, plans: Vec<Plan>, tx: &mut Tx) {
+    if s.demo || s.updates.operation.is_some() || plans.is_empty() {
+        return;
+    }
+    s.updates.dismiss();
+    s.updates.queue = plans.into();
+    start_next(s);
     tx.wake_after(Duration::from_millis(100));
 }
 
+fn perform(s: &mut State, id: &str, rollback: bool, tx: &mut Tx) {
+    if let Some(item) = plan(s, id, rollback) {
+        begin(s, vec![item], tx)
+    } else {
+        s.updates.result = "Server changed. Check again.".into();
+    }
+}
+
 fn device(s: &mut State, release: &Release, tx: &mut Tx) {
-    if s.demo || state(s).pending.is_some() || !release.newer(crate::CLIENT_VERSION) {
+    if s.demo || state(s).operation.is_some() || !release.newer(crate::CLIENT_VERSION) {
         return;
     }
     #[cfg(target_os = "android")]
@@ -224,11 +412,10 @@ fn device(s: &mut State, release: &Release, tx: &mut Tx) {
     {
         let release = release.clone();
         let (sender, rx) = mpsc::channel();
-        state(s).pending = Some(rx);
-        state(s).note = "Downloading and verifying Collie…".into();
+        state(s).operation = Some(rx);
+        state(s).result = "Downloading and verifying Collie…".into();
         std::thread::spawn(move || {
-            let result = desktop::install(&release)
-                .unwrap_or_else(|e| format!("Desktop update failed. {e}"));
+            let result = desktop::install(&release).map_err(|e| e.to_string());
             let _ = sender.send(Event::Done(result));
         });
         tx.wake_after(Duration::from_millis(150));
@@ -236,6 +423,26 @@ fn device(s: &mut State, release: &Release, tx: &mut Tx) {
 }
 
 impl Updates {
+    pub(crate) fn dismiss(&mut self) {
+        self.confirm = None;
+        self.review.clear();
+        self.expanded = None;
+    }
+    pub(crate) fn available(&self, s: &State) -> bool {
+        self.releases.iter().any(|r| {
+            !r.tag.starts_with("server-")
+                && r.newer(crate::CLIENT_VERSION)
+                && r.asset(target()).is_some()
+                && !self.desktop_staged
+        }) || self.hosts.iter().any(|(id, (cfg, status))| {
+            status
+                .as_ref()
+                .is_ok_and(|st| !st.busy && self.server_release(st).is_some())
+                && servers::is_enabled(s, id)
+                && servers::config(s, id).as_ref().ok() == Some(cfg)
+        })
+    }
+
     fn server_release(&self, status: &host::Status) -> Option<&Release> {
         let current = status.running.as_deref()?;
         self.releases.iter().find(|r| {
@@ -244,206 +451,122 @@ impl Updates {
     }
 }
 
-pub(crate) fn panel(s: &State, filter: Option<&str>, touch: bool) -> El {
-    let u = &s.connection_details.updates;
-    let height = if touch { 44. } else { 32. };
-    let mut body = col().w_full().gap(8.);
-    let mut buttons = row().w_full().gap(4.);
-    for (preview, name) in [(false, "Stable"), (true, "Preview")] {
-        let selected = preview == u.preview;
-        let id = filter.map(str::to_owned);
-        buttons = buttons.child(
-            chrome_button(&format!("updates-{name}"), name, selected, move |s, tx| {
-                if state(s).pending.is_none() {
-                    state(s).preview = preview;
-                    check(s, id.as_deref(), tx)
-                }
-            })
-            .grow(1.)
-            .h(height),
-        );
-    }
-    let scope = filter.map(str::to_owned);
-    let icon = if u.pending.is_some() {
-        controls::ActionIcon::Refreshing
-    } else {
-        controls::ActionIcon::Refresh
-    };
-    body = body.child(buttons.items_center().child(controls::icon_button(
-        "updates-refresh",
-        "Check again",
-        icon,
-        touch,
-        move |s, tx| {
-            if state(s).pending.is_none() {
-                check(s, scope.as_deref(), tx)
-            }
-        },
-    )));
-    let heading = |title: String| {
-        rune::text(title)
-            .font(font(14., 600.))
-            .color(color(crate::theme::TEXT))
-            .w_full()
-            .wrap_anywhere()
-    };
-    if !u.note.is_empty() {
-        body = body.child(label(&u.note).w_full().wrap_anywhere());
-    }
-    if filter.is_none() {
-        body = body
-            .child(divider())
-            .child(heading("This device".to_owned()))
-            .child(label(format!(
-                "Collie {}",
-                crate::connection_ui::display_version(s)
-            )));
-        if let Some(r) = u
-            .releases
-            .iter()
-            .find(|r| !r.tag.starts_with("server-") && r.asset(target()).is_some())
-        {
-            let release = r.clone();
-            if r.newer(crate::CLIENT_VERSION) && u.pending.is_none() {
-                body = body
-                    .child(label(format!(
-                        "{:.1} MB",
-                        r.asset(target()).unwrap().bytes as f64 / 1_000_000.
-                    )))
-                    .child(
-                        primary_button(
-                            "update-device",
-                            &format!("Update to {}", r.version()),
-                            move |s, tx| device(s, &release, tx),
-                        )
-                        .h(height),
-                    );
-            } else {
-                let detail = if r.version() == crate::CLIENT_VERSION {
-                    "Up to date".into()
-                } else {
-                    format!("Channel version · {}", r.version())
-                };
-                body = body.child(label(detail));
-            }
-        }
-    }
-    for host in servers::list(s)
-        .into_iter()
-        .filter(|h| filter.is_none_or(|id| id == h.id))
-    {
-        let id = host.id.clone();
-        body = body.child(divider()).child(heading(host.name));
-        if !host.enabled {
-            body = body.child(label("Disconnected"));
-            continue;
-        }
-        let running = s
-            .worker
-            .as_ref()
-            .and_then(|w| w.server_status(&id))
-            .and_then(|st| match st.connection {
-                Connection::Online(v) => Some(v),
-                _ => None,
-            });
-        let rex = match (running, u.rex.as_deref()) {
-            (Some(v), Some(latest))
-                if catalog::numeric(&v)
-                    .zip(catalog::numeric(latest))
-                    .is_some_and(|(a, b)| a < b) =>
-            {
-                format!("Rex {v} · {latest} available")
-            }
-            (Some(v), Some(latest)) => format!("Rex {v} · Stable {latest}"),
-            (Some(v), None) => format!("Rex {v} · Latest unavailable"),
-            _ if s.demo => "Rex 1.0.0 · 1.0.1 available".to_string(),
-            _ => "Rex · Offline".to_string(),
+#[cfg(all(test, feature = "desktop"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_confirmed_healthy_operation_can_advance_the_queue() {
+        let p = Plan {
+            id: "one".into(),
+            name: "VM".into(),
+            config: Default::default(),
+            request: json!({"operation":"abc"}),
+            expected: Some("1.2.3".into()),
         };
-        body = body.child(label(rex).w_full().wrap_anywhere());
-        if !host.hq {
-            body = body.child(label("Terminal only"));
-            continue;
-        }
-        let Some((_, result)) = u
-            .hosts
-            .get(&id)
-            .filter(|(cfg, _)| servers::config(s, &id).as_ref().ok() == Some(cfg))
-        else {
-            body = body.child(label(if s.demo {
-                "Collie Server 0.1.10"
-            } else if u.pending.is_some() {
-                "Checking Collie Server…"
-            } else {
-                "Check again for server status"
-            }));
-            continue;
+        let mut st = host::Status {
+            running: Some("1.2.3".into()),
+            verified: true,
+            operation: Some("abc".into()),
+            ..Default::default()
         };
-        let status = match result {
-            Ok(st) => st,
-            Err(e) => {
-                body = body.child(label(e).w_full().wrap_anywhere());
-                continue;
-            }
-        };
-        body = body.child(label(format!(
-            "Collie Server · {}",
-            status.running.as_deref().unwrap_or("Unavailable")
-        )));
-        if !status.message.is_empty() {
-            body = body.child(label(&status.message).w_full().wrap_anywhere());
-        }
-        if u.pending.is_some() || status.busy {
-            continue;
-        }
-        if let Some((_, rollback)) = u.confirm.as_ref().filter(|(key, _)| key == &id) {
-            let rollback = *rollback;
-            let action = if rollback {
-                "Restore previous server".to_owned()
-            } else {
-                format!("Install {}", u.server_release(status).unwrap().version())
+        assert!(p.verified(&st));
+        st.busy = true;
+        assert!(!p.verified(&st));
+        st.busy = false;
+        st.operation = Some("other".into());
+        assert!(!p.verified(&st));
+        st.operation = Some("abc".into());
+        st.verified = false;
+        assert!(!p.verified(&st));
+        st.verified = true;
+        st.running = Some("1.2.2".into());
+        assert!(!p.verified(&st));
+    }
+
+    #[test]
+    fn batch_waits_for_health_and_stops_on_failure_or_disconnect() {
+        for outcome in ["success", "wrong-version", "lost", "failed"] {
+            let mut s = crate::init();
+            let cfg = servers::Config::default();
+            let mut first = Plan {
+                id: "one".into(),
+                name: "one".into(),
+                config: cfg.clone(),
+                request: json!({"operation":"abc"}),
+                expected: Some("2.0.0".into()),
             };
-            body = body
-                .child(
-                    label("Collie Server will restart. Rex sessions stay open.")
-                        .w_full()
-                        .wrap_anywhere(),
-                )
-                .child(
-                    primary_button("updates-confirm", &action, move |s, tx| {
-                        perform(s, &id, rollback, tx)
-                    })
-                    .h(height),
-                )
-                .child(
-                    chrome_button("updates-cancel", "Cancel", false, |s, _| {
-                        state(s).confirm = None
-                    })
-                    .h(height),
-                );
-            continue;
-        }
-        if let Some(r) = u.server_release(status) {
-            let key = id.clone();
-            body = body.child(
-                primary_button(
-                    &format!("updates-install/{id}"),
-                    &format!("Update server to {}", r.version()),
-                    move |s, _| state(s).confirm = Some((key.clone(), false)),
-                )
-                .h(height),
-            );
-        }
-        if status.recovery.is_some() {
-            body = body.child(
-                chrome_button(
-                    &format!("updates-rollback/{id}"),
-                    "Roll back server",
-                    false,
-                    move |s, _| state(s).confirm = Some((id.clone(), true)),
-                )
-                .h(height),
+            s.updates.active = Some(first.clone());
+            first.id = "two".into();
+            s.updates.queue.push_back(first);
+            let (sender, rx) = mpsc::channel();
+            s.updates.operation = Some(rx);
+            let report = |status| Event::Host("one".into(), cfg.clone(), Ok(status));
+            sender
+                .send(report(host::Status {
+                    busy: true,
+                    ..Default::default()
+                }))
+                .unwrap();
+            poll_operation(&mut s, |_| panic!("advanced while busy"));
+            assert_eq!(s.updates.queue.len(), 1);
+            s.updates.dismiss();
+            if outcome != "lost" {
+                sender
+                    .send(report(host::Status {
+                        running: Some(
+                            if outcome == "wrong-version" {
+                                "1.0.0"
+                            } else {
+                                "2.0.0"
+                            }
+                            .into(),
+                        ),
+                        verified: outcome != "failed",
+                        operation: Some("abc".into()),
+                        ..Default::default()
+                    }))
+                    .unwrap();
+            }
+            drop(sender);
+            poll_operation(&mut s, |s| s.updates.active = s.updates.queue.pop_front());
+            assert!(s.updates.queue.is_empty());
+            assert_eq!(
+                s.updates.active.as_ref().map(|p| p.id.as_str()),
+                (outcome == "success").then_some("two")
             );
         }
     }
-    body
+
+    #[test]
+    fn pending_or_failed_peer_does_not_gate_a_ready_server() {
+        let mut s = crate::init();
+        s.demo = true;
+        servers::demo(&mut s);
+        let (_waiting, rx) = mpsc::channel();
+        s.updates.pending = Some(rx);
+        let release: Release=serde_json::from_value(json!({"schema":1,"tag":"server-v2.0.0","commit":"a".repeat(40),
+           "assets":[{"name":"collie-server-aaaaaaaaaaaa-x86_64-unknown-linux-gnu.tar.gz","bytes":1,"sha256":"b".repeat(64)}]})).unwrap();
+        s.updates.releases.push(release);
+        let st = host::Status {
+            running: Some("1.0.0".into()),
+            target: TARGETS[0].into(),
+            ..Default::default()
+        };
+        let cfg = servers::config(&s, "").unwrap();
+        s.updates.hosts.insert("".into(), (cfg, Ok(st.clone())));
+        assert_eq!(eligible(&s).len(), 1);
+        assert!(s.updates.available(&s));
+        let mac = servers::config(&s, "mac").unwrap();
+        s.updates
+            .hosts
+            .insert("mac".into(), (mac.clone(), Err("offline".into())));
+        assert_eq!(eligible(&s).len(), 1);
+        s.updates.hosts.insert("mac".into(), (mac, Ok(st)));
+        let plans = eligible(&s);
+        assert_eq!(plans.len(), 2);
+        s.updates.hosts.get_mut("mac").unwrap().0.host = "changed".into();
+        assert!(plan(&s, "mac", false).is_none());
+        assert_eq!(eligible(&s).len(), 1);
+    }
 }

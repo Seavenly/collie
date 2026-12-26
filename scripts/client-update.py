@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from urllib.request import urlopen
 
 ROOT = Path.home() / ".local/lib/collie-server"
@@ -67,8 +68,13 @@ def write(path, value):
     os.replace(tmp.name, path)
 
 
-def status(message, busy=True):
-    write(STATUS, json.dumps(dict(message=message, busy=busy)).encode())
+def status(message, busy=True, *, completed=None, operation=None):
+    # Keep history with the host, including upgrades from other clients.
+    history = json.loads(STATUS.read_bytes()).get("history", []) if STATUS.exists() else []
+    if completed:
+        history.insert(0, dict(at=int(time.time()), **completed))
+    write(STATUS, json.dumps(dict(message=message, busy=busy, history=history[:10],
+                                  operation=operation, verified=completed is not None)).encode())
 
 
 def recovery():
@@ -95,7 +101,7 @@ def inspect():
         with (WORK / "lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                info.update(busy=False, message="Update interrupted. Check recovery before retrying.")
+                info.update(busy=False, verified=False, message="Update interrupted. Check recovery before retrying.")
             except BlockingIOError:
                 pass
     info.update(target=target(), running=running(),
@@ -160,7 +166,11 @@ def execute(request):
             raise ValueError("Rollback selection changed. Check again.")
         status("Restoring previous server")
         subprocess.run([sys.executable, str(INSTALLER / "install-server.py"), "--rollback"], check=True)
-        status("Previous server restored", False)
+        restored = running()
+        if not restored:
+            raise ValueError("Could not verify restored server")
+        status("Previous server restored", False, operation=request.get("operation"), completed=dict(
+            previous=request["current"], version=restored, rollback=True))
         return
     if (request["action"] != "install" or not request["current"]
             or running() != request["current"] or (ROOT / "pending.json").exists()):
@@ -187,7 +197,8 @@ def execute(request):
                         "--binary", str(package / "collie-server")], check=True)
         if running() != expected:
             raise ValueError("Could not verify running version")
-        status("Verified Collie Server " + expected, False)
+        status("Verified Collie Server " + expected, False, operation=request.get("operation"), completed=dict(
+            previous=request["current"], version=expected, rollback=False))
 
 
 def start(request, source):

@@ -29,7 +29,12 @@ open, and `--from-app` repackages a Rune Rex bundle with its settings.
 ## Check for updates
 
 Open **Settings → Updates** or search Commands for **Check for updates**.
-Stable is the default. Preview includes prereleases for this check. Collie
+Stable is the default. Preview includes prereleases. Collie remembers your
+choice per profile. It checks shortly after startup and every six hours
+while open. Automatic checks wait while Android is in the background or
+Data saver is active. A dot beside Settings signals a Collie update.
+You can still check manually at any time. Downloads and restarts require
+your approval. Collie
 uses public GitHub Releases without a GitHub login or an SSH connection to
 a particular update host. Only packages with a matching signed manifest
 and platform are eligible.
@@ -40,6 +45,20 @@ installs or restarts Rex. Collie Server upgrades require a managed install,
 Python 3.10+, access to public GitHub downloads on the host and permission
 to execute the update helper over pinned Collie SSH or a local installation.
 Terminal-only and explicitly disconnected hosts are left alone.
+
+Open **Release notes** to read the GitHub release description. Device
+**Version history** shows when this profile first ran each recent version.
+Server **Update history** shows the last ten verified upgrades and restores
+on that host, with dates in UTC and current rollback availability.
+
+Each host becomes actionable as soon as its status and package are ready.
+When at least two servers have updates, **Update all servers** lists the
+eligible hosts and exact version changes for confirmation. A host still
+checking is excluded. Collie restarts one server at a time and verifies
+its running version before continuing. A failed check, lost connection
+or changed profile stops the queue. Completed upgrades remain installed.
+Closing the dialog keeps the queue running. Keep the client running for
+the whole batch. A server already updating can finish if the client exits.
 
 Review the version and confirm the service restart. If the client disconnects,
 reopen Updates to see the outcome. The managed installer checks compatibility
@@ -1831,7 +1850,7 @@ restore a layer, or move a live pane between tiled and floating layouts.
 Drag the top grip to move a floating layer or its bottom-right corner to
 resize it. With either grip focused, use the arrow keys and press **Escape**
 to return to the terminal.
-Automatic updates are future work.
+See [Check for updates](#check-for-updates) for release discovery and installation.
 The macOS packaging script produces a locally installable app.
 
 ## Compatibility and verification

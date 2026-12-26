@@ -1106,7 +1106,7 @@ fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
         .child(crate::ui::controls::settings_link(
             "settings-updates",
             "Updates",
-            "",
+            if s.updates.available(s) { "Available" } else { "" },
             control_height,
             |s, tx| {
                 crate::connection_ui::from_settings(s, tx, true);

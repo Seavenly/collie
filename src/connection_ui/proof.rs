@@ -163,6 +163,18 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "sidebar-settings")?;
     visible_controls(rt, &["settings-servers", "settings-about", "reduce-motion"])?;
     screenshot(rt, &dir.join("settings-desktop.png"))?;
+    tap(rt, "settings-updates")?;
+    tap(rt, "updates-all")?;
+    visible_controls(rt, &["updates-all-confirm", "updates-all-cancel"])?;
+    for _ in 0..5 { step(rt); }
+    screenshot(rt, &dir.join("updates-batch.png"))?;
+    tap(rt, "updates-all-cancel")?;
+    tap(rt, "connection-close")?;
+    ensure!(rt.state.updates.available(&rt.state));
+    tap(rt, "sidebar-settings")?;
+    screenshot(rt, &dir.join("updates-badge.png"))?;
+    rt.update(|s,_| s.updates=Default::default());
+    step(rt);
     tap(rt, "reduce-motion")?;
     ensure!(rt.state.command.reduce_motion());
     tap(rt, "reduce-motion")?;
@@ -620,6 +632,11 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "connection-check-updates")?;
     visible_controls(rt, &["updates-Stable", "updates-Preview"])?;
     screenshot(rt, &dir.join("updates.png"))?;
+    tap(rt, "updates-notes/")?;
+    screenshot(rt, &dir.join("updates-notes.png"))?;
+    tap(rt, "updates-history/")?;
+    screenshot(rt, &dir.join("updates-history.png"))?;
+    tap(rt, "updates-history/")?;
     tap(rt, "updates-install/")?;
     visible_controls(rt, &["updates-confirm", "updates-cancel"])?;
     screenshot(rt, &dir.join("update-confirm.png"))?;
@@ -627,10 +644,14 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "updates-rollback/")?;
     tap(rt, "updates-cancel")?;
     tap(rt, "updates-Preview")?;
+    ensure!(rt.state.command.update_preview());
     android_back(rt);
     android_back(rt);
     tap(rt, "settings-updates")?;
     visible_controls(rt, &["updates-Stable"])?;
+    ensure!(rt.state.command.update_preview());
+    tap(rt, "updates-Stable")?;
+    ensure!(!rt.state.command.update_preview());
     android_back(rt);
     tap(rt, "settings-servers")?;
     rt.update(|s, _| super::preview_device_actions(s));

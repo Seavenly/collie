@@ -473,6 +473,7 @@ Before publishing, run the release and recovery checks with disposable state.
 python3 scripts/test-release.py
 python3 scripts/test-cut-release.py
 python3 scripts/test-client-update.py
+python3 scripts/test-retry-release.py
 cargo test --locked --lib updates::
 cargo test --locked --lib updates::catalog::tests::live_discovery -- --ignored --nocapture
 ```
@@ -480,7 +481,10 @@ cargo test --locked --lib updates::catalog::tests::live_discovery -- --ignored -
 The last check reads public GitHub and Rex metadata. On a clean main checkout,
 use `scripts/release.sh all --dry-run` to check the planned tags. Inspect
 Settings → Updates, each server’s Updates page and the confirmation on a
-narrow screen. Verify changed frames before regenerating the reviewed set
+narrow screen. Check the Settings badge after closing Updates, notes,
+history, persistent channel selection and the batch host list. Confirm a
+busy or offline peer does not block a ready server and a failed health
+check prevents the next restart. Verify changed frames before regenerating the reviewed set
 as described in [the release guide](docs/releases.md). Test interruption
 and rollback with a disposable managed server. Verify that Rex stays online.
 

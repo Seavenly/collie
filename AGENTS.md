@@ -16,7 +16,8 @@ other reserved characters so the link works on older clients too.
 
 Use `./scripts/release.sh COMPONENT` for releases. Delegate builds and
 publication to GitHub Actions unless the user explicitly requests `--local`.
-Verify the resulting GitHub Release before announcing it. Never publish
+Check the current run attempt before retrying a queued release. Verify
+the resulting GitHub Release before announcing it. Never publish
 independent feeds or ad hoc builds. Keep compilation off mgmt.
 
 ## Agent-facing behavior

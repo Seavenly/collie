@@ -52,6 +52,10 @@ SCREENS = {
     "SERVER_UI": [
         ("servers-usage", "Agent usage · selected server"),
         ("updates", "Updates · available versions"),
+        ("updates-badge", "Settings · update available"),
+        ("updates-batch", "Updates · sequential server confirmation"),
+        ("updates-notes", "Updates · release notes"),
+        ("updates-history", "Updates · server history"),
         ("update-confirm", "Updates · restart confirmation"),
         ("servers-phone-195", "Server directory · narrow"),
         ("servers-desktop", "Server directory · desktop"),

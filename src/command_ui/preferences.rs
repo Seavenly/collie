@@ -226,6 +226,8 @@ pub(super) struct Preferences {
     pub interface_theme: crate::theme::Theme,
     pub usage_journal: bool,
     pub desktop_alerts: bool,
+    pub update_preview: bool,
+    pub client_versions: Vec<(u64, String)>,
     pub data_saver: bool,
     pub saver_metered_only: bool,
     pub reduce_motion: bool,
@@ -285,6 +287,8 @@ impl Default for Preferences {
             interface_theme: crate::theme::Theme::default(),
             usage_journal: false,
             desktop_alerts: false,
+            update_preview: false,
+            client_versions: Vec::new(),
             data_saver: false,
             saver_metered_only: false,
             reduce_motion: false,
@@ -562,6 +566,17 @@ mod tests {
     use super::*;
     use collie::worktree::DiffScope;
     use serde_json::json;
+
+    #[test]
+    fn update_preferences_round_trip_without_changing_old_profiles() {
+        let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!prefs.update_preview && prefs.client_versions.is_empty());
+        prefs.update_preview = true;
+        prefs.client_versions.push((123, "1.2.3".into()));
+        let read: Preferences = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(read.update_preview);
+        assert_eq!(read.client_versions, prefs.client_versions);
+    }
 
     #[test]
     fn report_workspaces_read_old_bookmarks_and_persist_exact_reading_positions() {

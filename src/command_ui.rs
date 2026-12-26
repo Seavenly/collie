@@ -134,6 +134,26 @@ pub(crate) fn recorder_failure(s: &State) -> Option<rune::El> {
 impl CommandView {
     pub(crate) fn reduce_motion(&self) -> bool { self.preferences.reduce_motion }
 
+    pub(crate) fn update_preview(&self) -> bool { self.preferences.update_preview }
+
+    pub(crate) fn set_update_preview(s: &mut State, preview: bool) {
+        Self::change(s, move |prefs| prefs.update_preview = preview);
+    }
+
+    pub(crate) fn client_versions(&self) -> &[(u64, String)] {
+        &self.preferences.client_versions
+    }
+
+    pub(crate) fn record_client_version(s: &mut State) {
+        let now = crate::ui::unix_time();
+        Self::change(s, move |prefs| {
+            if prefs.client_versions.first().is_none_or(|(_, v)| v != crate::CLIENT_VERSION) {
+                prefs.client_versions.insert(0, (now, crate::CLIENT_VERSION.into()));
+                prefs.client_versions.truncate(10);
+            }
+        });
+    }
+
     pub(crate) fn data_saver(&self) -> bool {
         self.preferences.data_saver
     }
@@ -2025,7 +2045,8 @@ pub(crate) fn sidebar(
             } else {
                 label("Waiting for Rex").truncate().min_w(0.)
             })).child(el().grow(1.)).child(crate::ui::chrome_button("sidebar-settings","Settings",false,shortcuts::open_settings)
-                 .h(sidebar::touch_target(touch_actions,28.)).px(5.)),
+                 .children(s.updates.available(s).then(|| crate::ui::dot("done").label("Update available")))
+                 .gap(4.).h(sidebar::touch_target(touch_actions,28.)).px(5.)),
         ]
     };
     let sidebar = col()

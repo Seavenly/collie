@@ -12,7 +12,20 @@ const BOOT: &str = "import sys;SOURCE=sys.stdin.readline();import json;SOURCE=js
 pub(crate) const SSH_COMMAND: &str = "python3 -I -c 'import sys,json;SOURCE=json.loads(sys.stdin.readline());exec(compile(SOURCE,\"collie-update\",\"exec\"))'";
 
 #[derive(Deserialize, Clone, Default)]
+pub(super) struct Entry {
+    pub at: u64,
+    pub previous: Option<String>,
+    pub version: String,
+    pub rollback: bool,
+}
+
+#[derive(Deserialize, Clone, Default)]
 pub(super) struct Status {
+    #[serde(default)]
+    pub history: Vec<Entry>,
+    #[serde(default)]
+    pub verified: bool,
+    pub operation: Option<String>,
     pub target: String,
     pub running: Option<String>,
     pub message: String,

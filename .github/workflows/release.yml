@@ -46,10 +46,12 @@ jobs:
           python3 scripts/test-cut-release.py
           python3 scripts/test-android-feed.py
           python3 scripts/test-client-update.py
+          python3 scripts/test-retry-release.py
   native:
     needs: verify
     if: inputs.component == 'desktop' || inputs.component == 'server'
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
     runs-on: ${{ matrix.runner }}

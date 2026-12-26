@@ -84,6 +84,7 @@ pub struct State {
     servers: servers::Manager,
     rex_forward: Option<bundle::RexForward>,
     local_rex_error: Option<String>,
+    updates: updates::Updates,
     connection_details: connection_ui::View,
     attention: hq::Attention,
     archive: Arc<hq::archive::Archive>,
@@ -1720,6 +1721,7 @@ fn init() -> State {
         servers: Default::default(),
         rex_forward: None,
         local_rex_error: None,
+        updates: Default::default(),
         connection_details: connection_ui::View::default(),
         attention: hq::Attention::default(),
         archive: Arc::default(),
@@ -1863,6 +1865,7 @@ fn setup(s: &mut State, waker: Waker) {
     if let Err(error) = s.command.setup(waker.clone()) {
         s.notice = format!("Couldn't start the Command settings writer: {error}");
     }
+    updates::setup(s);
     #[cfg(all(target_os = "android", feature = "android-client"))]
     {
         android_connection::setup(s, waker);

@@ -144,7 +144,13 @@ without production signing or publication.
 
 ## Recover a failed cut
 
-Fix transient problems and rerun `./scripts/release.sh COMPONENT --resume`
+GitHub Actions retries an unassigned hosted runner up to twice after a
+failed dispatch. Only jobs with the runner acquisition error and no started
+steps qualify. Successful matrix jobs are retained. Test failures, user
+cancellations and errors after signing or publication starts require review.
+Check the current run attempt and published assets before intervening.
+
+Fix remaining transient problems and rerun `./scripts/release.sh COMPONENT --resume`
 on the original tagged main commit. Include the same preview and builder
 flags. Check for an unpublished draft after an interrupted upload. Inspect
 it before any cleanup. For failures requiring code changes cut a new

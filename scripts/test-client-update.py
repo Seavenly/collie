@@ -33,7 +33,7 @@ class UpdateTest(unittest.TestCase):
                 f.size = len(content)
                 arc.addfile(f, io.BytesIO(content))
         self.data = data.getvalue()
-        self.request = dict(action="install", current="1.2.2", tag="server-v1.2.3", commit=self.commit,
+        self.request = dict(action="install", operation="fixture", current="1.2.2", tag="server-v1.2.3", commit=self.commit,
                             asset=dict(name=self.stem + ".tar.gz", bytes=len(self.data),
                                        sha256=hashlib.sha256(self.data).hexdigest()))
 
@@ -55,10 +55,11 @@ class UpdateTest(unittest.TestCase):
         work.mkdir()
         fn = update["execute"]
         with patch.dict(fn.__globals__, ROOT=self.home, WORK=work, STATUS=work/"status.json", INSTALLER=work/"installer",
-                        urlopen=self.download, running=unittest.mock.Mock(side_effect=["1.2.2","1.2.2","1.2.3","1.2.3"])):
+                        urlopen=self.download, running=unittest.mock.Mock(side_effect=["1.2.2","1.2.2","1.2.3","1.2.3","1.2.2"])):
             fn(self.request)
             self.assertTrue((work/"installer/install-server.py").is_file())
             self.assertIn("Verified", (work/"status.json").read_text())
+            self.assertEqual(json.loads((work/"status.json").read_text())["operation"], "fixture")
             record = self.home/"previous.json"
             record.write_text('{"before":{"current":null}}')
             self.assertIsNone(fn.__globals__["recovery"]())
@@ -69,6 +70,14 @@ class UpdateTest(unittest.TestCase):
             request["recovery"] = fn.__globals__["recovery"]()
             fn(request)
             self.assertIn("restored", (work/"status.json").read_text())
+            state = json.loads((work/"status.json").read_text())
+            self.assertTrue(state["verified"])
+            self.assertEqual([(i["version"], i["rollback"]) for i in state["history"]],
+                             [("1.2.2", True), ("1.2.3", False)])
+            fn.__globals__["status"]("Interrupted", False)
+            failed = json.loads((work/"status.json").read_text())
+            self.assertFalse(failed["verified"])
+            self.assertEqual(failed["history"], state["history"])
 
     def test_invalid_package(self):
         fn = update["fetch"]

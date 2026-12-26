@@ -15,7 +15,8 @@ check its help before retrying. Switching aliases can repeat an action.
 ## Releasing Collie
 
 In the Collie repository use `./scripts/release.sh COMPONENT` and verify
-the GitHub Actions run and published release. Add `--preview` for previews.
+the GitHub Actions run and published release. Allow automatic retries for
+unassigned hosted runners to finish before manually resuming a cut. Add `--preview` for previews.
 Use `--local` only on explicit request. Direct users to Check for updates
 and the exact tag. Do not create separate feeds or deploy to running hosts
 as part of publication. Rex checks are informational only.

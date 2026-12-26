@@ -167,6 +167,9 @@ settings before replacing the saved connection. **Back** discards the edits.
 
 Choose **Settings → Updates**, **About Collie → Check for updates** or
 search Commands for **Check for updates**. Select Stable or Preview.
+The choice persists. While the app is visible, Collie checks after launch
+and every six hours unless Data saver is active. A dot beside Settings
+indicates a Collie update. Open Release notes before choosing a download.
 The catalog is public and uses HTTPS. Choose the available version, then
 **Download**. Collie verifies the package ID, version,
 SHA-256 and signing certificate. On Android 10 and newer it saves the APK
