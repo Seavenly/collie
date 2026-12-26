@@ -1,6 +1,6 @@
 [package]
 name = "collie"
-version = "0.508.3"
+version = "0.508.4"
 edition = "2024"
 default-run = "collie"
 
