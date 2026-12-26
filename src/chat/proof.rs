@@ -201,6 +201,23 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     step(&mut rt);
     ensure!(rt.find("chat-tool/3/0").is_none());
     screenshot(&mut rt, &dir.join("chat-search.png"))?;
+    tap(&mut rt, "chat-search-clear")?;
+    ensure!(
+        rt.find("chat-hit/0/0").is_some(),
+        "Clearing returns to prompts"
+    );
+    rt.ime(rune::Ime::Commit("Read".into()));
+    step(&mut rt);
+    ensure!(
+        rt.find("chat-hit/2/0").is_some(),
+        "Tool title must be searchable"
+    );
+    screenshot(&mut rt, &dir.join("chat-search-tool.png"))?;
+    tap(&mut rt, "chat-search-clear")?;
+    rt.ime(rune::Ime::Commit("focused checks".into()));
+    step(&mut rt);
+    screenshot(&mut rt, &dir.join("chat-search-deep.png"))?;
+    ensure!(rt.state.compact_drafts[&target].text == "Keep my notes");
     tap(&mut rt, "chat-search-done")?;
     rt.update(|_, tx| tx.scroll_to_bottom_instant(LOG));
     for _ in 0..6 {

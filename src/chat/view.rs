@@ -412,27 +412,33 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         .h(h + 4.)
         .fill(color(theme::PANEL));
     if c.search {
+        let input = controls::search_input(
+            &c.query,
+            QUERY,
+            "Find in chat",
+            "chat-index",
+            "Find in conversation…",
+        )
+        .align_y(rune::Align::Center)
+        .px(8.)
+        .radius(5.)
+        .fill(color(theme::FIELD))
+        .on_edit(|s: &mut State| &mut s.chat.as_mut().unwrap().query)
+        .on_input_change(|s: &mut State, tx| {
+            if let Some(c) = &mut s.chat {
+                c.reset_index(tx)
+            }
+        });
+        let clear = (!c.query.text.is_empty()).then(|| {
+            controls::clear_search("chat-search-clear", QUERY, touch, |s, tx| {
+                if let Some(c) = &mut s.chat {
+                    c.query.clear();
+                    c.reset_index(tx);
+                }
+            })
+        });
         return bar
-            .child(
-                controls::search_input(
-                    &c.query,
-                    QUERY,
-                    "Find in chat",
-                    LOG,
-                    "Find in conversation…",
-                )
-                .align_y(rune::Align::Center)
-                .h(h)
-                .px(8.)
-                .radius(5.)
-                .fill(color(theme::FIELD))
-                .on_edit(|s: &mut State| &mut s.chat.as_mut().unwrap().query)
-                .on_input_change(|s: &mut State, tx| {
-                    if let Some(c) = &mut s.chat {
-                        c.reset_index(tx)
-                    }
-                }),
-            )
+            .child(controls::search_field(input, clear, h, touch))
             .child(
                 controls::finish_search("chat-search-done", "Close search", touch, |s, tx| {
                     back(s, tx);

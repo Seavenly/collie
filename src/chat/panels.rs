@@ -356,6 +356,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         Panel::None => {}
     }
     if let Some(mode) = c.mode() {
+        let needle = c.query.text.trim().to_lowercase();
         let demo: Vec<_> = if s.demo {
             c.entries
                 .iter()
@@ -364,10 +365,10 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                     "prompts" => e.kind == Kind::User,
                     "changes" => e.kind == Kind::Patch,
                     "agents" => e.kind == Kind::Agent,
-                    _ => e
-                        .text
-                        .to_lowercase()
-                        .contains(&c.query.text.trim().to_lowercase()),
+                    _ => {
+                        e.title.to_lowercase().contains(&needle)
+                            || e.text.to_lowercase().contains(&needle)
+                    }
                 })
                 .collect()
         } else {
@@ -417,7 +418,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 }
             }
             items = items.child(controls);
-        } else if c.search {
+        } else if c.search && !hits.is_empty() {
             items = items.child(ui::label(if hits.len() == 1 {
                 "1 match".to_owned()
             } else {
@@ -428,13 +429,11 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         for (n, e) in hits.iter().enumerate() {
             if c.search {
                 let offset = e.offset;
-                let excerpt = preview(e);
-                let needle = c.query.text.trim().to_lowercase();
-                let spans = excerpt
-                    .to_lowercase()
-                    .find(&needle)
-                    .filter(|&i| !needle.is_empty() && excerpt.get(i..i + needle.len()).is_some())
-                    .map(|i| rune::Span::new(i, i + needle.len()).bg(color(theme::SELECTED), 2.))
+                let (excerpt, highlight) = search_excerpt(e, &needle);
+                let spans = highlight
+                    .map(|range| {
+                        rune::Span::new(range.start, range.end).bg(color(theme::SELECTED), 2.)
+                    })
                     .into_iter()
                     .collect::<Vec<_>>();
                 let tag = if mode == "prompts" {
@@ -450,7 +449,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                         selected,
                         move |s, tx| index::jump(s, offset, tx),
                     )
-                    .label(&excerpt)
+                    .label(format!("{tag} · {excerpt}"))
                     .min_h(h)
                     .w_full()
                     .min_w(0.)
@@ -516,7 +515,12 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 },
             ));
         } else if !s.demo && (idx.pending.is_some() || idx.due.is_some()) {
-            items = items.child(ui::label("Searching…"));
+            items =
+                items.child(
+                    row().h(24.).center().label("Searching").child(
+                        controls::activity_ring(14., color(theme::MUTED), None).a11y_hidden(),
+                    ),
+                );
         } else if hits.is_empty() {
             items = items.child(ui::label(match mode {
                 "changes" => "No recorded edits",
@@ -543,4 +547,71 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
             }
         })
         .child(items)
+}
+
+// Keep enough context to recognize a result, while leaving room for the
+// match on a narrow cover screen. The server may have matched the tool title.
+fn search_excerpt(e: &Entry, needle: &str) -> (String, Option<std::ops::Range<usize>>) {
+    let mut excerpt = preview(e);
+    if needle.is_empty() {
+        return (excerpt, None);
+    }
+    if e.title.to_lowercase().contains(needle) {
+        excerpt = format!("{} · {excerpt}", e.title);
+    }
+    let Some(range) = match_range(&excerpt, needle) else {
+        return (excerpt, None);
+    };
+    let Some((start, _)) = excerpt[..range.start].char_indices().rev().nth(19) else {
+        return (excerpt, Some(range));
+    };
+    let start = excerpt[..start].trim_end().len();
+    if start == 0 {
+        return (excerpt, Some(range));
+    }
+    let prefix = "…";
+    let shift = |i| i - start + prefix.len();
+    (
+        format!("{prefix}{}", &excerpt[start..]),
+        Some(shift(range.start)..shift(range.end)),
+    )
+}
+
+// Rune spans refer to source bytes. Lowercase can change a character's
+// byte length or expand a single character into several code points.
+fn match_range(text: &str, needle: &str) -> Option<std::ops::Range<usize>> {
+    let start = text.to_lowercase().find(needle)?;
+    let end = start + needle.len();
+    if text.is_ascii() {
+        return Some(start..end);
+    }
+    let mut folded = 0;
+    let mut first = None;
+    for (i, ch) in text.char_indices() {
+        folded += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if folded > start {
+            first.get_or_insert(i);
+        }
+        if folded >= end {
+            return Some(first?..i + ch.len_utf8());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folded_matches_refer_to_original_utf8_bytes() {
+        for (text, query, expected) in [
+            ("İstanbul test", "test", "test"),
+            ("Kelvin", "kelvin", "Kelvin"),
+            ("hello İ", "i", "İ"),
+            ("👋 Café", "café", "Café"),
+        ] {
+            assert_eq!(&text[match_range(text, query).unwrap()], expected);
+        }
+    }
 }
