@@ -658,6 +658,38 @@ impl Backend {
         }
     }
 
+    /// HQ has already archived tracked panes. Only standalone Rex connections
+    /// supply plain shells here. Never use session.destroy to close live panes.
+    pub(crate) async fn remove_space(&mut self, session: &str, mut shells: Vec<String>) -> Result<()> {
+        if !self.list_sessions().await?.iter().any(|item| item.session_id == session) {
+            return Ok(());
+        }
+        self.attach(session).await?;
+        loop {
+            let mut reply = self.control.call("session.list_blocks", json!({"session_id": session})).await?;
+            let blocks = reply.get_mut("blocks").context("Missing Rex blocks")?.take();
+            let blocks: Vec<Block> = serde_json::from_value::<Option<_>>(blocks)?.unwrap_or_default();
+            anyhow::ensure!(
+                blocks.len() == shells.len()
+                    && blocks.iter().all(|b| b.terminal() && shells.contains(&b.block_id)),
+                "The contents of this Space changed. Review it before removing it."
+            );
+            let Some(block) = shells.pop() else { break };
+            // list_blocks only returns identity. Recheck provider status on the
+            // exact pane immediately before closing it, just as the catalog does.
+            let target = Target { session: session.into(), block };
+            let mut status = self.terminal_call(&target, "program_status", json!({})).await?;
+            let reports: Vec<ProgramStatus> = serde_json::from_value(status["records"].take())?;
+            anyhow::ensure!(
+                !reports.iter().any(|r| matches!(r.application(), "codex" | "claude" | "claude-code")),
+                "An agent started in this Space. Move it to another Space first."
+            );
+            self.close(&target).await?;
+        }
+        self.control.call("session.destroy", json!({"session_id": session})).await?;
+        Ok(())
+    }
+
     pub async fn create_empty_session(&mut self, label: &str) -> Result<String> {
         let reply = self.create_layout("session.create", json!({"label": label})).await?;
         Ok(reply["session_id"].as_str().context("Missing created session ID")?.to_owned())

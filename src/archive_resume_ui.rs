@@ -67,7 +67,7 @@ enum Stage {
 impl State {
     pub(super) fn resume_agent(&mut self, id: &str, archived_at: u64) {
         if let Some(worker) = &self.hq_worker {
-            match worker.resume(id, archived_at) {
+            match worker.resume_in(id, archived_at, self.command.resume_space(id)) {
                 Ok(reply) => self.follow_archive_resume(reply),
                 Err(error) => self.notice = error.to_string(),
             }
@@ -98,7 +98,7 @@ impl State {
             );
             return false;
         };
-        match worker.resume(owner, archived_at) {
+        match worker.resume_in(owner, archived_at, self.command.resume_space(owner)) {
             Ok(reply) => {
                 self.pending_resume = Some(PendingResume {
                     visit: FocusOrigin::capture(self),

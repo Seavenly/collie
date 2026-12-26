@@ -88,6 +88,10 @@ impl CommandView {
         }
     }
 
+    pub(crate) fn resume_space(&self, agent: &str) -> Option<&str> {
+        self.navigation().default_spaces.get(server_of(agent)).map(String::as_str)
+    }
+
     pub(crate) fn single_space(&self) -> Option<&str> {
         (self.space_filter.len() == 1).then(|| self.space_filter.iter().next().unwrap().as_str())
     }
@@ -260,6 +264,7 @@ pub(super) fn picker(s: &State, touch: bool) -> El {
     let catalog = Catalog::new(s);
     let height = touch_target(touch, 30.);
     let all = s.command.space_filter.is_empty();
+    let narrow = s.compact_layout && s.command.sidebar_width < 240.;
     let mut list = col().w_full().gap(2.);
     for (space, tabs) in &catalog.spaces {
         let id = &space.session_id;
@@ -285,7 +290,7 @@ pub(super) fn picker(s: &State, touch: bool) -> El {
         .help(&title)
         .checked(checked)
         .h(height)
-        .gap(6.)
+        .gap(if narrow { 3. } else { 6. })
         .child(label(if checked { "✓" } else { "" }).w(14.))
         .child(mark(s, space))
         .child(
@@ -300,7 +305,14 @@ pub(super) fn picker(s: &State, touch: bool) -> El {
         .children(server.map(|name| task_row::server_badge(s, name, true)))
         .children((needs > 0).then(|| label("◆").color(color(Group::NeedsYou.tone()))))
         .child(count_badge(format!("space-total/{id}"), count));
-        list = list.child(super::bind_space(item, s, id));
+        list = list.child(
+            row()
+                .key(format!("space-choice/{id}"))
+                .w_full()
+                .items_center()
+                .child(super::bind_space(item, s, id).w(0.).min_w(0.).grow(1.))
+                .child(super::space_order::more(s, id, height).label(format!("Actions for {name}"))),
+        );
     }
     anchored_menu("space-picker", "Filter by space", FILTER)
         .anchored(FILTER, Side::Bottom, Align::Start, 4.)

@@ -231,7 +231,7 @@ pub(super) fn attempt(
     let ticket = reserve(&tx, id)?;
     let archived = Agent::get(&tx, id)?;
     tx.commit()?;
-    let result = settle(pids).and_then(|_| launch(root, db, archived, &ticket));
+    let result = settle(pids).and_then(|_| launch(root, db, archived, &ticket, None));
     if result.is_err() {
         release(db, &ticket)?;
     }

@@ -35,6 +35,7 @@ pub(crate) mod pulls;
 #[cfg(target_os = "macos")]
 mod recorder;
 pub(crate) mod rename;
+pub(crate) mod remove_space;
 pub(crate) mod repositories;
 pub(crate) mod session_ref;
 pub(crate) mod shortcuts;
@@ -52,6 +53,7 @@ pub(crate) struct CommandView {
     finder: Option<finder::Finder>,
     finder_waker: Option<rune::Waker>,
     rename: Option<rename::Editor>,
+    removal: Option<remove_space::Removal>,
     tab_move: Option<tabs::PendingMove>,
     tab_drag: Option<tabs::DraggingTab>,
     agent_drag: Option<order::AgentDrag>,
@@ -2298,6 +2300,7 @@ fn workspace_modal_open(s: &State) -> bool {
         || s.command.palette.is_some()
         || s.command.shortcuts.is_some()
         || s.command.rename.is_some()
+        || s.command.removal.is_some()
         || s.command.finder.is_some()
         || s.command.repositories.dialog.is_some()
         || s.wait_target.is_some()
@@ -2441,7 +2444,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.command.shortcuts.is_some() {
         return !mods.alt && shortcuts::key(s, event, tx);
     }
-    if s.command.rename.is_some() {
+    if s.command.rename.is_some() || s.command.removal.is_some() {
         return false;
     }
     if s.command.repositories.dialog.is_some() {

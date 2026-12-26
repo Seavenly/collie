@@ -124,6 +124,7 @@ async fn search(candidates: Vec<String>, folders: Vec<PathBuf>) -> Option<String
 pub(super) fn space(
     db: &Connection,
     original: &str,
+    fallback: Option<&str>,
     cwd: &Path,
     main: Option<&str>,
 ) -> Result<Option<String>> {
@@ -136,6 +137,9 @@ pub(super) fn space(
         .collect::<Result<BTreeSet<_>>>()?;
     if sessions.contains(original) {
         return Ok(Some(original.into()));
+    }
+    if let Some(default) = fallback.filter(|id| sessions.contains(*id)) {
+        return Ok(Some(default.to_owned()));
     }
     let home = host::home()?.canonicalize()?;
     let mut folders = Vec::new();

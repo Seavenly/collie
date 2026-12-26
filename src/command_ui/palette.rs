@@ -1056,6 +1056,7 @@ fn blocked(s: &State) -> bool {
         || s.rex_details.is_some()
         || s.archive_retention.is_some()
         || s.command.rename.is_some()
+        || s.command.removal.is_some()
         || s.command.finder.is_some()
         || s.command.shortcuts.is_some()
         || s.command.repositories.dialog.is_some()

@@ -192,6 +192,7 @@ pub(super) fn catalog_owner(command: &Command) -> Option<&str> {
             ..
         }
         | Command::Layout(LayoutChange::ReorderTab { session, .. }, _)
+        | Command::RemoveSpace { session, .. }
         | Command::MoveSession { session, .. } => session,
         _ => return None,
     };
@@ -295,6 +296,10 @@ pub(super) fn localize(server: &str, command: &mut Command) -> Result<()> {
                 super::SpaceDestination::New(_) => Ok(()),
             }
         }
+        RemoveSpace { session, shells, .. } => {
+            id(session)?;
+            shells.iter_mut().try_for_each(id)
+        }
         MoveSession {
             session, neighbor, ..
         } => {
@@ -385,6 +390,14 @@ mod tests {
             reply,
         };
         assert!(localize("work", &mut reorder).is_err());
+        let (reply, _) = oneshot::channel();
+        let mut removal = Command::RemoveSpace {
+            session: qualify("work", "space"),
+            shells: vec![qualify("home", "shell")],
+            reply,
+        };
+        assert_eq!(catalog_owner(&removal), Some("work"));
+        assert!(localize("work", &mut removal).is_err());
         let mut change = LayoutChange::ReorderTab {
             session: qualify("work", "space"),
             window: qualify("work", "window"),

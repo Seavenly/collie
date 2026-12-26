@@ -172,6 +172,11 @@ pub(super) fn run(
     tap(rt, "space-filter")?;
     tap(rt, &format!("space/{design}"))?;
     screenshot(rt, &dir.join("phone-picker.png"))?;
+    tap(rt, &format!("space-more/{design}"))?;
+    ensure!(rt.resolve_popup(Some("remove-space")) ==
+        Err(rune::PopupMenuError::Disabled("remove-space".into())));
+    rt.resolve_popup(None)?;
+    step(rt);
     tap(rt, "space-filter-done")?;
     ensure!(rt.find(&task).is_none() && rt.find(&second).is_some());
     tap(rt, "space-filter")?;
@@ -187,6 +192,42 @@ pub(super) fn run(
     tap(rt, "space-filter-all")?;
     rt.set_viewport((1360., 840.), 1.);
     step(rt);
+    let actions = |rt: &mut Runtime<State>, id: &str, item: &str| -> Result<()> {
+        tap(rt, "space-filter")?;
+        tap(rt, &format!("space-more/{id}"))?;
+        rt.resolve_popup(Some(item))?;
+        step(rt);
+        Ok(())
+    };
+    actions(rt, home, "remove-space")?;
+    ensure!(rt.find("remove-space-confirm").is_none(), "An untracked agent must block removal");
+    tap(rt, "remove-space-cancel")?;
+    actions(rt, remote, "rename-space")?;
+    rt.paste("Experiment");
+    step(rt);
+    tap(rt, "rename-save")?;
+    wait(rt, |s| s.snapshot.sessions.iter().any(|space| space.session_id == remote && space.label == "Experiment"))?;
+    actions(rt, remote, "remove-space")?;
+    ensure!(super::focused(rt, "remove-space-cancel"));
+    screenshot(rt, &dir.join("remove-shell.png"))?;
+    tap(rt, "remove-space-cancel")?;
+    ensure!(rt.state.snapshot.sessions.iter().any(|space| space.session_id == remote && space.blocks.len() == 1));
+    actions(rt, remote, "remove-space")?;
+    tap(rt, "remove-space-confirm")?;
+    wait(rt, |s| !s.snapshot.sessions.iter().any(|space| space.session_id == remote))
+        .context("Remove the renamed Space and stop its terminal")?;
+    ensure!(rt.state.snapshot.selected.as_ref().is_some_and(|t| t.block == split.block));
+    tap(rt, "space-filter")?;
+    tap(rt, "space-create")?;
+    rt.paste("Empty");
+    step(rt);
+    tap(rt, "rename-save")?;
+    wait(rt, |s| s.snapshot.sessions.iter().any(|space| space.label == "Empty"))?;
+    let empty = rt.state.snapshot.sessions.iter().find(|space| space.label == "Empty").unwrap().session_id.clone();
+    actions(rt, &empty, "remove-space")?;
+    tap(rt, "remove-space-confirm")?;
+    wait(rt, |s| !s.snapshot.sessions.iter().any(|space| space.session_id == empty))?;
+    println!("PASS Space menu, default and untracked safeguards, rename, cancel, shell and empty removal");
     super::tap_sidebar_new(rt, "new-session")?;
     wait(rt, |s| {
         s.snapshot
@@ -198,5 +239,59 @@ pub(super) fn run(
     println!(
         "PASS space filters, launch destination, empty spaces, background moves, contextual shells, split transfers and Sessions"
     );
+    Ok(())
+}
+
+pub(super) fn tracked(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
+    let [agent, space, default]: [String; 3] = serde_json::from_str(fixture)?;
+    wait(rt, |s| s.tracked_agent(&agent).is_some() && s.snapshot.sessions.iter()
+        .any(|r| r.session_id == space && r.blocks.len() == 2))?;
+    let show = |rt: &mut Runtime<State>| -> Result<()> {
+        tap(rt, "space-filter")?;
+        tap(rt, &format!("space-more/{space}"))?;
+        rt.resolve_popup(Some("remove-space"))?;
+        step(rt);
+        super::visible_controls(rt, &["remove-space-confirm", "remove-space-cancel"])
+    };
+    let stale = "a".repeat(32);
+    let replace = |rt: &mut Runtime<State>, from: &str, to: &str| {
+        rt.update(|s, _| {
+            if let Some(owner) = s.attention.agents.iter_mut().find(|a| a.id == from) {
+                owner.id = to.to_owned();
+            }
+        });
+        step(rt);
+    };
+    replace(rt, &agent, &stale);
+    show(rt)?;
+    tap(rt, "remove-space-confirm")?;
+    for _ in 0..150 {
+        step(rt);
+        if rt.find("remove-space-cancel").is_some() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    ensure!(rt.find("remove-space-confirm").is_none());
+    screenshot(rt, &dir.join("failed-archive.png"))?;
+    tap(rt, "remove-space-cancel")?;
+    replace(rt, &stale, &agent);
+    wait(rt, |s| s.tracked_agent(&agent).is_some() && s.snapshot.sessions.iter()
+        .any(|r| r.session_id == space && r.blocks.len() == 2))?;
+    rt.set_viewport((412.,800.), 1.);
+    step(rt);
+    tap(rt, "mobile-sessions")?;
+    for _ in 0..24 { step(rt); }
+    show(rt)?;
+    screenshot(rt, &dir.join("remove-mixed.png"))?;
+    tap(rt, "remove-space-confirm")?;
+    if let Err(e) = wait(rt, |s| !s.snapshot.sessions.iter().any(|r| r.session_id == space)) {
+        screenshot(rt, &dir.join("remove-error.png"))?;
+        return Err(e).context("Archive the tracked conversation, stop its neighboring shell and remove the Space");
+    }
+    wait(rt, |s| s.archive.find_agent(&agent).is_some()).context("Agent missing from Archive")?;
+    let at = rt.state.archive.find_agent(&agent).unwrap().archived_at.unwrap();
+    rt.update(|s,_| s.resume_agent(&agent, at));
+    wait(rt, |s| s.tracked_agent(&agent).is_some_and(|a| a.archived_at.is_none() && a.target.session == default))
+        .context("Resume the archived agent in the default Space")?;
+    println!("PASS failed archive preserves shells and confirmed removal resumes into the default Space");
     Ok(())
 }

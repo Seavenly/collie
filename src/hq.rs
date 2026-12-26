@@ -558,6 +558,7 @@ enum Action {
     Dismiss(Option<String>),
     Resume {
         id: String,
+        fallback: Option<String>,
         archived_at: u64,
         reply: oneshot::Sender<Result<Target, String>>,
     },
@@ -1030,9 +1031,19 @@ impl Worker {
         id: &str,
         archived_at: u64,
     ) -> Result<oneshot::Receiver<Result<Target, String>>> {
+        self.resume_in(id, archived_at, None)
+    }
+
+    pub fn resume_in(
+        &self,
+        id: &str,
+        archived_at: u64,
+        fallback: Option<&str>,
+    ) -> Result<oneshot::Receiver<Result<Target, String>>> {
         ensure!(token_valid(local(id), 32), "Invalid archived session ID");
         let (reply, result) = oneshot::channel();
         self.submit(Action::Resume {
+            fallback: fallback.map(str::to_owned),
             id: id.into(),
             archived_at,
             reply,
@@ -1692,13 +1703,18 @@ impl Client {
             }
             Action::Resume {
                 id,
+                fallback,
                 archived_at,
                 reply,
             } => {
+                let mut request = serde_json::json!({ "archived_at": archived_at });
+                if let Some(session) = fallback {
+                    request["fallback_session"] = session.into();
+                }
                 let resumed = self
                     .post_json(
                         &format!("/v1/agents/{id}/resume"),
-                        Some(serde_json::json!({ "archived_at": archived_at })),
+                        Some(request),
                     )
                     .map_err(|error| error.to_string());
                 let _ = reply.send(resumed.map(|target| servers::qualified_target(server, target)));

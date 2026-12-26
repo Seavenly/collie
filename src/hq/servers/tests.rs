@@ -221,7 +221,8 @@ fn resume_sends_native_id_and_returns_scoped_terminal() {
     let (endpoint, rx) = endpoint(listener.local_addr().unwrap().port());
     let workspace = Worker::combine(vec![("lab".into(), endpoint)], "").unwrap();
     let id = "a".repeat(32);
-    let mut result = workspace.resume(&qualify("lab", &id), 7).unwrap();
+    assert!(workspace.resume_in(&qualify("lab", &id), 7, Some(&qualify("home", "s"))).is_err());
+    let mut result = workspace.resume_in(&qualify("lab", &id), 7, Some(&qualify("lab", "s"))).unwrap();
     let (owner, action) = rx.try_recv().unwrap();
     let thread = std::thread::spawn(move || {
         client.apply(action, &owner).unwrap();
@@ -229,7 +230,7 @@ fn resume_sends_native_id_and_returns_scoped_terminal() {
     let (stream, body) = request_with_body(&listener, &format!("POST /v1/agents/{id}/resume"), None);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-        serde_json::json!({"archived_at": 7})
+        serde_json::json!({"archived_at": 7, "fallback_session": "s"})
     );
     respond(
         stream,

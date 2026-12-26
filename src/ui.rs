@@ -733,6 +733,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
         push(Some(draft), dim);
     }
     push(crate::command_ui::rename::view(s, bounds, touch), DIM);
+    push(crate::command_ui::remove_space::view(s, bounds, touch), DIM);
     push(crate::wait_editor_ui::view(s, bounds, touch), DIM);
     push(crate::command_ui::shortcuts::view(s, bounds, touch), DIM);
     push(terminal_close::dialog(s, bounds, touch), DIM);

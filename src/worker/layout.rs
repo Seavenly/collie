@@ -99,6 +99,11 @@ pub(super) enum Job {
         after: bool,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    RemoveSpace {
+        session: String,
+        shells: Vec<String>,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     CreateSpace {
         label: String,
         reply: oneshot::Sender<Result<(), String>>,
@@ -116,7 +121,7 @@ impl Job {
     fn is_closed(&self) -> bool {
         match self {
             Self::Revision(_, reply) => reply.is_closed(),
-            Self::CreateSpace { reply, .. } | Self::ReorderSpace { reply, .. } => reply.is_closed(),
+            Self::RemoveSpace { reply, .. } | Self::CreateSpace { reply, .. } | Self::ReorderSpace { reply, .. } => reply.is_closed(),
             Self::TransferTab { reply, .. } => reply.is_closed(),
         }
     }
@@ -124,7 +129,7 @@ impl Job {
     fn reject(self, message: String) -> bool {
         match self {
             Self::Revision(_, reply) => reply.send(Err(message)).is_ok(),
-            Self::CreateSpace { reply, .. } | Self::ReorderSpace { reply, .. } => reply.send(Err(message)).is_ok(),
+            Self::RemoveSpace { reply, .. } | Self::CreateSpace { reply, .. } | Self::ReorderSpace { reply, .. } => reply.send(Err(message)).is_ok(),
             Self::TransferTab { reply, .. } => reply.send(Err(message)).is_ok(),
         }
     }
@@ -149,6 +154,10 @@ impl Job {
                 reply,
             } => {
                 let result = client.move_session(&session, &neighbor, after).await;
+                finish(reply, result, refresh_catalog)
+            }
+            Self::RemoveSpace { session, shells, reply } => {
+                let result = client.remove_space(&session, shells).await;
                 finish(reply, result, refresh_catalog)
             }
             Self::CreateSpace { label, reply } => {

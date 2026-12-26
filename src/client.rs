@@ -2336,6 +2336,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= command_ui::palette::poll(s, tx);
     command_ui::shortcuts::poll(s, tx);
     changed |= command_ui::rename::poll(s);
+    changed |= command_ui::remove_space::poll(s, tx);
     changed |= command_ui::tabs::poll(s, tx);
     changed |= command_ui::sidebar::poll(s, tx);
     changed |= ui::poll_age(s, tx);
