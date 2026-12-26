@@ -535,27 +535,13 @@ pub(crate) fn context_handle(s: &State) -> Option<El> {
     )
 }
 
-fn latest_button(c: &Chat, touch: bool) -> Option<El> {
-    if !(c.away || c.history) {return None;}
-        let caption = if c.unread > 0 {
-            format!("Latest · {} new", c.unread)
-        } else {
-            "Latest".into()
-        };
-        let mut latest_button =
-            icon_button("chat-latest", &caption, ActionIcon::Latest, touch, latest);
-        if c.unread > 0 {
-            latest_button = latest_button.child(
-                rune::el()
-                    .pin(None, Some(4.), Some(3.), None)
-                    .size(5., 5.)
-                    .radius(2.5)
-                    .fill(color(theme::LINK)),
-            );
-        }
-    let size=controls::target_size(touch,32.);
-    Some(latest_button.size(size,size).radius(size/2.).fill(color(theme::CHROME))
-        .border(1.,color(theme::BORDER)).pin(None,None,Some(10.),Some(8.)))
+fn compaction() -> El {
+    let rule = || rune::el().h(1.).grow(1.).fill(color(theme::MUTED).alpha(0.4));
+    row().w_full().items_center().gap(8.).py(8.)
+        .child(rule())
+        .child(controls::action_icon(ActionIcon::Compress, color(theme::MUTED)))
+        .child(text("Context compacted").font(type_scale::control()).color(color(theme::MUTED)))
+        .child(rule())
 }
 
 fn outgoing(mut list: El, c: &Chat) -> El {
@@ -739,7 +725,10 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .copied()
             .filter(|_| e.kind != Kind::Result);
         let item = match e.kind {
-            Kind::User | Kind::Assistant | Kind::Progress => message(c, e, a, touch, &style),
+            Kind::User | Kind::Assistant | Kind::Progress => jumps::track(message(c, e, a, touch, &style), c, e),
+            Kind::Notice if e.title == "Conversation compacted" => {
+                compaction().key(format!("chat-notice/{}/{}", e.offset, e.index))
+            }
             Kind::Notice => {
                 ui::label(&e.title).key(format!("chat-notice/{}/{}", e.offset, e.index))
             }
@@ -850,7 +839,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     if !c.history && !c.archive {
         list = outgoing(list, c);
     }
-    log = log.child(list);
+    log = log.child(jumps::list(list, c, touch));
     let mut body = col()
         .grow(1.)
         .min_h(0.)
@@ -865,7 +854,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 .grow(1.)
                 .min_h(0.)
                 .child(log)
-                .children(latest_button(c, touch)),
+                .children(jumps::buttons(c, touch)),
         );
     if let Some(error) = &c.error {
         body = body.child(

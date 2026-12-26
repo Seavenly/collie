@@ -10,6 +10,7 @@ pub(crate) use attachments::{attach, Attachment, draft_images, view as image_str
 pub(crate) use images::{navigate as image_key, viewer as image_viewer, viewer_open};
 mod images;
 mod index;
+mod jumps;
 pub(crate) mod markup;
 mod panels;
 mod permission;
@@ -65,6 +66,7 @@ pub(crate) struct Chat {
     panel: Panel,
     reveal: Option<u64>,
     index: index::Index,
+    jumps: jumps::Jumps,
     usage: collie_protocol::chat::Usage,
     unread: usize,
     clock: u64,
@@ -229,6 +231,7 @@ pub(crate) fn find(s: &mut State, tx: &mut Tx) {
     if let Some(c) = &mut s.chat {
         if !c.search {
             c.panel = Panel::None;
+            c.jumps.cancel();
             c.search = true;
             c.reset_index(tx);
         }
@@ -344,6 +347,7 @@ impl Chat {
         self.source_end = page.source_end.max(page.end);
         let replaced = self.generation != page.generation;
         if replaced {
+            self.jumps = Default::default();
             self.usage = Default::default();
             self.thumbnails = Default::default();
             self.detail = Default::default();
@@ -358,6 +362,9 @@ impl Chat {
             if self.mode().is_some() {
                 self.index.due = Some(Instant::now());
             }
+        }
+        if !page.newer && self.request != ReadPage::Earlier {
+            self.jumps.observe(&page);
         }
         if self.visit.generation != page.generation {
             self.visit.generation = page.generation.clone();
@@ -486,6 +493,7 @@ impl Chat {
 
 fn latest(s: &mut State, tx: &mut Tx) {
     if let Some(c) = &mut s.chat {
+        c.jumps.cancel();
         c.queue_older = false;
         if c.history || matches!(c.request, ReadPage::Jump(_) | ReadPage::Earlier | ReadPage::Latest) {
             // Keep the current passage visible until the tail actually arrives.
@@ -523,7 +531,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let working = !chat.archive && a.phase == AgentPhase::Working;
     let revision = a.phase_revision;
-    if permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
+    if jumps::poll(s, tx) || permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
         tx.wake_after(Duration::ZERO);
         return true;
     }
@@ -801,7 +809,7 @@ mod tests {
     use super::*;
     use collie_protocol::chat::Kind;
 
-    fn page(start: u64, end: u64) -> Page {
+    pub(super) fn page(start: u64, end: u64) -> Page {
         Page {
             generation: "original".into(),
             usage: Default::default(),

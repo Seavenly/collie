@@ -1089,12 +1089,16 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   messages, tool names and output. Clear the query to return to prompts.
   Continue the search in batches on long sessions.
   Tap a result or use ↑/↓ and Return to jump there. Escape closes Find.
-  **Latest** returns to the live end. Chat remembers the message and scroll
+  The floating person button jumps to your last message. The up arrow
+  aligns the start of the latest response with the top of the conversation.
+  The down arrow (**Latest**) returns to the live end.
+  Chat remembers the message and scroll
   offset when you leave. A divider marks new messages since your last visit
   to the live end. A replaced transcript starts a fresh reading history.
 - When the provider supplies both current usage and a context limit, the
   Chat menu shows the percentage and remaining tokens. Collie leaves the
-  gauge out when the limit is unknown.
+  gauge out when the limit is unknown. A **Context compacted** divider
+  marks where the provider condensed earlier context.
 - On Android, share text, links or up to eight files totaling 16 MiB into
   Collie. Choose a connected task to append to its draft. Files upload to
   that task’s server when you choose it. Review the draft before sending.

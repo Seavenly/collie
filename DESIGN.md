@@ -420,6 +420,9 @@ across Chat and shared Markdown previews.
 
 Preserve the reading position when switching surfaces. Display a context
 gauge only with verified usage and capacity from the same provider sample.
+Show provider-reported compaction as a labeled divider. Keep reading jumps
+together in one floating control. Hide redundant destinations and leave
+the last line readable. Jump to the beginning of long replies.
 A share, annotation or second opinion always ends in an editable draft.
 Keep question choices attached to their exact revision until review.
 Use the sidebar reply icon beside the question above the draft. Opening a
@@ -429,7 +432,8 @@ leave questions alone. Keep terminal actions for real terminal prompts.
 
 Use the same muted icon and label color for routine individual and grouped
 tool calls. Keep both rows transparent at rest. Use a stack of layers for
-groups and the operation icon for single calls. Shade only the expanded
+groups and the operation icon for single calls. Use a wrench for generic
+calls and reserve the list icon for directory listings. Shade only the expanded
 details. Reserve error color for failed operations.
 Pair outputs by call ID. Use a full-row disclosure with an operation icon
 and an accessible name. Group adjacent calls with results unless they

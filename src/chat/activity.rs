@@ -37,7 +37,8 @@ impl Operation {
             Self::Read => ActionIcon::Document,
             Self::Search => ActionIcon::Search,
             Self::Run => ActionIcon::Terminal,
-            Self::List | Self::Other => ActionIcon::List,
+            Self::List => ActionIcon::List,
+            Self::Other => ActionIcon::Wrench,
         }
     }
 

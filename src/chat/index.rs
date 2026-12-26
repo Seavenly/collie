@@ -124,6 +124,7 @@ pub(super) fn input_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> b
 
 pub(super) fn panel(s: &mut State, panel: Panel, tx: &mut Tx) {
     if let Some(c) = s.chat.as_mut() {
+        c.jumps.cancel();
         c.panel = panel;
         if panel != Panel::Request {
             c.reply_to = None;
@@ -282,6 +283,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(super) fn jump(s: &mut State, offset: u64, tx: &mut Tx) {
     let Some(c) = s.chat.as_mut() else { return };
+    c.jumps.cancel();
     c.panel = Panel::None;
     c.search = false;
     c.index = Index::default();

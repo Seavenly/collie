@@ -120,6 +120,48 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     screenshot(&mut rt, &dir.join("chat-phone.png"))?;
     rt.pointer_move(0., 0.);
+    let old = rt.state.chat.as_ref().unwrap().entries.clone();
+    rt.update(|s, tx| {
+        let c = s.chat.as_mut().unwrap();
+        let mut boundary = c.entries[1].clone();
+        boundary.kind = Kind::Notice;
+        boundary.title = "Conversation compacted".into();
+        boundary.text.clear();
+        c.entries[1] = boundary;
+        c.entries[7].text = "## Start reading here\n\n".to_owned()
+            + &"One paragraph of a long answer. Check that the first line remains readable after the jump.\n\n".repeat(22);
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..10 { step(&mut rt); }
+    screenshot(&mut rt, &dir.join("chat-jump-bottom.png"))?;
+    let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
+    let answer = rect("chat-message/7/0");
+    ensure!(answer[1] + answer[3] <= rect("chat-jumps")[1], "Navigation covers last line");
+    tap(&mut rt, "chat-last-answer")?;
+    for _ in 0..8 { step(&mut rt); }
+    let y = |rt: &rune::Runtime<State>, id: &str| -> Result<f32> {
+        Ok(rt.elements().into_iter().find(|e| e.key.as_deref() == Some(id))
+            .context("Jump target")?.rect[1] - rt.state.chat.as_ref().unwrap().viewport_top)
+    };
+    let start = y(&rt, "chat-message/7/0")?;
+    ensure!(start.abs() < 14., "Answer begins at {start}");
+    screenshot(&mut rt, &dir.join("chat-jump-answer.png"))?;
+    ensure!(rt.find("chat-latest").is_some());
+    tap(&mut rt, "chat-last-prompt")?;
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(y(&rt, "chat-message/0/0")?.abs() < 14.);
+    screenshot(&mut rt, &dir.join("chat-jump-prompt.png"))?;
+    tap(&mut rt, "chat-last-answer")?;
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(y(&rt, "chat-message/7/0")?.abs() < 14.);
+    tap(&mut rt, "chat-latest")?;
+    for _ in 0..50 { step(&mut rt); }
+    ensure!(!rt.state.chat.as_ref().unwrap().away);
+    rt.update(move |s, tx| {
+        s.chat.as_mut().unwrap().entries = old;
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..8 { step(&mut rt); }
     let original_theme = rt.state.command.interface_theme();
     let original_entries = rt.state.chat.as_ref().unwrap().entries.clone();
     for (width, count) in [(412., 1u8), (412., 3), (412., 5), (256., 8), (1380., 3)] {
@@ -714,6 +756,19 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         })
     })
     .context("History")?;
+    // Evict the prompt as if a long turn had pushed it out of the loaded
+    // window. Exercise the real prompt index, page request and restoration.
+    rt.update(|s, _| {
+        let c = s.chat.as_mut().unwrap();
+        c.start = c.entries.last().unwrap().offset;
+        c.entries.retain(|e| e.offset >= c.start);
+        c.jumps = Default::default();
+    });
+    for _ in 0..6 { step(rt); }
+    tap(rt, "chat-last-prompt")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.entries.first().is_some_and(|e| e.kind == Kind::User && e.images == 5)
+    })).context("Last prompt beyond the current window")?;
     tap(rt, "chat-find")?;
     wait(rt, |s| {
         s.chat.as_ref().is_some_and(|c| !c.index.hits.is_empty())

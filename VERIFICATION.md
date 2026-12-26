@@ -87,6 +87,12 @@ In a fresh Collie-launched Codex task with no initial prompt, send from
 Chat. Confirm the message appears once after registration and the view
 stays in Chat. A plain shell named Codex must not enable this action.
 
+Inspect `chat-jump-bottom.png`, `chat-jump-answer.png` and
+`chat-jump-prompt.png`. Verify the last line clears the buttons, the
+response jump aligns the first line, and the compaction divider stays
+visible with its prompt. Check both providers for a prompt outside the
+loaded window and a return to the latest reply.
+
 Inspect the demo captures `chat-tools-256.png`, `chat-tools-412.png`,
 `chat-tools-1380.png` and `chat-tool-detail.png`. Repeated reads and searches
 should share one row. A failed command and an unmatched call stay separate.
