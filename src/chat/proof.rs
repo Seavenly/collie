@@ -189,7 +189,10 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(rt.find("chat-stop").is_none() && rt.find("chat-find") == search_at);
     ensure!(rt.find("composer-attach-image") == Some(attach_at));
     ensure!(rt.find("compact-terminal-send") == Some(send_at));
-    ensure!(rt.find("chat-working").is_some());
+    ensure!(rt.find("chat-working").is_none());
+    let mark = rt.find("terminal-task-status").context("Working in Command header")?;
+    let title = rt.find("terminal-task-title").context("Task title")?;
+    ensure!(mark.0 < title.0 && (mark.1 - title.1).abs() < 5.);
     // The CPU capture cannot draw a rotated layer. Exercise the moving
     // ring above and capture its reduced-motion pose here.
     rt.set_system_reduced_motion(true);
@@ -211,6 +214,18 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(rt.find("composer-attach-image") == Some(attach_at));
     ensure!(rt.find("chat-context").is_some());
     screenshot(&mut rt, &dir.join("chat-working.png"))?;
+    rt.set_keyboard_inset(415.);
+    rt.update(|_, tx| tx.scroll_to_bottom_instant(LOG));
+    for _ in 0..8 { step(&mut rt); }
+    let before_scroll = rt.find("terminal-task-status").context("Status with keyboard")?;
+    let bottom = rt.state.chat.as_ref().unwrap().viewport.offset();
+    rt.update(|_, tx| tx.scroll_to_instant(LOG, 0., 0.));
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(bottom > rt.state.chat.as_ref().unwrap().viewport.offset() + 50.);
+    ensure!(rt.find("terminal-task-status") == Some(before_scroll));
+    screenshot(&mut rt, &dir.join("chat-working-history.png"))?;
+    rt.set_keyboard_inset(0.);
+    rt.update(|_, tx| tx.scroll_to_bottom_instant(LOG));
     rt.update(|s, _| {
         s.compact_drafts
             .insert(target.clone(), TextEdit::new("Keep my notes"));
@@ -490,6 +505,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         for _ in 0..8 {
             step(&mut rt);
         }
+        ensure!(rt.elements().iter().any(|e| e.key.as_deref() == Some("terminal-task-status")
+            && e.visible[2] >= 11.), "Status clipped at {width}");
         screenshot(&mut rt, &dir.join(format!("chat-tools-{width}.png")))?;
     }
     tap(&mut rt, "chat-group/20/0")?;
@@ -958,6 +975,8 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     step(rt);
     if provider == "codex" {
         ensure!(rt.find("chat-request").is_some() && ready(&rt.state));
+        ensure!(rt.find("terminal-task-status").is_some());
+        ensure!(rt.find("terminal-task-question").is_some());
         screenshot(rt, &dir.join("open-question.png"))?;
         tap(rt, "chat-request")?;
         ensure!(rt.find("chat-answer").is_none() && active(&rt.state));

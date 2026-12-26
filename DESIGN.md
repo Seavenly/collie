@@ -202,8 +202,11 @@ Details toggle and keep Usage in the panel header. Fit the foreground
 terminal to its pane even before the user starts typing.
 
 On folded Android Command, use one bar. Lead with Sessions and the current
-task or shell title. Tapping the title opens Finder. Show the status mark,
-state and space on a quieter line, and name them for assistive technology.
+task or shell title. Tapping the title opens Finder. Keep the sidebar status mark
+beside the session name in both Chat and Terminal, even while reading
+history. Include the sidebar’s wait, watch, question and queued restart indicators when present. Keep
+space and server context on the quieter line. Name the state for assistive
+technology.
 Give a published Report a direct action. Keep Details and terminal actions in
 fixed positions at the trailing edge. Keep New terminal and Open task report
 in terminal actions too. The Sessions drawer holds the workspace tabs.
@@ -438,7 +441,7 @@ in the transcript, activity panel and changes view.
 Use the theme’s link and error roles and preserve literal patch signs.
 
 Use the existing task header for Chat search and its menu. Keep the
-working ring after the final conversation item, Latest floating over
+working ring in the header beside the name, Latest floating over
 history only when needed, requests just above the shared draft,
 and touch actions at least 44 logical pixels high. Follow the tail only when
 the reader is near it. Keep earlier pages anchored. Quoting adds to a draft

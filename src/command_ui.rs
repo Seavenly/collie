@@ -2112,17 +2112,6 @@ fn terminal_identity<'a>(tab: Option<&'a Tab<'_>>) -> &'a str {
     }
 }
 
-fn terminal_status_mark(s: &State, tab: &Tab<'_>) -> Option<El> {
-    if crate::chat::shows_activity(s) {
-        return None;
-    }
-    let group = tab.group?;
-    Some(task_row::status_mark(tab, color(group.tone()), 10.0, el())
-        .key("terminal-task-status")
-        .w(12.0)
-        .a11y_hidden())
-}
-
 fn terminal_server(s: &State) -> Option<&str> {
     if !crate::servers::multiple(s) {
         return None;
@@ -2167,7 +2156,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
         .color(color(theme::TEXT))
         .truncate()
         .help_when_truncated(title);
-    details = details.children(terminal_status_mark(s, tab));
+    details = details.children(task_row::header_status(tab));
     if stacked && let Some(host) = server {
         // Keep both identifiers readable inside the existing toolbar height.
         return details.child(
@@ -2251,7 +2240,7 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
         _ if tab.is_none() && server.is_some() => host_identity(s, server.unwrap_or_default(), true),
         _ => {
             let metadata = crate::ui::type_scale::metadata();
-            let show_state = group.is_some() && group != Some(Group::Working) && !crate::chat::shows_activity(s);
+            let show_state = group.is_some() && group != Some(Group::Working);
             let mut detail = if show_state { format!("{state} · {space}") } else { space.to_owned() };
             if let Some(name) = server {
                 // Reserve the fixed panel and action targets before fitting optional context.
@@ -2266,7 +2255,6 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
                 }
             }
             row().w_full().gap(5.0).items_center()
-                .children(tab.and_then(|tab| terminal_status_mark(s, tab)))
                 .children((!detail.is_empty()).then(|| text(detail)
                     .font(metadata).color(color(theme::MUTED)).truncate().min_w(0.0).shrink()))
                 .children(server.map(|name| host_identity(s, name, true).ml(3.)))
@@ -2290,6 +2278,7 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
         .clip_rounded(0.0)
         .child(crate::ui::command_header::identity(
             row().key("workspace-title").w_full().h(18.0).items_center().gap(4.0)
+                .children(tab.and_then(task_row::header_status))
                 .child(text(title).key("terminal-task-title").font(crate::ui::type_scale::title())
                     .color(color(theme::TEXT)).shrink().min_w(0.0).truncate().help_when_truncated(title))
                 .children(header_host.map(|name| host_identity(s, name, true)))

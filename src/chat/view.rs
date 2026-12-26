@@ -832,13 +832,6 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             });
             list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));
         }
-        if shows_activity(s) {
-            list = list.child(
-                row().key("chat-working").role("status").label("Working")
-                    .shrink_by(0.).px(6.).py(2.)
-                    .child(controls::activity_ring(18., color(theme::WORKING), None).a11y_hidden()),
-            );
-        }
     }
     log = log.child(list);
     let mut body = col()

@@ -959,7 +959,8 @@ fn work_column(
                 .child(action(crate::chat::search_button(touch_controls)))
                 .child(action(crate::chat::menu_button(s, touch_controls)));
         }
-        if !s.today.open && crate::chat::agent(s).is_some() {
+        // On a cover display, Chat’s menu also offers Show terminal.
+        if !s.today.open && crate::chat::agent(s).is_some() && !(narrow && crate::chat::visible(s)) {
             controls = controls.child(action(crate::chat::button(s, narrow)));
         }
         let layout_in_menu = crate::command_ui::terminal_tools::layout_in_menu(s);

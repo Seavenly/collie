@@ -597,6 +597,70 @@ pub(super) fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) 
     }
 }
 
+fn wait_mark(tab: &Tab<'_>, current: bool, size: f32) -> Option<(El, &'static str, &'static str)> {
+    if tab.questions.latest_approval.is_some() || subagent_line(tab) {
+        return None;
+    }
+    let reason = tab.questions.oldest.is_none() && !tab.reason.is_empty();
+    let (icon, key, label, tint) = if let Some(wait) = waiting_note(tab)
+        && (!reason || tab.group == Some(Group::Waiting))
+    {
+        let tint = if wait.until > 0 {
+            theme::secondary_text(current)
+        } else {
+            Group::Waiting.tone()
+        };
+        (&WAIT_ICON, "task-waiting-on", "Waiting on", tint)
+    } else if reason && matches!(tab.background, Some(Background::Shells { .. }))
+        && tab.group == Some(Group::Waiting)
+    {
+        (&WATCH_ICON, "task-watching-label", "Watching", Group::Waiting.tone())
+    } else {
+        return None;
+    };
+    Some((rune::icon(icon, size).color(color(tint)).shrink_by(0.).label(label), key, label))
+}
+
+/// The header shares the sidebar's task state even when Chat is reading history.
+/// These are indicators inside the title, so they never steal its tap target.
+pub(super) fn header_status(tab: &Tab<'_>) -> Option<El> {
+    let group = tab.group?;
+    let mut marks = row()
+        .items_center()
+        .gap(3.)
+        .shrink_by(0.)
+        .child(
+            status_mark(tab, color(group.tone()), 11., el())
+                .key("terminal-task-status")
+                .w(12.)
+                .role("status")
+                .label(group.name())
+                .help(tab.status_label()),
+        );
+    if let Some((mark, _, label)) = wait_mark(tab, true, 13.) {
+        marks = marks.child(mark.key("terminal-task-wait").help(label));
+    }
+    if tab.questions.oldest_question.is_some() {
+        marks = marks.child(
+            question_icon(13.)
+                .key("terminal-task-question")
+                .label("Open question"),
+        );
+    }
+    if tab.agent.is_some_and(|agent| agent.deferred_restart.is_some()) {
+        marks = marks.child(restart_icon(13.).key("terminal-task-restart"));
+    }
+    Some(marks)
+}
+
+fn restart_icon(size: f32) -> El {
+    rune::icon(&RESTART_ICON, size)
+        .color(color(theme::LINK))
+        .shrink_by(0.0)
+        .label("Restart queued")
+        .help("Will restart when idle. Cancel from the session’s Actions menu.")
+}
+
 fn title_color(tab: &Tab<'_>, current: bool) -> Color {
     color(if tab.scheduled_hold() && !current {
         theme::MUTED
@@ -895,27 +959,9 @@ pub(super) fn view(
             } else {
                 theme::secondary_text(current)
             };
-            let cue = if labelled {
-                let tint = if waiting.is_some_and(|wait| wait.until > 0) {
-                    theme::secondary_text(current)
-                } else {
-                    Group::Waiting.tone()
-                };
-                Some((&WAIT_ICON, "task-waiting-on", "Waiting on", tint))
-            } else if matches!(tab.background, Some(Background::Shells { .. }))
-                && tab.group == Some(Group::Waiting)
-            {
-                Some((&WATCH_ICON, "task-watching-label", "Watching", Group::Waiting.tone()))
-            } else {
-                None
-            };
-            if let Some((icon, key, label, tint)) = cue {
+            if let Some((mark, key, label)) = wait_mark(tab, current, pt(13.)) {
                 status = status.child(
-                    rune::icon(icon, pt(13.0))
-                        .key(format!("{key}/{target_id}"))
-                        .color(color(tint))
-                        .shrink_by(0.0)
-                        .label(label)
+                    mark.key(format!("{key}/{target_id}"))
                         .help(format!("{label} {line}")),
                 );
             }
@@ -991,12 +1037,7 @@ pub(super) fn view(
             .children(link.take())
             // Keep the restart mark on the right edge regardless of badge width.
             .children(tab.agent.filter(|a| a.deferred_restart.is_some()).map(|_| {
-                rune::icon(&RESTART_ICON, pt(14.0))
-                    .key(format!("task-restart/{}", tab.block.block_id))
-                    .color(color(theme::LINK))
-                    .shrink_by(0.0)
-                    .label("Restart queued")
-                    .help("Will restart when idle. Cancel from the session’s Actions menu.")
+                restart_icon(pt(14.0)).key(format!("task-restart/{}", tab.block.block_id))
             }));
         contents = col()
             .w_full()

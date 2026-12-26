@@ -126,7 +126,7 @@ pub(crate) fn active(s: &State) -> bool {
         })
 }
 
-pub(crate) fn shows_activity(s: &State) -> bool {
+fn can_offer_stop(s: &State) -> bool {
     visible(s)
         && s.chat
             .as_ref()
@@ -723,7 +723,7 @@ fn open_request(s: &mut State, id: &str, tx: &mut Tx) {
 }
 
 pub(crate) fn stop_action(s: &State) -> Option<(&str, u64, bool)> {
-    if !shows_activity(s) {
+    if !can_offer_stop(s) {
         return None;
     }
     let a = agent(s)?;

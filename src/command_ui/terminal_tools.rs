@@ -60,7 +60,8 @@ pub(crate) fn narrow_touch_toolbar(s: &State) -> bool {
 pub(super) fn new_in_menu(s: &State) -> bool {
     s.compact_layout
         && s.snapshot.selected.is_some()
-        && pane_sizes::terminal_toolbar_width(s) < 200.0
+        && (pane_sizes::terminal_toolbar_width(s) < 200.0
+            || (crate::chat::visible(s) && narrow_touch_toolbar(s)))
 }
 
 pub(crate) fn shared_size(s: &State) -> Option<String> {
