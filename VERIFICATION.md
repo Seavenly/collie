@@ -85,6 +85,7 @@ the selected task receives a draft. Check that HTML still opens directly.
 Inspect the demo captures `chat-tools-256.png`, `chat-tools-412.png`,
 `chat-tools-1380.png` and `chat-tool-detail.png`. Repeated reads and searches
 should share one row. A failed command and an unmatched call stay separate.
+Nested Codex listings should appear alongside the generic call count.
 Opaque calls should show their script only after expansion. Check that Find
 reveals the matching output even with tools hidden.
 

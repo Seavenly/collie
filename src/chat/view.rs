@@ -661,9 +661,9 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                         && entry.kind == Kind::Tool
                         && !entry.failed
                         && entry.images == 0
-                        && results
+                        && (entry.recorded || results
                             .get(entry.call.as_str())
-                            .is_some_and(|r| !r.failed && r.images == 0)
+                            .is_some_and(|r| !r.failed && r.images == 0))
                 })
                 .count();
             group_end = i + run;

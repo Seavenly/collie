@@ -15,6 +15,7 @@ use rune::{El, col, text};
 enum Operation {
     Read,
     Search,
+    List,
     Run,
     Other,
 }
@@ -24,7 +25,8 @@ impl Operation {
         // These are the normalized names from transcript/chat/parse.rs.
         match (e.kind, e.title.as_str()) {
             (Kind::Tool, "Read") => Self::Read,
-            (Kind::Tool, "Grep" | "Glob") => Self::Search,
+            (Kind::Tool, "List") => Self::List,
+            (Kind::Tool, "Grep" | "Glob" | "Search") => Self::Search,
             (Kind::Tool, "Run") => Self::Run,
             _ => Self::Other,
         }
@@ -35,7 +37,7 @@ impl Operation {
             Self::Read => ActionIcon::Document,
             Self::Search => ActionIcon::Search,
             Self::Run => ActionIcon::Terminal,
-            Self::Other => ActionIcon::List,
+            Self::List | Self::Other => ActionIcon::List,
         }
     }
 
@@ -43,6 +45,7 @@ impl Operation {
         let (one, many) = match self {
             Self::Read => ("read", "reads"),
             Self::Search => ("search", "searches"),
+            Self::List => ("listing", "listings"),
             Self::Run => ("command", "commands"),
             Self::Other => ("tool call", "tool calls"),
         };
@@ -51,7 +54,8 @@ impl Operation {
 }
 
 fn summary(batch: &[&Entry]) -> (ActionIcon, String) {
-    let mut counts = Vec::with_capacity(4);
+    let recorded = batch.iter().any(|e| e.recorded);
+    let mut counts = Vec::with_capacity(5);
     for e in batch {
         let op = Operation::of(e);
         if let Some((_, n)) = counts.iter_mut().find(|(kind, _)| *kind == op) {
@@ -60,11 +64,24 @@ fn summary(batch: &[&Entry]) -> (ActionIcon, String) {
             counts.push((op, 1));
         }
     }
+    // Show observed operations first. Their execution IDs do not identify
+    // parent calls, so report generic calls separately instead of pairing them.
+    if recorded {
+        counts.sort_by_key(|(op, _)| *op == Operation::Other);
+    }
     match counts.as_slice() {
         [(op, n)] => (op.icon(), op.count(*n)),
         [(a, n), (b, m)] if *a != Operation::Other && *b != Operation::Other => (
             ActionIcon::List,
             format!("{} · {}", a.count(*n), b.count(*m)),
+        ),
+        _ if recorded => (
+            ActionIcon::List,
+            counts
+                .iter()
+                .map(|(op, n)| op.count(*n))
+                .collect::<Vec<_>>()
+                .join(" · "),
         ),
         _ => (ActionIcon::List, Operation::Other.count(batch.len())),
     }

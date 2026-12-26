@@ -266,7 +266,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 .entries
                 .iter()
                 .rev()
-                .filter(|e| e.kind == Kind::Tool && !outputs.contains_key(e.call.as_str()))
+                .filter(|e| e.kind == Kind::Tool && !e.recorded && !outputs.contains_key(e.call.as_str()))
                 .take(4)
             {
                 items = items.child(activity::card(

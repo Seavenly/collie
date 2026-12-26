@@ -87,6 +87,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 index: 0,
                 failed: false,
                 images: 0,
+                recorded: false,
             });
         }
     });
@@ -453,6 +454,15 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             call.text = body.into();
             result.text = if result.failed { "Process exited with code 1" } else { "fixture output" }.into();
             c.entries.push(call);
+            if i == 5 {
+                let mut operation = c.entries.last().unwrap().clone();
+                operation.call.clear();
+                operation.recorded = true;
+                operation.title = "List".into();
+                operation.text = "src/chat".into();
+                operation.index = 1;
+                c.entries.push(operation);
+            }
             if i != 7 {
                 c.entries.push(result);
             }
@@ -467,7 +477,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     let tree = rt.accessibility_json();
     for (key, label) in [
         ("chat-group/10/0", "Show 2 reads · 2 searches"),
-        ("chat-group/20/0", "Show 2 tool calls"),
+        ("chat-group/20/0", "Show 1 listing · 2 tool calls"),
         ("chat-tool/18/0", "Run failed cargo test upload"),
         ("chat-tool/24/0", "Tool call"),
     ] {
@@ -507,7 +517,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(tree.to_string().contains("Late result"));
     ensure!(
         crate::proof::accessibility_node(&tree, "chat-group/20/0")
-            .is_some_and(|node| node["name"] == "Hide 3 tool calls")
+            .is_some_and(|node| node["name"] == "Hide 1 listing · 3 tool calls")
     );
     rt.set_viewport((1380., 840.), 1.);
     for _ in 0..8 {
@@ -610,6 +620,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             index: 0,
             failed: false,
             images: 0,
+            recorded: false,
         });
     });
     for _ in 0..5 {
@@ -678,6 +689,14 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         .find(|e| e.images > 0)
         .context("Attachment")?;
     ensure!(image.images == 5);
+    if provider == "codex" {
+        let ops = c.entries.iter().filter(|e| e.recorded).collect::<Vec<_>>();
+        ensure!(ops.iter().map(|e| e.title.as_str()).collect::<Vec<_>>() == ["Read", "Search", "List"]);
+        ensure!(ops.iter().all(|e| e.call.is_empty()));
+        let group = format!("chat-group/{}/0", ops[0].offset);
+        ensure!(crate::proof::accessibility_node(&rt.accessibility_json(), &group)
+            .is_some_and(|n| n["name"] == "Show 1 read · 1 search · 1 listing"));
+    }
     ensure!(attachments::display(c, image).0 == "How does recovery work?",
         "Image controls should replace server placeholders");
     let key = format!("chat-image/{}/0", image.offset);

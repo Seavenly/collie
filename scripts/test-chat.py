@@ -170,6 +170,24 @@ def run(app, server, captures, provider, root, stack):
                 },
             },
         ]
+    operations = []
+    if provider == "codex":
+        operations = [{
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed", "thread_id": native,
+                "item": {
+                    "type": "CommandExecution", "id": "exec-" + uuid.uuid4().hex,
+                    "source": "unified_exec_startup", "status": "completed", "exit_code": 0,
+                    "parsed_cmd": [
+                        {"type": "read", "path": "src/upload.rs"},
+                        {"type": "search", "query": "resume", "path": "src"},
+                        {"type": "list_files", "path": "src"},
+                        {"type": "unknown", "cmd": "private wrapper details"},
+                    ],
+                },
+            },
+        }]
     path.write_text(
         "".join(
             json.dumps(item) + "\n"
@@ -179,6 +197,7 @@ def run(app, server, captures, provider, root, stack):
                 *delegated,
                 *(message("assistant", f"Earlier check {i}") for i in range(315)),
                 prompt,
+                *operations,
                 message("assistant", "Resume from the **last confirmed byte**."),
             ]
         )

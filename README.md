@@ -566,7 +566,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    HQ is connected. **Close** asks before ending a terminal and its process.
    In **New task**, use **Choose repo** to reuse a workspace or start one in a
    project folder. You can compose an optional multiline first message for
-   either provider. **Command-Return** starts the task.
+   either provider. **Command-Return** starts the task. If Codex opens at an
+   empty prompt, it can defer saving the conversation until the first message.
+   Send that message in Terminal to register the task for Chat and Archive.
    Choose **Shell** or press **Ctrl-T** in the dialog to open a plain terminal
    in the selected folder. With the terminal prefix enabled, **Ctrl-A** then
    **Shift-C** opens the terminal dialog directly.
@@ -1109,6 +1111,9 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   elapsed time, running tools and delegated work. **Changes** groups
   recorded edits by file. Use Review for the current staged or unstaged
   diff and comments. Recorded edits may have failed or been reverted.
+  Chat also shows reads, searches and directory listings that Codex reports
+  for completed nested commands. Expand a group to inspect the underlying
+  calls. Collie never infers edits by interpreting a script.
 - Long-press or right-click a message to copy or save it. **Quote** adds
   the message or selected text to the draft. On touchscreens, choose
   **Select text**, drag the handles and tap Quote or Copy. With a mouse,

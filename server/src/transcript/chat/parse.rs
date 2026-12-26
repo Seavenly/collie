@@ -113,6 +113,40 @@ fn tool(name: &str, input: &Value) -> (Kind, String, String) {
     (kind, bounded(label, 100), body)
 }
 
+// Nested Codex shell operations have their own execution IDs. They are
+// independent records, never evidence that a nearby wrapper owns a result.
+fn recorded_operations(item: &Value, mut emit: impl FnMut(&str, &str)) {
+    if item["type"] != "CommandExecution"
+        || item["source"] != "unified_exec_startup"
+        || !string(&item["id"]).starts_with("exec-")
+        || item["status"] != "completed"
+        || item["exit_code"].as_i64() != Some(0)
+    {
+        return;
+    }
+    for op in item["parsed_cmd"].as_array().into_iter().flatten() {
+        let path = string(&op["path"]).trim();
+        match string(&op["type"]) {
+            "read" if !path.is_empty() => emit("Read", path),
+            "list_files" if !path.is_empty() => emit("List", path),
+            "search" => {
+                let query = string(&op["query"]).trim();
+                if !query.is_empty() {
+                    if path.is_empty() {
+                        emit("Search", query);
+                    } else {
+                        emit(
+                            "Search",
+                            &format!("{}\n{}", bounded(query, 4096), bounded(path, 4096)),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(super) fn parse(r: &Value, codex: bool, id: &str, offset: u64) -> Vec<Entry> {
     project(r, codex, id, offset, None)
 }
@@ -155,6 +189,7 @@ pub(super) fn project(
             call: bounded(call, 256),
             failed,
             images: 0,
+            recorded: false,
         });
     };
     if codex {
@@ -209,6 +244,14 @@ pub(super) fn project(
                         .is_some_and(|code| code.trim() != "0")
                 }) || p["output"]["success"] == false;
                 add(Kind::Result, "Output", &text, call, failed)
+            }
+            ("event_msg", "item_completed") if !id.is_empty() && p["thread_id"] == id => {
+                recorded_operations(&p["item"], |title, body| {
+                    add(Kind::Tool, title, body, "", false);
+                });
+                for entry in &mut out {
+                    entry.recorded = true;
+                }
             }
             ("event_msg", "turn_aborted") => add(Kind::Notice, "Interrupted", "", "", false),
             ("compacted", _) => add(Kind::Notice, "Conversation compacted", "", "", false),

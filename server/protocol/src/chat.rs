@@ -27,6 +27,9 @@ pub struct Entry {
     pub failed: bool,
     #[serde(default)]
     pub images: u8,
+    /// A completed operation reported separately from the enclosing tool call.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

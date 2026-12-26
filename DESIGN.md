@@ -425,7 +425,9 @@ and an accessible name. Group adjacent calls with results unless they
 include a reported failure, image, edit, plan, delegated work or search
 target. Keep failures visible in quiet mode. Keep an inspected call open
 when its result arrives. Count operations, never distinct files or inferred
-outcomes. Keep opaque inputs behind the disclosure. Use the same details
+outcomes. For nested Codex executions, count only explicit read, search
+and directory listing records. Keep generic wrapper counts separate and
+never assign results by proximity. Keep opaque inputs behind the disclosure. Use the same details
 in the transcript, activity panel and changes view.
 Use the theme’s link and error roles and preserve literal patch signs.
 

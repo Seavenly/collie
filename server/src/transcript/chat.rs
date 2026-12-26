@@ -381,6 +381,67 @@ mod tests {
     }
 
     #[test]
+    fn nested_operations_keep_provider_order_and_do_not_expose_wrapper_internals() -> Result<()> {
+        let record = json!({"type":"event_msg","payload":{"type":"item_completed","thread_id":"one",
+        "item":{"type":"CommandExecution","source":"unified_exec_startup","id":"exec-123",
+            "status":"completed","exit_code":0,"aggregated_output":"secret",
+            "parsed_cmd":[
+                {"type":"read","path":"src/main.rs","cmd":"secret"},
+                {"type":"unknown","cmd":"cat secret"},
+                {"type":"search","query":"upload","path":"src"},
+                {"type":"list_files","path":"tests"},
+                {"type":"search","query":"recovery"},
+                {"type":"read","cmd":"secret"},
+                {"type":"edit","path":"secret"}
+            ]}}});
+        let mut file = tempfile::tempfile()?;
+        writeln!(file, "{record}")?;
+        let generation = "fixture".to_owned();
+        let back = page(
+            &mut file,
+            "one",
+            true,
+            generation.clone(),
+            Cursor::default(),
+        )?;
+        let forward = page(&mut file, "one", true, generation, next(0))?;
+        assert_eq!(back.entries, forward.entries);
+        let entries = &back.entries;
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.title.as_str(), e.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Read", "src/main.rs"),
+                ("Search", "upload\nsrc"),
+                ("List", "tests"),
+                ("Search", "recovery")
+            ]
+        );
+        assert!(entries.iter().enumerate().all(|(i, e)| e.recorded
+            && e.call.is_empty()
+            && e.index as usize == i
+            && e.offset == 0
+            && e.kind == Kind::Tool));
+        assert!(!serde_json::to_string(&back)?.contains("secret"));
+        assert!(parse::parse(&record, true, "other", 0).is_empty());
+        assert!(parse::parse(&record, false, "one", 0).is_empty());
+        for (key, value) in [
+            ("status", json!("failed")),
+            ("exit_code", json!(1)),
+            ("id", json!("call_direct")),
+            ("source", json!("agent")),
+            ("type", json!("Reasoning")),
+        ] {
+            let mut other = record.clone();
+            other["payload"]["item"][key] = value;
+            assert!(parse::parse(&other, true, "one", 0).is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn codex_never_exposes_internal_records_or_duplicates_events() -> Result<()> {
         let mut file = tempfile::tempfile()?;
         for payload in [

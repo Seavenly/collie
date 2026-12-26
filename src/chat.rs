@@ -741,6 +741,7 @@ mod tests {
                     time: String::new(),
                     failed: false,
                     images: 0,
+                    recorded: false,
                 })
                 .collect(),
         }
