@@ -1,11 +1,10 @@
 //! Image bytes stay out of normal history pages. An explicit request may
 //! read an embedded image from a visible record, never a referenced URL.
-use super::{File, WINDOW, parse};
+use super::{File, parse};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use collie_protocol::chat::Kind;
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
 pub(super) fn images(record: &Value, codex: bool) -> Vec<&str> {
     let parts = if codex {
@@ -55,17 +54,7 @@ pub(super) fn read(
     offset: u64,
     index: usize,
 ) -> Result<Vec<u8>> {
-    ensure!(offset < file.metadata()?.len(), "Invalid attachment");
-    file.seek(SeekFrom::Start(offset.saturating_sub(1)))?;
-    if offset > 0 {
-        let mut boundary = [0];
-        file.read_exact(&mut boundary)?;
-        ensure!(boundary == [b'\n'], "Invalid record");
-    }
-    let mut line = Vec::new();
-    BufReader::new(file.take(WINDOW)).read_until(b'\n', &mut line)?;
-    ensure!(line.ends_with(b"\n"), "Incomplete record");
-    let record = serde_json::from_slice(&line)?;
+    let record = super::record(file, offset)?;
     ensure!(
         parse::parse(&record, codex, id, offset)
             .iter()
@@ -84,11 +73,28 @@ pub(super) fn read(
     Ok(bytes)
 }
 
+pub(super) fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
+    let reader = || image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format();
+    let (w, h) = reader()?.into_dimensions()?;
+    ensure!(
+        w > 0 && h > 0 && w.max(h) <= 16384 && u64::from(w) * u64::from(h) <= 12_000_000,
+        "Oversized image"
+    );
+    let mut source = reader()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    source.limits(limits);
+    let preview = source.decode()?.thumbnail(288, 192).into_rgba8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    preview.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
     #[test]
     fn attachments_require_a_visible_complete_record_boundary() -> Result<()> {
         let mut file = tempfile::tempfile()?;

@@ -114,6 +114,8 @@ pub struct State {
     decisions: Option<decisions::Dialog>,
     chat: Option<chat::Chat>,
     chat_routing: chat::Routing,
+    chat_transfer: Option<chat::transfer::Transfer>,
+    markup: Option<chat::markup::Editor>,
     catch_up: Option<catch_up::Dialog>,
     usage: Option<usage_ui::Dialog>,
     usage_watch: usage_ui::Watch,
@@ -1739,6 +1741,8 @@ fn init() -> State {
         decisions: None,
         chat: None,
         chat_routing: Default::default(),
+        chat_transfer: None,
+        markup: None,
         catch_up: None,
         usage: None,
         usage_watch: Default::default(),
@@ -2232,6 +2236,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= chat::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
     catch_up::observe(s);
+    changed |= chat::markup::poll(s, tx);
+    changed |= chat::transfer::poll(s, tx);
     changed |= decisions::poll(s, tx);
     changed |= usage_ui::poll(s, tx);
     changed |= usage_ui::watch(s, tx);
@@ -2480,6 +2486,20 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
 
 fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     s.touch_scroll.stop_coasting();
+    if s.markup.is_some() {
+        if event.key == rune::Key::Escape {
+            s.markup = None;
+            return true;
+        }
+        return false;
+    }
+    if s.chat_transfer.is_some() {
+        if event.key == rune::Key::Escape || crate::system_back::is_back(event) {
+            chat::transfer::close(s, tx);
+            return true;
+        }
+        return false;
+    }
     if event.key == rune::Key::Escape && s.popup_menu.is_some() {
         ui::resolve_popup_menu(s, None, tx);
         return true;

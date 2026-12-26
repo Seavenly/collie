@@ -72,6 +72,15 @@ HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
 python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
 ```
 
+Check the narrow and wide table captures for distinct rows, including
+wrapped cells. Inspect the structured question and review screens, then
+the second-opinion destination picker. Verify that neither flow sends.
+Compare reading-before and reading-restored after switching to Terminal.
+Inspect the five-image strip and the arrow and ellipse in markup.png. Test
+Data Saver with a fresh visit. On Android, share a URL and multiple files
+from another app on cold and warm starts. Cancel, retry and verify only
+the selected task receives a draft. Check that HTML still opens directly.
+
 Inspect the demo captures `chat-tools-256.png`, `chat-tools-412.png`,
 `chat-tools-1380.png` and `chat-tool-detail.png`. Repeated reads and searches
 should share one row. A failed command and an unmatched call stay separate.

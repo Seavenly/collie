@@ -114,6 +114,16 @@ fn tool(name: &str, input: &Value) -> (Kind, String, String) {
 }
 
 pub(super) fn parse(r: &Value, codex: bool, id: &str, offset: u64) -> Vec<Entry> {
+    project(r, codex, id, offset, None)
+}
+
+pub(super) fn project(
+    r: &Value,
+    codex: bool,
+    id: &str,
+    offset: u64,
+    full: Option<usize>,
+) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut remaining = 112 * 1024usize;
     let mut add = |kind: Kind, title: &str, text: &str, call: &str, failed: bool| {
@@ -136,7 +146,11 @@ pub(super) fn parse(r: &Value, codex: bool, id: &str, offset: u64) -> Vec<Entry>
             index: out.len() as u32,
             kind,
             title: bounded(title, 160),
-            text: bounded(text, limit),
+            text: if full == Some(out.len()) {
+                text.to_owned()
+            } else {
+                bounded(text, limit)
+            },
             time: bounded(string(&r["timestamp"]), 48),
             call: bounded(call, 256),
             failed,
@@ -298,9 +312,8 @@ pub(super) fn usage(
         stats.model = Some(bounded(m, 96));
     }
     if tokens.is_some() && (forward || stats.tokens.is_none()) {
+        // Keep the reported window paired with its own token sample.
         stats.tokens = tokens;
-    }
-    if window.is_some() && (forward || stats.window.is_none()) {
         stats.window = window;
     }
 }

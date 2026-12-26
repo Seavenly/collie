@@ -99,6 +99,27 @@ pub(super) fn terminal(s: &State, catalog: &command_ui::Catalog<'_>, retry: bool
         .as_ref()
         .expect("folded Command requires a selection");
     let report = (cfg!(collie_webview) || s.demo) && crate::reports::published(s, target).is_some();
+    if crate::chat::visible(s) {
+        let wide = command_ui::pane_sizes::terminal_toolbar_width(s) >= 340.;
+        let title = command_ui::terminal_switcher(s, catalog, retry, true);
+        return frame(
+            s,
+            row()
+                .h(44.)
+                .items_center()
+                .gap(3.)
+                .child(title)
+                .children(wide.then(|| {
+                    crate::chat::button(s, true)
+                        .size(44., 44.)
+                        .px(4.)
+                        .shrink_by(0.)
+                }))
+                .child(crate::chat::search_button(true))
+                .child(crate::chat::menu_button(s, true)),
+        )
+        .on_layout_tx(command_ui::pane_sizes::layout_terminal_toolbar);
+    }
     let switch = if crate::chat::active(s) {
         Some(crate::chat::button(s, true))
     } else if report {

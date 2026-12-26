@@ -121,7 +121,159 @@ pub(super) fn group(batch: &[&Entry], open: bool, touch: bool) -> El {
     )
 }
 
-pub(super) fn card(e: &Entry, result: Option<&Entry>, open: bool, touch: bool) -> El {
+#[derive(Default)]
+pub(super) struct Detail {
+    key: Option<(u64, u32)>,
+    pending: Option<hq::chat::Pending<String>>,
+    full: Option<String>,
+    page: usize,
+    failed: bool,
+}
+
+impl Detail {
+    pub(super) fn poll(&mut self, tx: &mut Tx) -> bool {
+        let Some(rx) = &self.pending else {
+            return false;
+        };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(75));
+                return false;
+            }
+            Ok(Ok(body)) => self.full = Some(body),
+            _ => self.failed = true,
+        }
+        self.pending = None;
+        true
+    }
+}
+
+// Bound both layout work and the size of an individual unbroken line.
+fn pages(mut body: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    while !body.is_empty() {
+        let max = body.floor_char_boundary(body.len().min(12 * 1024));
+        let cut = body[..max]
+            .match_indices('\n')
+            .nth(119)
+            .map_or(max, |(i, _)| i + 1);
+        let (part, rest) = body.split_at(cut);
+        parts.push(part);
+        body = rest;
+    }
+    parts
+}
+
+fn page(c: &Chat, e: &Entry, touch: bool) -> (String, Option<El>, Option<El>) {
+    let key = (e.offset, e.index);
+    let state = (c.detail.key == Some(key)).then_some(&c.detail);
+    let full = state.and_then(|d| d.full.as_deref());
+    let body = full.unwrap_or(&e.text);
+    let parts = pages(body);
+    let current = state
+        .map_or(0, |d| d.page)
+        .min(parts.len().saturating_sub(1));
+    let mut nav = rune::row()
+        .key(format!("chat-detail/{}/{}/nav", key.0, key.1))
+        .items_center()
+        .gap(5.)
+        .w_full()
+        .flex_wrap();
+    let more = full.is_none() && e.text.ends_with("\n… [truncated]");
+    if !more && parts.len() <= 1 {
+        return (body.to_owned(), None, None);
+    }
+    let mut footer = None;
+    if parts.len() > 1 {
+        for (dir, icon, enabled) in [
+            ("Previous", ActionIcon::PreviousPage, current > 0),
+            ("Next", ActionIcon::NextPage, current + 1 < parts.len()),
+        ] {
+            if dir == "Next" {
+                nav = nav.child(ui::label(format!("{} / {}", current + 1, parts.len())));
+            }
+            let navigation = |suffix: &str| {
+                controls::icon_button(
+                    &format!("chat-detail/{}/{}/{dir}{suffix}", key.0, key.1),
+                    &format!("{dir} section"),
+                    icon,
+                    touch,
+                    move |s, tx| {
+                        if let Some(c) = s.chat.as_mut() {
+                            if c.detail.key != Some(key) {
+                                c.detail = Detail {
+                                    key: Some(key),
+                                    ..Default::default()
+                                };
+                            }
+                            c.detail.page = if dir == "Next" {
+                                current + 1
+                            } else {
+                                current.saturating_sub(1)
+                            };
+                            tx.scroll_center_unless_visible_in_instant(
+                                LOG,
+                                format!("chat-detail/{}/{}/nav", key.0, key.1),
+                            );
+                        }
+                    },
+                )
+                .disabled(!enabled)
+            };
+            nav = nav.child(navigation(""));
+            if dir == "Next" && enabled {
+                footer = Some(
+                    rune::row()
+                        .items_center()
+                        .w_full()
+                        .child(rune::el().grow(1.))
+                        .child(ui::label(format!("{} / {}", current + 1, parts.len())))
+                        .child(navigation("-bottom")),
+                );
+            }
+        }
+    }
+    if more {
+        let busy = state.is_some_and(|d| d.pending.is_some());
+        let label = if busy {
+            "Loading…"
+        } else if state.is_some_and(|d| d.failed) {
+            "Retry full detail"
+        } else {
+            "Load full detail"
+        };
+        nav = nav.child(
+            chrome_button(
+                &format!("chat-full/{}/{}", key.0, key.1),
+                label,
+                false,
+                move |s, tx| {
+                    let Some(c) = s.chat.as_mut() else { return };
+                    let pending = s
+                        .hq_worker
+                        .as_ref()
+                        .and_then(|w| w.chat_detail(&c.owner, &c.generation, key.0, key.1).ok());
+                    c.detail = Detail {
+                        key: Some(key),
+                        failed: pending.is_none(),
+                        pending,
+                        ..Default::default()
+                    };
+                    tx.wake_after(Duration::from_millis(60));
+                },
+            )
+            .h(controls::target_size(touch, 30.))
+            .disabled(busy),
+        );
+    }
+    (
+        parts.get(current).copied().unwrap_or("").to_owned(),
+        Some(nav),
+        footer,
+    )
+}
+
+pub(super) fn card(c: &Chat, e: &Entry, result: Option<&Entry>, open: bool, touch: bool) -> El {
     let key = (e.offset, e.index);
     let failed = e.failed || result.is_some_and(|r| r.failed);
     let accent = if failed {
@@ -219,8 +371,16 @@ pub(super) fn card(e: &Entry, result: Option<&Entry>, open: bool, touch: bool) -
                         .color(color(accent)),
                 )
             }
+            let (body, nav, footer) = page(c, entry, touch);
+            if let Some(nav) = nav {
+                detail = detail.child(nav);
+            }
+            let mut section = col()
+                .w_full()
+                .min_w(0.)
+                .key(format!("chat-detail/{}/{}/body", entry.offset, entry.index));
             if entry.kind == Kind::Patch {
-                for line in entry.text.lines().take(160) {
+                for line in body.lines() {
                     let role = if line.starts_with('+') {
                         theme::ANSI_BRIGHT_GREEN
                     } else if line.starts_with('-') {
@@ -228,7 +388,7 @@ pub(super) fn card(e: &Entry, result: Option<&Entry>, open: bool, touch: bool) -
                     } else {
                         theme::TEXT
                     };
-                    detail = detail.child(
+                    section = section.child(
                         text(line)
                             .font(ui::mono())
                             .wrap()
@@ -236,20 +396,36 @@ pub(super) fn card(e: &Entry, result: Option<&Entry>, open: bool, touch: bool) -
                             .color(color(role)),
                     );
                 }
-                if entry.text.lines().count() > 160 {
-                    detail = detail.child(ui::label("More lines in the terminal"));
-                }
             } else {
-                detail = detail.child(
-                    text(&entry.text)
+                section = section.child(
+                    text(&body)
                         .font(ui::mono())
                         .wrap()
                         .selectable(true)
                         .color(color(theme::TEXT)),
                 );
             }
+            detail = detail.child(section).children(footer);
         }
         card = card.child(detail.selection_group(true));
     }
     card
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pages;
+
+    #[test]
+    fn large_tool_pages_preserve_every_character() {
+        let input = format!("{}{}", "+change\n".repeat(245), "日".repeat(20000));
+        let parts = pages(&input);
+        assert!(parts.len() > 3);
+        assert!(
+            parts
+                .iter()
+                .all(|p| p.len() <= 12 * 1024 && p.lines().count() <= 120)
+        );
+        assert_eq!(parts.concat(), input);
+    }
 }

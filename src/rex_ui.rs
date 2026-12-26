@@ -454,7 +454,7 @@ fn inspect(s: &mut State, target: Target, link: Option<(u16, String)>, tx: &mut 
     tx.focus_when_shown("rex-close", tx.by_keys());
 }
 
-fn close(s: &mut State, tx: &mut Tx) {
+pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     s.rex_details = None;
     if s.rex_cache.as_ref().is_some_and(|c| c.version.is_none()) {
         s.rex_cache = None;
@@ -664,6 +664,7 @@ fn document_link(s: &mut State, url: &str, tx: &mut Tx) {
 }
 
 fn reader(
+    chat: bool,
     zoom: &crate::ui::image_reader::Zoom,
     cache: &Cache,
     host: &str,
@@ -692,6 +693,14 @@ fn reader(
                 .truncate()
                 .help(&title),
         )
+        .children(match &cache.content {
+            Display::Image(pixels) if chat => Some(crate::chat::markup::edit_button(
+                pixels,
+                Some(cache.path.clone()),
+                touch,
+            )),
+            _ => None,
+        })
         .child(controls::icon_button(
             "rex-refresh-file",
             "Refresh",
@@ -797,7 +806,15 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
             .as_ref()
             .filter(|c| c.path == file.path && c.target == *target && c.epoch == dialog.epoch)
     {
-        return Some(reader(&file.zoom, cache, &host, dialog.error.as_deref(), bounds, touch));
+        return Some(reader(
+            crate::chat::visible(s) && s.snapshot.selected.as_ref() == Some(target),
+            &file.zoom,
+            cache,
+            &host,
+            dialog.error.as_deref(),
+            bounds,
+            touch,
+        ));
     }
     body = body.child(label(host).wrap_anywhere());
     if let Some((port, suffix)) = &dialog.web.link {

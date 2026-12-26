@@ -48,6 +48,12 @@ fn validate(data: &[u8]) -> Result<()> {
 }
 
 fn managed(name: &str) -> bool {
+    if let Some((id, ext)) = name
+        .strip_prefix("collie-file-")
+        .and_then(|n| n.split_once('.'))
+    {
+        return commands::valid(id) && valid_extension(ext);
+    }
     name.strip_prefix("collie-image-")
         .or_else(|| name.strip_prefix("rune-image-"))
         .and_then(|s| s.strip_suffix(".png"))
@@ -101,6 +107,19 @@ fn folder(path: &Path) -> rustix::io::Result<File> {
 
 fn save(root: &Path, data: &[u8]) -> Result<PathBuf> {
     validate(data)?;
+    store(root, data, None)
+}
+
+fn valid_extension(ext: &str) -> bool {
+    (1..=12).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn store(root: &Path, data: &[u8], ext: Option<&str>) -> Result<PathBuf> {
+    ensure!(
+        (1..=16 * MIB as usize).contains(&data.len()),
+        "Invalid file size"
+    );
+    ensure!(ext.is_none_or(valid_extension), "Invalid file type");
     let _guard = STORAGE.lock().unwrap();
     let path = std::path::absolute(root)?.join("clipboard-images");
     match fs::mkdir(&path, Mode::RWXU) {
@@ -116,7 +135,11 @@ fn save(root: &Path, data: &[u8]) -> Result<PathBuf> {
         count < 128 && size <= 64 * MIB - length && free >= 64 * MIB + length,
         "The Rex clipboard image folder is out of space."
     );
-    let name = format!("collie-image-{}.png", uuid::Uuid::new_v4().simple());
+    let id = uuid::Uuid::new_v4().simple();
+    let name = match ext {
+        Some(ext) => format!("collie-file-{id}.{ext}"),
+        None => format!("collie-image-{id}.png"),
+    };
     let mut file = File::from(fs::openat(
         &dir,
         name.as_str(),
@@ -163,6 +186,18 @@ async fn upload(root: Arc<PathBuf>, request: Request) -> Result<PathBuf> {
     let session = rex::target("session", target["session"].as_str())?;
     let block = rex::target("block", target["block"].as_str())?;
     let headers = request.headers();
+    let ext = if request.uri().path() == "/v1/terminals/draft-file" {
+        Some(
+            headers
+                .get("collie-extension")
+                .and_then(|s| s.to_str().ok())
+                .filter(|e| valid_extension(e))
+                .context("Invalid attachment extension")?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
     let length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -174,7 +209,11 @@ async fn upload(root: Arc<PathBuf>, request: Request) -> Result<PathBuf> {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.split(';').next())
-            .is_some_and(|s| s.trim().eq_ignore_ascii_case("image/png")),
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(if ext.is_some() {
+                "application/octet-stream"
+            } else {
+                "image/png"
+            })),
         INVALID
     );
     let _permit = UPLOADS
@@ -197,7 +236,11 @@ async fn upload(root: Arc<PathBuf>, request: Request) -> Result<PathBuf> {
     )
     .await
     .context("Image upload took too long. Try a smaller image.")??;
-    tokio::task::spawn_blocking(move || save(&root, &data)).await?
+    tokio::task::spawn_blocking(move || match ext {
+        Some(ext) => store(&root, &data, Some(&ext)),
+        None => save(&root, &data),
+    })
+    .await?
 }
 
 async fn read_image(body: Body, length: usize, idle: Duration) -> Result<Vec<u8>> {

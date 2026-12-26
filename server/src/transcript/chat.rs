@@ -54,6 +54,21 @@ impl Scan {
     }
 }
 
+fn record(file: &mut File, offset: u64) -> Result<serde_json::Value> {
+    use std::io::{BufRead, BufReader};
+    ensure!(offset < file.metadata()?.len(), "Invalid attachment");
+    file.seek(SeekFrom::Start(offset.saturating_sub(1)))?;
+    if offset > 0 {
+        let mut boundary = [0];
+        file.read_exact(&mut boundary)?;
+        ensure!(boundary == [b'\n'], "Invalid record");
+    }
+    let mut line = Vec::new();
+    BufReader::new(file.take(WINDOW)).read_until(b'\n', &mut line)?;
+    ensure!(line.ends_with(b"\n"), "Incomplete record");
+    Ok(serde_json::from_slice(&line)?)
+}
+
 pub(crate) async fn get(
     service: &Service,
     headers: &HeaderMap,
@@ -66,6 +81,8 @@ pub(crate) async fn get(
     let mut cursor = Cursor::default();
     let mut image: Option<u64> = None;
     let mut part: usize = 0;
+    let mut thumbnail = false;
+    let mut detail: Option<u64> = None;
     for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
         match k.as_ref() {
             "index" => {
@@ -98,6 +115,8 @@ pub(crate) async fn get(
                     _ => return Err(StatusCode::BAD_REQUEST),
                 })
             }
+            "thumbnail" if v == "1" => thumbnail = true,
+            "detail" => detail = Some(v.parse().map_err(|_| StatusCode::BAD_REQUEST)?),
             "image" => image = Some(v.parse().map_err(|_| StatusCode::BAD_REQUEST)?),
             "part" => part = v.parse().map_err(|_| StatusCode::BAD_REQUEST)?,
             "before" => cursor.before = Some(v.parse().map_err(|_| StatusCode::BAD_REQUEST)?),
@@ -106,7 +125,11 @@ pub(crate) async fn get(
             _ => return Err(StatusCode::BAD_REQUEST),
         }
     }
-    if (cursor.before.is_some() && cursor.after.is_some())
+    if (thumbnail && image.is_none())
+        || (detail.is_some() && image.is_some())
+        || ((detail.is_some() || image.is_some())
+            && (cursor.scan.is_some() || cursor.before.is_some() || cursor.after.is_some()))
+        || (cursor.before.is_some() && cursor.after.is_some())
         || (cursor.scan.is_some() && (cursor.after.is_some() || image.is_some()))
     {
         return Err(StatusCode::BAD_REQUEST);
@@ -140,10 +163,32 @@ pub(crate) async fn get(
         ensure!(original.as_ref() == Some(&source.cwd), "Source changed");
         let version = Sha256::digest(format!("{id}:{}:{}", meta.dev(), meta.ino()));
         let generation = format!("{version:x}")[..24].to_string();
+        if let Some(offset) = detail {
+            ensure!(generation == cursor.generation, "Conversation changed");
+            let r = record(&mut file, offset)?;
+            let text = parse::project(&r, codex, &id, offset, Some(part))
+                .into_iter()
+                .nth(part)
+                .context("Missing detail")?;
+            use collie_protocol::chat::Kind;
+            ensure!(
+                matches!(
+                    text.kind,
+                    Kind::Tool | Kind::Patch | Kind::Result | Kind::Agent | Kind::Plan
+                ),
+                "Expected tool activity"
+            );
+            return Ok(text.text.into_response());
+        }
         if let Some(offset) = image {
             ensure!(generation == cursor.generation, "Attachment changed");
             let bytes = images::read(&mut file, &id, codex, offset, part)?;
-            return Ok(bytes.into_response());
+            return Ok(if thumbnail {
+                images::thumbnail(&bytes)?
+            } else {
+                bytes
+            }
+            .into_response());
         }
         Ok(Json(page(&mut file, &id, codex, generation, cursor)?).into_response())
     })

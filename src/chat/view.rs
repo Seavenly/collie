@@ -27,27 +27,31 @@ pub(crate) fn button(s: &State, folded: bool) -> El {
         let glyph = if open {
             ui::command_header::terminal_glyph()
         } else {
-            let ink = color(theme::MUTED);
-            let points = [
-                [1., 2.],
-                [15., 2.],
-                [15., 12.],
-                [7., 12.],
-                [3., 15.],
-                [3., 12.],
-                [1., 12.],
-                [1., 2.],
-            ];
-            let shape = points.windows(2).fold(rune::Shape::new(), |shape, p| {
-                shape.line(p[0], p[1], 1.4, rune::LineCap::Round, ink)
-            });
-            rune::canvas(shape.line([5., 7.], [11., 7.], 1.4, rune::LineCap::Round, ink))
-                .size(16., 16.)
-                .a11y_hidden()
+            chat_glyph()
         };
         b = b.child(glyph);
     }
     b
+}
+
+fn chat_glyph() -> El {
+    let ink = color(theme::MUTED);
+    let points = [
+        [1., 2.],
+        [15., 2.],
+        [15., 12.],
+        [7., 12.],
+        [3., 15.],
+        [3., 12.],
+        [1., 12.],
+        [1., 2.],
+    ];
+    let shape = points.windows(2).fold(rune::Shape::new(), |shape, p| {
+        shape.line(p[0], p[1], 1.4, rune::LineCap::Round, ink)
+    });
+    rune::canvas(shape.line([5., 7.], [11., 7.], 1.4, rune::LineCap::Round, ink))
+        .size(16., 16.)
+        .a11y_hidden()
 }
 
 pub(super) fn tools(c: &Chat) -> HashMap<&str, &Entry> {
@@ -84,6 +88,7 @@ fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &
         ));
     }
     menu = menu
+        .item(PopupItem::new("chat-opinion", "Ask another agent"))
         .item(PopupItem::new(
             "chat-copy",
             if selected.is_some() {
@@ -115,6 +120,12 @@ fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &
             return;
         };
         match action {
+            Some("chat-opinion") => {
+                let excerpt = selected.unwrap_or_else(|| attachments::copy_text(e).into_owned());
+                if let Some(source) = reader(s).cloned() {
+                    transfer::opinion(s, source, &excerpt, tx);
+                }
+            }
             Some("chat-save") => index::mark(s, key, tx),
             Some("chat-quote") if !c.archive => quote(s, key, selected.as_deref(), tx),
             Some("chat-copy") => command_ui::navigation::copy_and_announce(
@@ -297,7 +308,7 @@ fn message(
     }
 }
 
-fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
+fn toolbar(s: &State, c: &Chat, touch: bool) -> El {
     let h = if touch { 44. } else { 28. };
     let bar = row()
         .w_full()
@@ -365,48 +376,99 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 .h(h),
             );
     }
-    let mut bar = bar.child(
-        chrome_button("chat-menu", "Chat ▾", false, |s, tx| {
-            index::panel(s, Panel::Menu, tx)
-        })
-        .h(h)
-        .px(5.)
-        .help("Changes, activity, saved messages and preferences"),
-    );
-    let working = shows_activity(s);
-    if working {
-        bar = bar.child(
-            chrome_button("chat-working", "", false, |s, tx| {
-                index::panel(s, Panel::Activity, tx)
-            })
-            .size(h, h)
+    bar.child(menu_button(s, touch))
+        .child(rune::el().grow(1.))
+        .child(search_button(touch))
+}
+
+pub(crate) fn search_button(touch: bool) -> El {
+    icon_button("chat-find", "Find in chat", ActionIcon::Search, touch, find)
+}
+
+pub(crate) fn menu_button(s: &State, touch: bool) -> El {
+    let c = s.chat.as_ref().unwrap();
+    let h = controls::target_size(touch, 28.);
+    let open = |s: &mut State, tx: &mut Tx| {
+        let panel = if s.chat.as_ref().is_some_and(|c| c.panel == Panel::Menu) {
+            Panel::None
+        } else {
+            Panel::Menu
+        };
+        index::panel(s, panel, tx)
+    };
+    let selected = c.panel == Panel::Menu;
+    let mut menu = if touch {
+        controls::more_button("chat-menu", selected, open)
+    } else {
+        chrome_button("chat-menu", "", selected, open)
             .px(0.)
-            .center()
-            .label("Working · Open activity")
-            .help("Working · Open activity")
-            .child(controls::activity_ring(14., color(theme::WORKING), None).a11y_hidden()),
-        );
-        let revision = a.phase_revision;
-        let owner = a.id.clone();
-        let stopped = c.stopped == Some(revision);
-        bar = bar.child(ui::with_availability(
-            icon_button(
-                "chat-stop",
-                if stopped { "Stopping…" } else { "Stop" },
-                ActionIcon::Stop,
-                touch,
-                move |s, tx| stop(s, &owner, revision, tx),
-            )
-            .help(if stopped {
-                "Stopping…"
-            } else {
-                "Send Escape to this working agent"
-            }),
-            !stopped && ready(s),
-        ));
+            .child(chat_glyph())
     }
-    bar = bar.child(rune::el().grow(1.).min_w(0.));
-    if c.away || c.history {
+    .size(h, h)
+    .center()
+    .label("Chat menu")
+    .help("Chat menu");
+    if let Some((used, limit)) = c.context() {
+        let ratio = used as f32 / limit as f32;
+        let label = format!("Chat menu · {:.0}% context used", ratio * 100.);
+        let ink = color(if ratio >= 0.9 {
+            theme::WORKING
+        } else {
+            theme::LINK
+        });
+        menu = menu.label(&label).help(&label).child(
+            controls::progress_track(ratio, ink)
+                .key("chat-context")
+                .pin(Some(5.), None, Some(5.), Some(2.)),
+        );
+    }
+    menu
+}
+
+pub(crate) fn stop_button(s: &State, touch: bool) -> Option<El> {
+    if !shows_activity(s) {
+        return None;
+    }
+    let a = agent(s)?;
+    let revision = a.phase_revision;
+    let owner = a.id.clone();
+    let stopped = s.chat.as_ref()?.stopped == Some(revision);
+    let name = if stopped {
+        "Stopping…"
+    } else {
+        "Working · Stop"
+    };
+    let h = controls::target_size(touch, 28.);
+    let button = chrome_button("chat-stop", "", false, move |s, tx| {
+        stop(s, &owner, revision, tx)
+    })
+    .label(name)
+    .help(name)
+    .size(h, h)
+    .px(0.)
+    .center()
+    .child(
+        rune::el()
+            .size(22., 22.)
+            .center()
+            .child(
+                controls::activity_ring(22., color(theme::WORKING), None)
+                    .key("chat-working")
+                    .a11y_hidden(),
+            )
+            .child(
+                rune::el()
+                    .size(8., 8.)
+                    .radius(1.5)
+                    .fill(color(theme::TEXT))
+                    .pin(Some(7.), Some(7.), None, None),
+            ),
+    );
+    Some(ui::with_availability(button, !stopped && ready(s)))
+}
+
+fn latest_button(c: &Chat, touch: bool) -> Option<El> {
+    if !(c.away || c.history) {return None;}
         let caption = if c.unread > 0 {
             format!("Latest · {} new", c.unread)
         } else {
@@ -423,16 +485,9 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                     .fill(color(theme::LINK)),
             );
         }
-        bar = bar.child(latest_button);
-    }
-    bar = bar.child(icon_button(
-        "chat-find",
-        "Find in chat",
-        ActionIcon::Search,
-        touch,
-        find,
-    ));
-    bar
+    let size=controls::target_size(touch,32.);
+    Some(latest_button.size(size,size).radius(size/2.).fill(color(theme::CHROME))
+        .border(1.,color(theme::BORDER)).pin(None,None,Some(10.),Some(8.)))
 }
 
 pub(crate) fn body(s: &State, touch: bool) -> El {
@@ -452,7 +507,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .min_h(0.)
             .min_w(0.)
             .fill(color(theme::PANEL))
-            .child(toolbar(s, c, a, touch))
+            .child(toolbar(s, c, touch))
             .child(panels::content(s, c, a, touch));
     }
     let style = crate::ui::markdown::style(font(14., 400.).lh(21.));
@@ -467,16 +522,17 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .scroll(ScrollSpec::stick_bottom())
         .on_scroll_offset(c.viewport.observe())
         .scroll_anchor()
-        .on_drawn_layout_tx(|s: &mut State, [_, top, _, _], tx| {
+        .on_drawn_layout_tx(|s: &mut State, [_, top, _, height], tx| {
             if let Some(c) = &mut s.chat {
                 c.viewport_top = top;
+                c.viewport_height = height;
             }
             tx.live_only();
         })
         .on_far_from_bottom(60., |s: &mut State, far| {
             if let Some(c) = &mut s.chat {
                 c.away = far;
-                if !far {
+                if !far && !c.history && c.restore.is_none() {
                     c.unread = 0;
                 }
             }
@@ -579,11 +635,39 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 {
                     continue;
                 }
-                activity::card(e, output, c.expanded.contains(&(e.offset, e.index)), touch)
+                activity::card(
+                    c,
+                    e,
+                    output,
+                    c.expanded.contains(&(e.offset, e.index)),
+                    touch,
+                )
             }
         };
         count += 1;
         let offset = e.offset;
+        if c.first_unread == Some((offset, e.index)) {
+            let rule = || {
+                rune::el()
+                    .h(1.)
+                    .grow(1.)
+                    .fill(color(theme::LINK).alpha(0.5))
+            };
+            list = list.child(
+                row()
+                    .key("chat-unread")
+                    .w_full()
+                    .gap(8.)
+                    .items_center()
+                    .child(rule())
+                    .child(
+                        text("New messages")
+                            .color(color(theme::LINK))
+                            .font(type_scale::control()),
+                    )
+                    .child(rule()),
+            );
+        }
         let first = i == 0 || rows[i - 1].offset != offset;
         let item = if first {
             col()
@@ -593,10 +677,24 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 .child(item)
                 .on_drawn_layout_tx(move |s: &mut State, [_, y, _, height], tx| {
                     if let Some(c) = &mut s.chat
+                        && let Some((at, inset)) = c.restore
+                        && at == offset
+                    {
+                        c.restore = None;
+                        let delta = (inset as f32).clamp(-16., (height - 1.).max(0.));
+                        tx.scroll_to_instant(
+                            LOG,
+                            0.,
+                            (c.viewport.offset() + y - c.viewport_top + delta).max(0.),
+                        );
+                        return;
+                    }
+                    if let Some(c) = &mut s.chat
                         && y <= c.viewport_top + 16.
                         && y + height + ROW_GAP > c.viewport_top + 16.
                     {
                         c.anchor = Some(offset);
+                        c.inset = (c.viewport_top - y).round() as i32;
                     }
                     tx.live_only();
                 })
@@ -666,8 +764,16 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .min_w(0.)
         .w_full()
         .fill(color(theme::PANEL))
-        .child(toolbar(s, c, a, touch))
-        .child(log);
+        .children((c.archive || inline.is_some()).then(|| toolbar(s, c, touch)))
+        .child(
+            col()
+                .key("chat-log-frame")
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .child(log)
+                .children(latest_button(c, touch)),
+        );
     if let Some(error) = &c.error {
         body = body.child(
             row()

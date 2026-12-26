@@ -149,7 +149,12 @@ async fn dispatch(
     if request.method() == Method::POST && request.uri().path() == "/v1/today/brief" {
         return brief::handle(&service, feed, request).await;
     }
-    if request.method() == Method::POST && request.uri().path() == "/v1/terminals/clipboard-image" {
+    if request.method() == Method::POST
+        && matches!(
+            request.uri().path(),
+            "/v1/terminals/clipboard-image" | "/v1/terminals/draft-file"
+        )
+    {
         return clipboard::handle(&service, request).await;
     }
     if request.method() == Method::POST && request.uri().path() == "/v1/diagnostics/handoffs" {

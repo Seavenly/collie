@@ -91,13 +91,14 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 stats.push(model.clone());
             }
             if let Some(n) = c.usage.tokens {
-                stats.push(if let Some(limit) = c.usage.window.filter(|n| *n > 0) {
+                stats.push(if let Some((_, limit)) = c.context() {
                     format!(
-                        "{}% context · {n} of {limit} tokens",
-                        n.saturating_mul(100) / limit
+                        "{:.0}% context · {n} of {limit} tokens · {} remaining",
+                        n as f64 * 100. / limit as f64,
+                        limit - n
                     )
                 } else {
-                    format!("{n} input tokens")
+                    format!("{n} reported tokens")
                 });
             }
             if !stats.is_empty() {
@@ -107,6 +108,9 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 items = items.child(line("chat-task-report", "Task report", h, |s, tx| {
                     index::panel(s, Panel::Report, tx)
                 }));
+            }
+            if !c.archive {
+                items = items.child(line("chat-show-terminal", "Show terminal", h, toggle));
             }
             for (key, title, p) in [
                 ("changes", "Changes", Panel::Changes),
@@ -266,6 +270,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 .take(4)
             {
                 items = items.child(activity::card(
+                    c,
                     e,
                     None,
                     c.expanded.contains(&(e.offset, e.index)),
@@ -279,51 +284,19 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 && let Some(card) = permission::card(c, q, h)
             {
                 items = items.child(card);
+            } else if let Some(q) = blocking(s).filter(|q| q.decision().is_some()) {
+                items = items.child(questions::view(c, q, h));
             } else if let Some(q) = blocking(s) {
-                items = items.child(
-                    text(&q.body)
-                        .font(type_scale::body())
-                        .wrap()
-                        .color(color(theme::TEXT)),
-                );
+                items = items.child(ui::label(&q.body).wrap());
                 if let Some(details) = &q.details {
                     items = items.child(ui::question_details::view(details, &q.id, true));
                 }
-                if q.decision().is_some()
-                    && let Some(d) = &q.details
-                {
-                    for (n, choice) in d.groups.iter().flat_map(|g| g.options.iter()).enumerate() {
-                        let expected = q.clone();
-                        let value = format!("{} - {}", choice.label, choice.text);
-                        items = items.child(line(
-                            &format!("chat-choice/{n}"),
-                            &format!("Choose {}", choice.label),
-                            h,
-                            move |s, tx| {
-                                if blocking(s) == Some(&expected) {
-                                    crate::decisions::prepare_choice(s, tx, &expected, &value);
-                                }
-                            },
-                        ));
+                let expected = q.clone();
+                items = items.child(line("chat-answer", "Open in Terminal", h, move |s, tx| {
+                    if visible(s) && blocking(s) == Some(&expected) {
+                        toggle(s, tx);
                     }
-                }
-                let id = q.id.clone();
-                items = items.child(line(
-                    "chat-answer",
-                    if q.decision().is_some() {
-                        "Respond to decision"
-                    } else {
-                        "Open in Terminal"
-                    },
-                    h,
-                    move |s, tx| {
-                        if blocking(s).is_some_and(|q| q.id == id && q.decision().is_some()) {
-                            crate::decisions::select(s, tx, &id);
-                        } else if visible(s) {
-                            toggle(s, tx);
-                        }
-                    },
-                ));
+                }));
             } else {
                 items = items.child(ui::label("Request closed"));
             }
@@ -443,7 +416,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                     .copied()
                     .or_else(|| idx.outputs.get(&e.call).and_then(Option::as_ref));
                 let expanded = c.expanded.contains(&(e.offset, e.index));
-                items = items.child(activity::card(e, result, expanded, touch));
+                items = items.child(activity::card(c, e, result, expanded, touch));
                 if expanded && !e.call.is_empty() && result.is_none() && !s.demo {
                     items = items.child(ui::label(if idx.outputs.contains_key(&e.call) {
                         "No recorded result available"

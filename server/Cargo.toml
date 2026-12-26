@@ -9,6 +9,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 futures-util = "0.3"
 anyhow = "1"
 blake2 = "0.10"

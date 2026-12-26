@@ -14,7 +14,7 @@ token = (root / "token").read_text().strip()
 db = sqlite3.connect(root / "attention.sqlite3")
 
 
-def read(agent, query="", auth=token, status=200, find=""):
+def read(agent, query="", auth=token, status=200, find="", plain=False):
     conn = http.client.HTTPConnection(sys.argv[1], timeout=6)
     conn.request(
         "GET",
@@ -28,7 +28,7 @@ def read(agent, query="", auth=token, status=200, find=""):
     if status == 200:
         assert response.getheader("Cache-Control") == "no-store"
         assert b"hidden-input" not in raw
-        return json.loads(raw)
+        return raw.decode() if plain else json.loads(raw)
 
 
 def permission(agent, action, question="", status=200):
@@ -251,6 +251,24 @@ for provider in ("claude", "codex"):
         read(task, "?index=output", find="A1")["entries"][0]["text"] == "Agent returned"
     )
     assert not read(task, "?index=output", find="a1")["entries"]
+    # A detail request may expand only a visible tool from this exact log.
+    full = "line of output " * 1500 + "end"
+    output = json.loads(json.dumps(rows[1] if provider == "codex" else rows[-1]))
+    if provider == "codex":
+        output["payload"]["output"] = full
+    else:
+        output["message"]["content"][0]["content"] = full
+    with source.open("a") as stream:
+        stream.write(json.dumps(output) + "\n")
+    page = read(task)
+    item = page["entries"][-1]
+    assert item["text"].endswith("… [truncated]")
+    query = f"?generation={page['generation']}&detail={item['offset']}&part={item['index']}"
+    assert read(task, query, plain=True) == full
+    read(task, query, auth="wrong", status=404)
+    read(task, query.replace(page["generation"], "0" * 24), status=404)
+    read(task, query + "&image=1", status=400)
+    read(task, f"?generation={page['generation']}&detail={first['entries'][-1]['offset']}", status=404)
     usage = read(task)["usage"]
     assert usage["model"] == "example-model" and usage["tokens"] in (125, 127), usage
     approvals(task, session, provider, rex, block)

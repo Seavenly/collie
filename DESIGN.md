@@ -390,14 +390,26 @@ Reserve monospace for code, patches and tool data.
 
 Keep attached images separate from editable text. Give each draft thumbnail
 its own preview and remove targets. Group transcript images in one horizontal
-strip with a numbered icon for each. Divide the full row evenly, including
+strip. Use a numbered icon while waiting, in Data Saver or when no
+thumbnail is available. Divide the full row evenly, including
 when there is only one image. Scroll horizontally only when fitting all
 images would shrink a touch target below its minimum size. Keep the remove
-action next to its draft image. Load only the selected image. Use the
+action next to its draft image. Load bounded previews for visible rows only.
+Fetch the original only when selected. Use the
 full-window reader and keep adjacent images one tap away. Its download
 control saves the original attachment and stays available even if the image
 exceeds the preview dimensions. Closing a preview
 must preserve the draft and the reading position.
+Give Markdown tables a distinct header, horizontal rules between rows,
+subtle column separators and enough cell padding to follow wrapped rows.
+Use tabular digits for comparable figures. Preserve the same treatment
+across Chat and shared Markdown previews.
+
+Preserve the reading position when switching surfaces. Display a context
+gauge only with verified usage and capacity from the same provider sample.
+A share, annotation or second opinion always ends in an editable draft.
+Keep question choices attached to their exact revision until review.
+
 Pair outputs by call ID. Use a full-row disclosure with an operation icon
 and an accessible name. Group adjacent calls with results unless they
 include a reported failure, image, edit, plan, delegated work or search
@@ -407,7 +419,9 @@ outcomes. Keep opaque inputs behind the disclosure. Use the same details
 in the transcript, activity panel and changes view.
 Use the theme’s link and error roles and preserve literal patch signs.
 
-Keep Find, Latest, the activity ring and Stop in the Chat toolbar, requests just above the shared draft,
+Use the existing task header for Chat search and its menu. Keep the
+working ring and Stop together by the composer, Latest floating over
+history only when needed, requests just above the shared draft,
 and touch actions at least 44 logical pixels high. Follow the tail only when
 the reader is near it. Keep earlier pages anchored. Quoting adds to a draft
 without sending. An empty Chat draft cannot submit a terminal Return.

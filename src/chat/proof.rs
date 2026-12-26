@@ -141,11 +141,35 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     rt.update(|s, tx| {
         command_ui::CommandView::set_interface_theme(s, original_theme, tx);
-        s.chat.as_mut().unwrap().entries = original_entries;
+        s.chat.as_mut().unwrap().entries = original_entries.clone();
     });
     for _ in 0..5 {
         step(&mut rt);
     }
+    rt.update(|s, _| {
+        let c = s.chat.as_mut().unwrap();
+        c.usage.tokens = Some(64000);
+        c.usage.window = Some(128000);
+        c.entries.last_mut().unwrap().text = "| Step | Result | Duration |\n|---|---|---:|\n| Restore | Passed | 3 s |\n| Build | Waiting for the Android SDK | 42 s |\n| Tests | **Passed** | 18 s |\n| Package | Signed | 6 s |".into();
+    });
+    for width in [412., 1380.] {
+        rt.set_viewport((width, 820.), 1.);
+        for _ in 0..6 {
+            step(&mut rt);
+        }
+        screenshot(&mut rt, &dir.join(format!("chat-table-{width}.png")))?;
+        ensure!(rt.find("chat-context").is_some());
+    }
+    rt.set_viewport((412., 820.), 1.);
+    rt.update(|s, _| {
+        let c = s.chat.as_mut().unwrap();
+        c.entries = original_entries;
+        c.usage = Default::default();
+    });
+    for _ in 0..6 {
+        step(&mut rt);
+    }
+    ensure!(rt.find("chat-context").is_none());
     let search_at = rt.find("chat-find");
     rt.update(|s, _| {
         s.attention
@@ -167,7 +191,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     screenshot(&mut rt, &dir.join("chat-working.png"))?;
     rt.set_system_reduced_motion(false);
-    tap(&mut rt, "chat-working")?;
+    tap(&mut rt, "chat-menu")?;
+    tap(&mut rt, "chat-agents")?;
     ensure!(rt.state.chat.as_ref().unwrap().panel == Panel::Activity);
     tap(&mut rt, "chat-panel-done")?;
     rt.update(|s, _| {
@@ -221,6 +246,23 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     tap(&mut rt, "chat-tool/3/0")?;
     ensure!(rt.state.chat.as_ref().unwrap().expanded.contains(&(3, 0)));
     screenshot(&mut rt, &dir.join("chat-patch.png"))?;
+    let previous = rt.state.chat.as_ref().unwrap().entries[3].text.clone();
+    rt.update(|s, tx| {
+        s.chat.as_mut().unwrap().entries[3].text = "+updated line\n".repeat(121);
+        tx.scroll_center_in_instant(LOG, "chat-detail/3/0/nav");
+    });
+    for _ in 0..6 {
+        step(&mut rt);
+    }
+    tap(&mut rt, "chat-detail/3/0/Next")?;
+    ensure!(rt.find("chat-detail/3/0/Next-bottom").is_none());
+    tap(&mut rt, "chat-detail/3/0/Previous")?;
+    ensure!(rt.find("chat-detail/3/0/Next-bottom").is_some());
+    rt.update(|s, tx| {
+        s.chat.as_mut().unwrap().entries[3].text = previous;
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    step(&mut rt);
     tap(&mut rt, "chat-find")?;
     rt.ime(rune::Ime::Commit("confirmed byte".into()));
     step(&mut rt);
@@ -407,6 +449,30 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         rt.find("chat-tool/10/0").is_some()
             && rt.state.chat.as_ref().unwrap().expanded.contains(&(10, 0))
     );
+    rt.set_viewport((390., 760.), 1.);
+    let structured = serde_json::from_value(serde_json::json!({
+        "id":"chat-choice","agent":"chat-demo","session":target.session,"block":target.block,
+        "kind":"question","body":"Which builds should I run?",
+        "details":{"context":"Both builds use the same revision.","groups":[{"heading":"Build targets",
+            "options":[{"label":"Android","text":"Check the mobile layout","recommended":true},
+                       {"label":"Desktop","text":"Check the wide layout","recommended":false}]}],
+            "decision":{"revision":1,"state":"open","messages":[],"blocking":true}}
+    }))?;
+    rt.update(move |s, _| s.attention.questions.insert(0, structured));
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    tap(&mut rt, "chat-request")?;
+    tap(&mut rt, "chat-choice/0/0")?;
+    tap(&mut rt, "chat-choice/0/1")?;
+    screenshot(&mut rt, &dir.join("chat-question.png"))?;
+    tap(&mut rt, "chat-answer")?;
+    ensure!(rt.state.decisions.is_some());
+    screenshot(&mut rt, &dir.join("chat-review-answer.png"))?;
+    rt.update(|s, tx| {
+        crate::decisions::close(s, tx);
+        s.attention.questions.retain(|q| q.id != "chat-choice");
+    });
     let question: hq::Question = serde_json::from_value(serde_json::json!({
         "id":"sync-question","agent":"chat-demo","session":target.session,"block":target.block,
         "kind":"question","body":"Choose a target"
@@ -484,7 +550,18 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     message_actions(&mut rt, "chat-message/1/0", true)?;
     ensure!(rt.find("context-menu-item-chat-quote").is_none());
     tap(&mut rt, "context-menu-item-chat-copy")?;
-    tap(&mut rt, "chat-archive-close")?;
+    message_actions(&mut rt, "chat-message/1/0", true)?;
+    tap(&mut rt, "context-menu-item-chat-opinion")?;
+    screenshot(&mut rt, &dir.join("chat-opinion.png"))?;
+    tap(&mut rt, "chat-new-opinion")?;
+    ensure!(
+        rt.state.launch.open
+            && rt.state.launch.prompt.text.contains("second opinion")
+            && rt.state.launch.prompt.text.contains("> ")
+    );
+    step(&mut rt);
+    ensure!(rt.find("chat-archive-close").is_none());
+    screenshot(&mut rt, &dir.join("chat-opinion-draft.png"))?;
     println!("PASS Chat, tools, search, quote, draft and return to terminal");
     Ok(())
 }
@@ -529,6 +606,14 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     let key = format!("chat-image/{}/0", image.offset);
     let last = format!("chat-image/{}/4", image.offset);
     ensure!(rt.find(&key).context("First image")?.1 == rt.find(&last).context("Last image")?.1);
+    let offset = image.offset;
+    wait(rt, |s| {
+        s.chat
+            .as_ref()
+            .is_some_and(|c| c.thumbnails.loaded((offset, 4)).is_some())
+    })
+    .context("Inline thumbnails")?;
+    screenshot(rt, &dir.join("thumbnails.png"))?;
     tap(rt, &key)?;
     wait(rt, |s| {
         s.chat
@@ -580,7 +665,42 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, "chat-preview-attachment/0")?;
     wait(rt, crate::rex_ui::file_loaded).context("Open attached image")?;
     screenshot(rt, &dir.join("draft-full.png"))?;
-    tap(rt, "rex-close")?;
+    let old_path = rt.state.compact_images[&target][0].path.clone();
+    tap(rt, "chat-annotate")?;
+    for _ in 0..5 {
+        step(rt);
+    }
+    let (x, y) = rt.find("markup-area").context("Editor canvas")?;
+    rt.pointer_down(x - 60., y + 52.);
+    rt.pointer_move(x + 42., y - 46.);
+    rt.pointer_up(x + 42., y - 46.);
+    step(rt);
+    tap(rt, "markup-Ellipse")?;
+    rt.pointer_down(x - 20., y - 40.);
+    rt.pointer_move(x + 60., y + 24.);
+    rt.pointer_up(x + 60., y + 24.);
+    step(rt);
+    screenshot(rt, &dir.join("markup.png"))?;
+    ensure!(
+        markup::proof_state(&rt.state).0 == 2,
+        "Draw two shapes {:?}",
+        markup::proof_state(&rt.state)
+    );
+    tap(rt, "markup-undo")?;
+    tap(rt, "markup-apply")?;
+    wait(rt, |s| {
+        s.markup.is_none() || markup::proof_state(s).1.is_some()
+    })
+    .context("Apply annotation")?;
+    ensure!(
+        rt.state.markup.is_none(),
+        "Apply {:?}",
+        markup::proof_state(&rt.state)
+    );
+    ensure!(
+        rt.state.compact_images[&target].len() == 1
+            && rt.state.compact_images[&target][0].path != old_path
+    );
     tap(rt, "composer-attach-image")?;
     rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
         "second.png", std::fs::read(dir.join("history.png"))?,
@@ -593,6 +713,36 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(rt.state.compact_images[&target][0].path == second);
     tap(rt, "chat-remove-attachment")?;
     ensure!(rt.find("chat-remove-attachment").is_none());
+    let recipient = agent(&rt.state).unwrap().id.clone();
+    rt.update(|s, _| {
+        let mut share = transfer::Transfer::default();
+        share.body = "Review this".into();
+        share.files.push(transfer::File {
+            name: "notes.txt".into(),
+            bytes: std::sync::Arc::from(&b"shared notes"[..]),
+        });
+        s.chat_transfer = Some(share);
+    });
+    step(rt);
+    screenshot(rt, &dir.join("destination.png"))?;
+    tap(rt, &format!("chat-destination/{recipient}"))?;
+    wait(rt, |s| {
+        s.chat_transfer.is_none() || s.chat_transfer.as_ref().unwrap().error.is_some()
+    })
+    .context("Shared file")?;
+    ensure!(
+        rt.state.chat_transfer.is_none(),
+        "Share error {:?}",
+        rt.state.chat_transfer.as_ref().unwrap().error
+    );
+    ensure!(rt.state.compact_drafts[&target].text == "Review this");
+    ensure!(std::fs::read(&rt.state.compact_images[&target][0].path)? == b"shared notes");
+    step(rt);
+    tap(rt, "chat-remove-attachment")?;
+    rt.update(|s, _| {
+        s.compact_drafts.insert(target.clone(), Default::default());
+    });
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.validated))?;
     tap(rt, "chat-menu")?;
     tap(rt, "chat-agents")?;
     wait(rt, |s| {
@@ -675,6 +825,25 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     screenshot(rt, &dir.join("reading-after.png"))?;
     let after = row_y(rt)?;
     ensure!((before - after).abs() <= 1., "Find moved the reading position from {before} to {after}");
+    rt.update(toggle);
+    step(rt);
+    rt.update(toggle);
+    wait(rt, |s| {
+        s.chat
+            .as_ref()
+            .is_some_and(|c| c.validated && c.restore.is_none())
+    })
+    .context("Restore reading position")?;
+    for _ in 0..8 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("reading-restored.png"))?;
+    let restored = row_y(rt)?;
+    ensure!(
+        (before - restored).abs() <= 1.,
+        "Restoring row moved from {before} to {restored}"
+    );
+    let start = rt.state.chat.as_ref().unwrap().start;
     rt.update(|_, tx| tx.scroll_to_y(LOG, 0.));
     for _ in 0..24 {
         step(rt);

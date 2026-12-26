@@ -71,10 +71,75 @@ class CollieActivity : RuneActivity() {
                 }
                 data
             }
-            Intent.ACTION_SEND -> if (intent.type == "text/html") sharedDocument(intent) else null
+            Intent.ACTION_SEND -> {
+                val document = if (intent.type == "text/html") sharedDocument(intent) else null
+                if (document == null) return receiveShare(intent)
+                document
+            }
+            Intent.ACTION_SEND_MULTIPLE -> return receiveShare(intent)
             else -> return super.dispatchViewIntent(intent)
         }
         return openHtmlDocument(uri)
+    }
+
+    private external fun onCollieShare(text: String, names: String, files: Array<ByteArray>): Boolean
+
+    @Suppress("DEPRECATION")
+    private fun receiveShare(intent: Intent): Boolean {
+        val context = applicationContext
+        val resolver = context.contentResolver
+        fun error() = runOnUiThread {
+            android.widget.Toast.makeText(context, "Can’t share this item. Choose up to 8 readable files totaling 16 MiB.", android.widget.Toast.LENGTH_LONG).show()
+        }
+        // Resolve transient content grants off the UI thread. Never interpret
+        // an external path or read an ungranted URI with Collie's own access.
+        Thread({
+            try {
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+                require(text.length <= 65536 && !text.contains('\u0000'))
+                val streams = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                    requireNotNull(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))
+                } else {
+                    listOfNotNull(sharedDocument(intent))
+                }
+                val uris = streams.ifEmpty {
+                    val clip = intent.clipData
+                    (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }
+                }
+                require(uris.size <= 8 && (uris.isNotEmpty() || text.isNotBlank()))
+                val names = JSONArray()
+                var remaining = 16 * 1024 * 1024
+                val files = uris.mapIndexed { index, uri ->
+                    require(uri.scheme == "content")
+                    require(context.checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    val column = android.provider.OpenableColumns.DISPLAY_NAME
+                    val name = runCatching {
+                        resolver.query(uri, arrayOf(column), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        }
+                    }.getOrNull().orEmpty().substringAfterLast('/').filterNot { it.isISOControl() }.take(160)
+                    names.put(name.ifBlank { "Attachment ${index+1}" })
+                    requireNotNull(resolver.openInputStream(uri)).use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(32768)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            require(n > 0 && n <= remaining)
+                            remaining -= n
+                            output.write(buffer, 0, n)
+                        }
+                        require(output.size() > 0)
+                        output.toByteArray()
+                    }
+                }
+                if (!onCollieShare(text, names.toString(), files.toTypedArray())) error()
+            } catch (_: Exception) {
+                error()
+            }
+        }, "collie-receive-share").start()
+        return true
     }
 
     private fun isHtmlView(intent: Intent): Boolean = try {

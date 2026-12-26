@@ -749,6 +749,8 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(crate::chat::archive_view(s, bounds, touch), DIM);
     push(crate::chat::image_viewer(s, bounds, touch), DIM);
     push(crate::decisions::view(s, bounds, touch), DIM);
+    push(crate::chat::transfer::view(s, bounds, touch), DIM);
+    push(crate::chat::markup::view(s, bounds, touch), DIM);
     push(crate::catch_up::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
     push(crate::terminal::composer::retry::dialog(s, bounds, touch), DIM);
@@ -951,6 +953,11 @@ fn work_column(
         if cfg!(collie_webview) && crate::reports::published(s, &target).is_some() {
             controls = controls.child(action(command_header::report_button(s, &target, false)
                 .px(if narrow { 4. } else { 8. }).h(26.)));
+        }
+        if crate::chat::visible(s) {
+            controls = controls
+                .child(action(crate::chat::search_button(touch_controls)))
+                .child(action(crate::chat::menu_button(s, touch_controls)));
         }
         if !s.today.open && crate::chat::agent(s).is_some() {
             controls = controls.child(action(crate::chat::button(s, narrow)));
@@ -1349,6 +1356,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                 crate::servers::resume(s);
                 tx.request_poll();
             }
+            if !focused { crate::chat::remember(s); }
             s.window_focused = Some(focused);
             if !focused {
                 s.foreground_fit = None;
@@ -2805,8 +2813,18 @@ pub(crate) fn compact_composer(
     } else {
         3. * 44. + 5. * spacing // three gaps and two edge insets
     };
-    let key_toggle = (!in_chat).then_some(key_toggle);
-    let fits = s.draft_sheet_width >= 150. + three_actions - if in_chat { 44. + spacing } else { 0. };
+    let key_toggle = if in_chat {
+        crate::chat::stop_button(s, true)
+    } else {
+        Some(key_toggle)
+    };
+    let fits = s.draft_sheet_width
+        >= 150. + three_actions
+            - if key_toggle.is_none() {
+                44. + spacing
+            } else {
+                0.
+            };
     let image = (!ready && !inline_strip && fits).then(|| {
         let destination = target.clone();
         chrome_button("composer-attach-image", "", false, move |s, tx| {

@@ -98,7 +98,7 @@ def run(app, server, captures, provider, root, stack):
 
     path.parent.mkdir(parents=True)
     prompt = message("user", "How does recovery work?")
-    image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    image = base64.b64encode((Path(__file__).resolve().parents[1] / "assets/logo.png").read_bytes()).decode("ascii")
     if provider == "codex":
         prompt["payload"]["content"].append(
             {"type": "input_image", "image_url": "data:image/png;base64," + image}

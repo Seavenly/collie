@@ -11,6 +11,8 @@ pub(crate) struct Visit {
     pub permissions: bool,
     pub generation: String,
     pub reading: Option<u64>,
+    pub inset: i32,
+    pub read_through: Option<u64>,
     pub marks: Vec<(u64, u32)>,
 }
 
@@ -34,13 +36,18 @@ pub(super) fn save(s: &mut State, mode: Option<bool>) {
     {
         v.chat = Some(mode);
     }
-    if !c.generation.is_empty()
+    if c.validated
+        && !c.generation.is_empty()
         && c.generation == v.generation
         && !c.search
         && c.panel == Panel::None
         && !matches!(c.request, ReadPage::Jump(_) | ReadPage::Latest)
     {
-        v.reading = if c.away || c.history {
+        if !c.away && !c.history && c.restore.is_none() {
+            v.read_through = Some(c.end);
+        }
+        v.inset = c.inset;
+        v.reading = if c.away || c.history || c.restore.is_some() {
             c.anchor.or_else(|| c.entries.first().map(|e| e.offset))
         } else {
             None
@@ -68,6 +75,7 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
         revision: a.phase_revision,
         archive,
         quiet: visit.quiet,
+        restore: jump.map(|at| (at, visit.inset)),
         visit,
         ..Default::default()
     };
@@ -86,7 +94,15 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
     if let Some(offset) = jump {
         super::jump(s, offset, tx);
     } else {
-        read_page(s, ReadPage::Next, tx);
+        read_page(
+            s,
+            if latest {
+                ReadPage::Latest
+            } else {
+                ReadPage::Next
+            },
+            tx,
+        );
         tx.scroll_to_bottom_instant(LOG);
     }
 }

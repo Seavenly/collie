@@ -454,3 +454,48 @@ pub(super) fn cancel_find() {
     });
     action("cancelFind");
 }
+
+// Android delivers shares on a worker thread. Keep the bytes in memory and
+// wake the main loop. A share never executes a command or selects a server.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieShare(
+    mut env: JNIEnv<'_>,
+    _activity: JObject<'_>,
+    body: JString<'_>,
+    names: JString<'_>,
+    files: jni::objects::JObjectArray<'_>,
+) -> jni::sys::jboolean {
+    use crate::chat::transfer::{File, Transfer, incoming};
+    let mut receive = || -> Option<Transfer> {
+        let body: String = env.get_string(&body).ok()?.into();
+        let names: String = env.get_string(&names).ok()?.into();
+        let labels: Vec<String> = serde_json::from_str(&names).ok()?;
+        if labels.len() > 8 || labels.len() != env.get_array_length(&files).ok()? as usize {
+            return None;
+        }
+        let mut t = Transfer::default();
+        t.body = body;
+        let mut remaining = 16usize * 1024 * 1024;
+        for (i, name) in labels.into_iter().enumerate() {
+            let array = JByteArray::from(env.get_object_array_element(&files, i as i32).ok()?);
+            remaining = remaining.checked_sub(env.get_array_length(&array).ok()? as usize)?;
+            t.files.push(File {
+                name,
+                bytes: env.convert_byte_array(array).ok()?.into(),
+            });
+        }
+        Some(t)
+    };
+    let Some(t) = receive() else { return 0 };
+    {
+        let mut queue = incoming().lock().unwrap();
+        if queue.len() >= 2 {
+            return 0;
+        }
+        queue.push_back(t);
+    }
+    if let Some(wake) = inbox(|i| i.wake.clone()) {
+        wake();
+    }
+    1
+}

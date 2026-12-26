@@ -1429,6 +1429,19 @@ impl ImageDestination {
     pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
     pub fn save(&self, target: &Target, png: &[u8]) -> Result<String> {
+        self.upload(target, png, None)
+    }
+
+    pub fn save_file(&self, target: &Target, name: &str, bytes: &[u8]) -> Result<String> {
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, s)| s)
+            .filter(|s| (1..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .unwrap_or("bin");
+        self.upload(target, bytes, Some(ext))
+    }
+
+    fn upload(&self, target: &Target, png: &[u8], ext: Option<&str>) -> Result<String> {
         #[derive(Deserialize)]
         struct ImageFile {
             path: String,
@@ -1443,9 +1456,14 @@ impl ImageDestination {
             .find(|c| c.server == server_of(&target.session))
             .context("Collie Server is disconnected on this host")?;
         let target = client.local_target(target)?;
-        let response = client
+        let endpoint = if ext.is_some() {
+            "draft-file"
+        } else {
+            "clipboard-image"
+        };
+        let request = client
             .agent
-            .post(format!("{}/v1/terminals/clipboard-image", client.origin))
+            .post(format!("{}/v1/terminals/{endpoint}", client.origin))
             .config()
             // Allow the server's two-minute upload window plus setup and response.
             .timeout_global(Some(Duration::from_secs(135)))
@@ -1455,7 +1473,8 @@ impl ImageDestination {
             .query("session", target.session.as_str())
             .query("block", target.block.as_str())
             .header("Authorization", &client.authorization)
-            .header("Content-Type", "image/png")
+            .header("Content-Type", if ext.is_some(){"application/octet-stream"}else{"image/png"});
+        let response=match ext {Some(ext)=>request.header("collie-extension",ext),None=>request}
             .send(png)
             .context("Could not save the clipboard image on the Rex host")?;
         let ImageFile { path } = decode(response, 16 * 1024)?;
@@ -1469,6 +1488,11 @@ impl ImageDestination {
                     .and_then(|name| name.to_str())
                     // HQ names them collie-image-; an HQ from before the rename, rune-image-.
                     .and_then(|name| {
+                        if let Some(ext) = ext {
+                            return name
+                                .strip_prefix("collie-file-")?
+                                .strip_suffix(&format!(".{ext}"));
+                        }
                         name.strip_prefix("collie-image-")
                             .or_else(|| name.strip_prefix("rune-image-"))?
                             .strip_suffix(".png")

@@ -365,7 +365,7 @@ pub(super) fn work_width(s: &State) -> f32 {
     f32::from(panes.usable.saturating_sub(panes.left + panes.right))
 }
 
-pub(super) fn terminal_toolbar_width(s: &State) -> f32 {
+pub(crate) fn terminal_toolbar_width(s: &State) -> f32 {
     let width = s.command.sizing.terminal_toolbar;
     if width == 0 {
         work_width(s)

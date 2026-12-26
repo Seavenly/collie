@@ -1,4 +1,4 @@
-//! Keep at most one decoded attachment in a visit, with no disk cache.
+//! One full image and a bounded, visit-local cache of small previews.
 use super::*;
 use crate::ui::ActionAvailability;
 use crate::{
@@ -8,6 +8,70 @@ use crate::{
 use collie::worker::download::Content;
 use rune::{El, col};
 use std::sync::{Arc, mpsc};
+
+type Key = (u64, u8);
+
+#[derive(Default)]
+pub(super) struct Thumbnails {
+    wanted: std::collections::BTreeSet<Key>,
+    cache: std::collections::VecDeque<(Key, Option<rune::Pixels>)>,
+    pending: Option<(Key, hq::chat::Pending<Content>)>,
+}
+
+impl Thumbnails {
+    pub(super) fn start(
+        &mut self,
+        worker: Option<&hq::Worker>,
+        owner: &str,
+        generation: &str,
+        tx: &mut Tx,
+    ) {
+        if self.pending.is_some() || crate::polling::current().saver {
+            return;
+        }
+        while let Some(key) = self.wanted.pop_first() {
+            if self.cache.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            if let Some(rx) =
+                worker.and_then(|w| w.chat_thumbnail(owner, generation, key.0, key.1).ok())
+            {
+                self.pending = Some((key, rx));
+                tx.wake_after(Duration::from_millis(60));
+                break;
+            }
+        }
+    }
+
+    pub(super) fn poll(&mut self, tx: &mut Tx) -> bool {
+        let Some((key, rx)) = self.pending.take() else {
+            return false;
+        };
+        let pixels = match rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                self.pending = Some((key, rx));
+                tx.wake_after(Duration::from_millis(80));
+                return false;
+            }
+            Ok(Ok(Content::Image {
+                width,
+                height,
+                rgba,
+            })) if width <= 288 && height <= 192 => {
+                Some(rune::Pixels::from_rgba(width, height, rgba))
+            }
+            _ => None,
+        };
+        self.cache.push_front((key, pixels));
+        self.cache.truncate(48);
+        tx.wake_after(Duration::ZERO);
+        true
+    }
+
+    pub(super) fn loaded(&self, key: Key) -> Option<&rune::Pixels> {
+        self.cache.iter().find(|(k, _)| *k == key)?.1.as_ref()
+    }
+}
 
 pub(super) struct Image {
     zoom: crate::ui::image_reader::Zoom,
@@ -210,7 +274,44 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
         if count > 1 {
             icon = icon.child(crate::ui::label((index + 1).to_string()));
         }
-        button = button.child(icon);
+        let key = (offset, index);
+        if let Some(pixels) = c.thumbnails.loaded(key) {
+            button = button.h(92.).child(
+                col()
+                    .w_full()
+                    .h(88.)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
+            );
+        } else {
+            button = button.child(icon);
+            if !crate::polling::current().saver
+                && !c.thumbnails.cache.iter().any(|(k, _)| *k == key)
+            {
+                let identity = (c.owner.clone(), c.generation.clone());
+                button = button.h(92.).on_drawn_layout_tx(
+                    move |s: &mut State, [_, y, _, height], tx| {
+                        tx.live_only();
+                        let Some(c) = s.chat.as_mut() else { return };
+                        if c.owner != identity.0
+                            || c.generation != identity.1
+                            || c.image.is_some()
+                            || c.thumbnails
+                                .pending
+                                .as_ref()
+                                .is_some_and(|(k, _)| *k == key)
+                            || c.thumbnails.cache.iter().any(|(k, _)| *k == key)
+                            || y + height <= c.viewport_top
+                            || y >= c.viewport_top + c.viewport_height
+                        {
+                            return;
+                        }
+                        if c.thumbnails.wanted.len() < 48 && c.thumbnails.wanted.insert(key) {
+                            tx.wake_after(Duration::ZERO);
+                        }
+                    },
+                );
+            }
+        }
         strip = strip.child(attachments::preview_cell(button));
     }
     strip
@@ -268,6 +369,11 @@ pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 .disable_action_if(index + 1 == count),
             );
     }
+    if !c.archive
+        && let Some(pixels) = &im.pixels
+    {
+        bar = bar.child(markup::edit_button(pixels, None, touch));
+    }
     if im.original.is_some() {
         let (label, icon) = if im.saving.is_some() {
             ("Saving image", ActionIcon::Refreshing)
@@ -318,5 +424,7 @@ pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 )),
         )
     };
-    Some(crate::rex_ui::reader_frame(bounds, title, bar, content, im.error, close))
+    Some(crate::rex_ui::reader_frame(
+        bounds, title, bar, content, im.error, close,
+    ))
 }

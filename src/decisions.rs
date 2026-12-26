@@ -124,7 +124,13 @@ pub(crate) fn prepare_choice(s:&mut State,tx:&mut Tx,question:&Question,choice:&
     if !s.attention.questions.contains(question) || !select(s,tx,&question.id) {return;}
     if let Some(d)=s.decisions.as_mut() {
         let draft=d.draft.text.trim_end();
-        d.draft=TextEdit::new(if draft.is_empty(){choice.to_owned()}else{format!("{draft}\n{choice}")});
+        if draft != choice && !draft.ends_with(&format!("\n{choice}")) {
+            d.draft = TextEdit::new(if draft.is_empty() {
+                choice.to_owned()
+            } else {
+                format!("{draft}\n{choice}")
+            });
+        }
     }
 }
 pub(super) fn close(s: &mut State, tx: &mut Tx) {

@@ -64,6 +64,54 @@ impl Worker {
         Ok((client, url))
     }
 
+    #[cfg(feature = "client")]
+    pub fn chat_thumbnail(
+        &self,
+        agent: &str,
+        generation: &str,
+        offset: u64,
+        index: u8,
+    ) -> Result<Pending<crate::worker::download::Content>> {
+        let (client, url) = self.chat_url(agent, Some(generation))?;
+        request(
+            client,
+            format!("{url}&image={offset}&part={index}&thumbnail=1"),
+            None,
+            |mut response| {
+                let bytes = response
+                    .body_mut()
+                    .with_config()
+                    .limit(256 * 1024)
+                    .read_to_vec()?;
+                crate::worker::download::decode(&bytes)
+            },
+        )
+    }
+
+    pub fn chat_detail(
+        &self,
+        agent: &str,
+        generation: &str,
+        offset: u64,
+        index: u32,
+    ) -> Result<Pending<String>> {
+        let (client, url) = self.chat_url(agent, Some(generation))?;
+        request(
+            client,
+            format!("{url}&detail={offset}&part={index}"),
+            None,
+            |mut response| {
+                Ok(String::from_utf8(
+                    response
+                        .body_mut()
+                        .with_config()
+                        .limit(8 * 1024 * 1024)
+                        .read_to_vec()?,
+                )?)
+            },
+        )
+    }
+
     pub fn chat_page(&self, agent: &str, cursor: Option<(&str, u64, bool)>) -> Result<Pending> {
         let (client, mut url) = self.chat_url(agent, cursor.map(|c| c.0))?;
         if let Some((_, offset, older)) = cursor {

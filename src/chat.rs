@@ -10,8 +10,11 @@ pub(crate) use attachments::{attach, Attachment, draft_images, view as image_str
 pub(crate) use images::{navigate as image_key, viewer as image_viewer, viewer_open};
 mod images;
 mod index;
+pub(crate) mod markup;
 mod panels;
 mod permission;
+mod questions;
+pub(crate) mod transfer;
 mod visits;
 pub(crate) use delivery::{receipt, sent};
 use index::{Panel, jump};
@@ -32,7 +35,7 @@ use std::{
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
-pub(crate) use view::{body, button};
+pub(crate) use view::{body, button, menu_button, search_button, stop_button};
 
 const LOG: &str = "chat-history";
 const QUERY: &str = "chat-query";
@@ -41,11 +44,18 @@ pub(crate) struct Chat {
     scope: String,
     archive: bool,
     bridge: permission::Bridge,
+    choices: questions::Choices,
     report: report::Preview,
     attached: Vec<((u64, u32), Vec<attachments::Attachment>)>,
     visit: Visit,
     anchor: Option<u64>,
+    inset: i32,
+    restore: Option<(u64, i32)>,
+    first_unread: Option<(u64, u32)>,
     viewport_top: f32,
+    viewport_height: f32,
+    thumbnails: images::Thumbnails,
+    detail: activity::Detail,
     viewport: crate::ui::controls::ListViewport,
     request: ReadPage,
     outbox: Vec<delivery::Outgoing>,
@@ -267,12 +277,25 @@ fn retry_page(s: &mut State, tx: &mut Tx) {
 }
 
 impl Chat {
+    fn context(&self) -> Option<(u64, u64)> {
+        let used = self.usage.tokens?;
+        let limit = self.usage.window?;
+        (limit > 0 && used <= limit).then_some((used, limit))
+    }
+
     fn merge(&mut self, mut page: Page) -> bool {
+        let previous = (
+            self.usage.model.clone(),
+            self.usage.tokens,
+            self.usage.window,
+        );
         self.validated = true;
         self.source_end = page.source_end.max(page.end);
         let replaced = self.generation != page.generation;
         if replaced {
             self.usage = Default::default();
+            self.thumbnails = Default::default();
+            self.detail = Default::default();
             self.ack = None;
             self.outbox.clear();
             self.attached.clear();
@@ -285,29 +308,40 @@ impl Chat {
             self.visit.generation = page.generation.clone();
             self.visit.marks.clear();
             self.visit.reading = None;
+            self.visit.read_through = None;
+            self.restore = None;
+            self.first_unread = None;
+            self.unread = 0;
         }
         if matches!(self.request, ReadPage::Next | ReadPage::Latest) {
+            if page.usage.model.is_some() && self.usage.model != page.usage.model {
+                self.usage = Default::default();
+            }
             if page.usage.model.is_some() {
                 self.usage.model = page.usage.model.take();
             }
             if page.usage.tokens.is_some() {
                 self.usage.tokens = page.usage.tokens;
-            }
-            if page.usage.window.is_some() {
                 self.usage.window = page.usage.window;
             }
-            if self.away && !replaced {
-                self.unread += page
-                    .entries
-                    .iter()
-                    .filter(|e| {
-                        matches!(
-                            e.kind,
-                            collie_protocol::chat::Kind::Assistant
-                                | collie_protocol::chat::Kind::User
-                        )
-                    })
-                    .count();
+            if self.request == ReadPage::Next
+                && (self.away || self.entries.is_empty() || self.history)
+            {
+                let boundary = self.visit.read_through.unwrap_or(self.end);
+                if self.visit.read_through.is_some() || (!replaced && self.away) {
+                    for entry in &page.entries {
+                        if entry.offset >= boundary
+                            && matches!(
+                                entry.kind,
+                                collie_protocol::chat::Kind::Assistant
+                                    | collie_protocol::chat::Kind::User
+                            )
+                        {
+                            self.first_unread.get_or_insert((entry.offset, entry.index));
+                            self.unread += 1;
+                        }
+                    }
+                }
             }
             self.acknowledge(&page);
         }
@@ -343,6 +377,12 @@ impl Chat {
             self.trim_window(!reset && (self.request == ReadPage::Earlier || (self.away && !self.history)));
         }
         changed
+            || previous
+                != (
+                    self.usage.model.clone(),
+                    self.usage.tokens,
+                    self.usage.window,
+                )
     }
 
     // Keep whole JSONL records together. When reading far back, page forward
@@ -398,10 +438,15 @@ fn latest(s: &mut State, tx: &mut Tx) {
             return;
         }
         c.unread = 0;
+        c.first_unread = None;
         c.away = false;
         c.anchor = None;
     }
     tx.scroll_to_bottom(LOG);
+}
+
+pub(crate) fn remember(s: &mut State) {
+    visits::save(s, None);
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -446,7 +491,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if images::poll(c, tx) {
+    if c.image.is_none() && !c.search && c.panel == Panel::None {
+        c.thumbnails
+            .start(s.hq_worker.as_ref(), &c.owner, &c.generation, tx);
+    }
+    if images::poll(c, tx) || c.thumbnails.poll(tx) || c.detail.poll(tx) {
         return true;
     }
     let now = Instant::now();
@@ -467,6 +516,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 c.error = None;
                 if c.request == ReadPage::Latest {
                     c.unread = 0;
+                    c.first_unread = None;
                     c.away = false;
                     c.anchor = None;
                     tx.scroll_to_bottom_instant(LOG);
@@ -476,16 +526,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     ReadPage::Jump(at) if c.generation == page.generation => Some(at),
                     _ => None,
                 };
+                let reopening = !c.validated && c.request == ReadPage::Next;
                 changed |= c.merge(page);
+                if reopening && c.first_unread.is_some() {
+                    tx.scroll_center_in_instant(LOG, "chat-unread");
+                }
                 if c.index.due.is_some() {
                     tx.wake_after(Duration::ZERO);
                 }
                 c.request = ReadPage::Next;
                 if let Some(at) = jump {
                     c.history = newer;
+                    if !c.entries.iter().any(|e| e.offset == at) {
+                        c.restore = None;
+                    }
                     c.anchor = Some(at);
-                    c.reveal_at(at);
-                    tx.scroll_center_in_instant(LOG, format!("chat-row/{at}"));
+                    if c.restore.is_some_and(|(pos, _)| pos == at) {
+                        c.reveal = Some(at);
+                        tx.scroll_to_instant(LOG, 0., 0.);
+                    } else {
+                        c.reveal_at(at);
+                        tx.scroll_center_in_instant(LOG, format!("chat-row/{at}"));
+                    }
                 }
                 if advancing && !newer && jump.is_none() {
                     c.history = false;
@@ -673,6 +735,42 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn unread_boundaries_survive_restoration_and_ignore_tool_activity() {
+        let mut c = Chat::default();
+        c.visit = serde_json::from_str(r#"{"generation":"original","read_through":9}"#).unwrap();
+        let mut p = page(7, 12);
+        p.entries[2].kind = Kind::Tool;
+        c.merge(p);
+        assert_eq!(c.first_unread, Some((10, 0)));
+        assert_eq!(c.unread, 2);
+        c.away = true;
+        c.merge(page(12, 13));
+        assert_eq!(c.unread, 3);
+        let mut p = page(0, 2);
+        p.generation = "replaced".into();
+        c.merge(p);
+        assert_eq!(c.first_unread, None);
+        assert_eq!(c.unread, 0);
+    }
+
+    #[test]
+    fn context_requires_a_valid_paired_measurement() {
+        let mut c = Chat::default();
+        c.merge(page(0, 1));
+        let mut p = page(1, 1);
+        p.usage.tokens = Some(25);
+        p.usage.window = Some(100);
+        assert!(c.merge(p));
+        assert_eq!(c.context(), Some((25, 100)));
+        let mut p = page(1, 1);
+        p.usage.tokens = Some(30);
+        assert!(c.merge(p));
+        assert_eq!(c.context(), None);
+        c.usage.window = Some(20);
+        assert_eq!(c.context(), None);
     }
 
     #[test]

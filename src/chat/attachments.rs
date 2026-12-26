@@ -120,8 +120,18 @@ fn upload_path(token: &str) -> Option<&str> {
         .strip_prefix('\'')
         .and_then(|t| t.strip_suffix('\''))
         .unwrap_or(token);
-    let (root, name) = path.rsplit_once("/clipboard-images/collie-image-")?;
-    let id = name.strip_suffix(".png")?;
+    let (root, name) = path.rsplit_once("/clipboard-images/collie-")?;
+    let id = if let Some(file) = name.strip_prefix("file-") {
+        let (id, extension) = file.split_once('.')?;
+        if !(1..=12).contains(&extension.len())
+            || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        id
+    } else {
+        name.strip_prefix("image-")?.strip_suffix(".png")?
+    };
     (root.starts_with('/')
         && !root.split('/').any(|part| matches!(part, "." | ".."))
         && !root.contains(char::is_control)
@@ -132,7 +142,7 @@ fn upload_path(token: &str) -> Option<&str> {
 
 fn historical(mut text: &str) -> (&str, Vec<Attachment>) {
     let mut images = Vec::new();
-    if !text.contains("/clipboard-images/collie-image-") {
+    if !text.contains("/clipboard-images/collie-") {
         return (text, images);
     }
     while images.len() < 24 {
@@ -225,6 +235,8 @@ pub(super) fn strip(key: String, prefix: &str, images: &[Attachment], target: &T
 
 fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
     let target = target.clone();
+    let file = image.path.contains("/clipboard-images/collie-file-");
+    let label = if file { "Open file" } else { "Preview image" };
     let path = image.path.clone();
     let button = ui::chrome_button(key, "", false, move |s, tx| {
         if s.snapshot.selected.as_ref() == Some(&target)
@@ -233,8 +245,8 @@ fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
             crate::rex_ui::preview(s, &target, &link, tx);
         }
     })
-    .label(format!("Preview image {}", i + 1))
-    .help("Preview image")
+    .label(format!("{label} {}", i + 1))
+    .help(label)
     .h(44.)
     .px(0.)
     .center()
@@ -243,6 +255,27 @@ fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
     .preserve_focus_on_press(true);
     preview_cell(match &image.pixels {
         Some(p) => button.child(col().w_full().h(40.).pixels_fit(p, rune::SurfaceFit::Fit)),
+        None if file => button.child(
+            row()
+                .items_center()
+                .gap(4.)
+                .child(controls::action_icon(
+                    controls::ActionIcon::Document,
+                    color(theme::LINK),
+                ))
+                .child(
+                    ui::label(
+                        image
+                            .path
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or("file")
+                            .to_ascii_uppercase(),
+                    )
+                    .truncate()
+                    .min_w(0.),
+                ),
+        ),
         None => button.child(ui::image_glyph()),
     })
 }
@@ -278,7 +311,7 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
                 .child(
                     controls::icon_button(
                         &remove,
-                        &format!("Remove image {}", i + 1),
+                        &format!("Remove attachment {}", i + 1),
                         controls::ActionIcon::Close,
                         true,
                         move |s, tx| {

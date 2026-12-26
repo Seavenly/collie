@@ -125,6 +125,7 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setActivityVisible \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setReducedMotion \
   --require-symbol Java_dev_collie_prototype_CollieActivity_detachCollieHost \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieShare \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebEvent \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebCover \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieScrollRelease \

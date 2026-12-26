@@ -1087,13 +1087,27 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   messages, tool names and output. Clear the query to return to prompts.
   Continue the search in batches on long sessions.
   Tap a result or use ↑/↓ and Return to jump there. Escape closes Find.
-  **Latest** returns to the live end.
+  **Latest** returns to the live end. Chat remembers the message and scroll
+  offset when you leave. A divider marks new messages since your last visit
+  to the live end. A replaced transcript starts a fresh reading history.
+- When the provider supplies both current usage and a context limit, the
+  Chat menu shows the percentage and remaining tokens. Collie leaves the
+  gauge out when the limit is unknown.
+- On Android, share text, links or up to eight files totaling 16 MiB into
+  Collie. Choose a connected task to append to its draft. Files upload to
+  that task’s server when you choose it. Review the draft before sending.
+  Shared HTML documents still open in the document reader.
+- Long-press or right-click a message or selection and choose **Ask another
+  agent**. Review the excerpt and session reference in a new task for the
+  other provider or an existing task on the same server.
 - Two or more adjacent calls with results can share a row such as
   **2 reads · 1 search**. Counts refer to calls, including repeated reads.
   Tap the row to see each tool, then tap a tool for its input and output.
+  For long results and patches, use the section arrows. **Load full detail**
+  retrieves the longer version of an abbreviated tool record on demand.
   Edits, reported failures, images and calls awaiting a result stay separate.
   Choose **Hide tools**
-  in the Chat menu to keep only failures visible. Tap the activity ring for
+  in the Chat menu to keep only failures visible. Choose **Activity** for
   elapsed time, running tools and delegated work. **Changes** groups
   recorded edits by file. Use Review for the current staged or unstaged
   diff and comments. Recorded edits may have failed or been reverted.
@@ -1106,7 +1120,9 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   in conversation history to open it full screen. Use the arrows to browse
   other images from the same message. Left and Right work on a keyboard.
   Download saves the original PNG or JPEG, including when the preview is
-  scaled down.
+  scaled down. Data Saver skips automatic thumbnail requests. Use the pencil
+  in an image preview to draw arrows, boxes or ellipses. The checkmark saves
+  a PNG at preview resolution to the draft, leaving the original untouched.
   When a report is available, choose
   **Task report** from the Chat menu to preview it.
 - Delivery to Rex and a matching prompt in the provider log are separate
@@ -1115,8 +1131,11 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   an uncertain message. With an updated server, you can send a message
   while a Codex background question is open. A synchronous prompt or
   permission request still intercepts Send and preserves your draft.
-  The square **Stop** button sends Escape to the working agent.
-- Use the existing decision editor for Collie questions. **Answer approvals
+  The ring around **Stop** beside the composer indicates work in progress.
+  Tap the square to send Escape to the working agent.
+- Select options in a structured Collie question, then review and edit the
+  answer in the decision editor. Prompts without a reliable reply channel
+  still open in Terminal. **Answer approvals
   in Chat** opts this task into one-time approval or denial while Chat is
   open. Start a fresh provider session with updated hooks for this feature.
   A matching hook waits up to 24 seconds. Choose **Use Terminal** for other
