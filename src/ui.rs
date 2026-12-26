@@ -1564,21 +1564,21 @@ pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) 
 
 #[derive(Clone, Copy, PartialEq)]
 enum TabSpace {
-    Regular,
-    Tight,
-    Paired { counts: bool },
-    Stacked,
+    Row { padding: f32, counts: bool },
+    Paired,
     Scroll,
 }
 
 impl TabSpace {
     fn drawer(width: f32, height: f32) -> Self {
-        if width >= 264.0 {
-            Self::Regular
-        } else if width >= 208.0 {
-            Self::Tight
+        if width >= 208.0 {
+            // Split spare space between both sides of four tabs. Keep the
+            // labels at their natural widths and reserve room for two badges.
+            let counts = width >= 264.0;
+            let minimum = if counts { 264.0 } else { 208.0 };
+            Self::Row { padding: 2.0 + (width - minimum) / 8.0, counts }
         } else if height > SHORT_WORKSPACE_HEIGHT && width >= 132.0 {
-            Self::Paired { counts: false }
+            Self::Paired
         } else {
             Self::Scroll
         }
@@ -1590,40 +1590,12 @@ fn needs_workspace_tabs(s: &State) -> bool {
     s.hq_expected() || s.today.open || s.review.open || s.epic.open
 }
 
-pub(super) fn workspace_sidebar(s: &State, width: f32, touch: bool, content: El) -> El {
-    if !needs_workspace_tabs(s) {
-        return content;
-    }
-    // Keep the tabs in the same place across different saved sidebar widths.
-    // Reserve room for two 99+ badges and the wider touch target on Epic.
-    let row_width = if touch { 264.0 } else { 246.0 };
-    let space = if width >= row_width {
-        TabSpace::Regular
-    } else if width >= 132.0 {
-        TabSpace::Paired { counts: width >= 176.0 }
-    } else {
-        TabSpace::Stacked
-    };
-    col()
-        .key("workspace-sidebar")
-        .w(width)
-        .h_full()
-        .min_h(0.0)
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .fill(color(theme::CHROME))
-                .radius(4.0)
-                .child(workspace_tabs(s, touch, space).w(width.min(row_width))),
-        )
-        .child(content.h(0.0).min_h(0.0).grow(1.0))
-}
-
 fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
-    let counts_visible = matches!(space, TabSpace::Regular | TabSpace::Paired { counts: true });
-    let stacked = space == TabSpace::Stacked && s.hq_expected();
-    let paired = matches!(space, TabSpace::Paired { .. }) && s.hq_expected();
+    let (padding, counts_visible) = match space {
+        TabSpace::Row { padding, counts } => (padding, counts),
+        TabSpace::Paired | TabSpace::Scroll => (2.0, false),
+    };
+    let paired = space == TabSpace::Paired && s.hq_expected();
     let height = controls::target_size(touch, WORKSPACE_TAB_HEIGHT);
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
@@ -1664,7 +1636,7 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             .child(
                 row()
                     .grow(1.0)
-                    .px(2.0)
+                    .px(padding)
                     .items_center()
                     .justify_center()
                     .gap(4.0)
@@ -1707,8 +1679,6 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
         }
         if paired {
             control.w_frac(0.5)
-        } else if stacked {
-            control.w_full()
         } else {
             control
         }
@@ -1772,8 +1742,6 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
     // A short drawer scrolls horizontally to leave room for its contents.
     if paired {
         tabs.w_full().h(height * 2.0).gap(0.0).flex_wrap()
-    } else if stacked {
-        tabs.h(height * 4.0).gap(0.0).flex_wrap()
     } else if space == TabSpace::Scroll {
         tabs.w_full().scroll_x().scroll_edge_fade(8.0).scroll_margin(8.0)
     } else {
@@ -1877,6 +1845,15 @@ fn app(
                         .help_when_truncated(profile),
                 ),
         );
+    }
+    if !touch_layout && needs_workspace_tabs(s) {
+        let space = TabSpace::Row {
+            padding: if compact_header { 8.0 } else { 11.0 },
+            counts: true,
+        };
+        header = header
+            .child(el().w(if compact_header { 8.0 } else { 16.0 }))
+            .child(workspace_tabs(s, touch_controls, space));
     }
     let header = header
         .child(header_status(s, confirmation))
@@ -2014,9 +1991,7 @@ fn app(
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .children((sidebar_width > 0.0).then(|| {
-            workspace_sidebar(s, sidebar_width, touch_controls, sidebar(sidebar_width))
-        }))
+        .children((sidebar_width > 0.0).then(|| sidebar(sidebar_width)))
         .children((sidebar_width > 0.0).then(|| {
             crate::command_ui::pane_sizes::handle(crate::command_ui::pane_sizes::Pane::Sidebar)
         }))
@@ -2202,10 +2177,12 @@ fn touch_workspace(
                 col().w_full().grow(1.0).min_h(0.0).instant_changes()
                     .transition(rune::Transition::none())
                     .child(header)
-                    .child(divider())
                     .children((drawer == Drawer::Sessions && !tight_epic_search
                         && needs_workspace_tabs(s))
-                        .then(|| workspace_tabs(s, true, TabSpace::drawer(width, height))))
+                        .then(|| workspace_tabs(s, true, TabSpace::drawer(width, height))
+                            .w_full()
+                            .fill(color(theme::CHROME))))
+                    .child(divider())
                     .child(panel.w_full().grow(1.0).min_h(0.0)),
             );
         let scrim = el()

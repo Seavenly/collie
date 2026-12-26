@@ -166,8 +166,6 @@ pub(super) fn tap(rt: &mut Runtime<State>, key: &str) -> Result<()> {
 pub(crate) fn return_from_patch(rt: &mut Runtime<State>) -> Result<()> {
     if rt.state.compact_layout {
         tap(rt, "mobile-sessions")?;
-    } else if rt.find("review-back").is_none() {
-        tap(rt, "review-queue-toggle")?;
     }
     tap(rt, "review-back")
 }
@@ -6028,7 +6026,7 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
         ["show-today", "show-review", "show-epic", "toggle-inspector"].map(|key| rt.find(key))
     };
     let connected = controls(rt);
-    // Each workspace owns its sidebar width, including narrow two-row layouts.
+    // The desktop switcher stays in the same position across workspaces.
     for key in ["show-today", "show-review", "show-epic"] {
         return_on(rt, key)?;
         ensure!(
@@ -6039,7 +6037,7 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
             },
             "Return should open the focused workspace tab {key}"
         );
-        visible_controls(rt, &["workspace-sidebar", "show-today", "show-review", "show-epic"])?;
+        ensure!(controls(rt)[..3] == connected[..3], "Selecting {key} moved the workspace tabs");
     }
     return_on(rt, "workspace-command")?;
     ensure!(
@@ -13305,7 +13303,7 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
     ensure!(
         feedback[1] >= header[1]
             && feedback[1] + feedback[3] <= header[1] + header[3]
-            && feedback[0] >= header[0]
+            && feedback[0] >= bounds("workspace-tabs").map_or(header[0], |tabs| tabs[0] + tabs[2])
             && feedback[0] + feedback[2] <= connection[0],
         "The interface-size feedback should fit in the header gap without covering controls"
     );

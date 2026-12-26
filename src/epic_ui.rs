@@ -1593,19 +1593,18 @@ pub(super) fn view(
         });
     if !s.command.epic_hide_index() {
         let width = index::width(s, limits);
-        let index = crate::ui::workspace_pane(
-            index::view(
-                s,
-                Rc::clone(&badges),
-                index::Layout::Docked { width },
-                touch_controls,
-            )
-            .w(width)
-            .padding(1.0)
-            .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-        );
         body = body
-            .child(crate::ui::workspace_sidebar(s, width, touch_controls, index))
+            .child(crate::ui::workspace_pane(
+                index::view(
+                    s,
+                    Rc::clone(&badges),
+                    index::Layout::Docked { width },
+                    touch_controls,
+                )
+                .w(width)
+                .padding(1.0)
+                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+            ))
             .child(index::divider_handle(limits));
     }
     body = body.child(crate::ui::workspace_pane(

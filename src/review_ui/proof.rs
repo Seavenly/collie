@@ -16443,28 +16443,32 @@ pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         widths.windows(2).all(|pair| pair[0] == pair[1]),
         "Selecting a tab should not resize the tabs: {widths:?}"
     );
+    let in_header = |rt: &Runtime<State>| -> Result<()> {
+        let header = rt.presented("app-header").context("Desktop header")?.0;
+        let tabs = rt.presented("workspace-tabs").context("Desktop tabs")?.0;
+        ensure!(tabs[1] >= header[1] && tabs[1] + tabs[3] <= header[1] + header[3]);
+        crate::proof::visible_controls(rt, &["workspace-tabs", "show-today", "show-review", "show-epic"])
+    };
     tap(rt, "review-queue-toggle")?;
-    ensure!(rt.find("workspace-tabs").is_none());
+    in_header(rt)?;
     tap(rt, "review-queue-toggle")?;
     tap(rt, "show-epic")?;
     screenshot(rt, &dir.join("tab-counts-epic.png"))?;
-    let command = rt.presented("workspace-command").context("Command tab")?.0;
-    let review = rt.presented("show-review").context("Review tab")?.0;
-    ensure!(review[1] >= command[1] + command[3] && (review[0] - command[0]).abs() < 1.);
     tap(rt, "epic-panels")?;
     tap(rt, "epic-index-hide")?;
-    ensure!(rt.find("workspace-tabs").is_none());
+    in_header(rt)?;
     tap(rt, "epic-panels")?;
     tap(rt, "epic-index-show")?;
     tap(rt, "workspace-command")?;
     tap(rt, "toggle-sidebar")?;
-    ensure!(rt.find("workspace-tabs").is_none());
+    in_header(rt)?;
     tap(rt, "toggle-sidebar")?;
-    let (x, y) = rt.find("resize-sidebar").context("Sidebar divider")?;
-    crate::proof::drag_terminal(rt, (x, y), (x - 170., y));
-    screenshot(rt, &dir.join("tab-counts-rail.png"))?;
-    crate::proof::visible_controls(rt, &["workspace-command", "show-today", "show-review", "show-epic"])?;
-    for width in [390., 640.] {
+    let dock = f32::from(crate::command_ui::pane_sizes::DOCK_WIDTH);
+    rt.set_viewport((dock, 760.), 1.);
+    screenshot(rt, &dir.join("workspace-docked.png"))?;
+    in_header(rt)?;
+    for (width, theme) in [(390., crate::theme::Theme::Rex), (dock - 1., crate::theme::Theme::Paper)] {
+        rt.update(|s, tx| crate::command_ui::CommandView::set_interface_theme(s, theme, tx));
         rt.set_viewport((width, 760.), 1.);
         step(rt);
         let mut origin = None;
@@ -16479,11 +16483,19 @@ pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             screenshot(rt, &dir.join(format!("workspace-{width}-{name}.png")))?;
             crate::proof::visible_controls(rt, &["workspace-tabs", key])?;
             let tabs = rt.presented("workspace-tabs").context("Drawer tabs")?.0;
+            let header = rt.presented("compact-drawer-header").context("Drawer header")?.0;
+            ensure!(
+                tabs[0] == header[0] && tabs[1] == header[1] + header[3] && tabs[2] == header[2],
+                "The tab strip should meet the full width of the {name} header at {width}"
+            );
             ensure!(*origin.get_or_insert(tabs) == tabs, "Drawer tabs moved in {name} at {width}");
             tap(rt, key)?;
             ensure!(rt.state.compact_drawer.is_none());
         }
     }
-    println!("PASS workspace tabs, counts, collapsed panels, compact rail and drawer navigation");
+    rt.set_viewport((dock, 760.), 1.);
+    step(rt);
+    in_header(rt)?;
+    println!("PASS desktop workspace tabs, counts, collapsed panels and compact drawer navigation");
     Ok(())
 }
