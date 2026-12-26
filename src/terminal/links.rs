@@ -97,7 +97,11 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 /// Chat renders the same links as a terminal. Carry the selected visit through
 /// the normal report, localhost, session and remote-file checks.
 pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {
-    let Some(target) = input_target(s).filter(|_| crate::chat::visible(s)) else { return };
+    let Some(target) = s.snapshot.selected.clone().filter(|_| crate::chat::visible(s)) else { return };
+    if !crate::chat::ready(s) && input_target(s).is_none() {
+        navigation::set_feedback(s, "Reconnect to open this link.".into(), tx);
+        return;
+    }
     let Some(link) = WebLink::parse(url).or_else(|| WebLink::file(std::path::Path::new(url))) else { return };
     let terminal = RoutedTerminal::Main(TerminalVisit::capture(s, target));
     if link.is_file() {
@@ -107,13 +111,22 @@ pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {
     }
 }
 
+// A Chat link has its own source text and never reads the frozen grid.
+pub(super) fn current_link(s: &State, terminal: &RoutedTerminal) -> bool {
+    terminal.current(s) || matches!(terminal, RoutedTerminal::Main(visit)
+        if visit.epoch == s.snapshot.connection_epoch
+            && visit.selection == s.selection_request
+            && Some(&visit.target) == s.snapshot.selected.as_ref()
+            && crate::chat::ready(s))
+}
+
 pub(super) fn open_default(
     s: &mut State,
     terminal: &RoutedTerminal,
     link: &WebLink,
     tx: &mut Tx,
 ) -> bool {
-    if !can_open_on_client(s, terminal.target(), link) || !terminal.current(s) {
+    if !can_open_on_client(s, terminal.target(), link) || !current_link(s, terminal) {
         return false;
     }
     if link.is_session() {

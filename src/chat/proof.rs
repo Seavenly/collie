@@ -1353,7 +1353,11 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
     let url = collie::terminal_screen::WebLink::file(&source)
         .context("APK link")?
         .url;
+    // Opening a Chat link must survive a parked terminal preview.
+    let frame = rt.state.snapshot.frame.take().context("Frame before download")?;
+    rt.state.offline_screen = Some(frame);
     rt.update(|s, tx| terminal::links::open_chat(s, &url, tx));
+    rt.state.snapshot.frame = rt.state.offline_screen.take();
     wait(rt, crate::rex_ui::download_offered).context("Large APK metadata")?;
     ensure!(rt.find("rex-save").is_some());
     screenshot(rt, &dir.join("chat-download.png"))?;

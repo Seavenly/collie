@@ -202,7 +202,7 @@ pub(super) fn open_in_collie(
     link: &WebLink,
     tx: &mut Tx,
 ) {
-    if !terminal.current(s) || !can_preview(s, terminal) || !super::links::can_open_on_client(s, terminal.target(), link) {
+    if !super::links::current_link(s, terminal) || !can_preview(s, terminal) || !super::links::can_open_on_client(s, terminal.target(), link) {
         return;
     }
     if link.is_session() {
