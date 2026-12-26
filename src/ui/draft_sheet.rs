@@ -203,13 +203,23 @@ pub(super) fn action_width(count: u8) -> f32 {
     f32::from(count) * (ACTION_HEIGHT + ACTION_GAP) - ACTION_GAP
 }
 
-pub(super) fn actions(image: Option<El>, keys: Option<El>, send: El) -> (El, f32) {
-    let width = action_width(1 + u8::from(image.is_some()) + u8::from(keys.is_some()));
+pub(super) fn actions(first: Option<El>, second: Option<El>, send: El) -> (El, f32) {
+    let width = action_width(1 + u8::from(first.is_some()) + u8::from(second.is_some()));
     let actions = row().key("compact-composer-actions").h(ACTION_HEIGHT).gap(ACTION_GAP)
-        .children(image)
-        .children(keys.map(|keys| keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0)))
+        .children(first)
+        .children(second)
         .child(send.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0));
     (actions, width)
+}
+
+// Keep the visual weight smaller than the full 44-point hit target.
+pub(super) fn action_disc(primary: bool) -> El {
+    let ink = color(theme::LINK);
+    let inset = (ACTION_HEIGHT - 34.) / 2.;
+    el().size(34., 34.).radius(17.)
+        .fill(if primary { ink } else { ink.alpha(0.13) })
+        .pin(Some(inset), Some(inset), None, None)
+        .a11y_hidden()
 }
 
 pub(super) enum ComposerIcon {

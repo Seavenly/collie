@@ -49,3 +49,66 @@ pub struct Usage {
     pub tokens: Option<u64>,
     pub window: Option<u64>,
 }
+
+// Terminal paste places the reference before the caption. Chat appends it.
+// On a later visit only recover complete Collie upload tokens at either edge.
+// Parsing a reference does not grant access to the corresponding file.
+fn upload_path(token: &str) -> Option<&str> {
+    let path = token
+        .strip_prefix('\'')
+        .and_then(|t| t.strip_suffix('\''))
+        .unwrap_or(token);
+    let (root, name) = path.rsplit_once("/clipboard-images/collie-")?;
+    let id = if let Some(file) = name.strip_prefix("file-") {
+        let (id, extension) = file.split_once('.')?;
+        if !(1..=12).contains(&extension.len())
+            || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        id
+    } else {
+        name.strip_prefix("image-")?.strip_suffix(".png")?
+    };
+    (root.starts_with('/')
+        && !root.split('/').any(|part| matches!(part, "." | ".."))
+        && !root.contains(char::is_control)
+        && id.len() == 32
+        && id.bytes().all(|c| c.is_ascii_hexdigit()))
+    .then_some(path)
+}
+
+pub fn upload_references(mut text: &str) -> (&str, Vec<&str>) {
+    let mut images = Vec::new();
+    if !text.contains("/clipboard-images/collie-") {
+        return (text, images);
+    }
+    while images.len() < 24 {
+        let trimmed = text.trim_start();
+        let token = trimmed.split_whitespace().next().unwrap_or("");
+        let Some(path) = upload_path(token.trim_end_matches('.')) else {
+            break;
+        };
+        images.push(path);
+        text = trimmed[token.len()..].trim_start();
+    }
+    let first = images.len();
+    while images.len() < 24 {
+        let Some(token) = text.split_whitespace().next_back() else {
+            break;
+        };
+        let Some(path) = upload_path(token) else {
+            break;
+        };
+        let Some(body) = text.strip_suffix(token) else {
+            break;
+        };
+        if body.trim_end().ends_with(':') || body.starts_with('>') {
+            break;
+        }
+        images.push(path);
+        text = body.trim_end();
+    }
+    images[first..].reverse();
+    (text, images)
+}

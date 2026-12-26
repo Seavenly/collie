@@ -1118,7 +1118,10 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   in conversation history to open it full screen. Use the arrows to browse
   other images from the same message. Left and Right work on a keyboard.
   Download saves the original PNG or JPEG, including when the preview is
-  scaled down. Data Saver skips automatic thumbnail requests. Use the pencil
+  scaled down. Sent images use the same thumbnails as tool results. When
+  you reopen Chat, Collie can reload previews of private uploads for up to
+  24 hours while they remain on the host. Data Saver skips automatic
+  thumbnail requests. Use the pencil
   in an image preview to draw arrows, boxes or ellipses. The checkmark saves
   a PNG at preview resolution to the draft, leaving the original untouched.
   When a report is available, choose

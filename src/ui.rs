@@ -2666,8 +2666,10 @@ pub(crate) fn compact_composer(
         } else {
             ("Send draft", "Send draft", SendIcon::Send)
         };
-        send.label(name).help(help).w(44.).px(0.).radius(9.)
-            .fill(color(theme::LINK)).hover(color(theme::LINK)).child(draft_sheet::send_icon(icon))
+        send.label(name).help(help).w(44.).px(0.).radius(22.)
+            .fill(Color::TRANSPARENT).hover(color(theme::LINK).alpha(0.12))
+            .child(draft_sheet::action_disc(true))
+            .child(draft_sheet::send_icon(icon))
     };
     let can_send = if review {
         s.review_agent_route().is_some_and(|route| &route.target == target)
@@ -2779,29 +2781,28 @@ pub(crate) fn compact_composer(
         .help(if keys_open { "Hide terminal keys" } else { "Show terminal keys" })
         .w(44.).px(0.)
         .fill(if keys_open { color(theme::SELECTED) } else { rune::Color::TRANSPARENT })
+        .radius(22.)
+        .children((!keys_open).then(|| draft_sheet::action_disc(false)))
         .child(draft_sheet::composer_icon(draft_sheet::ComposerIcon::Keyboard));
     // Keep the menu path on split panes too narrow for three actions.
     // The landscape key strip caps the input row at 300 points even on a
     // wide display. Don't wait for the next layout pass to account for it.
     let inline_strip = !sheet && inline_keys && keys_open;
     let spacing = if tight { 4. } else { 6. };
-    let three_actions = if sheet {
-        draft_sheet::action_width(3)
+    // Base attachment visibility on the persistent controls. The temporary
+    // Stop action can borrow one target's width from the text field.
+    let count = if in_chat { 2 } else { 3 };
+    let actions_width = if sheet {
+        draft_sheet::action_width(count)
     } else {
-        3. * 44. + 5. * spacing // three gaps and two edge insets
+        f32::from(count) * (44. + spacing) + 2. * spacing
     };
     let key_toggle = if in_chat {
         crate::chat::stop_button(s, true)
     } else {
         Some(key_toggle)
     };
-    let fits = s.draft_sheet_width
-        >= 150. + three_actions
-            - if key_toggle.is_none() {
-                44. + spacing
-            } else {
-                0.
-            };
+    let fits = s.draft_sheet_width >= 150. + actions_width;
     let image = (!ready && !inline_strip && fits).then(|| {
         let destination = target.clone();
         chrome_button("composer-attach-image", "", false, move |s, tx| {
@@ -2814,11 +2815,15 @@ pub(crate) fn compact_composer(
         .help(if in_chat { "Attach a PNG or JPEG" } else { "Choose a PNG or JPEG and paste its path without sending" })
         .preserve_focus_on_press(true)
         .disable_action_if(!can_attach || sending || retry)
+        .radius(22.)
+        .child(draft_sheet::action_disc(false))
         .child(draft_sheet::composer_icon(draft_sheet::ComposerIcon::Image))
     });
+    // Anchor Attach beside Send. Only the editor yields space to Stop.
+    let (first, second) = if in_chat { (key_toggle, image) } else { (image, key_toggle) };
     let input = if let Some(handle) = expand {
         draft_sheet::view(s, draft, phone_height.unwrap_or_default(), expanded, entry, handle,
-            draft_sheet::actions(image, key_toggle, send),
+            draft_sheet::actions(first, second, send),
             |space| keys_open.then(|| sheet_keys::bar(s, review, space)))
     } else {
         terminal_composer_row("compact-composer").h(input_height)
@@ -2826,8 +2831,8 @@ pub(crate) fn compact_composer(
             .px(spacing)
             .gap(spacing)
             .child(entry)
-            .children(image)
-            .children(key_toggle)
+            .children(first)
+            .children(second)
             .child(send)
     };
     let keys = (keys_open && !sheet).then(|| {

@@ -240,6 +240,57 @@ fn open(s: &mut State, offset: u64, index: u8, count: u8, tx: &mut Tx) {
     tx.wake_after(Duration::from_millis(80));
 }
 
+/// All conversation images share one preview size and visibility policy.
+/// Prefer the draft pixels while they are still available.
+pub(super) fn thumbnail(
+    mut button: El,
+    icon: El,
+    local: Option<&rune::Pixels>,
+    source: Option<(&Chat, Key)>,
+) -> El {
+    if let Some(pixels) = local.or_else(|| source.and_then(|(c, key)| c.thumbnails.loaded(key))) {
+        button = button.h(92.).child(
+            col()
+                .w_full()
+                .h(88.)
+                .pixels_fit(pixels, rune::SurfaceFit::Fit),
+        );
+    } else {
+        button = button.child(icon);
+        if let Some((c, key)) = source
+            && !crate::polling::current().saver
+            && !c.thumbnails.cache.iter().any(|(k, _)| *k == key)
+        {
+            let identity = (c.owner.clone(), c.generation.clone());
+            button =
+                button
+                    .h(92.)
+                    .on_drawn_layout_tx(move |s: &mut State, [_, y, _, height], tx| {
+                        tx.live_only();
+                        let Some(c) = s.chat.as_mut() else { return };
+                        if c.owner != identity.0
+                            || c.generation != identity.1
+                            || c.image.is_some()
+                            || c.thumbnails
+                                .pending
+                                .as_ref()
+                                .is_some_and(|(k, _)| *k == key)
+                            || c.thumbnails.cache.iter().any(|(k, _)| *k == key)
+                            || y + height <= c.viewport_top
+                            || y >= c.viewport_top + c.viewport_height
+                        {
+                            return;
+                        }
+                        if c.thumbnails.wanted.len() < 48 && c.thumbnails.wanted.insert(key) {
+                            tx.wake_after(Duration::ZERO);
+                        }
+                    });
+        }
+    }
+
+    button
+}
+
 pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
     let mut strip = attachments::preview_row();
     let offset = e.offset;
@@ -248,7 +299,7 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
         let owner = c.owner.clone();
         let generation = c.generation.clone();
         let label = format!("View image {} of {count}", index + 1);
-        let mut button = chrome_button(
+        let button = chrome_button(
             &format!("chat-image/{offset}/{index}"),
             "",
             false,
@@ -274,44 +325,7 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
         if count > 1 {
             icon = icon.child(crate::ui::label((index + 1).to_string()));
         }
-        let key = (offset, index);
-        if let Some(pixels) = c.thumbnails.loaded(key) {
-            button = button.h(92.).child(
-                col()
-                    .w_full()
-                    .h(88.)
-                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
-            );
-        } else {
-            button = button.child(icon);
-            if !crate::polling::current().saver
-                && !c.thumbnails.cache.iter().any(|(k, _)| *k == key)
-            {
-                let identity = (c.owner.clone(), c.generation.clone());
-                button = button.h(92.).on_drawn_layout_tx(
-                    move |s: &mut State, [_, y, _, height], tx| {
-                        tx.live_only();
-                        let Some(c) = s.chat.as_mut() else { return };
-                        if c.owner != identity.0
-                            || c.generation != identity.1
-                            || c.image.is_some()
-                            || c.thumbnails
-                                .pending
-                                .as_ref()
-                                .is_some_and(|(k, _)| *k == key)
-                            || c.thumbnails.cache.iter().any(|(k, _)| *k == key)
-                            || y + height <= c.viewport_top
-                            || y >= c.viewport_top + c.viewport_height
-                        {
-                            return;
-                        }
-                        if c.thumbnails.wanted.len() < 48 && c.thumbnails.wanted.insert(key) {
-                            tx.wake_after(Duration::ZERO);
-                        }
-                    },
-                );
-            }
-        }
+        let button = thumbnail(button, icon, None, Some((c, (offset, index))));
         strip = strip.child(attachments::preview_cell(button));
     }
     strip

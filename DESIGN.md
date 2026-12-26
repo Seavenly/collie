@@ -62,6 +62,10 @@ name specific to the menu. Use vector shapes for icons so font fallback
 cannot change their size or baseline. Center a 16-point canvas in each
 44-point header target. The composer’s image and keyboard share a 20-point
 canvas, the same 16-by-16-point rounded outline and a 1.5-point stroke.
+Group composer actions on 34-point circles inside 44-point targets. Tint
+secondary actions lightly and reserve solid accent fill for Send. In Chat,
+keep Attach and Send fixed on the right. Add the working ring and Stop to
+their left so a change in activity never moves Attach under a finger.
 Keep 6 points between a stacked terminal key strip and the text field.
 Reserve this space when choosing the key layout so Send remains reachable. Compare the ink side by side, including at 125%
 scale. A matching touch target alone does not ensure matching visual weight.
@@ -392,7 +396,9 @@ Reserve monospace for code, patches and tool data.
 
 Keep attached images separate from editable text. Give each draft thumbnail
 its own preview and remove targets. Group transcript images in one horizontal
-strip. Use a numbered icon while waiting, in Data Saver or when no
+strip. Use the same thumbnail size and fit for pending messages, confirmed
+messages, restored uploads and tool results. Keep draft previews compact.
+Use a numbered icon while waiting, in Data Saver or when no
 thumbnail is available. Divide the full row evenly, including
 when there is only one image. Scroll horizontally only when fitting all
 images would shrink a touch target below its minimum size. Keep the remove

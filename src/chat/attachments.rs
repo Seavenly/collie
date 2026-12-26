@@ -112,72 +112,18 @@ fn caption(source: &str, count: u8) -> std::borrow::Cow<'_, str> {
         .into()
 }
 
-// Terminal paste places the reference before the caption. Chat appends it.
-// On a later visit only recover complete Collie upload tokens at either edge.
-// They are links, never permission to fetch a path while rendering history.
-fn upload_path(token: &str) -> Option<&str> {
-    let path = token
-        .strip_prefix('\'')
-        .and_then(|t| t.strip_suffix('\''))
-        .unwrap_or(token);
-    let (root, name) = path.rsplit_once("/clipboard-images/collie-")?;
-    let id = if let Some(file) = name.strip_prefix("file-") {
-        let (id, extension) = file.split_once('.')?;
-        if !(1..=12).contains(&extension.len())
-            || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
-        {
-            return None;
-        }
-        id
-    } else {
-        name.strip_prefix("image-")?.strip_suffix(".png")?
-    };
-    (root.starts_with('/')
-        && !root.split('/').any(|part| matches!(part, "." | ".."))
-        && !root.contains(char::is_control)
-        && id.len() == 32
-        && id.bytes().all(|c| c.is_ascii_hexdigit()))
-    .then_some(path)
-}
-
-fn historical(mut text: &str) -> (&str, Vec<Attachment>) {
-    let mut images = Vec::new();
-    if !text.contains("/clipboard-images/collie-") {
-        return (text, images);
-    }
-    while images.len() < 24 {
-        let token = text.split_whitespace().next().unwrap_or("");
-        let Some(path) = upload_path(token.trim_end_matches('.')) else {
-            break;
-        };
-        images.push(Attachment {
-            path: path.into(),
-            pixels: None,
-        });
-        text = text[token.len()..].trim_start();
-    }
-    let first = images.len();
-    while images.len() < 24 {
-        let Some(token) = text.split_whitespace().next_back() else {
-            break;
-        };
-        let Some(path) = upload_path(token) else {
-            break;
-        };
-        let Some(body) = text.strip_suffix(token) else {
-            break;
-        };
-        if body.trim_end().ends_with(':') || body.starts_with('>') {
-            break;
-        }
-        images.push(Attachment {
-            path: path.into(),
-            pixels: None,
-        });
-        text = body.trim_end();
-    }
-    images[first..].reverse();
-    (text, images)
+fn historical(text: &str) -> (&str, Vec<Attachment>) {
+    let (body, paths) = collie_protocol::chat::upload_references(text);
+    (
+        body,
+        paths
+            .into_iter()
+            .map(|path| Attachment {
+                path: path.into(),
+                pixels: None,
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn copy_text(entry: &Entry) -> std::borrow::Cow<'_, str> {
@@ -225,15 +171,32 @@ pub(super) fn preview_cell(button: El) -> El {
     button.w(48.).min_w(48.).grow(1.).shrink_by(0.)
 }
 
-pub(super) fn strip(key: String, prefix: &str, images: &[Attachment], target: &Target) -> El {
+pub(super) fn strip(
+    key: String,
+    prefix: &str,
+    images: &[Attachment],
+    target: &Target,
+    source: Option<(&Chat, u64)>,
+) -> El {
     let mut strip = preview_row().key(key);
     for (i, image) in images.iter().enumerate() {
-        strip = strip.child(tile(&format!("{prefix}/{i}"), image, target, i));
+        strip = strip.child(tile(
+            &format!("{prefix}/{i}"),
+            image,
+            target,
+            i,
+            Surface::Conversation(source),
+        ));
     }
     strip
 }
 
-fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
+enum Surface<'a> {
+    Draft,
+    Conversation(Option<(&'a Chat, u64)>),
+}
+
+fn tile(key: &str, image: &Attachment, target: &Target, i: usize, surface: Surface<'_>) -> El {
     let target = target.clone();
     let file = image.path.contains("/clipboard-images/collie-file-");
     let label = if file { "Open file" } else { "Preview image" };
@@ -253,6 +216,15 @@ fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
     .shrink_by(0.)
     .fill(color(theme::FIELD))
     .preserve_focus_on_press(true);
+    if !file && let Surface::Conversation(source) = surface {
+        let source = source.and_then(|(c, offset)| Some((c, (offset, u8::try_from(i).ok()?))));
+        return preview_cell(images::thumbnail(
+            button,
+            ui::image_glyph(),
+            image.pixels.as_ref(),
+            source,
+        ));
+    }
     preview_cell(match &image.pixels {
         Some(p) => button.child(col().w_full().h(40.).pixels_fit(p, rune::SurfaceFit::Fit)),
         None if file => button.child(
@@ -307,7 +279,13 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
                 .shrink_by(0.)
                 .fill(color(theme::FIELD))
                 .radius(6.)
-                .child(tile(&format!("chat-preview-attachment/{i}"), a, &target, i))
+                .child(tile(
+                    &format!("chat-preview-attachment/{i}"),
+                    a,
+                    &target,
+                    i,
+                    Surface::Draft,
+                ))
                 .child(
                     controls::icon_button(
                         &remove,

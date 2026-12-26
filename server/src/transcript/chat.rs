@@ -138,6 +138,7 @@ pub(crate) async fn get(
         .try_acquire()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let agent = agent.to_owned();
+    let root = service.root.clone();
     let mut response = database::with_connection(&service.root, move |db| {
         let _permit = permit;
         let (provider, id, cwd): (String, String, String) = db.query_row(
@@ -182,7 +183,14 @@ pub(crate) async fn get(
         }
         if let Some(offset) = image {
             ensure!(generation == cursor.generation, "Attachment changed");
-            let bytes = images::read(&mut file, &id, codex, offset, part)?;
+            let bytes = images::read(
+                &mut file,
+                &id,
+                codex,
+                offset,
+                part,
+                thumbnail.then_some(root.as_path()),
+            )?;
             return Ok(if thumbnail {
                 images::thumbnail(&bytes)?
             } else {

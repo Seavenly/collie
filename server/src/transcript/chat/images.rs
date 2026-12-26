@@ -1,5 +1,5 @@
 //! Image bytes stay out of normal history pages. An explicit request may
-//! read an embedded image from a visible record, never a referenced URL.
+//! read embedded images or thumbnail private uploads from visible messages.
 use super::{File, parse};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -53,15 +53,23 @@ pub(super) fn read(
     codex: bool,
     offset: u64,
     index: usize,
+    thumbnail_root: Option<&std::path::Path>,
 ) -> Result<Vec<u8>> {
     let record = super::record(file, offset)?;
-    ensure!(
-        parse::parse(&record, codex, id, offset)
+    let entries = parse::parse(&record, codex, id, offset);
+    if let Some(root) = thumbnail_root
+        && let Some(user) = entries
             .iter()
-            .any(|e| matches!(
-                e.kind,
-                Kind::User | Kind::Assistant | Kind::Progress | Kind::Result
-            )),
+            .find(|e| e.kind == Kind::User && e.images == 0)
+    {
+        let (_, refs) = collie_protocol::chat::upload_references(&user.text);
+        return crate::clipboard::preview_image(root, refs.get(index).context("Missing upload")?);
+    }
+    ensure!(
+        entries.iter().any(|e| matches!(
+            e.kind,
+            Kind::User | Kind::Assistant | Kind::Progress | Kind::Result
+        )),
         "Not a visible message"
     );
     let data = images(&record, codex);
@@ -96,22 +104,61 @@ mod tests {
     use serde_json::json;
     use std::io::{Seek, SeekFrom, Write};
     #[test]
+    fn upload_thumbnails_require_a_private_file_and_visible_user_record() -> Result<()> {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("clipboard-images");
+        fs::create_dir(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        let path = dir.join("collie-image-0123456789abcdef0123456789abcdef.png");
+        image::RgbImage::new(512, 400).save(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let mut file = tempfile::tempfile()?;
+        let record = json!({"sessionId":"one","type":"user","message":{"content":format!("{}. Caption",path.display())}});
+        writeln!(file, "{record}")?;
+        let host = Some(root.path());
+        let bytes = read(&mut file, "one", false, 0, 0, host)?;
+        let preview = image::load_from_memory(&thumbnail(&bytes)?)?;
+        assert_eq!(preview.height(), 192);
+        assert!(read(&mut file, "one", false, 0, 0, None).is_err());
+        assert!(read(&mut file, "two", false, 0, 0, host).is_err());
+        assert!(read(&mut file, "one", false, 0, 1, host).is_err());
+        assert!(read(&mut file, "one", false, 0, 0, Some(&dir)).is_err());
+        let other = root.path().join("other.png");
+        fs::hard_link(&path, &other)?;
+        assert!(read(&mut file, "one", false, 0, 0, host).is_err());
+        fs::remove_file(&path)?;
+        symlink(&other, &path)?;
+        assert!(read(&mut file, "one", false, 0, 0, host).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn attachments_require_a_visible_complete_record_boundary() -> Result<()> {
         let mut file = tempfile::tempfile()?;
         let block = json!({"type":"image","source":{"type":"base64","data":"iVBORw0KGgo="}});
         let record = json!({"sessionId":"one","type":"user","message":{"content":[block]}});
         writeln!(file, "{record}")?;
-        assert_eq!(read(&mut file, "one", false, 0, 0)?, b"\x89PNG\r\n\x1a\n");
-        assert!(read(&mut file, "two", false, 0, 0).is_err());
-        assert!(read(&mut file, "one", false, 1, 0).is_err());
-        assert!(read(&mut file, "one", false, 0, 1).is_err());
+        assert_eq!(
+            read(&mut file, "one", false, 0, 0, None)?,
+            b"\x89PNG\r\n\x1a\n"
+        );
+        assert!(read(&mut file, "two", false, 0, 0, None).is_err());
+        assert!(read(&mut file, "one", false, 1, 0, None).is_err());
+        assert!(read(&mut file, "one", false, 0, 1, None).is_err());
         let codex = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
             {"type":"input_image","image_url":"https://example.invalid/remote.jpg"},
             {"type":"input_image","image_url":"data:image/jpeg;base64,/9j/"}
         ]}});
         let offset = file.seek(SeekFrom::End(0))?;
         writeln!(file, "{codex}")?;
-        assert_eq!(read(&mut file, "test", true, offset, 0)?, [255, 216, 255]);
+        assert_eq!(
+            read(&mut file, "test", true, offset, 0, None)?,
+            [255, 216, 255]
+        );
         Ok(())
     }
 }

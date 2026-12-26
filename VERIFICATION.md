@@ -136,7 +136,9 @@ Verify that a simultaneous synchronous prompt takes precedence. Check the
 image row with one, three, five and eight attachments. Buttons should fill
 the row evenly and scroll when needed. Check image-only sends while the
 fixture withholds acknowledgement, then verify the caption and thumbnail
-after acknowledgement. A later literal reference must remain readable.
+after acknowledgement. Reopen Chat for Codex and Claude. Both captioned
+and image-only uploads should load thumbnails without a tap and open full
+screen when tapped. A later literal reference must remain readable.
 
 ## 0.2.208 - Fold sizing, task actions and background reads
 

@@ -297,6 +297,7 @@ fn message(
                 &format!("sent-image/{}/{}", key.0, key.1),
                 &previews,
                 target,
+                Some((c, e.offset)),
             ))
         } else {
             None
@@ -752,6 +753,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                     &format!("chat-outgoing-image/{i}"),
                     &m.images,
                     target,
+                    None,
                 )
             });
             list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));

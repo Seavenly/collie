@@ -105,6 +105,47 @@ fn folder(path: &Path) -> rustix::io::Result<File> {
     .map(File::from)
 }
 
+/// The transcript is untrusted. Only open a single managed PNG relative to
+/// our private directory, and check the opened file before reading any bytes.
+pub(crate) fn preview_image(root: &Path, reference: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let folder_path = std::path::absolute(root)?.join("clipboard-images");
+    let path = Path::new(reference);
+    let name = path.file_name().and_then(|n| n.to_str()).context(INVALID)?;
+    ensure!(
+        path.parent() == Some(folder_path.as_path())
+            && name.starts_with("collie-image-")
+            && managed(name),
+        INVALID
+    );
+    let dir = folder(&folder_path)?;
+    let meta = dir.metadata()?;
+    ensure!(
+        meta.uid() == getuid().as_raw() && meta.mode() & 0o077 == 0,
+        PRIVATE
+    );
+    let file = File::from(fs::openat(
+        &dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.uid() == getuid().as_raw()
+            && meta.mode() & 0o077 == 0
+            && meta.len() <= 16 * MIB
+            && meta.mtime() > jiff::Timestamp::now().as_second() - 86400,
+        INVALID
+    );
+    let mut data = Vec::new();
+    file.take(16 * MIB + 1).read_to_end(&mut data)?;
+    validate(&data)?;
+    Ok(data)
+}
+
 fn save(root: &Path, data: &[u8]) -> Result<PathBuf> {
     validate(data)?;
     store(root, data, None)

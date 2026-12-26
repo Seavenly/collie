@@ -171,6 +171,9 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     ensure!(rt.find("chat-context").is_none());
     let search_at = rt.find("chat-find");
+    let attach_at = rt.find("composer-attach-image").context("Idle Attach")?;
+    let send_at = rt.find("compact-terminal-send").context("Idle Send")?;
+    screenshot(&mut rt, &dir.join("chat-idle.png"))?;
     rt.update(|s, _| {
         s.attention
             .agents
@@ -183,6 +186,9 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     ensure!(rt.find("chat-stop").is_some() && rt.find("chat-find") == search_at);
+    ensure!(rt.find("composer-attach-image") == Some(attach_at));
+    ensure!(rt.find("compact-terminal-send") == Some(send_at));
+    ensure!(rt.find("chat-stop").unwrap().0 < attach_at.0 && attach_at.0 < send_at.0);
     // The CPU capture cannot draw a rotated layer. Exercise the moving
     // ring above and capture its reduced-motion pose here.
     rt.set_system_reduced_motion(true);
@@ -205,6 +211,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     });
     step(&mut rt);
     ensure!(rt.find("chat-stop").is_none());
+    ensure!(rt.find("composer-attach-image") == Some(attach_at));
+    ensure!(rt.find("compact-terminal-send") == Some(send_at));
     message_actions(&mut rt, "chat-message/7/0", true)?;
     screenshot(&mut rt, &dir.join("chat-actions.png"))?;
     tap(&mut rt, "context-menu-item-chat-save")?;
@@ -955,7 +963,20 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     let sent = c.entries.iter().find(|e| c.ack == Some((e.offset, e.index))).unwrap();
     let (body, images) = attachments::display(c, sent);
     ensure!(body.is_empty() && images.len() == 1);
+    let only = sent.offset;
     screenshot(rt, &dir.join("image-only.png"))?;
+    tap(rt, "chat-toggle")?;
+    tap(rt, "chat-toggle")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.entries.iter().any(|e| e.offset == only)))
+        .context("Reopen conversation containing path-backed uploads")?;
+    for _ in 0..6 { step(rt); }
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.thumbnails.loaded((only, 0)).is_some() && c.thumbnails.loaded((offset, 0)).is_some()
+    })).context("Restore both sent image thumbnails without opening them")?;
+    screenshot(rt, &dir.join("restored-uploads.png"))?;
+    tap(rt, &format!("sent-image/{offset}/{index}/0"))?;
+    wait(rt, crate::rex_ui::file_loaded).context("Open restored image")?;
+    tap(rt, "rex-close")?;
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
     println!(
