@@ -140,7 +140,7 @@ pub(super) fn choice(
     small: bool,
 ) -> El {
     let answer = format!("{} - {}", opt.label, opt.text);
-    let selected = editable && d.draft.text == answer;
+    let selected = editable && d.draft.choice.as_ref() == Some(&answer);
     let mut line = row()
         .w_full()
         .items_center()
@@ -163,7 +163,8 @@ pub(super) fn choice(
         };
         line = crate::ui::motion::press(line)
             .key(key)
-            .role("button")
+            .role("checkbox")
+            .checked(selected)
             .label(&label)
             .focusable(true)
             .press_on_return()
@@ -176,10 +177,7 @@ pub(super) fn choice(
             .on_press_tx(move |s: &mut State, tx| {
                 crate::journal::pressed(s, &control, tx);
                 if let Some(d) = &mut s.decisions {
-                    d.draft = TextEdit::new(&answer);
-                    d.dismiss = false;
-                    d.error = None;
-                    tx.focus_when_shown(FIELD, true);
+                    d.toggle(answer.clone());
                 }
             });
     }
@@ -205,5 +203,6 @@ pub(super) fn choice(
                 .min_w(0.)
                 .wrap_anywhere(),
         )
+        .children(selected.then(|| controls::action_icon(controls::ActionIcon::Check, color(theme::LINK))))
         .children(opt.recommended.then(recommendation_star))
 }

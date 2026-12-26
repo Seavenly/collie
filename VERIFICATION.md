@@ -75,8 +75,10 @@ python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-serv
 
 Check the narrow and wide table captures for distinct rows, including
 wrapped cells. Check the inset decision bar at cover, phone and desktop
-widths. One tap opens the decision editor. Choose an option, close, then
-reopen and verify the draft survives. Check the second-opinion destination
+widths. One tap opens the decision editor. Selecting an option leaves the
+field empty. Type context, switch options, then tap again to clear the
+selection. Close and reopen to verify that the choice and text survive
+independently. Confirm that Ask sends only the typed question. Check the second-opinion destination
 picker as well. Neither flow should send automatically.
 Compare reading-before and reading-restored after switching to Terminal.
 Inspect the five-image strip and the arrow and ellipse in markup.png. Test

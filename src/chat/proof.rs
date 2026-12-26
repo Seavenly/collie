@@ -693,13 +693,31 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..8 { step(&mut rt); }
     ensure!(rt.find("decision-option-0-0").is_some() && rt.find("chat-answer").is_none());
     screenshot(&mut rt, &dir.join("chat-question.png"))?;
+    let draft = ("chat-choice".to_owned(), "chat-demo".to_owned(), 1);
+    tap(&mut rt, "decision-option-0-1")?;
+    ensure!(!crate::proof::focused(&rt, "decision-field"), "Choosing an option opened the keyboard");
+    tap(&mut rt, "decision-close")?;
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(rt.state.decision_drafts[&draft].parts() == (Some("Desktop - Check the wide layout"), ""));
+    tap(&mut rt, "chat-request")?;
+    for _ in 0..8 { step(&mut rt); }
+    tap(&mut rt, "decision-field")?;
+    rt.paste("Use the dark theme.");
+    step(&mut rt);
+    tap(&mut rt, "decision-option-0-0")?;
+    tap(&mut rt, "decision-option-0-0")?;
+    tap(&mut rt, "decision-close")?;
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(rt.state.decision_drafts[&draft].parts() == (None, "Use the dark theme."));
+    tap(&mut rt, "chat-request")?;
+    for _ in 0..8 { step(&mut rt); }
     tap(&mut rt, "decision-option-0-1")?;
     ensure!(rt.state.decisions.is_some(), "Choosing an option should only draft it");
     screenshot(&mut rt, &dir.join("chat-review-answer.png"))?;
     tap(&mut rt, "decision-close")?;
     for _ in 0..8 { step(&mut rt); }
-    let draft = ("chat-choice".to_owned(), "chat-demo".to_owned(), 1);
-    ensure!(rt.state.decision_drafts.get(&draft).is_some_and(|d| d.text == "Desktop - Check the wide layout"));
+    ensure!(rt.state.decision_drafts[&draft].parts()
+        == (Some("Desktop - Check the wide layout"), "Use the dark theme."));
     ensure!(rt.state.decisions.is_none() && active(&rt.state) && rt.find("chat-request").is_some());
     tap(&mut rt, "chat-request")?;
     for _ in 0..8 { step(&mut rt); }

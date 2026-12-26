@@ -14,14 +14,42 @@ use tokio::sync::oneshot;
 
 const CLOSE: &str = "decision-close";
 const FIELD: &str = "decision-field";
-pub(super) type Drafts = std::collections::HashMap<(String, String, u64), TextEdit>;
+pub(super) type Drafts = std::collections::HashMap<(String, String, u64), Draft>;
+
+#[derive(Default)]
+pub(super) struct Draft {
+    choice: Option<String>,
+    input: TextEdit,
+}
+
+impl Draft {
+    fn is_empty(&self) -> bool {
+        self.choice.is_none() && self.input.text.is_empty()
+    }
+
+    fn body(&self, action: &str) -> String {
+        let text = self.input.text.trim();
+        match (action, self.choice.as_deref()) {
+            ("send", Some(choice)) if text.is_empty() => choice.to_owned(),
+            ("send", Some(choice)) => format!("{choice}\n\n{text}"),
+            ("send" | "ask", _) => text.to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn parts(&self) -> (Option<&str>, &str) {
+        (self.choice.as_deref(), &self.input.text)
+    }
+}
+
 fn identity(q: &Question) -> Option<(String, String, u64)> {
     Some((q.id.clone(), q.agent.clone()?, q.decision()?.revision))
 }
 fn remember(s: &mut State, d: Dialog) -> Option<String> {
     if !d.saved
         && d.posting.is_none()
-        && !d.draft.text.is_empty()
+        && !d.draft.is_empty()
         && let Some(q) = d.item.as_ref()
         && s.attention.questions.contains(q)
         && let Some(id) = identity(q)
@@ -36,11 +64,19 @@ pub(super) struct Dialog {
     choices: bool,
     item: Option<Question>,
     focus: Option<String>,
-    draft: TextEdit,
+    draft: Draft,
     posting: Option<Receipt>,
     saved: bool,
     error: Option<String>,
     dismiss: bool,
+}
+
+impl Dialog {
+    fn toggle(&mut self, answer: String) {
+        self.draft.choice = (self.draft.choice.as_ref() != Some(&answer)).then_some(answer);
+        self.dismiss = false;
+        self.error = None;
+    }
 }
 
 fn waiting(q: &Question) -> bool {
@@ -89,7 +125,7 @@ fn show(s: &mut State, tx: &mut Tx, item: Option<Question>) {
         .as_ref()
         .and_then(identity)
         .and_then(|id| s.decision_drafts.remove(&id))
-        .unwrap_or_else(|| TextEdit::new(""));
+        .unwrap_or_default();
     s.decisions = Some(Dialog {
         list: false,
         choices: false,
@@ -152,9 +188,13 @@ fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
         d.dismiss = true;
         return;
     }
-    let body = d.draft.text.trim().to_string();
+    let body = d.draft.body(action);
     if matches!(action, "send" | "ask") && body.is_empty() {
-        d.error = Some("Choose an option or write a message first.".into());
+        d.error = Some(if action == "ask" {
+            "Write a follow-up question first."
+        } else {
+            "Choose an option or write an answer first."
+        }.into());
         return;
     }
     let Some(worker) = &s.hq_worker else {
@@ -213,7 +253,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if current != d.item.as_ref()
         || (current.is_none() && s.attention.questions.iter().any(|q| q.kind != "reply"))
     {
-        if !d.saved && !d.draft.text.is_empty() {
+        if !d.saved && !d.draft.is_empty() {
             return changed;
         }
         if let (Some(old), Some(new)) = (&d.item, current)
@@ -697,7 +737,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     caption("This request changed or closed. Your draft was not sent.")
                         .key("stale"),
                 )
-                .child(paragraph(&d.draft.text).key("unsent"));
+                .child(paragraph(&d.draft.body("send")).key("unsent"));
             buttons = buttons.child(primary_button("decision-refresh", "Return to inbox", open));
         } else {
             if q.decision().is_none() && terminal_for(s, &q.target).is_some() {
@@ -722,10 +762,14 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             }
             if editable {
                 let height = if short { 46. } else { 68. };
-                let field = text_input(&d.draft, font(15., 400.))
+                let field = text_input(&d.draft.input, font(15., 400.))
                     .key(FIELD)
                     .label("Answer or follow-up")
-                    .placeholder("Write an answer or ask a follow-up…", color(theme::MUTED))
+                    .placeholder(if d.draft.choice.is_some() {
+                        "Add context (optional)…"
+                    } else {
+                        "Write an answer or ask a follow-up…"
+                    }, color(theme::MUTED))
                     .w_full()
                     .min_w(0.)
                     .min_h(height)
@@ -733,7 +777,12 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     .wrap_anywhere()
                     .reveal_caret_on_focus(true)
                     .color(color(theme::TEXT))
-                    .on_edit(|s: &mut State| &mut s.decisions.as_mut().unwrap().draft);
+                    .on_edit(|s: &mut State| {
+                        let d = s.decisions.as_mut().unwrap();
+                        d.dismiss = false;
+                        d.error = None;
+                        &mut d.draft.input
+                    });
                 foot = foot.child(
                     col()
                         .key("decision-editor")
@@ -841,8 +890,9 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                         .flat_map(|g| &g.options)
                         .find(|o| o.label.eq_ignore_ascii_case(k))
                 {
-                    d.draft = TextEdit::new(&format!("{} - {}", option.label, option.text));
-                    tx.focus_when_shown(FIELD, true);
+                    if !tx.key_repeat() {
+                        d.toggle(format!("{} - {}", option.label, option.text));
+                    }
                     return true;
                 }
             }
@@ -872,4 +922,25 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             .padding(12.)
             .child(panel),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_context_is_optional_and_follow_ups_never_commit_a_choice() {
+        let mut draft = Draft::default();
+        assert_eq!(draft.body("send"), "");
+        draft.choice = Some("A - Early".into());
+        assert!(!draft.is_empty());
+        assert_eq!(draft.body("send"), "A - Early");
+        assert_eq!(draft.body("ask"), "");
+        draft.input = TextEdit::new("  Only for production alerts.\n");
+        assert_eq!(draft.body("send"), "A - Early\n\nOnly for production alerts.");
+        assert_eq!(draft.body("ask"), "Only for production alerts.");
+        assert_eq!(draft.body("dismiss"), "");
+        draft.choice = None;
+        assert_eq!(draft.body("send"), "Only for production alerts.");
+    }
 }

@@ -87,6 +87,7 @@ collie-hq decision ID --revision N --reply 'Retries run every 15 minutes. Three 
   --option 'A=After two hours' --option 'B=After three failures' --recommend B
 ```
 
+- A response can include a selected option followed by the user's own context. Read both before acting. A follow-up alone does not select an option.
 - For `answered`, read the exact answer, acknowledge with `collie-hq decision ID --revision N --ack` and apply it within the user's authorization.
 - For a clear answer in chat, match it to the specific open question and use `collie-hq decision ID --revision N --answer 'Their choice'`. Leave clarifications and unrelated questions open.
 - For obsolete requests use `--revision N --withdraw` or `--revision N --supersede`.

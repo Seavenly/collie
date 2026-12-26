@@ -122,12 +122,13 @@ with tempfile.TemporaryDirectory() as folder:
             assert revised["decision"]["messages"][-1]["changes"] == ["Question", "Context", "Choices", "Recommendation"]
             run(*reply, "--free-text", fail=True)
             post(2, "send", "Late", status=409)
-            post(3, "send", "Early")
+            answer = "A - Early\n\nOnly for production alerts."
+            post(3, "send", answer)
             run("decision", q, "--revision", "3", "--ack", fail=True)
             result = json.loads(run("decision", q, "--revision", "4", "--ack"))
             assert result["closed"] and result["decision"]["state"] == "accepted"
             post(4, "send", "Late", status=409)
-            assert db.execute("SELECT body FROM question_answers WHERE question=?", (q,)).fetchone() == ("Early",)
+            assert db.execute("SELECT body FROM question_answers WHERE question=?", (q,)).fetchone() == (answer,)
             q = run("ask", "--decision", "--context", "Review", "--option", "A=One", "Choose?")
             post(1, "ask", "Explain")
             changed = json.loads(run("decision", q, "--revision", "2", "--reply", "One", "--recommend", "A"))

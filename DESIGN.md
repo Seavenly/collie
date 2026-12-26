@@ -424,7 +424,10 @@ Show provider-reported compaction as a labeled divider. Keep reading jumps
 together in one floating control. Hide redundant destinations and leave
 the last line readable. Jump to the beginning of long replies.
 A share, annotation or second opinion always ends in an editable draft.
-Keep question choices attached to their exact revision until review.
+Keep the selected option and typed context separate and bound to the same
+question revision. Show selection with a checkmark, independent of the
+recommendation star. Tapping the selected option clears it. Never replace
+typed text or open the keyboard just because an option was selected.
 Use the sidebar reply icon beside the question above the draft. Give the
 collapsed request the same rounded background and border as the reading
 jumps. Keep the full 44-point tap target around the inset row. Open Collie

@@ -1234,9 +1234,10 @@ blocking requests come first, then the oldest requests. **This session** and
 **Other session** identify where each request belongs, including in **All decisions**.
 The position counter includes requests waiting on agents. **J** and **K** switch
 requests outside the editor. The **All decisions** list icon shows the full queue.
-A star marks the agent’s recommended option. Select anywhere on an option row
-to draft an editable answer
-or write your own. The question and choices appear together, followed by
+A star marks the agent’s recommendation. A checkmark marks your selection.
+Tap a choice again to clear it. Switching or clearing choices keeps your text.
+**Answer** sends the choice with any context you type, or just your text
+when nothing is selected. **Ask** sends only your written follow-up. The question and choices appear together, followed by
 context. For longer context or replies, start each point on a new line
 with `- `. Keep paths and lists of IDs on their own lines. **Ask follow-up** saves immediately and moves the request
 behind ready items while keeping the conversation in view. **Discussion**
