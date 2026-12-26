@@ -1663,26 +1663,26 @@ pub(super) fn mobile_sidebar(s: &State) -> El {
         "mobile-today-sidebar",
         "Today panes",
         vec![
-            "compact-today-brief",
-            "compact-today-triage",
-            "compact-today-terminal",
+            "drawer-today-brief",
+            "drawer-today-triage",
+            "drawer-today-terminal",
         ],
         true,
     )
     .w_full()
     .padding(8.0)
     .gap(4.0)
-    .child(mobile_pane(s, "compact-today-brief", "Brief", Some(ReadingPane::Brief)).w_full())
+    .child(mobile_pane(s, "drawer-today-brief", "Brief", Some(ReadingPane::Brief)).w_full())
     .child(
         mobile_pane(
             s,
-            "compact-today-triage",
+            "drawer-today-triage",
             "Triage",
             Some(ReadingPane::Triage),
         )
         .w_full(),
     )
-    .child(mobile_pane(s, "compact-today-terminal", "Terminal", None).w_full())
+    .child(mobile_pane(s, "drawer-today-terminal", "Terminal", None).w_full())
 }
 
 pub(super) fn view(
@@ -1700,10 +1700,8 @@ pub(super) fn view(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_layout_tx(|s: &mut State, [_, _, width, height], tx| {
-            let width_changed = s.today.rail.layout(width);
-            let height_changed = s.today.triage_size.layout(height);
-            if !width_changed && !height_changed {
+        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+            if !s.today.rail.layout(width) {
                 tx.live_only();
             }
         });
@@ -1770,6 +1768,11 @@ pub(super) fn view(
                 .child(triage().w_full().h(triage_height(s)))
         }
         .key("today-rail")
+        .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+            if !s.today.triage_size.layout(height) {
+                tx.live_only();
+            }
+        })
         .w(rail_width)
         .h_full()
         .min_h(0.0)
@@ -1831,7 +1834,10 @@ pub(super) fn view(
             short_landscape,
         ));
     }
-    workspace.child(rail()).child(resize_handle()).child(terminal())
+    workspace
+        .child(crate::ui::workspace_sidebar(s, rail_width(s), touch_controls, rail()))
+        .child(resize_handle())
+        .child(terminal())
 }
 
 #[cfg(feature = "desktop")]

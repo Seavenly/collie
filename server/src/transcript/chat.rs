@@ -136,7 +136,7 @@ pub(crate) async fn get(
         let meta = file.metadata()?;
         ensure!(meta.is_file(), "Invalid source");
         let codex = provider == "codex";
-        let original = super::lookup::opened_directory(file.try_clone()?, &id, codex)?;
+        let original = super::lookup::opened_directory(file.try_clone()?, &id, codex, false)?;
         ensure!(original.as_ref() == Some(&source.cwd), "Source changed");
         let version = Sha256::digest(format!("{id}:{}:{}", meta.dev(), meta.ino()));
         let generation = format!("{version:x}")[..24].to_string();

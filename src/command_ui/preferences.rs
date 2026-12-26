@@ -295,11 +295,11 @@ impl Default for Preferences {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Navigation {
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub chats: BTreeMap<String, crate::chat::Visit>,
     /// Qualified Rex session IDs, keyed by server within this connection.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub default_spaces: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chats: BTreeMap<String, crate::chat::Visit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_target: Option<Target>,
     #[serde(skip_serializing_if = "Option::is_none")]

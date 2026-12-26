@@ -1248,7 +1248,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
     let folded = phone
         && compact
         && width >= 280.0
-        && (width < INLINE_WORKSPACES_WIDTH || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT))
+        && (width < LANDSCAPE_TOOLBAR_WIDTH || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT))
         && !s.today.open
         && !s.review.open
         && !s.epic.open
@@ -1277,7 +1277,8 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
             height,
             inset: workspace_inset,
             keyboard_open,
-            mobile_navigation: folded || (phone && compact && width < INLINE_WORKSPACES_WIDTH),
+            compact,
+            mobile_navigation: folded || (phone && compact && width < LANDSCAPE_TOOLBAR_WIDTH),
             reduced_motion: cx.is_reduced_motion(),
         },
         cx.titlebar_inset(),
@@ -1460,8 +1461,8 @@ fn content_insets(
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
 const HEADER_HEIGHT: f32 = 40.0;
-// At this width the four workspace tabs and all five toolbar actions fit together.
-const INLINE_WORKSPACES_WIDTH: f32 = 540.0;
+// Use the compact landscape toolbar above the cover display breakpoint.
+const LANDSCAPE_TOOLBAR_WIDTH: f32 = 540.0;
 const CONNECTION_IN_DRAWER_WIDTH: f32 = 252.0;
 const NOTIFICATIONS_IN_DRAWER_WIDTH: f32 = 200.0;
 pub(super) const SHORT_WORKSPACE_HEIGHT: f32 = 260.0;
@@ -1554,18 +1555,19 @@ pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) 
 enum TabSpace {
     Regular,
     Tight,
-    Paired,
+    Paired { counts: bool },
+    Stacked,
     Scroll,
 }
 
 impl TabSpace {
     fn drawer(width: f32, height: f32) -> Self {
-        if width >= 255.0 {
+        if width >= 264.0 {
             Self::Regular
         } else if width >= 208.0 {
             Self::Tight
         } else if height > SHORT_WORKSPACE_HEIGHT && width >= 132.0 {
-            Self::Paired
+            Self::Paired { counts: false }
         } else {
             Self::Scroll
         }
@@ -1577,9 +1579,40 @@ fn needs_workspace_tabs(s: &State) -> bool {
     s.hq_expected() || s.today.open || s.review.open || s.epic.open
 }
 
-fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El {
-    let tight = space != TabSpace::Regular;
-    let paired = space == TabSpace::Paired && s.hq_expected();
+pub(super) fn workspace_sidebar(s: &State, width: f32, touch: bool, content: El) -> El {
+    if !needs_workspace_tabs(s) {
+        return content;
+    }
+    // Keep the tabs in the same place across different saved sidebar widths.
+    // Reserve room for two 99+ badges and the wider touch target on Epic.
+    let row_width = if touch { 264.0 } else { 246.0 };
+    let space = if width >= row_width {
+        TabSpace::Regular
+    } else if width >= 132.0 {
+        TabSpace::Paired { counts: width >= 176.0 }
+    } else {
+        TabSpace::Stacked
+    };
+    col()
+        .key("workspace-sidebar")
+        .w(width)
+        .h_full()
+        .min_h(0.0)
+        .gap(4.0)
+        .child(
+            row()
+                .w_full()
+                .fill(color(theme::CHROME))
+                .radius(4.0)
+                .child(workspace_tabs(s, touch, space).w(width.min(row_width))),
+        )
+        .child(content.h(0.0).min_h(0.0).grow(1.0))
+}
+
+fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
+    let counts_visible = matches!(space, TabSpace::Regular | TabSpace::Paired { counts: true });
+    let stacked = space == TabSpace::Stacked && s.hq_expected();
+    let paired = matches!(space, TabSpace::Paired { .. }) && s.hq_expected();
     let height = controls::target_size(touch, WORKSPACE_TAB_HEIGHT);
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
@@ -1620,13 +1653,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
             .child(
                 row()
                     .grow(1.0)
-                    .px(if tight {
-                        2.0
-                    } else if compact {
-                        8.0
-                    } else {
-                        11.0
-                    })
+                    .px(2.0)
                     .items_center()
                     .justify_center()
                     .gap(4.0)
@@ -1655,7 +1682,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
                     // doesn't resize the tab; with no count the label stays centred.
                     .children(
                         pending
-                            .filter(|_| !tight)
+                            .filter(|_| counts_visible)
                             .map(|(count, _, key)| controls::count_badge(key, count)),
                     ),
             );
@@ -1667,7 +1694,13 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
                 )
             }));
         }
-        if paired { control.w_frac(0.5) } else { control }
+        if paired {
+            control.w_frac(0.5)
+        } else if stacked {
+            control.w_full()
+        } else {
+            control
+        }
     };
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let command_key = if s.today.open {
@@ -1692,7 +1725,8 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
             browse_tabs(&keys[..count], event, tx, (space == TabSpace::Scroll).then_some("workspace-tabs"))
         })
         .h(height)
-        .gap(if tight { 1.0 } else { 3.0 })
+        .gap(1.0)
+        .justify_center()
         .child(tab(
             command_key,
             "Command",
@@ -1724,10 +1758,11 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El 
                 s.show_epic(tx);
             }));
     }
-    // Keep labels and touch targets inside a narrow folded drawer. With
-    // the keyboard up, preserve a full row of content beneath the switcher.
+    // A short drawer scrolls horizontally to leave room for its contents.
     if paired {
         tabs.w_full().h(height * 2.0).gap(0.0).flex_wrap()
+    } else if stacked {
+        tabs.h(height * 4.0).gap(0.0).flex_wrap()
     } else if space == TabSpace::Scroll {
         tabs.w_full().scroll_x().scroll_edge_fade(8.0).scroll_margin(8.0)
     } else {
@@ -1741,6 +1776,7 @@ struct DrawerLayout {
     height: f32,
     inset: f32,
     keyboard_open: bool,
+    compact: bool,
     mobile_navigation: bool,
     reduced_motion: bool,
 }
@@ -1757,15 +1793,15 @@ fn app(
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
-    // Review has no Sessions or Details drawer buttons in this row.
+    // Review can use its short landscape layout at a narrower width.
     let review = s.review.open && !s.today.open && !s.epic.open;
     let DrawerLayout { width, height, keyboard_open, mobile_navigation, .. } = drawers;
     let short_review = review && height <= SHORT_WORKSPACE_HEIGHT;
-    let inline_width = if review { 400.0 } else { INLINE_WORKSPACES_WIDTH };
+    let inline_width = if review { 400.0 } else { LANDSCAPE_TOOLBAR_WIDTH };
     let narrow_keyboard =
         keyboard_open && height <= SHORT_WORKSPACE_HEIGHT && width < inline_width;
     let single_row = touch_layout
-        && (width >= INLINE_WORKSPACES_WIDTH
+        && (width >= LANDSCAPE_TOOLBAR_WIDTH
             || (short_review && width >= 400.0)
             || narrow_keyboard);
     let short_landscape = single_row && height <= SHORT_WORKSPACE_HEIGHT;
@@ -1774,8 +1810,6 @@ fn app(
     let terminal_touch_entry = (phone || touch_layout) && !short_dialog;
     // Unfolding mid-draft must not turn Return from a newline into Send,
     // or turn a key being reordered into a live terminal keystroke.
-    // Below the single-bar breakpoint, the second header needs the
-    // height occupied by the sheet handle. Keep the inline keyboard.
     let phone_composer = phone && (width >= 280.0
         || command_sheet_open(s) || s.sheet_key_edit != sheet_keys::Editing::Off);
     let short_terminal = short_landscape || short_dialog;
@@ -1834,8 +1868,6 @@ fn app(
         );
     }
     let header = header
-        .child(el().w(if compact_header { 8.0 } else { 16.0 }))
-        .child(workspace_tabs(s, compact_header, touch_controls, TabSpace::Regular))
         .child(header_status(s, confirmation))
         .child(header_action(crate::connection_ui::status_button(
             s,
@@ -1851,7 +1883,7 @@ fn app(
         .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
         .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
-        compact_header_view(s, single_row, narrow_keyboard, width, confirmation, mobile_navigation)
+        compact_header_view(s, single_row, width, confirmation, mobile_navigation)
     } else {
         header
     };
@@ -1971,7 +2003,9 @@ fn app(
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .children((sidebar_width > 0.0).then(|| sidebar(sidebar_width)))
+        .children((sidebar_width > 0.0).then(|| {
+            workspace_sidebar(s, sidebar_width, touch_controls, sidebar(sidebar_width))
+        }))
         .children((sidebar_width > 0.0).then(|| {
             crate::command_ui::pane_sizes::handle(crate::command_ui::pane_sizes::Pane::Sidebar)
         }))
@@ -2014,12 +2048,18 @@ fn workspace_page(
     } else {
         "review-content"
     };
-    let content = inset_workspace(content, page, drawers);
     if drawers.mobile_navigation {
+        let content = inset_workspace(content, page, drawers);
         let page = col().w_full().min_h(0.0).grow(1.0).children(header).child(content);
         root.child(touch_workspace(s, page, "mobile-navigation-workspace", DrawerLayout { inset: 0.0, ..drawers }))
     } else {
-        root.children(header).child(content)
+        // Match Command's drawer origin below the compact toolbar.
+        let content = if drawers.compact {
+            touch_workspace(s, content, "mobile-navigation-workspace", drawers)
+        } else {
+            content
+        };
+        root.children(header).child(inset_workspace(content, page, drawers))
     }
 }
 
@@ -2029,7 +2069,7 @@ fn touch_workspace(
     key: &str,
     drawers: DrawerLayout,
 ) -> El {
-    let DrawerLayout { width, height, inset: workspace_inset, keyboard_open, mobile_navigation: navigation_in_drawer, reduced_motion } = drawers;
+    let DrawerLayout { width, height, inset: workspace_inset, keyboard_open, mobile_navigation: navigation_in_drawer, reduced_motion, .. } = drawers;
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let peek = s.drawer_drag.filter(|_| drawer_swipes_available(s));
     let drawer = s.compact_drawer.or(peek.map(|(side, _)| side)).map(|drawer| {
@@ -2051,9 +2091,9 @@ fn touch_workspace(
         // result. The workspace switcher returns as soon as the IME closes.
         let tight_epic_search = s.epic.open && keyboard_open && height < 224.0;
         let panel = match drawer {
-            Drawer::Sessions if navigation_in_drawer && s.epic.open => crate::epic_ui::mobile_sidebar(s, width, tight_epic_search),
-            Drawer::Sessions if navigation_in_drawer && s.today.open => crate::today_ui::mobile_sidebar(s),
-            Drawer::Sessions if navigation_in_drawer && s.review.open => crate::review_ui::mobile_sidebar(s, width),
+            Drawer::Sessions if s.epic.open => crate::epic_ui::mobile_sidebar(s, width, tight_epic_search),
+            Drawer::Sessions if s.today.open => crate::today_ui::mobile_sidebar(s),
+            Drawer::Sessions if s.review.open => crate::review_ui::mobile_sidebar(s, width),
             Drawer::Sessions => {
                 let cached = cached_catalog(s);
                 let model = cached.map_or_else(
@@ -2074,9 +2114,9 @@ fn touch_workspace(
         };
         let (left, right) = edges(Some(visible - width), None);
         let (title, caption) = match drawer {
-            Drawer::Sessions if navigation_in_drawer && s.epic.open => ("Epics", "Close epic index"),
-            Drawer::Sessions if navigation_in_drawer && s.today.open => ("Today", "Close Today sidebar"),
-            Drawer::Sessions if navigation_in_drawer && s.review.open => ("Review queue", "Close review queue"),
+            Drawer::Sessions if s.epic.open => ("Epics", "Close epic index"),
+            Drawer::Sessions if s.today.open => ("Today", "Close Today sidebar"),
+            Drawer::Sessions if s.review.open => ("Review queue", "Close review queue"),
             Drawer::Sessions => ("Sessions", "Close Sessions"),
             Drawer::Details => ("Details", "Close Details"),
         };
@@ -2152,9 +2192,9 @@ fn touch_workspace(
                     .transition(rune::Transition::none())
                     .child(header)
                     .child(divider())
-                    .children((navigation_in_drawer && drawer == Drawer::Sessions && !tight_epic_search
+                    .children((drawer == Drawer::Sessions && !tight_epic_search
                         && needs_workspace_tabs(s))
-                        .then(|| workspace_tabs(s, true, true, TabSpace::drawer(width, height))))
+                        .then(|| workspace_tabs(s, true, TabSpace::drawer(width, height))))
                     .child(panel.w_full().grow(1.0).min_h(0.0)),
             );
         let scrim = el()
@@ -2257,54 +2297,40 @@ pub(super) fn workspace_title(workspace: &str) -> El {
 fn compact_header_view(
     s: &State,
     single_row: bool,
-    narrow_keyboard: bool,
     width: f32,
     confirmation: Option<&str>,
     mobile_navigation: bool,
 ) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
-    let icon_drawers = mobile_navigation || width < 300.0;
-    let paired_drawers = command && single_row && !mobile_navigation && !narrow_keyboard
-        && needs_workspace_tabs(s);
-    let connection_in_drawer = mobile_navigation || (command && width < CONNECTION_IN_DRAWER_WIDTH);
-    let notifications_in_drawer = mobile_navigation || (command && width < NOTIFICATIONS_IN_DRAWER_WIDTH);
+    let icon_drawers = mobile_navigation || width < 440.0 || !command;
+    let connection_in_drawer = mobile_navigation || width < CONNECTION_IN_DRAWER_WIDTH;
+    let notifications_in_drawer = mobile_navigation || width < NOTIFICATIONS_IN_DRAWER_WIDTH;
+    let (workspace, caption) = if s.epic.open {
+        ("Epic", "Epic index")
+    } else if s.today.open {
+        ("Today", "Today sidebar")
+    } else if s.review.open {
+        ("Review", "Review queue")
+    } else {
+        ("Command", "Sessions")
+    };
     let mut navigation = row()
-        .key("compact-actions")
+        .key("app-header")
         .w_full()
         .h(if single_row { 44.0 } else { 48.0 })
         .px(if connection_in_drawer { 4.0 } else { 6.0 })
         .gap(if connection_in_drawer { 2.0 } else { 4.0 })
-        .items_center();
-    if (command || mobile_navigation) && !paired_drawers {
-        let caption = if s.epic.open {
-            "Epic index"
-        } else if s.today.open {
-            "Today sidebar"
-        } else if s.review.open {
-            "Review queue"
-        } else {
-            "Sessions"
-        };
-        navigation = navigation.child(compact_drawer_button(
+        .items_center()
+        .child(compact_drawer_button(
             s,
             Drawer::Sessions,
             "mobile-sessions",
             caption,
             icon_drawers,
         ));
-    }
     // A hinge and 125% scaling can leave room for just the three
     // navigation targets. The terminal context still shows the task.
-    if (mobile_navigation && (!command || width >= 224.0)) || (narrow_keyboard && !command) {
-        let workspace = if s.epic.open {
-            "Epic"
-        } else if s.today.open {
-            "Today"
-        } else if s.review.open {
-            "Review"
-        } else {
-            "Command"
-        };
+    if (mobile_navigation && (!command || width >= 224.0)) || width >= 320.0 {
         let today_tabs = mobile_navigation && s.today.open && width >= 280.0;
         let padding = if today_tabs && width < 360.0 {
             navigation = navigation.gap(1.0).px(if width < 320. { 4. } else { 1. });
@@ -2339,38 +2365,15 @@ fn compact_header_view(
                 .then(|| crate::notifications::toolbar(s, true))
                 .flatten(),
         );
-    if paired_drawers {
-        for (drawer, caption) in [(Drawer::Sessions, "Sessions"), (Drawer::Details, "Details")] {
-            let shown = s.compact_drawer == Some(drawer);
-            let labelled = width >= 640.;
-            let button = drawer_button(s, drawer, drawer.trigger(), caption, !labelled).help(caption);
-            navigation = navigation.child(
-                crate::command_ui::panel_control(button, drawer == Drawer::Sessions, shown, labelled)
-                    .min_w(44.).h(44.),
-            );
-        }
-    } else if command || mobile_navigation {
-        navigation = navigation.child(compact_drawer_button(
+    navigation
+        .child(compact_drawer_button(
             s,
             Drawer::Details,
             "mobile-details",
             "Details",
             icon_drawers,
-        ));
-    }
-    let tabs = || workspace_tabs(s, true, true, if width < 280.0 { TabSpace::Tight } else { TabSpace::Regular });
-    // Terminal-only profiles have no alternate workspace to switch to.
-    let header = match (narrow_keyboard || mobile_navigation || !needs_workspace_tabs(s), single_row) {
-        (true, _) => navigation,
-        (false, true) => row()
-            .h(44.0)
-            .pl(6.0)
-            .items_center()
-            .child(tabs())
-            .child(navigation.w(0.0).min_w(0.0).grow(1.0)),
-        (false, false) => col().child(navigation).child(tabs()),
-    };
-    header.key("app-header").w_full().fill(color(theme::CHROME))
+        ))
+        .fill(color(theme::CHROME))
 }
 
 fn drawer_button(

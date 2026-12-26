@@ -4596,7 +4596,7 @@ pub fn view(
             controls
         };
         let pane = match active {
-            CompactPane::Queue if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
+            CompactPane::Queue if s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
             CompactPane::Queue => queue::view(
                 s,
                 if vertical_tabs && !queue_only { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
@@ -4630,13 +4630,10 @@ pub fn view(
             });
     }
     if s.review.queue_visible() {
+        let width = sizing::width(s);
+        let queue = crate::ui::workspace_pane(queue::view(s, width, touch_controls, false));
         layout = layout
-            .child(crate::ui::workspace_pane(queue::view(
-                s,
-                sizing::width(s),
-                touch_controls,
-                false,
-            )))
+            .child(crate::ui::workspace_sidebar(s, width, touch_controls, queue))
             .child(sizing::handle());
     }
     layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls, PatchSpace::default())))

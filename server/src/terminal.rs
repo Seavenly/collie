@@ -1,5 +1,7 @@
 //! Commands invoked locally by agents, including while the service is offline.
 //! Parse and execute once, including when invoked through a legacy alias.
+#[cfg(target_os = "linux")]
+mod adopt;
 pub(crate) mod decisions;
 mod dismissals;
 pub mod hooks;
@@ -31,6 +33,13 @@ enum Action {
         /// Listen on this TCP port, or choose an available port with 0
         #[arg(long, default_value_t = 8765)]
         port: u16,
+    },
+    /// Adopt idle, untracked Codex conversations in local Rex terminals
+    #[cfg(target_os = "linux")]
+    Adopt {
+        /// List eligible terminal titles without registering them
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Test a workspace upgrade on an in-memory copy without changing the database
     CheckUpgrade { database: PathBuf },
@@ -284,6 +293,15 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     Ok(match cli.action {
         Action::Serve { port } => Dispatch::Serve(port),
+        #[cfg(target_os = "linux")]
+        Action::Adopt { dry_run } => {
+            let titles = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(adopt::scan(&host::state()?, dry_run))?;
+            println!("{}", serde_json::to_string(&titles)?);
+            Dispatch::Done
+        }
         Action::CheckUpgrade { database } => {
             database::check_upgrade(&database)?;
             Dispatch::Done

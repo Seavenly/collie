@@ -17,6 +17,7 @@ pub(super) struct Registration {
     cwd: String,
     checkout: Checkout,
     pub(super) viewer: bool,
+    pub(super) imported: bool,
 }
 impl Registration {
     pub async fn prepare(payload: &Value) -> Result<Self> {
@@ -34,6 +35,7 @@ impl Registration {
             cwd,
             checkout,
             viewer: false,
+            imported: false,
         })
     }
 }
@@ -99,17 +101,20 @@ impl Hook<'_> {
             cwd,
             checkout,
             viewer,
+            imported,
         } = registration;
         let name = if self.provider == "codex" {
             "Codex"
         } else {
             "Claude"
         };
+        // Imports can run inside an unrelated agent terminal.
+        let setting = |key| if *imported { None } else { host::setting(key) };
         let title = self.payload["session_title"]
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
-            .or_else(|| host::setting("COLLIE_HQ_TITLE"))
+            .or_else(|| setting("COLLIE_HQ_TITLE"))
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| {
                 Path::new(cwd)
@@ -118,12 +123,12 @@ impl Hook<'_> {
                     .map_or_else(|| name.to_owned(), |folder| format!("{name} · {folder}"))
             });
         let title = title.trim().chars().take(128).collect::<String>();
-        let stamp = host::setting("COLLIE_HQ_LAUNCH").filter(|s| {
+        let stamp = setting("COLLIE_HQ_LAUNCH").filter(|s| {
             s.len() == 16
                 && s.bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         });
-        let review = host::setting("COLLIE_HQ_REVIEW")
+        let review = setting("COLLIE_HQ_REVIEW")
             .map(|s| {
                 commands::coordinate(&s)
                     .filter(|_| !s.starts_with("https://"))

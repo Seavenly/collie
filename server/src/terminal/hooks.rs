@@ -53,6 +53,7 @@ impl Import {
         let payload = serde_json::json!({"source":"resume","cwd":cwd,"session_title":title});
         let mut registration = Registration::prepare(&payload).await?;
         registration.viewer = viewer;
+        registration.imported = true;
         Ok(Self {
             registration,
             payload,

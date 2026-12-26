@@ -474,6 +474,18 @@ async fn tool_hooks_interoperate_across_upgrade_without_python_on_path() -> Resu
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn adopt_idle_rex_conversations() -> Result<()> {
+    let root = support::tempdir()?;
+    let status = isolated("python3", root.path())
+        .args(["tests/adoption.py", env!("CARGO_BIN_EXE_collie-server")])
+        .status()
+        .await?;
+    ensure!(status.success(), "Rex adoption failed");
+    Ok(())
+}
+
 #[tokio::test]
 async fn registration_tracks_worktree_ownership_and_cleanup() -> Result<()> {
     let root = support::tempdir()?;

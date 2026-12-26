@@ -444,7 +444,11 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Command-Option-1** through **Command-Option-9** open numbered agents from
    any layout. **Command-Backslash** cycles focus among the panes of the current workspace. Open
    **Shortcuts** or press **Command-/** to see the keys for your current view.
-   **Command-Shift-L** cycles through the workspaces in toolbar order
+   Switch between **Command**, **Today**, **Review** and **Epic** at the top
+   of the left sidebar. In compact windows, open the left drawer to switch.
+   If the sidebar is hidden, restore it with the sidebar or queue toggle,
+   or choose **Panels** then **Show epic list** in Epic.
+   **Command-Shift-L** cycles through the workspaces in tab order
    (**Ctrl-Shift-PageDown** on Linux).
    With the workspace tabs focused, use **Left** and **Right** to choose a tab
    and **Return** to open it.
@@ -1643,6 +1647,17 @@ prompt layout can keep a restart pending. A restart resumes the conversation
 with the installed harness version. It does not install upgrades or restore
 running processes. Archiving or moving the conversation to another pane
 clears the request.
+
+To bring existing Codex CLI conversations into Collie on Linux, run
+`collie-hq adopt --dry-run` on the Rex host to preview eligible titles.
+Run `collie-hq adopt` to register all matches in a single scan. Collie
+only scans for adoption when you run one of these commands.
+
+An idle conversation qualifies when the Rex foreground process holds one
+exclusive Codex thread writer lock matching a saved CLI transcript. Shells,
+busy agents, ambiguous matches and previously registered conversations are
+left alone. Adoption preserves the open terminal and its title. Archive is
+available immediately. Provider hooks start on the next Collie launch or resume.
 
 In **Sessions**, right-click or hold a tracked agent and choose **Archive
 session…**. You can also choose **Archive task…** from the tracked terminal's

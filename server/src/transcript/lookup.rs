@@ -33,6 +33,20 @@ fn visit(
 }
 
 pub(crate) fn directory(path: &Path, id: &str, codex: bool) -> Result<Option<PathBuf>> {
+    transcript_directory(path, id, codex, false)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn interactive_codex(path: &Path, id: &str) -> Result<bool> {
+    Ok(transcript_directory(path, id, true, true)?.is_some())
+}
+
+fn transcript_directory(
+    path: &Path,
+    id: &str,
+    codex: bool,
+    interactive: bool,
+) -> Result<Option<PathBuf>> {
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -44,13 +58,14 @@ pub(crate) fn directory(path: &Path, id: &str, codex: bool) -> Result<Option<Pat
         }
         Err(e) => return Err(e.into()),
     };
-    opened_directory(file, id, codex)
+    opened_directory(file, id, codex, interactive)
 }
 
 pub(super) fn opened_directory(
     file: fs::File,
     id: &str,
     codex: bool,
+    interactive: bool,
 ) -> Result<Option<PathBuf>> {
     ensure!(file.metadata()?.is_file(), "Invalid transcript");
     let mut input = BufReader::new(file.take(HEADER));
@@ -68,7 +83,7 @@ pub(super) fn opened_directory(
             if item["type"] != "session_meta" {
                 continue;
             }
-            if item["payload"]["id"] != id {
+            if item["payload"]["id"] != id || (interactive && item["payload"]["source"] != "cli") {
                 return Ok(None);
             }
             &item["payload"]

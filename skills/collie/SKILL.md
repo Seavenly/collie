@@ -12,6 +12,14 @@ determine which features are enabled. On Rust installations, `collie-hq`
 and `rune-hq` invoke the same binary as `collie-server`. If a command fails,
 check its help before retrying. Switching aliases can repeat an action.
 
+## Existing Rex conversations
+
+On Linux, run `collie-hq adopt --dry-run` on the Rex host to preview eligible
+idle Codex CLI sessions. Run `collie-hq adopt` once to register all matches
+without interrupting them. Adoption runs only on request. New hooks take
+effect on the next Collie launch or resume. Never infer identity from a title
+or folder.
+
 ## Publish outstanding decisions
 
 With the decision inbox enabled, before asking the user in chat for a
