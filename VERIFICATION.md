@@ -5,6 +5,21 @@ and [Android parity matrix](android/PARITY.md) to repeat the checks. The
 [Collie report](collie://report/af31f177b5dbda54895afd396901ee23118d0e37a26806f6)
 has the native captures and interactive comparisons.
 
+## Workspace navigation
+
+Run the demo proofs with a disposable home and a local desktop build.
+
+```sh
+for proof in TAB_COUNTS FOLDED_TERMINAL RESPONSIVE; do
+    env HOME="$(mktemp -d)" COLLIE_DEMO=1 "COLLIE_${proof}_PROOF=1" \
+        target/debug/collie --proof artifacts/navigation
+done
+```
+
+Compare the `tab-counts-*.png` captures for placement above each sidebar,
+including Epic's two columns and Command's narrow rail. Check that the tabs
+stay in the same place across the four drawers at each compact width.
+
 ## 0.2.208 - Fold sizing, task actions and background reads
 
 The signed ARM64 and x86_64 builds use code 210 and the previous

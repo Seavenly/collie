@@ -179,6 +179,12 @@ another client owns the grid, show its size and explain that Resize here
 changes the shared terminal for all clients. Keep Resize here in terminal
 actions when Report occupies that slot.
 
+Keep workspace tabs above the scrolling content of the left sidebar in
+Command, Today, Review and Epic. Use one row when it fits, two columns
+in narrow sidebars and one column on the smallest docked rails. In compact
+windows, put the same tabs in the left drawer. Hide the strip when Command
+is the only workspace. Keep pane navigation local to each workspace.
+
 Crossfade the workspace selection underline in 120 ms. Keep focus, hit targets and terminal rows still. On Android, respect the animator setting at startup and on resume.
 
 On compact windows, put the terminal first and open Sessions and Details as

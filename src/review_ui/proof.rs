@@ -1543,7 +1543,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
         wait(rt, |s| {
             !s.review.pending && s.review.local_context == super::PatchContext::More
         })?;
-        tap(rt, "review-back")?;
+        crate::proof::return_from_patch(rt)?;
     } else {
         select(rt, &other)?;
         wait_key(rt, "git-clean")?;
@@ -1615,7 +1615,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
         })
         .context("Resume patch lost the exact checkout, context or moved line")?;
         screenshot(rt, &dir.join("git-patch-resumed.png"))?;
-        tap(rt, "review-back")?;
+        crate::proof::return_from_patch(rt)?;
         println!(
             "PASS a fresh Collie process resumes the exact Git patch and follows the moved line"
         );
@@ -6515,6 +6515,7 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         tap(rt, "compact-terminal-input")?;
         rt.ime(rune::Ime::Commit("Unsent Claude note".into()));
         step(rt);
+        tap(rt, "mobile-sessions")?;
         tap(rt, "show-today")?;
         rt.update(|s, _| s.today.read(Some(DAY.to_owned())));
         rt.set_viewport((390.0, 400.0), 1.0);
@@ -6539,6 +6540,7 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         wait_terminal(rt, &codex)?;
         wait_pin(rt, &claude)?;
         ensure!(rt.state.compact_drafts.get(&codex).is_none_or(|draft| draft.text.is_empty()));
+        tap(rt, "mobile-sessions")?;
         tap(rt, "show-review")?;
         wait(rt, |s| !s.review.feed().pulls.is_empty())?;
         select_scope(rt, "review-filter/team")?;
@@ -6599,6 +6601,7 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         );
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
+        tap(rt, "mobile-sessions")?;
         tap(rt, "today-command")?;
         wait_pin(rt, &codex)?;
         screenshot(rt, &dir.join("restored-phone-pinned-terminal.png"))?;
@@ -6614,6 +6617,7 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
                 && rt.state.command.last_epic().is_none()
         );
         screenshot(rt, &dir.join("restored-phone-review-patch.png"))?;
+        tap(rt, "mobile-sessions")?;
         tap(rt, "review-back")?;
         wait_pin(rt, &claude)?;
         println!(
@@ -16421,7 +16425,8 @@ pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .iter()
                 .find(|node| {
                     node.text.as_deref() == Some(if name == "today" { "Today" } else { "Review" })
-                        && node.visible[1] < 40.0
+                        && node.visible[1] >= tabs[0][1]
+                        && node.visible[1] < tabs[0][1] + tabs[0][3]
                 })
                 .map(|node| node.visible)
                 .context("Selected tab label")?;
@@ -16438,6 +16443,47 @@ pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         widths.windows(2).all(|pair| pair[0] == pair[1]),
         "Selecting a tab should not resize the tabs: {widths:?}"
     );
-    println!("PASS Today, Review and notifications carry their counts in one badge, and the selected tab keeps a short centred indicator");
+    tap(rt, "review-queue-toggle")?;
+    ensure!(rt.find("workspace-tabs").is_none());
+    tap(rt, "review-queue-toggle")?;
+    tap(rt, "show-epic")?;
+    screenshot(rt, &dir.join("tab-counts-epic.png"))?;
+    let command = rt.presented("workspace-command").context("Command tab")?.0;
+    let review = rt.presented("show-review").context("Review tab")?.0;
+    ensure!(review[1] >= command[1] + command[3] && (review[0] - command[0]).abs() < 1.);
+    tap(rt, "epic-panels")?;
+    tap(rt, "epic-index-hide")?;
+    ensure!(rt.find("workspace-tabs").is_none());
+    tap(rt, "epic-panels")?;
+    tap(rt, "epic-index-show")?;
+    tap(rt, "workspace-command")?;
+    tap(rt, "toggle-sidebar")?;
+    ensure!(rt.find("workspace-tabs").is_none());
+    tap(rt, "toggle-sidebar")?;
+    let (x, y) = rt.find("resize-sidebar").context("Sidebar divider")?;
+    crate::proof::drag_terminal(rt, (x, y), (x - 170., y));
+    screenshot(rt, &dir.join("tab-counts-rail.png"))?;
+    crate::proof::visible_controls(rt, &["workspace-command", "show-today", "show-review", "show-epic"])?;
+    for width in [390., 640.] {
+        rt.set_viewport((width, 760.), 1.);
+        step(rt);
+        let mut origin = None;
+        for (name, key) in [
+            ("command", "show-today"),
+            ("today", "show-review"),
+            ("review", "show-epic"),
+            ("epic", "workspace-command"),
+        ] {
+            ensure!(rt.find("workspace-tabs").is_none());
+            tap(rt, "mobile-sessions")?;
+            screenshot(rt, &dir.join(format!("workspace-{width}-{name}.png")))?;
+            crate::proof::visible_controls(rt, &["workspace-tabs", key])?;
+            let tabs = rt.presented("workspace-tabs").context("Drawer tabs")?.0;
+            ensure!(*origin.get_or_insert(tabs) == tabs, "Drawer tabs moved in {name} at {width}");
+            tap(rt, key)?;
+            ensure!(rt.state.compact_drawer.is_none());
+        }
+    }
+    println!("PASS workspace tabs, counts, collapsed panels, compact rail and drawer navigation");
     Ok(())
 }

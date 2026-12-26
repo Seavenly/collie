@@ -428,7 +428,11 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Command-Option-1** through **Command-Option-9** open numbered agents from
    any layout. **Command-Backslash** cycles focus among the panes of the current workspace. Open
    **Shortcuts** or press **Command-/** to see the keys for your current view.
-   **Command-Shift-L** cycles through the workspaces in toolbar order
+   Switch between **Command**, **Today**, **Review** and **Epic** at the top
+   of the left sidebar. In compact windows, open the left drawer to switch.
+   If the sidebar is hidden, restore it with the sidebar or queue toggle,
+   or choose **Panels** then **Show epic list** in Epic.
+   **Command-Shift-L** cycles through the workspaces in tab order
    (**Ctrl-Shift-PageDown** on Linux).
    With the workspace tabs focused, use **Left** and **Right** to choose a tab
    and **Return** to open it.

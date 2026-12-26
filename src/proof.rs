@@ -162,6 +162,15 @@ pub(super) fn tap(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     step(rt);
     Ok(())
 }
+pub(crate) fn return_from_patch(rt: &mut Runtime<State>) -> Result<()> {
+    if rt.state.compact_layout {
+        tap(rt, "mobile-sessions")?;
+    } else if rt.find("review-back").is_none() {
+        tap(rt, "review-queue-toggle")?;
+    }
+    tap(rt, "review-back")
+}
+
 pub(crate) fn select_inspector_panel(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     if rt.find(key).is_some() {
         return tap(rt, key);
@@ -2062,7 +2071,11 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         step(rt);
         screenshot(rt, &dir.join(format!("command-mid-width-{width}.png")))?;
         visible_controls(rt, &["mobile-sessions", "mobile-details", "show-finder",
-            "workspace-command", "show-today", "show-review", "show-epic", "connection-details"])?;
+            "workspace-title", "connection-details"])?;
+        ensure!(rt.find("workspace-tabs").is_none());
+        tap(rt, "mobile-sessions")?;
+        visible_controls(rt, &["workspace-command", "show-today", "show-review", "show-epic"])?;
+        tap(rt, "close-compact-drawer")?;
         let header = rt.presented("app-header").context("Mid-width toolbar")?.0;
         let sessions = rt.presented("mobile-sessions").context("Sessions")?.0;
         let details = rt.presented("mobile-details").context("Details")?.0;
@@ -2264,7 +2277,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         visible_controls(rt, &["workspace-tabs", key, contextual])?;
         if rt.state.today.open {
             let tree = rt.accessibility_json();
-            let selected = accessibility_node(&tree, "compact-today-triage")
+            let selected = accessibility_node(&tree, "drawer-today-triage")
                 .context("Missing Triage drawer tab")?;
             ensure!(
                 selected["role"] == "tab"
@@ -2292,7 +2305,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Reduced Motion should remove the drawer without blending it over {page}");
         if page == "today" {
             tap(rt, "mobile-sessions")?;
-            tap(rt, "compact-today-triage")?;
+            tap(rt, "drawer-today-triage")?;
             ensure!(rt.find("today-triage-pane").is_some() && rt.find("compact-drawer").is_none(),
                 "Triage should open from Today’s sidebar and close the drawer");
         }
@@ -2676,6 +2689,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             error: None,
         });
     });
+    step(rt);
+    tap(rt, "mobile-sessions")?;
     capture(rt, &dir.join("command-workspaces-scale125.png"))?;
     for key in ["workspace-command", "show-today", "show-review", "show-epic"] {
         let ([x, y, w, h], _) = rt.presented(key).with_context(|| key.to_owned())?;
@@ -2688,6 +2703,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         node.key.as_deref() == Some("show-today")
             && node.label.as_deref() == Some("Today, 117 to triage")
     }), "Keep the Today count available when the short tab has no badge");
+    tap(rt, "close-compact-drawer")?;
     rt.update(|s, _| s.attention.today_counts = counts.clone());
     laptop_scale(rt, false);
     let mut reduce = app_chord('-');
@@ -2987,10 +3003,6 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "inspector-option/inspector-git",
         "inspector-option/inspector-pulls",
         "inspector-option/inspector-archive",
-        "workspace-command",
-        "show-today",
-        "show-review",
-        "show-epic",
     ] {
         let (bounds, _) = rt.presented(key).with_context(|| format!("Phone touch target {key}"))?;
         ensure!(
@@ -3211,9 +3223,6 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     visible_controls(rt, &[
         "mobile-sessions",
-        "show-today",
-        "show-review",
-        "show-epic",
         "mobile-details",
         "compact-terminal-input-viewport",
         "compact-terminal-send",
@@ -5988,7 +5997,7 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
         ["show-today", "show-review", "show-epic", "toggle-inspector"].map(|key| rt.find(key))
     };
     let connected = controls(rt);
-    // Selecting a workspace restyles its tab but never resizes it, so no tab moves.
+    // Each workspace owns its sidebar width, including narrow two-row layouts.
     for key in ["show-today", "show-review", "show-epic"] {
         return_on(rt, key)?;
         ensure!(
@@ -5999,10 +6008,7 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
             },
             "Return should open the focused workspace tab {key}"
         );
-        ensure!(
-            controls(rt)[..3] == connected[..3],
-            "Selecting {key} moved the workspace tabs"
-        );
+        visible_controls(rt, &["workspace-sidebar", "show-today", "show-review", "show-epic"])?;
     }
     return_on(rt, "workspace-command")?;
     ensure!(
@@ -6978,7 +6984,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
             .file()
             .is_some_and(|file| file.path == "renamed file.txt" && file.old_path.is_some())
     })?;
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     ensure!(
         active_file(rt)?.as_deref() == Some("git-change/renamed file.txt"),
         "Back should restore the empty search and the exact staged rename"
@@ -6992,7 +6998,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
             .file()
             .is_some_and(|file| file.path == "unstaged.txt")
     })?;
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     ensure!(
         active_file(rt)?.as_deref() == Some("git-change/unstaged.txt"),
         "Back should keep the unstaged file active in the empty search"
@@ -7200,7 +7206,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     );
     screenshot(rt, &dir.join("review-local-worktree-diff.png"))?;
     crate::review_ui::proof::local_refresh(rt, dir)?;
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     expect_element(rt, "git-change/renamed file.txt")?;
     tap(rt, "git-untracked/odd\nname.txt")?;
     expect_element(rt, "diff-scroll")?;
@@ -7321,7 +7327,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         rt.find("review-queue").is_none(),
         "Local diff could not hide the Review queue again"
     );
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     expect_element(rt, "git-change/renamed file.txt")?;
     tap(rt, "git-worktrees")?;
     let link = format!("git-worktree/{linked_path}");
@@ -7555,7 +7561,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         ),
         ("new on both.txt", "base", "Base has no file", "new on main"),
     ] {
-        tap(rt, "review-back")?;
+        return_from_patch(rt)?;
         let card = format!("git-change/{file}");
         expect_element(rt, &card)?;
         rt.update(|_, tx| tx.scroll_into_view_in("inspector-git-scroll", &card));
@@ -7649,7 +7655,7 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     println!(
         "PASS a single tracked file opens and switches sides even when the full patch exceeds 8 MiB"
     );
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     let deadline = Instant::now() + Duration::from_secs(8);
     while rt.find(file).is_none() && Instant::now() < deadline {
         step(rt);
@@ -7721,7 +7727,7 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     println!(
         "PASS Git finds a file beyond the first 120 changes and ignores a delayed older response"
     );
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     if rt.find("git-file-search-close").is_some() {
         rt.update(|_, tx| {
             tx.scroll_center_in_instant("inspector-git-scroll", "git-file-search-close")
@@ -7792,7 +7798,7 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
         "Return selected {opened:?} instead of the match reached with Down"
     );
     println!("PASS Git search keeps its input in view and opens the exact keyboard-selected file");
-    tap(rt, "review-back")?;
+    return_from_patch(rt)?;
     ensure!(
         rt.elements()
             .iter()
@@ -13236,12 +13242,11 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
     let bounds = |key| rt.presented(key).map(|(rect, _)| rect);
     let feedback = bounds("navigation-feedback").context("Size feedback at 125 percent")?;
     let header = bounds("app-header").context("App header")?;
-    let workspaces = bounds("workspace-tabs").context("Workspace tabs")?;
     let connection = bounds("connection-details").context("Connection controls")?;
     ensure!(
         feedback[1] >= header[1]
             && feedback[1] + feedback[3] <= header[1] + header[3]
-            && feedback[0] >= workspaces[0] + workspaces[2]
+            && feedback[0] >= header[0]
             && feedback[0] + feedback[2] <= connection[0],
         "The interface-size feedback should fit in the header gap without covering controls"
     );
@@ -21677,7 +21682,6 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         let reserved = inset / rt.zoom();
         let chrome = rt.elements();
         for key in [
-            "workspace-tabs",
             "connection-details",
             "show-finder",
             "show-shortcuts",
