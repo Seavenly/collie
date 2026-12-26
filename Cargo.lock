@@ -721,12 +721,13 @@ dependencies = [
 
 [[package]]
 name = "collie"
-version = "0.508.4"
+version = "0.508.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "blake3",
  "collie-protocol",
+ "flate2",
  "futures-util",
  "ghostty-vt",
  "ghostty-vt-sys",
@@ -735,12 +736,14 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "rand",
+ "ring",
  "rune",
  "rune-kit",
  "russh",
  "serde",
  "serde_json",
  "syntect",
+ "tar",
  "tempfile",
  "time",
  "tokio",

@@ -16,6 +16,10 @@ import kotlin.concurrent.thread
 import java.util.zip.GZIPOutputStream
 
 fun main() {
+    check(githubRelease("android-v1.2.3-preview.1","1.2.3").host == "github.com")
+    for (tag in listOf("android-v1.2.4","android-v1.2.3/../other","desktop-v1.2.3")) {
+        check(runCatching { githubRelease(tag,"1.2.3") }.isFailure)
+    }
     val apk = ByteArray(128 * 1024 + 5) { it.toByte() }
     val hash = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
     val release = CollieRelease("0.2.172", 174, apk.size.toLong(), hash)

@@ -16168,17 +16168,18 @@ fn prove_terminal_scrollbar(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_first_shell(rt: &mut Runtime<State>, cwd: &str) -> Result<()> {
+    wait(rt, |s| s.snapshot.catalog_loaded)?;
     ensure!(
-        rt.state.snapshot.sessions.is_empty(),
+        rt.state.snapshot.sessions.iter().all(|space| space.blocks.is_empty()),
         "A clean Rex host is required"
     );
-    tap_sidebar_new(rt, "new-agent")?;
-    tap(rt, "choose-shell")?;
+    let original = rt.state.snapshot.sessions.len();
+    tap_sidebar_new(rt, "new-shell")?;
     rt.paste(format!("{cwd}/missing"));
     tap(rt, "launch-start")?;
     wait(rt, |s| s.launch.error.is_some())?;
     ensure!(
-        rt.state.launch.open && rt.state.snapshot.sessions.is_empty(),
+        rt.state.launch.open && rt.state.snapshot.sessions.len() == original,
         "An invalid first folder must not create a Rex space at home"
     );
     tap(rt, "launch-choose-repo")?;
@@ -16855,7 +16856,10 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
             rt.key(Key::Enter.into());
             step(rt);
             ensure!(
-                rt.state.launch.cwd.text == cwd && rt.state.launch.new_session,
+                rt.state.launch.cwd.text == cwd && match rt.state.attention.default_spaces.first() {
+                    Some(home) => rt.state.launch.session.as_ref() == Some(home) && !rt.state.launch.new_session,
+                    None => rt.state.launch.new_session,
+                },
                 "Repo picker did not preserve the selected directory"
             );
         }

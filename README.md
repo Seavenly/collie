@@ -26,6 +26,29 @@ their Collie paths and leaves links at the old ones. Rerunning
 `~/.local/bin/rune-hq` at `collie-hq`. Reports with `rune-review` links still
 open, and `--from-app` repackages a Rune Rex bundle with its settings.
 
+## Check for updates
+
+Open **Settings → Updates** or search Commands for **Check for updates**.
+Stable is the default. Preview includes prereleases for this check. Collie
+uses public GitHub Releases without a GitHub login or an SSH connection to
+a particular update host. Only packages with a matching signed manifest
+and platform are eligible.
+
+For a single host use **Servers → your server → Updates**. Collie shows
+the running Rex version and checks the upstream stable version. It never
+installs or restarts Rex. Collie Server upgrades require a managed install,
+Python 3.10+, access to public GitHub downloads on the host and permission
+to execute the update helper over pinned Collie SSH or a local installation.
+Terminal-only and explicitly disconnected hosts are left alone.
+
+Review the version and confirm the service restart. If the client disconnects,
+reopen Updates to see the outcome. The managed installer checks compatibility
+and service health and attempts to restore the previous version on failure.
+**Roll back server** uses its saved recovery record after a client-managed
+upgrade. Keep previous release directories while existing hooks refer to them.
+
+For the first manual installation and recovery, see [releases](docs/releases.md).
+
 ## Run on Android
 
 Build the same Collie client for Android and connect over SSH through NetBird.
@@ -348,20 +371,29 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Open **…** beside a Space in the picker, right-click it or hold it on touch.
    Choose **Rename space**, change its color for this profile, reorder it on
    Rex or choose **Set as default space**.
-   The first Space on each server starts as the default. Collie remembers
-   its ID in this profile through renames and reordering. Other Spaces get
-   small colored labels before task titles, except under Space headings.
+   At startup, Collie Server reuses a Space named **Default** or creates
+   an empty one, even on a host with existing Spaces. It remembers the Rex
+   ID through renames and reordering. Existing agents and shells stay put.
+   Each profile can override the host default. Older profiles adopt the host
+   default on upgrade because they saved automatic and manual choices alike.
+   Use **Set as default space** again to keep a previous preference.
+   Other Spaces get small colored labels before task titles, except under
+   Space headings.
    Changing the default keeps every task in place. If an archived agent’s
    original Space is gone, an updated Collie Server uses the default Space on
    that server when resuming it.
    Choose **Remove space…** and review the counts before confirming. To
-   remove the default Space, choose another default first. Move any untracked
-   agent or background viewer elsewhere first. Collie archives tracked agents
+   remove the default Space, choose another default first. If the host's
+   original Space is gone, the next server startup provisions it again.
+   Move any untracked agent or background viewer elsewhere first.
+   Collie archives tracked agents
    before stopping plain terminals. Running commands are interrupted. If a
    step fails, completed steps remain in effect and you can review the
    remaining panes before retrying. Removal leaves project files alone.
    **+ New space** creates a named space. Turn on **Open a shell** if you want one.
-   With one space selected, **New agent** and **New shell** default to it.
+   With one Space selected, **New agent** and **New shell** default to it.
+   With all or multiple Spaces selected, **New agent** uses the destination
+   host’s default Space, even when you are viewing an agent in another Space.
    Choose a different destination in the launch dialog if needed.
    **Sidebar options** groups the filtered agents by space or by status.
    The same action is available in the command palette.

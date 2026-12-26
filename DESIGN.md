@@ -290,6 +290,11 @@ when filtering. Apply the same filter to rows, group counts, pins, archive,
 navigation and agent numbers. Keep Finder global. Show a quiet way to reveal
 requests elsewhere. Use the shared count badge for live agents in the picker.
 
+Use the host’s persistent default Space unless the profile overrides it.
+For New agent, prefer a single selected Space, then the destination host’s
+default. Choosing a repository changes the folder without changing that
+destination. Keep explicit launch choices, splits and contextual actions intact.
+
 Give each Space a trailing overflow button in the picker. Share its menu
 with right-click and long press. Keep filtering separate from management.
 Disable removal for the default Space. Confirm removal with the Space name,

@@ -1103,10 +1103,21 @@ fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
         .children(crate::notifications::channel_settings(s))
         .child(divider())
         .child(link("settings-servers", "Servers", servers, false))
+        .child(crate::ui::controls::settings_link(
+            "settings-updates",
+            "Updates",
+            "",
+            control_height,
+            |s, tx| {
+                crate::connection_ui::from_settings(s, tx, true);
+                s.connection_details.direct_updates = true;
+                crate::connection_ui::check_updates(s, tx);
+            },
+        ))
         .child(link(
             "settings-about",
             "About Collie",
-            crate::CLIENT_VERSION.into(),
+            crate::connection_ui::display_version(s).into(),
             true,
         ))
         .child(divider())

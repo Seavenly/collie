@@ -105,27 +105,16 @@ internal class CollieUpdates(private val activity: Activity) {
         }
         run("Checking for updates…", {
             removeOldDownloads()
-            val parsed = URI(origin)
-            val release = request(parsed, "/collie-android-latest.json") { connection ->
-                val raw = ByteArray(8193)
-                var length = 0
-                connection.inputStream.use { input ->
-                    while (length < raw.size) {
-                        val read = input.read(raw, length, raw.size - length)
-                        if (read < 0) break
-                        length += read
-                    }
-                }
-                require(length <= 8192) { "The release feed is too large." }
-                val json = JSONObject(String(raw, 0, length, Charsets.UTF_8))
-                CollieRelease(json.getString("version"), json.getLong("versionCode"),
-                    json.getLong("bytes"), json.getString("sha256"),
-                    if (json.has("gzipBytes")) json.getLong("gzipBytes") else null)
-            }
+            // Rust has checked the release signature and bound it to the selected
+            // channel. Derive the URL here, then independently check APK identity.
+            val json = JSONObject(origin)
+            val release = CollieRelease(json.getString("version"), json.getLong("versionCode"),
+                json.getLong("bytes"), json.getString("sha256"))
+            val source = githubRelease(json.getString("tag"), release.version)
             val current = installed()
             val eligible = release.eligible(current.packageName, version(current))
-            release to if (eligible) savedName(release) else null
-        }, retryOrigin = origin) { (release, filename) ->
+            Triple(release, if (eligible) savedName(release) else null, source)
+        }, retryOrigin = origin) { (release, filename, source) ->
             val current = installed()
             if (!release.eligible(current.packageName, version(current))) {
                 dialog("Collie is up to date", "You’re running ${current.versionName}.")
@@ -152,13 +141,13 @@ internal class CollieUpdates(private val activity: Activity) {
                     .setTitle(if (migrating) "Move to Collie" else "Collie ${release.version} is available")
                     .setMessage("$hint Download and verify $size? $next")
                     .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Download") { _, _ -> download(URI(origin), release) }
+                    .setPositiveButton("Download") { _, _ -> download(source, release, origin) }
                     .show()
             }
         }
     }
 
-    private fun download(origin: URI, release: CollieRelease) {
+    private fun download(origin: URI, release: CollieRelease, metadata: String) {
         val size = Formatter.formatFileSize(activity, release.downloadBytes)
         val message = "Downloading Collie ${release.version} · $size"
         run(message, { report ->
@@ -178,7 +167,7 @@ internal class CollieUpdates(private val activity: Activity) {
                 apk.delete()
                 throw error
             }
-        }, discard = VerifiedUpdate::discard, retryOrigin = origin.toString(), finish = ::saveDownload)
+        }, discard = VerifiedUpdate::discard, retryOrigin = metadata, finish = ::saveDownload)
     }
 
     private fun saveDownload(update: VerifiedUpdate) {

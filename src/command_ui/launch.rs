@@ -119,6 +119,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn set_shell(s: &mut State, shell: bool, tx: &mut Tx) {
     if !s.launch.pending && s.launch.shell != shell {
         s.launch.shell = shell;
+        apply_agent_default(s);
         s.launch.error = None;
         s.focus_launch_input(tx);
     }
@@ -234,11 +235,13 @@ fn choose_server(s: &mut State, id: &str, tx: &mut Tx) {
     s.launch.server = id.to_owned();
     s.launch.session = None;
     s.launch.explicit_space = false;
+    s.launch.use_default_space = true;
     s.launch.new_session = true;
     s.launch.repo = None;
     s.launch.cwd = rune::TextEdit::new("");
     s.launch.error = None;
     crate::servers::sync_readers(s);
+    apply_agent_default(s);
 }
 
 fn destination(s: &State, touch: bool, width: f32) -> El {
@@ -293,7 +296,11 @@ fn launch_spaces(s: &State) -> impl Iterator<Item = &super::Session> {
 }
 
 pub(crate) fn apply_space_filter(s: &mut State, tx: &mut Tx) {
-    let Some(id) = s.command.single_space().map(str::to_owned) else { return };
+    let Some(id) = s.command.single_space().map(str::to_owned) else {
+        s.launch.use_default_space = true;
+        apply_agent_default(s);
+        return;
+    };
     let server = crate::server_id::server_of(&id);
     if !s.snapshot.sessions.iter().any(|space| space.session_id == id) { return; }
     if s.launch.server != server {
@@ -302,6 +309,24 @@ pub(crate) fn apply_space_filter(s: &mut State, tx: &mut Tx) {
     }
     if launch_spaces(s).any(|space| space.session_id == id) {
         s.launch.session = Some(id);
+        s.launch.new_session = false;
+        s.launch.explicit_space = true;
+    }
+}
+
+// The catalog and host default can arrive in either order while the form
+// is open. Never retarget a contextual launch or an explicit choice.
+pub(super) fn apply_agent_default(s: &mut State) {
+    let draft = &s.launch;
+    if !draft.open || !draft.use_default_space || draft.pending || draft.shell || draft.explicit_space {
+        return;
+    }
+    let prefs = s.command.navigation();
+    let Some(id) = prefs.default_spaces.get(&draft.server) else { return };
+    if (prefs.explicit_defaults.contains(&draft.server) || s.attention.default_spaces.contains(id))
+        && launch_spaces(s).any(|space| space.session_id == *id)
+    {
+        s.launch.session = Some(id.clone());
         s.launch.new_session = false;
         s.launch.explicit_space = true;
     }

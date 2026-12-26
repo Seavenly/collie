@@ -26,6 +26,7 @@ pub(super) enum Page {
     #[default]
     List,
     About,
+    Updates(Option<String>),
     Details(String),
     Server(String),
     Edit(Option<String>),
@@ -35,6 +36,7 @@ pub(super) enum Page {
 impl Page {
     pub(super) fn scroll_key(&self) -> &'static str {
         match self {
+            Self::Updates(_) => "updates-scroll",
             Self::About => "about-scroll",
             Self::Details(_) => "connection-details-scroll",
             Self::List => "server-directory-scroll",
@@ -85,8 +87,25 @@ fn home(s: &mut State, tx: &mut Tx) {
     );
 }
 
+pub(super) fn updates(s: &mut State, id: Option<&str>, tx: &mut Tx) {
+    navigate(
+        s,
+        Page::Updates(id.map(str::to_owned)),
+        "updates-Stable",
+        tx,
+    );
+    crate::updates::check(s, id, tx);
+}
+
 fn back(s: &mut State, tx: &mut Tx) {
     match &s.connection_details.page {
+        Page::Updates(None) if s.connection_details.direct_updates => {
+            close(s);
+            crate::command_ui::shortcuts::open_settings(s, tx);
+            tx.focus_when_shown("settings-updates", tx.by_keys());
+        }
+        Page::Updates(None) => navigate(s, Page::About, "connection-check-updates", tx),
+        Page::Updates(Some(id)) => settings(s, &id.clone(), tx),
         Page::Server(id) => match &s.connection_details.server_origin {
             ServerOrigin::About => {
                 navigate(s, Page::About, "server-settings/", tx);
@@ -371,31 +390,26 @@ fn directory(s: &State, servers: &[Server], narrow: bool, touch: bool) -> El {
     body
 }
 
-fn about(s: &State, source: Option<&Server>, narrow: bool, touch: bool) -> El {
-    let mut body = col()
+fn about(s: &State, touch: bool) -> El {
+    col()
         .w_full()
         .gap(10.)
-        .child(label(format!("Version {}", crate::CLIENT_VERSION)));
-    if s.connection_details.device.is_some() {
-        body = body.child(divider()).child(
+        .child(label(format!("Version {}", super::display_version(s))))
+        .child(divider())
+        .child(
             primary_button(
                 "connection-check-updates",
                 "Check for updates",
                 super::check_updates,
             )
-            .h(44.)
-            .w_full()
-            .border(1., color(theme::BORDER)),
-        );
-        if let Some(server) = source {
-            // The update feed can fail while Rex itself is still online.
-            let subtitle = format!("Rex · {}", status(server).0);
-            body = body
-                .child(label("Update server"))
-                .child(server_row(s, server, narrow, touch, &subtitle));
-        }
-    }
-    body
+            .h(if touch { 44. } else { 34. })
+            .w_full(),
+        )
+        .child(
+            label("Check this device and your servers on GitHub Releases.")
+                .w_full()
+                .wrap_anywhere(),
+        )
 }
 
 fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
@@ -454,6 +468,9 @@ fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
             .justify_start()
             .px(5.)
     };
+    body = body.child(link("server-updates", "Updates", |s, id, tx| {
+        updates(s, Some(id), tx)
+    }));
     if server.enabled && (!server.connected || server.error.is_some()) {
         body = body.child(action("server-retry", "Retry now", |s, id, tx| {
             if let Err(err) = servers::retry(s, id) {
@@ -647,9 +664,12 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                 )),
             )
         }
-        // Android updates use the original SSH profile regardless of which
-        // server supplies Today or owns the currently selected terminal.
-        Page::About => ("About Collie", about(s, find(""), narrow, touch), None),
+        Page::About => ("About Collie", about(s, touch), None),
+        Page::Updates(id) => (
+            "Updates",
+            crate::updates::panel(s, id.as_deref(), touch),
+            None,
+        ),
         Page::Details(id) => {
             let target = id.clone();
             let enabled = servers::is_enabled(s, id);
@@ -698,7 +718,10 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             )
         }
     };
-    let back_page = matches!(view.page, Page::Server(_) | Page::Details(_) | Page::About);
+    let back_page = matches!(
+        view.page,
+        Page::Server(_) | Page::Details(_) | Page::About | Page::Updates(_)
+    );
     let header = controls::header_row(narrow || short, touch, back_page)
         .key("server-header")
         .children(back_page.then(|| {

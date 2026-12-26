@@ -54,7 +54,7 @@ if method in ("session.create","session.new_window"):
     window = {"block_ids":[block]}
     print(json.dumps({"session_id":session,"initial_windows":[window]} if method=="session.create" else window))
 elif method=="session.list":
-    print(json.dumps({"sessions":[{"session_id":session}]}))
+    print(json.dumps({"sessions":[{"session_id":session,"label":"Default"}]}))
 elif method=="session.list_blocks":
     print(json.dumps({"blocks":[] if (root/"closed").exists() else [{"block_id":block}]}))
 elif method=="com.superlogical.terminal.process":

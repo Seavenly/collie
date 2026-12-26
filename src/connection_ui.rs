@@ -2,6 +2,9 @@ mod form;
 mod manager;
 pub(crate) mod setup;
 pub(crate) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
+    if crate::updates::poll(s, tx) {
+        return true;
+    }
     if s.connection_details.open
         && matches!(s.connection_details.page, manager::Page::Details(_))
         && s.connection_details.device.is_some()
@@ -32,6 +35,8 @@ use crate::{
 #[derive(Default)]
 pub(super) struct View {
     pub open: bool,
+    pub(crate) updates: crate::updates::Updates,
+    pub(crate) direct_updates: bool,
     copy: crate::ui::controls::CopyState,
     next_sample: Option<std::time::Instant>,
     report_copy: crate::ui::controls::CopyState,
@@ -44,7 +49,6 @@ pub(super) struct View {
 }
 
 struct DeviceActions {
-    update: fn(&mut State) -> anyhow::Result<()>,
     server: fn(&mut State, &mut Tx),
 }
 
@@ -52,7 +56,6 @@ struct DeviceActions {
 pub(crate) fn preview_device_actions(s: &mut State) {
     assert!(s.demo && s.connection_details.open);
     s.connection_details.device = Some(DeviceActions {
-        update: |_| anyhow::bail!("Update connection unavailable"),
         server: |_, _| panic!("Unexpected profile edit in layout check"),
     });
 }
@@ -131,7 +134,6 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         page: manager::Page::List,
         #[cfg(all(target_os = "android", feature = "android-client"))]
         device: Some(DeviceActions {
-            update: crate::android_connection::check_for_updates,
             // The Android editor replaces the whole workspace. Keep this page
             // mounted in state so Back returns to the original server.
             server: |s, _| crate::android_connection::edit(s),
@@ -331,8 +333,17 @@ pub(super) fn reconnect(s: &mut State, tx: &mut Tx) {
     }
 }
 
+// Keep reviewed screenshot fixtures stable when cutting a new version.
+pub(crate) fn display_version(s: &State) -> &'static str {
+    if s.demo {
+        "0.508.4"
+    } else {
+        crate::CLIENT_VERSION
+    }
+}
+
 fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
-    let mut fields = vec![("Collie", crate::CLIENT_VERSION.into())];
+    let mut fields = vec![("Collie", display_version(s).into())];
     if let Some(profile) = handoff_profile(s, server_id) {
         fields.extend(crate::ssh::handoff::details(&profile));
     }
@@ -554,19 +565,12 @@ fn copy(s: &mut State, tx: &mut Tx) {
     );
 }
 
-// Keep About under the Android dialog so cancellation and failures leave a
-// retry path, including checks started from the command palette.
 pub(crate) fn check_updates(s: &mut State, tx: &mut Tx) {
     if !s.connection_details.open {
         open(s, tx);
         s.connection_details.page = manager::Page::About;
     }
-    if let Some(device) = &s.connection_details.device {
-        match (device.update)(s) {
-            Ok(()) => s.connection_details.error = None,
-            Err(err) => manager::error(s, err, tx),
-        }
-    }
+    manager::updates(s, None, tx);
 }
 
 pub(super) fn dialog(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {

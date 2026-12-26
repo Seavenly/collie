@@ -303,17 +303,6 @@ impl HqForward {
         )
     }
 
-    #[cfg(target_os = "android")]
-    pub fn updates(profile: SshProfile, identity: Identity) -> Result<Self> {
-        Self::start_with_idle(
-            profile,
-            identity,
-            18766,
-            Duration::from_secs(45),
-            &traffic::UPDATES,
-        )
-    }
-
     fn start_with_idle(
         profile: SshProfile,
         identity: Identity,
@@ -899,4 +888,48 @@ pub(crate) fn preview_fixture(socket: &str) -> Result<(SshProfile, Identity)> {
     let encoded = std::fs::read_to_string(std::env::var("COLLIE_PREVIEW_KEY")?)?;
     let identity = Identity(Arc::new(russh::keys::decode_secret_key(&encoded, None)?));
     Ok((profile, identity))
+}
+
+/// Only the embedded updater is executed. Request data goes to stdin, never
+/// into the remote shell command or a user-selected executable.
+#[cfg(feature = "client")]
+pub(crate) async fn server_update(
+    profile: &SshProfile,
+    identity: &Identity,
+    data: Vec<u8>,
+) -> Result<Vec<u8>> {
+    use russh::ChannelMsg;
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let ssh = authenticated(profile, identity, &traffic::UPDATES).await?;
+        let mut channel = ssh.handle.channel_open_session().await?;
+        channel.exec(true, crate::updates::SSH_COMMAND).await?;
+        channel.data_bytes(data).await?;
+        channel.eof().await?;
+        let mut output = vec![];
+        let mut success = false;
+        while let Some(m) = channel.wait().await {
+            match m {
+                ChannelMsg::Data { data } => {
+                    ensure!(
+                        output.len() + data.len() <= 8192,
+                        "Oversized update response"
+                    );
+                    output.extend_from_slice(&data);
+                }
+                ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
+                ChannelMsg::Failure | ChannelMsg::ExitSignal { .. } => {
+                    bail!("SSH refused update operation")
+                }
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        ensure!(
+            success,
+            "Update service unavailable. Check Python 3.10+ and SSH permissions."
+        );
+        Ok(output)
+    })
+    .await
+    .context("SSH update check timed out")?
 }

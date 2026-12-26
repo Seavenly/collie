@@ -239,7 +239,12 @@ class TestInstall(unittest.TestCase):
                            hook_event_name=event, turn_id="first", cwd=str(self.home), **parts)
             result = subprocess.check_output(command, input=json.dumps(payload), text=True,
                                              env=self.manager.env, timeout=5)
-            self.assertEqual(result, "{}\n")
+            if event == "UserPromptSubmit":
+                hook = json.loads(result)["hookSpecificOutput"]
+                self.assertEqual(hook["hookEventName"], event)
+                self.assertIn("collie-hq ask --decision", hook["additionalContext"])
+            else:
+                self.assertEqual(result, "{}\n")
 
         def outstanding():
             with closing(sqlite3.connect(self.state / "attention.sqlite3")) as db:

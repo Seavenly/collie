@@ -165,13 +165,10 @@ same public key. In **Settings** → **Servers**, choose the original server
 and tap **Edit connection**. Collie checks the new Rex and Collie Server
 settings before replacing the saved connection. **Back** discards the edits.
 
-Open the left sidebar in Command and choose **Settings** → **About Collie**
-→ **Check for updates** on either display. You can also search **Commands**
-for **Check for updates**. On versions through 0.2.210, use the connection
-indicator in the top bar or the server icon in **Details** instead.
-Collie fetches releases from the VM’s
-loopback preview service over its saved SSH connection through NetBird.
-From 0.2.220, choose **Download**. Collie verifies the package ID, version,
+Choose **Settings → Updates**, **About Collie → Check for updates** or
+search Commands for **Check for updates**. Select Stable or Preview.
+The catalog is public and uses HTTPS. Choose the available version, then
+**Download**. Collie verifies the package ID, version,
 SHA-256 and signing certificate. On Android 10 and newer it saves the APK
 in Downloads and opens Downloads. Tap the new Collie APK and confirm in
 Android. If Downloads does not open, use **Files → Downloads**. On older
@@ -537,10 +534,8 @@ Tap a server to see its controls. **Edit connection** changes the original SSH
 configuration. **Connection details** shows diagnostics for that server.
 **Disconnect** persists even when you quit Collie or switch networks. The other hosts keep working.
 The app retries connections interrupted by loss of coverage. Disconnect
-unused servers to stop their background traffic. **Check for updates** still
-uses your original server. **About Collie** names that server and shows its
-connection status. Tap the server to check its connection details. Back
-returns to About so you can try the download again. [Multi-server workflows](../README.md#connect-several-rex-servers)
+unused servers to stop their background traffic. App updates work independently of which servers are connected.
+[Multi-server workflows](../README.md#connect-several-rex-servers)
 cover the unified list, task routing and primary HQ.
 
 ## Mobile data

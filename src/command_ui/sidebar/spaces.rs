@@ -43,30 +43,52 @@ impl CommandView {
 
     pub(super) fn set_default_space(s: &mut State, id: String) {
         Self::change_navigation(s, move |prefs| {
+            prefs.explicit_defaults.insert(server_of(&id).to_owned());
             prefs.default_spaces.insert(server_of(&id).to_owned(), id.clone());
         });
     }
 
     pub(crate) fn reconcile_spaces(s: &mut State) {
-        // Seed each server from Rex order once. Never replace a saved choice
-        // from an offline or partially loaded catalog.
+        // Older profiles saved the first Rex session without distinguishing
+        // automatic choices. Adopt the host ID unless explicitly overridden.
         let mut seen = std::collections::HashSet::new();
         let mut defaults = Vec::new();
+        let prefs = s.command.navigation();
         for space in s.snapshot.sessions.iter() {
             let id = &space.session_id;
             let server = server_of(id);
-            if seen.insert(server)
-                && (crate::servers::multiple(s) || (s.snapshot.catalog_loaded && s.snapshot.catalog_error.is_none()))
-                && tabs::actions::space_online(s, id)
-                && !s.command.navigation().default_spaces.get(server).is_some_and(|saved|
-                    s.snapshot.sessions.iter().any(|item| item.session_id == *saved))
+            if !seen.insert(server)
+                || !(crate::servers::multiple(s) || (s.snapshot.catalog_loaded && s.snapshot.catalog_error.is_none()))
+                || !tabs::actions::space_online(s, id)
             {
-                defaults.push(id.clone());
+                continue;
+            }
+            let exists = |key: &&String| s.snapshot.sessions.iter().any(|item| item.session_id == **key);
+            let saved = prefs.default_spaces.get(server).filter(exists);
+            if saved.is_some() && prefs.explicit_defaults.contains(server) {
+                continue;
+            }
+            let host = s.attention.default_spaces.iter().find(|key| server_of(key) == server);
+            // Rex and attention arrive independently. Wait for the advertised
+            // session instead of binding to a different Space during startup.
+            if host.is_some() && host.filter(exists).is_none() {
+                continue;
+            }
+            let target = host.or(saved).unwrap_or(id);
+            if saved != Some(target) {
+                defaults.push(target.clone());
             }
         }
-        for id in defaults {
-            Self::set_default_space(s, id);
+        if !defaults.is_empty() {
+            Self::change_navigation(s, move |prefs| {
+                for id in &defaults {
+                    let server = server_of(id);
+                    prefs.explicit_defaults.remove(server);
+                    prefs.default_spaces.insert(server.to_owned(), id.clone());
+                }
+            });
         }
+        crate::command_ui::launch::apply_agent_default(s);
         if s.command.space_filter.is_empty() {
             return;
         }

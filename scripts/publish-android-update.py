@@ -180,18 +180,12 @@ def verify_served(expected, port=18766, prefix="", *, directory=None):
 def verify_visuals(version):
     """Check the same shared UI on the release host before replacing any feed files."""
     root = Path(__file__).resolve().parents[1]
-    state = Path.home() / ".local/state/collie/android-visuals"
-    baseline = state / "reviewed"
-    if not (baseline / "manifest.json").is_file():
-        raise ValueError(f"Missing reviewed visual baseline at {baseline}. See android/README.md.")
     # The Android target cache can live on a different volume from the desktop client.
     target = Path(os.environ.get("COLLIE_DESKTOP_TARGET_DIR", root / "target")).resolve()
     subprocess.run(["rustup", "run", "1.99.1", "cargo", "build", "--locked", "--bin", "collie",
                     "--target-dir", target], cwd=root, check=True)
-    report = state / f"comparison-{version}.html"
-    subprocess.run([sys.executable, root / "scripts/component-gallery.py",
-                    target / "debug/collie", report, "--screens", "--baseline", baseline],
-                   cwd=root, check=True)
+    subprocess.run([sys.executable, root / "scripts/release-visuals.py",
+                    "--binary", target / "debug/collie"], cwd=root, check=True)
 
 
 def signed_build(apk, tools, certificate, *, app):

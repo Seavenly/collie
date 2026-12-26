@@ -31,9 +31,12 @@ pub async fn read(service: &Service, live: bool) -> Result<Snapshot> {
     service.runtime.tick(service);
     let service = service.clone();
     tokio::task::spawn_blocking(move || {
-        let value = service.attention.with(&service.root, |conn| {
+        let mut value = service.attention.with(&service.root, |conn| {
             projection::attention(conn, &service.root, &service.runtime, live)
         })?;
+        if let Some(id) = service.default_space.get() {
+            value["default_spaces"] = serde_json::json!([id]);
+        }
         let bytes = serde_json::to_vec(&value)?;
         let revision = format!("{:x}", Sha256::digest(&bytes));
         Ok(Snapshot {

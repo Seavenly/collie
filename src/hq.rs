@@ -107,6 +107,8 @@ pub struct Attention {
     #[serde(default)]
     pub dependencies: Vec<Dependency>,
     #[serde(default)]
+    pub default_spaces: Vec<String>,
+    #[serde(default)]
     pub exact_terminal_close: bool,
     #[serde(default)]
     pub terminal_close_preflight: bool,

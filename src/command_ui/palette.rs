@@ -228,11 +228,10 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
         "connection details server profile rex hq grid size reconnect version diagnostics",
         crate::connection_ui::open,
     ));
-    #[cfg(all(target_os = "android", feature = "android-client"))]
     commands.push(command(
         "check-updates",
         "Check for updates",
-        "android download install upgrade version",
+        "android desktop server rex download install upgrade version",
         crate::connection_ui::check_updates,
     ));
     use crate::theme::Theme;

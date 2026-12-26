@@ -6,23 +6,37 @@ like `android-v0.2.258-preview.1`, `server-v0.1.2-preview.1` or
 The release command publishes automatically after verification. Previews are
 opt-in. The command never installs an update on a running host.
 
+## One-time transition
+
+1. Install the first signed catalog APK from its Android release over the
+   existing app. Keep the same package and signer. Do not uninstall or
+   clear app data. Android still requires you to confirm installation.
+2. Download the matching desktop package and follow the desktop steps below.
+   Keep the old Mac bundle. Linux updates retain a sibling `.previous`
+   executable. Quit and reopen Collie to run the new version.
+3. For each managed server, verify the target, back up workspace state and
+   install its prebuilt package as the existing user. Never compile on mgmt.
+4. Open **Settings → Updates**. Confirm each running version and check that
+   a terminal, a decision and a notification still work on each host.
+   Keep the legacy feed available until all older clients have moved.
+
+The client supplies the update helper over pinned SSH. The host fetches a
+specific signed-catalog package, verifies the exact bytes and revision,
+and uses a detached worker. Status and the last installer log are under
+`~/.local/lib/collie-server/updates`. A lost client connection does not
+authorize another installation. Check the current operation before retrying.
+For a custom port, unsupported service manager, unexpected executable or
+restricted SSH account use the manual instructions.
+
 ## Download and verify
 
-Use Python 3.11+ and GitHub CLI for the command-line fallback. To get
-just the downloader on a machine without a checkout, review
-[scripts/collie-release.py](../scripts/collie-release.py) and save a copy.
-
-```sh
-gh api repos/Seavenly/collie/contents/scripts/collie-release.py \
-  -H 'Accept: application/vnd.github.raw+json' > collie-release.py
-python3 collie-release.py android-v0.2.258-preview.1
-```
-
-In a checkout, use `python3 scripts/collie-release.py`. The downloader
-checks the release tag, target, file size and GitHub asset SHA-256 before
-unpacking. This checks integrity against GitHub. It still requires trust in
-the publishing account. Download into a new directory with `--output DIR`
-to repeat a download. Keep earlier versions until verification succeeds.
+Use Python 3.11+ and OpenSSL 3 from a trusted checkout. Run
+`python3 scripts/collie-release.py TAG` with the exact published tag.
+No GitHub login is needed. For a standalone copy of the downloader, supply
+the independently trusted `assets/release-public.pem` with `--public-key`.
+The downloader checks the manifest signature, target, revision, size and
+SHA-256 before installation. Use `--output DIR` to choose a fresh directory.
+Only historical unsigned releases require `--legacy-unsigned`.
 
 ## Server
 
@@ -38,7 +52,7 @@ assets for server 0.1.2 preview 1 require glibc 2.39 or newer. Use
 `aarch64-unknown-linux-gnu` for ARM64.
 
 ```sh
-python3 scripts/collie-release.py server-v0.1.2-preview.1 --target x86_64-unknown-linux-gnu
+python3 scripts/collie-release.py "$SERVER_TAG" --target x86_64-unknown-linux-gnu
 ```
 
 Transfer the verified directory over SSH into a fresh private directory.

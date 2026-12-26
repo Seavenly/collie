@@ -298,6 +298,9 @@ pub(super) struct Navigation {
     /// Qualified Rex session IDs, keyed by server within this connection.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub default_spaces: BTreeMap<String, String>,
+    /// Servers where the user explicitly overrode the host's initial choice.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub explicit_defaults: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub chats: BTreeMap<String, crate::chat::Visit>,
     #[serde(skip_serializing_if = "Option::is_none")]

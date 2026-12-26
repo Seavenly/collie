@@ -38,7 +38,7 @@ pid = {os.getpid()}
 method = sys.argv[-2]
 data = json.load(sys.stdin)
 if method == "session.list":
-    reply = dict(sessions=[dict(session_id="{session}")])
+    reply = dict(sessions=[dict(session_id="{session}", label="Default")])
 elif method == "session.list_blocks":
     reply = dict(blocks=[dict(block_id="{block}", creator_name="com.superlogical.terminal",
                               label="shell" if mode == "fallback" else "Mobile app")])

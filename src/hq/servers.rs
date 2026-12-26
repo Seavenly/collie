@@ -458,6 +458,9 @@ impl Attention {
             return;
         }
         let q = |id: &mut String| *id = qualify(server, id);
+        for id in &mut self.default_spaces {
+            q(id);
+        }
         for agent in &mut self.agents {
             agent.qualify(server);
         }
@@ -517,6 +520,7 @@ impl Attention {
             self.exact_terminal_close = other.exact_terminal_close;
             self.terminal_close_preflight = other.terminal_close_preflight;
         }
+        self.default_spaces.extend_from_slice(&other.default_spaces);
         self.dependencies.extend_from_slice(&other.dependencies);
         self.decision_inbox |= other.decision_inbox;
         self.questions.extend_from_slice(&other.questions);
