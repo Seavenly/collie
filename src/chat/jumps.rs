@@ -14,7 +14,6 @@ type Key = (u64, u32);
 #[derive(Default)]
 struct Destination {
     key: Option<Key>,
-    top: Option<f32>,
     hidden: bool,
 }
 
@@ -68,7 +67,6 @@ pub(super) fn track(item: El, c: &Chat, e: &Entry) -> El {
             return;
         }
         let y = y - c.viewport_top;
-        dest.top = Some(c.viewport.offset() + y);
         let hidden = y < -2.
             || y >= c.viewport_height - 20.
             || (!prompt && y > 24. && y + height > c.viewport_height);
@@ -94,13 +92,14 @@ fn go(s: &mut State, prompt: bool, tx: &mut Tx) {
         }
         return;
     };
-    if let Some(top) = dest.top
-        && c.entries.iter().any(|e| (e.offset, e.index) == (at, index))
-    {
+    let margin = if prompt { 12 } else { 8 };
+    if c.entries.iter().any(|e| (e.offset, e.index) == (at, index)) {
+        // A row can move within the transcript without moving on screen
+        // while following the tail. Resolve its current position at layout.
         c.restore = None;
-        tx.scroll_to_instant(LOG, 0., (top - 8.).max(0.));
+        tx.scroll_key_to(format!("chat-message/{at}/{index}"), margin as f32);
     } else {
-        c.restore = Some((at, -8));
+        c.restore = Some((at, -margin));
         jump(s, at, tx);
     }
 }

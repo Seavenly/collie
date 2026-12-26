@@ -127,7 +127,19 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         boundary.kind = Kind::Notice;
         boundary.title = "Conversation compacted".into();
         boundary.text.clear();
-        c.entries[1] = boundary;
+        boundary.offset = 2;
+        c.entries[2] = boundary;
+        let mut prompt = c.entries[0].clone();
+        prompt.offset = 1;
+        prompt.text = "Can we merge the upload fix after the review?\n\nPlease check how it behaves on a slower connection and confirm that resuming the upload keeps all earlier bytes.".into();
+        c.entries[1] = prompt;
+        c.entries[0].kind = Kind::Assistant;
+        c.entries[0].text = "Earlier conversation.\n\n".repeat(23);
+        c.jumps = Default::default();
+        c.jumps.observe(&Page {
+            entries: c.entries.clone(), start: 0, end: c.end, source_end: c.end,
+            generation: c.generation.clone(), newer: false, usage: Default::default(),
+        });
         c.entries[7].text = "## Start reading here\n\n".to_owned()
             + &"One paragraph of a long answer. Check that the first line remains readable after the jump.\n\n".repeat(22);
         tx.scroll_to_bottom_instant(LOG);
@@ -137,6 +149,20 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
     let answer = rect("chat-message/7/0");
     ensure!(answer[1] + answer[3] <= rect("chat-jumps")[1], "Navigation covers last line");
+    // Earlier content can shrink while the bottom stays pinned. The prompt
+    // keeps its screen position, but its distance from the log start changes.
+    rt.update(|s, _| {
+        s.chat.as_mut().unwrap().entries[0].text = "Earlier conversation.\n\n".repeat(20);
+    });
+    for _ in 0..8 { step(&mut rt); }
+    tap(&mut rt, "chat-last-prompt")?;
+    for _ in 0..8 { step(&mut rt); }
+    screenshot(&mut rt, &dir.join("chat-jump-reflow.png"))?;
+    let prompt_top = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chat-message/1/0"))
+        .context("Prompt after reflow")?.rect[1] - rt.state.chat.as_ref().unwrap().viewport_top;
+    ensure!((11.0..=14.0).contains(&prompt_top), "Earlier rows resized, prompt clipped at {prompt_top}");
+    tap(&mut rt, "chat-latest")?;
+    for _ in 0..50 { step(&mut rt); }
     tap(&mut rt, "chat-last-answer")?;
     for _ in 0..8 { step(&mut rt); }
     let y = |rt: &rune::Runtime<State>, id: &str| -> Result<f32> {
@@ -147,10 +173,17 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(start.abs() < 14., "Answer begins at {start}");
     screenshot(&mut rt, &dir.join("chat-jump-answer.png"))?;
     ensure!(rt.find("chat-latest").is_some());
+    // Interrupt an animated return to Latest, as on a phone during momentum scrolling.
+    tap(&mut rt, "chat-latest")?;
+    for _ in 0..4 { step(&mut rt); }
     tap(&mut rt, "chat-last-prompt")?;
-    for _ in 0..8 { step(&mut rt); }
-    ensure!(y(&rt, "chat-message/0/0")?.abs() < 14.);
+    for _ in 0..24 { step(&mut rt); }
     screenshot(&mut rt, &dir.join("chat-jump-prompt.png"))?;
+    let top = y(&rt, "chat-message/1/0")?;
+    let height = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chat-message/1/0"))
+        .context("Multiline prompt")?.rect[3];
+    ensure!((11.0..=14.0).contains(&top) && top + height <= rt.state.chat.as_ref().unwrap().viewport_height,
+        "Expected a full prompt with a 12 point margin, got top={top}, height={height}");
     tap(&mut rt, "chat-last-answer")?;
     for _ in 0..8 { step(&mut rt); }
     ensure!(y(&rt, "chat-message/7/0")?.abs() < 14.);
@@ -158,7 +191,13 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..50 { step(&mut rt); }
     ensure!(!rt.state.chat.as_ref().unwrap().away);
     rt.update(move |s, tx| {
-        s.chat.as_mut().unwrap().entries = old;
+        let c = s.chat.as_mut().unwrap();
+        c.jumps = Default::default();
+        c.jumps.observe(&Page {
+            entries: old.clone(), start: 0, end: c.end, source_end: c.end,
+            generation: c.generation.clone(), newer: false, usage: Default::default(),
+        });
+        c.entries = old;
         tx.scroll_to_bottom_instant(LOG);
     });
     for _ in 0..8 { step(&mut rt); }
@@ -769,6 +808,12 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
         c.entries.first().is_some_and(|e| e.kind == Kind::User && e.images == 5)
     })).context("Last prompt beyond the current window")?;
+    for _ in 0..6 { step(rt); }
+    let c = rt.state.chat.as_ref().unwrap();
+    let key = format!("chat-message/{}/0", c.entries[0].offset);
+    let top = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key))
+        .context("Off-page prompt")?.rect[1] - c.viewport_top;
+    ensure!(top >= 0., "Off-page prompt clipped at {top}");
     tap(rt, "chat-find")?;
     wait(rt, |s| {
         s.chat.as_ref().is_some_and(|c| !c.index.hits.is_empty())

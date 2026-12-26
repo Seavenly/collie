@@ -618,9 +618,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         c.restore = None;
                     }
                     c.anchor = Some(at);
-                    if c.restore.is_some_and(|(pos, _)| pos == at) {
+                    if let Some((_, inset)) = c.restore.filter(|(pos, _)| *pos == at) {
                         c.reveal = Some(at);
-                        tx.scroll_to_instant(LOG, 0., 0.);
+                        if inset <= 0 {
+                            c.restore = None;
+                            tx.scroll_key_to(format!("chat-row/{at}"), -(inset as f32));
+                        } else {
+                            tx.scroll_to_instant(LOG, 0., 0.);
+                        }
                     } else {
                         c.reveal_at(at);
                         tx.scroll_center_in_instant(LOG, format!("chat-row/{at}"));
