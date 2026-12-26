@@ -45,6 +45,7 @@ pub(crate) struct Chat {
     visit: Visit,
     anchor: Option<u64>,
     viewport_top: f32,
+    viewport: crate::ui::controls::ListViewport,
     request: ReadPage,
     outbox: Vec<delivery::Outgoing>,
     ack: Option<(u64, u32)>,
@@ -154,9 +155,16 @@ pub(crate) fn can_find(s: &State) -> bool {
         && !viewer_open(s)
 }
 
+pub(crate) fn finding(s: &State) -> bool {
+    visible(s) && s.chat.as_ref().is_some_and(|c| c.search)
+}
+
 pub(crate) fn find(s: &mut State, tx: &mut Tx) {
     if !can_find(s) {
         return;
+    }
+    if visible(s) {
+        crate::ui::close_expanded_terminal_draft(s, tx);
     }
     if let Some(c) = &mut s.chat {
         if !c.search {

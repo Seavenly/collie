@@ -1126,7 +1126,9 @@ fn terminal_workspace(
         folded,
     )
     .key("terminal-work-column");
-    let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry || crate::chat::visible(s));
+    let touch_target = s.snapshot.selected.as_ref().filter(|_| {
+        (touch_entry || crate::chat::visible(s)) && !crate::chat::finding(s)
+    });
     workspace_pane(
         col()
             .key("workspace-terminal-pane")

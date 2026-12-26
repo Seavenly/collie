@@ -575,6 +575,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .items_center()
         .focusable(true)
         .scroll(ScrollSpec::stick_bottom())
+        .on_scroll_offset(c.viewport.observe())
         .scroll_anchor()
         .on_drawn_layout_tx(|s: &mut State, [_, top, _, _], tx| {
             if let Some(c) = &mut s.chat {
@@ -597,13 +598,14 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 controls::scroll_key(LOG, event, tx)
             }
         });
+    const ROW_GAP: f32 = 6.;
     let mut list = col()
         .w_full()
         .max_w(780.)
         .min_w(0.)
         .px(10.)
         .py(10.)
-        .gap(6.)
+        .gap(ROW_GAP)
         .shrink_by(0.);
     if c.start > 0 {
         let loading = c.request == ReadPage::Earlier && c.pending.is_some();
@@ -713,7 +715,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 .on_drawn_layout_tx(move |s: &mut State, [_, y, _, height], tx| {
                     if let Some(c) = &mut s.chat
                         && y <= c.viewport_top + 16.
-                        && y + height > c.viewport_top + 16.
+                        && y + height + ROW_GAP > c.viewport_top + 16.
                     {
                         c.anchor = Some(offset);
                     }

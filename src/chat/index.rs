@@ -135,11 +135,10 @@ pub(super) fn panel(s: &mut State, panel: Panel, tx: &mut Tx) {
             },
             false,
         );
-        if panel == Panel::None
-            && c.away
-            && let Some(at) = c.anchor
-        {
-            tx.scroll_center_in_instant(LOG, format!("chat-row/{at}"));
+        if panel == Panel::None && (c.away || c.history) {
+            // Closing a panel is not a jump. Preserve the exact line even
+            // when a single answer is several viewports tall.
+            tx.scroll_to_instant(LOG, 0., c.viewport.offset());
         }
     }
 }

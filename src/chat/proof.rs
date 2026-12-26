@@ -550,6 +550,31 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, &format!("chat-unsave/{saved_at}/0"))?;
     ensure!(rt.state.chat.as_ref().unwrap().visit.marks.is_empty());
     tap(rt, "chat-panel-done")?;
+    // Dismissing Find should restore the *passage*, including partial lines.
+    rt.update(|_, tx| tx.scroll_to_instant(LOG, 0., 633.));
+    for _ in 0..8 {
+        step(rt);
+    }
+    let anchor = rt.state.chat.as_ref().unwrap().anchor.context("Reading anchor")?;
+    let row = format!("chat-row/{anchor}");
+    let row_y = |rt: &rune::Runtime<State>| rt.elements().into_iter()
+        .find(|e| e.key.as_deref() == Some(&row)).map(|e| e.rect[1]).context("Reading row");
+    let before = row_y(rt)?;
+    screenshot(rt, &dir.join("reading-before.png"))?;
+    tap(rt, "chat-find")?;
+    if provider == "claude" {
+        rt.set_keyboard_inset(390.);
+    }
+    screenshot(rt, &dir.join("find-keyboard.png"))?;
+    ensure!(rt.find("compact-terminal-input").is_none(), "Find should own the keyboard");
+    tap(rt, "chat-search-done")?;
+    rt.set_keyboard_inset(0.);
+    for _ in 0..8 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("reading-after.png"))?;
+    let after = row_y(rt)?;
+    ensure!((before - after).abs() <= 1., "Find moved the reading position from {before} to {after}");
     rt.update(|_, tx| tx.scroll_to_y(LOG, 0.));
     for _ in 0..24 {
         step(rt);
