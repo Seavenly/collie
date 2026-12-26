@@ -17,6 +17,7 @@ pub(super) enum Panel {
 #[derive(Default)]
 pub(super) struct Index {
     pub hits: Vec<Entry>,
+    pub saved: saved::Saved,
     pub cursor: Option<(u64, u32)>,
     pub before: Option<u64>,
     pub error: Option<String>,
@@ -204,6 +205,9 @@ fn output(c: &mut Chat, worker: &hq::Worker, tx: &mut Tx) -> bool {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let c = s.chat.as_mut().unwrap();
+    if c.panel == Panel::Saved {
+        return saved::poll(c, s.hq_worker.as_ref(), tx);
+    }
     let Some(mode) = c.mode() else { return false };
     if matches!(mode, "agents" | "changes")
         && let Some(worker) = &s.hq_worker
@@ -307,12 +311,14 @@ pub(super) fn jump(s: &mut State, offset: u64, tx: &mut Tx) {
     read_page(s, ReadPage::Jump(offset), tx);
 }
 
-pub(super) fn mark(s: &mut State, key: (u64, u32)) {
+pub(super) fn mark(s: &mut State, key: (u64, u32), tx: &mut Tx) {
     if let Some(c) = &mut s.chat {
         if let Some(i) = c.visit.marks.iter().position(|m| *m == key) {
             c.visit.marks.remove(i);
+            tx.announce("Removed from saved messages", rune::LiveRegion::Polite);
         } else {
             c.visit.marks.push(key);
+            tx.announce("Message saved", rune::LiveRegion::Polite);
         }
         visits::save(s, None);
     }

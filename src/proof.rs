@@ -502,8 +502,10 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     let size = (1360., 840.);
     let env = Env::new(true, 1.);
     let families = ("Inter", "ui-monospace");
-    let mut rt = if std::env::var_os("COLLIE_MULTI_SERVER_PROOF").is_some() {
-        // Exercise the same in-window space picker as the phone.
+    let mut rt = if std::env::var_os("COLLIE_MULTI_SERVER_PROOF").is_some()
+        || std::env::var_os("COLLIE_CHAT_LIVE_PROOF").is_some()
+    {
+        // Exercise the same in-window menus as the phone.
         let spec = rune::AppSpec {
             families,
             ..rune::AppSpec::new("Multi-server", size, crate::init, view)

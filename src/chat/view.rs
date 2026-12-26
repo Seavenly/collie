@@ -224,7 +224,7 @@ fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &
             return;
         };
         match action {
-            Some("chat-save") => index::mark(s, key),
+            Some("chat-save") => index::mark(s, key, tx),
             Some("chat-quote") if !c.archive => quote(s, key, selected.as_deref(), tx),
             Some("chat-copy") => command_ui::navigation::copy_and_announce(
                 tx,

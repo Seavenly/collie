@@ -4,6 +4,7 @@ mod attachments;
 mod changes;
 mod delivery;
 mod report;
+mod saved;
 pub(crate) use attachments::{attach, Attachment, draft_images, view as image_strip};
 pub(crate) use images::{viewer as image_viewer, viewer_open};
 mod images;

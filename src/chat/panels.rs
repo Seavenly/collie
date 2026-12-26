@@ -58,7 +58,7 @@ fn line(key: &str, caption: &str, h: f32, action: impl Fn(&mut State, &mut Tx) +
         )
 }
 
-fn preview(e: &Entry) -> String {
+pub(super) fn preview(e: &Entry) -> String {
     let text = e.text.split_whitespace().collect::<Vec<_>>().join(" ");
     if matches!(e.kind, Kind::Assistant | Kind::Progress) {
         text.replace("**", "").replace('`', "")
@@ -170,40 +170,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 report::card(s, c, touch).unwrap_or_else(|| ui::label("Report unavailable")),
             );
         }
-        Panel::Saved => {
-            if c.visit.marks.is_empty() {
-                items =
-                    items.child(ui::label("Choose Save on a message to keep its place.").wrap());
-            }
-            for (n, &(offset, i)) in c.visit.marks.iter().enumerate().rev() {
-                let title = c
-                    .entries
-                    .iter()
-                    .find(|e| e.offset == offset && e.index == i)
-                    .map_or_else(|| format!("Saved message {}", n + 1), |e| preview(e));
-                items = items.child(
-                    row()
-                        .w_full()
-                        .items_center()
-                        .child(
-                            line(&format!("chat-saved/{n}"), &title, h, move |s, tx| {
-                                index::jump(s, offset, tx)
-                            })
-                            .w(0.)
-                            .grow(1.),
-                        )
-                        .child(
-                            chrome_button(
-                                &format!("chat-unsave/{n}"),
-                                "Remove",
-                                false,
-                                move |s, _| index::mark(s, (offset, i)),
-                            )
-                            .h(h),
-                        ),
-                );
-            }
-        }
+        Panel::Saved => items = saved::rows(c, items, touch),
         Panel::Changes => {
             if !c.archive
                 && let Some(root) = a.checkout_root.as_ref().filter(|p| p.starts_with('/'))

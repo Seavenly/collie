@@ -1080,7 +1080,9 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   recorded edits by file. Use Review for the current staged or unstaged
   diff and comments. Recorded edits may have failed or been reverted.
 - Long-press or right-click a message to copy or save it. **Quote** adds
-  the message or selected text to the draft. Code blocks have a copy control.
+  the message or selected text to the draft. **Saved messages** loads visible
+  excerpts from the transcript on demand. Tap a bookmark to remove it.
+  Code blocks have a copy control.
   Tap a thumbnail above the draft to preview it or use its × to remove it.
   Collie includes the uploaded file path only when sending. Tap an image
   in conversation history to open it full screen. Use the arrows to browse

@@ -708,6 +708,7 @@ pub(crate) enum ActionIcon {
     Back,
     PreviousPage,
     NextPage,
+    Bookmark,
     List,
 }
 
@@ -734,6 +735,9 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
         ActionIcon::Latest => stroke("M8 2V11 M3.5 6.5L8 11L12.5 6.5 M3 14H13"),
         ActionIcon::Close => stroke("M4 4L12 12 M12 4L4 12"),
         ActionIcon::Back | ActionIcon::PreviousPage => stroke("M10 3L5 8L10 13"),
+        ActionIcon::Bookmark => rune::canvas(
+            rune::Shape::new().fill_svg("M3.5 2H12.5V14L8 10.75L3.5 14Z", ink),
+        ).size(16., 16.).a11y_hidden(),
         ActionIcon::NextPage => stroke("M6 3L11 8L6 13"),
         ActionIcon::List => stroke(
             "M2 3.5H2.5 M5.5 3.5H14 M2 8H2.5 M5.5 8H14 M2 12.5H2.5 M5.5 12.5H14",

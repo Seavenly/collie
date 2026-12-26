@@ -506,6 +506,10 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     for _ in 0..10 {
         step(rt);
     }
+    let saved_at = rt.state.chat.as_ref().unwrap().entries[0].offset;
+    message_actions(rt, &format!("chat-message/{saved_at}/0"), provider == "claude")?;
+    tap(rt, "context-menu-item-chat-save")?;
+    ensure!(rt.state.chat.as_ref().unwrap().visit.marks.contains(&(saved_at, 0)));
     interrupt_and_retry(rt, "chat-latest", dir, "latest")?;
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
         !c.history && c.pending.is_none() && c.error.is_none()
@@ -513,7 +517,17 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     })).context("Retry latest page")?;
 
     let start = rt.state.chat.as_ref().unwrap().start;
-    ensure!(start > 0);
+    ensure!(start > saved_at);
+    tap(rt, "chat-menu")?;
+    tap(rt, "chat-saved")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.index.saved.excerpts.get(&(saved_at, 0)).is_some_and(|t| t == "Please verify recovery.")
+            && c.start == start
+    })).context("Off-page saved excerpt without moving the reader")?;
+    screenshot(rt, &dir.join("saved-history.png"))?;
+    tap(rt, &format!("chat-unsave/{saved_at}/0"))?;
+    ensure!(rt.state.chat.as_ref().unwrap().visit.marks.is_empty());
+    tap(rt, "chat-panel-done")?;
     rt.update(|_, tx| tx.scroll_to_y(LOG, 0.));
     for _ in 0..24 {
         step(rt);
