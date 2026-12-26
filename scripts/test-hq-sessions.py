@@ -752,7 +752,8 @@ module["main"]()
     catch_up_scale = binary and os.environ.get("COLLIE_TEST_CATCH_UP_SCALE")
     attention_scale = binary and os.environ.get("COLLIE_TEST_ATTENTION_SCALE")
     delegation = binary and os.environ.get("COLLIE_TEST_CODEX_DELEGATION")
-    if binary and not any((command_width, resume_focus, catch_up_scale, attention_scale, archive_scale, delegation)):
+    remove_space = binary and os.environ.get("COLLIE_TEST_REMOVE_SPACE")
+    if binary and not any((command_width, resume_focus, catch_up_scale, attention_scale, archive_scale, delegation, remove_space)):
         cold_env = dict(proof_env, XDG_CONFIG_HOME=str(root / "cold-config"),
                         COLLIE_SHELL_COLD_PROOF_CWD=str(work_dir))
         if sys.platform == "darwin":
@@ -910,6 +911,15 @@ module["main"]()
                      and (row["id"] == registered[provider] if provider in registered
                           else row["title"] == f"Archive {provider}")
                      and (archived is None or (row["archived_at"] is not None) == archived)), None)
+
+    if remove_space:
+        space = fixture["codex"][1]["session"]
+        rpc("session.new_window", {"session_id": space, "layout": layout})
+        scenario = [agent("codex")["id"], space, fixture["claude"][1]["session"]]
+        subprocess.run([str(binary), "--profile", "remove-space", "--proof", "artifacts/remove-space"],
+                       timeout=50, check=True, env=dict(proof_env, COLLIE_REMOVE_SPACE_PROOF=json.dumps(scenario)))
+        assert not any(s["session_id"] == space for s in rpc("session.list", {})["sessions"])
+        return
 
     if catch_up_scale or attention_scale:
         priority = catch_up_scale == "priority"

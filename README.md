@@ -345,12 +345,21 @@ the connection indicator. Repeated failures show **HQ recovering**.
    the selection, or **All spaces** to clear it. Filtering keeps the current
    terminal open. The notice above Agents reveals requests outside the filter.
    Command starts with all spaces on each launch.
-   Right-click a space in the picker or hold it on touch to rename it,
-   change its color for this profile, reorder it on Rex, or choose **Set as default space**.
+   Open **…** beside a Space in the picker, right-click it or hold it on touch.
+   Choose **Rename space**, change its color for this profile, reorder it on
+   Rex or choose **Set as default space**.
    The first Space on each server starts as the default. Collie remembers
    its ID in this profile through renames and reordering. Other Spaces get
    small colored labels before task titles, except under Space headings.
-   Changing the default affects labels only. It keeps every task in place.
+   Changing the default keeps every task in place. If an archived agent’s
+   original Space is gone, an updated Collie Server uses the default Space on
+   that server when resuming it.
+   Choose **Remove space…** and review the counts before confirming. To
+   remove the default Space, choose another default first. Move any untracked
+   agent or background viewer elsewhere first. Collie archives tracked agents
+   before stopping plain terminals. Running commands are interrupted. If a
+   step fails, completed steps remain in effect and you can review the
+   remaining panes before retrying. Removal leaves project files alone.
    **+ New space** creates a named space. Turn on **Open a shell** if you want one.
    With one space selected, **New agent** and **New shell** default to it.
    Choose a different destination in the launch dialog if needed.

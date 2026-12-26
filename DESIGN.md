@@ -279,6 +279,13 @@ when filtering. Apply the same filter to rows, group counts, pins, archive,
 navigation and agent numbers. Keep Finder global. Show a quiet way to reveal
 requests elsewhere. Use the shared count badge for live agents in the picker.
 
+Give each Space a trailing overflow button in the picker. Share its menu
+with right-click and long press. Keep filtering separate from management.
+Disable removal for the default Space. Confirm removal with the Space name,
+agent and terminal counts, the effect on running commands and Cancel focused.
+Keep the controls visible as details scroll. Explain any blocked removal
+without offering a destructive override.
+
 Keep the default Space unmarked on task rows. Give other Spaces a short,
 quietly tinted pill before the title. Use the same identity color as the
 picker square. Omit pills under Space headings. Keep status and shortcuts

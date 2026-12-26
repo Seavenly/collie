@@ -90,7 +90,7 @@ pub(crate) fn undo_archive(s: &mut State, tx: &mut Tx) {
         tx.live_only();
         return;
     };
-    match worker.resume(id, archived_at) {
+    match worker.resume_in(id, archived_at, s.command.resume_space(id)) {
         Ok(reply) => {
             s.archive_undo = None;
             s.follow_archive_resume(reply);

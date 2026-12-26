@@ -88,6 +88,10 @@ impl CommandView {
         }
     }
 
+    pub(crate) fn resume_space(&self, agent: &str) -> Option<&str> {
+        self.navigation().default_spaces.get(server_of(agent)).map(String::as_str)
+    }
+
     pub(crate) fn single_space(&self) -> Option<&str> {
         (self.space_filter.len() == 1).then(|| self.space_filter.iter().next().unwrap().as_str())
     }
@@ -300,7 +304,9 @@ pub(super) fn picker(s: &State, touch: bool) -> El {
         .children(server.map(|name| task_row::server_badge(s, name, true)))
         .children((needs > 0).then(|| label("◆").color(color(Group::NeedsYou.tone()))))
         .child(count_badge(format!("space-total/{id}"), count));
-        list = list.child(super::bind_space(item, s, id));
+        list = list.child(row().w_full().items_center()
+            .child(super::bind_space(item, s, id).w(0.).min_w(0.).grow(1.))
+            .child(super::space_order::more(s, id, height)));
     }
     anchored_menu("space-picker", "Filter by space", FILTER)
         .anchored(FILTER, Side::Bottom, Align::Start, 4.)

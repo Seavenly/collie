@@ -432,7 +432,7 @@ fn follow_destination(
             let Some(worker) = &s.hq_worker else {
                 return false;
             };
-            let reply = match worker.resume(&agent, at) {
+            let reply = match worker.resume_in(&agent, at, s.command.resume_space(&agent)) {
                 Ok(reply) => reply,
                 Err(error) => {
                     crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);

@@ -34,7 +34,8 @@ impl SpaceRow {
             .iter()
             .filter(|(space, tabs)| {
                 server_of(&space.session_id) == server_of(&self.session)
-                    && (s.command.sidebar_menu == Some(super::Menu::Filter) || catalog.space_target(s, space, tabs).is_some())
+                    && (s.command.sidebar_menu == Some(super::Menu::Filter)
+                        || catalog.space_target(s, space, tabs).is_some())
             })
             .map(|(space, _)| &space.session_id);
         while let Some(id) = ids.next() {
@@ -131,7 +132,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Some(Ok(())) => {
             let key = format!("space/{}", pending.session);
             if tx.focused() == Some(key.as_str()) {
-                let list = if s.command.sidebar_menu == Some(super::Menu::Filter) { "space-filter-list" } else { SPACES };
+                let list = if s.command.sidebar_menu == Some(super::Menu::Filter) {
+                    "space-filter-list"
+                } else {
+                    SPACES
+                };
                 tx.scroll_into_view_in(list, &key);
             }
             tx.announce("Space moved", LiveRegion::Polite);
@@ -168,49 +173,89 @@ pub(in crate::command_ui) fn bind(element: El, s: &State, session: &str) -> El {
             true
         })
         .on_secondary_press(move |s: &mut State, press, tx| {
-            if !row.current(s) {
-                return;
-            }
-            let (up, down) = row.neighbors(s);
-            let ready = s.command.space_move.is_none();
-            let default = super::CommandView::default_space(s, &row.session);
-            let menu = PopupMenu::new()
-                .item(PopupItem::new("default-space", if default { "Default space" } else { "Set as default space" }).enabled(!default))
-                .item(PopupItem::new("rename-space", "Rename space"))
-                .submenu("Space color", PopupMenu::new().items(super::spaces::COLORS.iter()
-                    .map(|(name, _)| PopupItem::new(format!("color/{name}"), *name)))
-                    .item(PopupItem::new("color/", "Automatic")))
-                .separator()
-                .item(
-                    PopupItem::new("move-space-up", "Move space up").enabled(ready && up.is_some()),
-                )
-                .item(
-                    PopupItem::new("move-space-down", "Move space down")
-                        .enabled(ready && down.is_some()),
-                );
-            let row = row.clone();
             let anchor = if s.compact_layout {
                 rune::PopupAnchor::from(format!("space/{}", row.session))
             } else {
                 press.into()
             };
-            tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| match item {
-                Some("default-space") if row.current(s) => {
-                    super::CommandView::set_default_space(s, row.session.clone());
-                    tx.instant();
-                }
-                Some("rename-space") if row.current(s) => rename::space(s, &row.session, tx),
-                Some(item) if item.starts_with("color/") => {
-                    let id = row.session.clone();
-                    let name = item["color/".len()..].to_owned();
-                    super::CommandView::change(s, move |prefs| {
-                        if name.is_empty() { prefs.space_colors.remove(&id); }
-                        else { prefs.space_colors.insert(id.clone(), name.clone()); }
-                    });
-                }
-                Some("move-space-up") => row.move_one(s, false, tx),
-                Some("move-space-down") => row.move_one(s, true, tx),
-                _ => (),
-            });
+            popup(s, &row, anchor, tx);
         })
+}
+
+pub(super) fn more(s: &State, session: &str, height: f32) -> El {
+    let row = Rc::new(SpaceRow {
+        epoch: s.snapshot.connection_epoch,
+        session: session.to_owned(),
+    });
+    let key = format!("space-more/{session}");
+    let anchor = key.clone();
+    crate::ui::controls::more_button(&key, false, move |s, tx| {
+        popup(s, &row, anchor.clone().into(), tx)
+    })
+    .size(height, height)
+    .shrink_by(0.)
+    .label("Space actions")
+    .help("Space actions")
+}
+
+fn popup(s: &mut State, row: &Rc<SpaceRow>, anchor: rune::PopupAnchor, tx: &mut Tx) {
+    if !row.current(s) {
+        return;
+    }
+    let (up, down) = row.neighbors(s);
+    let ready = s.command.space_move.is_none();
+    let default = super::CommandView::default_space(s, &row.session);
+    let menu = PopupMenu::new()
+        .item(
+            PopupItem::new(
+                "default-space",
+                if default {
+                    "Default space"
+                } else {
+                    "Set as default space"
+                },
+            )
+            .enabled(!default),
+        )
+        .item(PopupItem::new("rename-space", "Rename space"))
+        .submenu(
+            "Space color",
+            PopupMenu::new()
+                .items(
+                    super::spaces::COLORS
+                        .iter()
+                        .map(|(name, _)| PopupItem::new(format!("color/{name}"), *name)),
+                )
+                .item(PopupItem::new("color/", "Automatic")),
+        )
+        .separator()
+        .item(PopupItem::new("move-space-up", "Move space up").enabled(ready && up.is_some()))
+        .item(PopupItem::new("move-space-down", "Move space down").enabled(ready && down.is_some()))
+        .separator()
+        .item(PopupItem::new("remove-space", "Remove space…").enabled(ready && !default));
+    let row = row.clone();
+    tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| match item {
+        Some("default-space") if row.current(s) => {
+            super::CommandView::set_default_space(s, row.session.clone());
+            tx.instant();
+        }
+        Some("remove-space") if row.current(s) => {
+            crate::command_ui::remove_space::open(s, &row.session, tx);
+        }
+        Some("rename-space") if row.current(s) => rename::space(s, &row.session, tx),
+        Some(item) if item.starts_with("color/") => {
+            let id = row.session.clone();
+            let name = item["color/".len()..].to_owned();
+            super::CommandView::change(s, move |prefs| {
+                if name.is_empty() {
+                    prefs.space_colors.remove(&id);
+                } else {
+                    prefs.space_colors.insert(id.clone(), name.clone());
+                }
+            });
+        }
+        Some("move-space-up") => row.move_one(s, false, tx),
+        Some("move-space-down") => row.move_one(s, true, tx),
+        _ => (),
+    });
 }

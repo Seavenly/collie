@@ -249,7 +249,7 @@ fn release(db: &Connection, ticket: &str) -> Result<()> {
     Ok(())
 }
 
-fn launch(root: &Path, db: &mut Connection, initial: Agent, ticket: &str) -> Result<Value> {
+fn launch(root: &Path, db: &mut Connection, initial: Agent, ticket: &str, fallback: Option<&str>) -> Result<Value> {
     ensure!(
         host::executable(&initial.provider).is_some(),
         "{} is unavailable on the Rex host.",
@@ -318,7 +318,7 @@ fn launch(root: &Path, db: &mut Connection, initial: Agent, ticket: &str) -> Res
         location::select(db, &row)?
     };
     let original = &row.address[0];
-    let destination = match location::space(db, original, &cwd, main.as_deref())? {
+    let destination = match location::space(db, original, fallback, &cwd, main.as_deref())? {
         Some(session) if &session == original && row.position.is_some() => {
             Destination::Restore(session, row.position.unwrap())
         }
@@ -365,7 +365,7 @@ pub(super) fn open(service: &Service, id: &str, data: &Value, restarting: bool) 
     );
     let ticket = reserve(&tx, id)?;
     tx.commit()?;
-    let result = launch(root, &mut db, row, &ticket);
+    let result = launch(root, &mut db, row, &ticket, data["fallback_session"].as_str());
     if result.is_err() {
         release(&db, &ticket)?;
     }

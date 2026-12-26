@@ -681,7 +681,7 @@ impl State {
         let Some(conversation) = &reference.conversation else {
             // Older HQ hosts send only the mapped Archive identity.
             if let Some((agent, at)) = local.and_then(|agent| Some((agent, agent.archived_at?))) {
-                match worker.resume(&agent.id, at) {
+                match worker.resume_in(&agent.id, at, self.command.resume_space(&agent.id)) {
                     Ok(reply) => self.follow_archive_resume(reply),
                     Err(error) => self.today.error = Some(error.to_string()),
                 }

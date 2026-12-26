@@ -640,12 +640,17 @@ impl Action {
         match self {
             Resolve(id)
             | ClearWait { id, .. }
-            | Resume { id, .. }
             | Dismiss(Some(id))
             | AgentSeen(id, _)
             | SetArchiveVisibility { id, .. }
             | RenameAgent { id, .. }
             | LinkReview { id, .. } => strip(id)?,
+            Resume { id, fallback, .. } => {
+                strip(id)?;
+                if let Some(session) = fallback {
+                    strip(session)?;
+                }
+            }
             ScheduleRestart { id, target, .. } => {
                 strip(id)?;
                 *target = client.local_target(target)?;

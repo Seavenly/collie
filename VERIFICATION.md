@@ -103,6 +103,19 @@ a disconnected host, a replaced transcript and switching between hosts
 with identically named tasks. Verify that an outstanding permission prompt
 receives no text from Chat and that a stale retry cannot cross tasks.
 
+Use `--spaces` to check rename, cancel, protected and untracked Spaces, and
+empty and shell-only removal. For tracked agents run the following with a
+matching server build and disposable provider fixtures.
+
+```sh
+COLLIE_TEST_REMOVE_SPACE=1 COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server" \
+  python3 scripts/test-hq-sessions.py target/debug/collie
+```
+
+Inspect `artifacts/remove-space/remove-mixed.png`. A stale conversation must
+leave the shell running. Successful removal should archive the conversation,
+stop the shell and allow resume into the same server’s default Space.
+
 ## 0.2.208 - Fold sizing, task actions and background reads
 
 The signed ARM64 and x86_64 builds use code 210 and the previous

@@ -256,6 +256,11 @@ pub enum Command {
         epoch: u64,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    RemoveSpace {
+        session: String,
+        shells: Vec<String>,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     MoveSession {
         session: String,
         neighbor: String,
@@ -857,6 +862,9 @@ async fn connected(
                     },
                     Command::TransferWindow { source, window, destination, reply } => {
                         layout.submit(layout::Job::TransferTab { source, window, destination, reply, server:server.to_owned() });
+                    },
+                    Command::RemoveSpace { session, shells, reply } => {
+                        layout.submit(layout::Job::RemoveSpace { session, shells, reply });
                     },
                     Command::MoveSession { session, neighbor, after, reply } => {
                         layout.submit(layout::Job::ReorderSpace { session, neighbor, after, reply });

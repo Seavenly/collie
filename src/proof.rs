@@ -1190,6 +1190,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(last) = std::env::var("COLLIE_ARCHIVE_SCALE_PROOF") {
         return prove_archive_scale(&mut rt, dir, &last);
     }
+    if let Ok(fixture) = std::env::var("COLLIE_REMOVE_SPACE_PROOF") {
+        return spaces::tracked(&mut rt, dir, &fixture);
+    }
     if let Ok(ids) = std::env::var("COLLIE_ARCHIVE_PROOF") {
         return prove_archive(&mut rt, dir, &ids);
     }
@@ -12772,7 +12775,12 @@ fn prove_panes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         active(&pixels, width_px, terminal) && !active(&pixels, width_px, sidebar),
         "Terminal focus should paint only its workspace frame"
     );
-    rt.update(|_, tx| tx.focus(format!("space/{}", target.session), true));
+    let sidebar_target = if rt.find("space-filter").is_some() {
+        "space-filter".to_owned()
+    } else {
+        format!("space/{}", target.session)
+    };
+    rt.update(|_, tx| tx.focus(sidebar_target, true));
     let (pixels, width_px) = capture(rt, &dir.join("command-sidebar-focus.png"))?;
     ensure!(
         active(&pixels, width_px, sidebar)
