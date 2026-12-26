@@ -14,8 +14,10 @@ When sharing a local artifact in Collie Chat, verify the file exists and
 link to its absolute `file:///` URI on the task host. Encode spaces and
 other reserved characters so the link works on older clients too.
 
-Track the private release migration in issue #1. After release validation,
-return to issue #2 for the mgmt rollout. Keep compilation off mgmt.
+Use `./scripts/release.sh COMPONENT` for releases. Delegate builds and
+publication to GitHub Actions unless the user explicitly requests `--local`.
+Verify the resulting GitHub Release before announcing it. Never publish
+independent feeds or ad hoc builds. Keep compilation off mgmt.
 
 ## Agent-facing behavior
 

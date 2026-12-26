@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import cut_release as cut
+import hosted_release as hosted
 
 
 def make_packages(root, commit, component):
@@ -43,23 +44,46 @@ class CutRelease(unittest.TestCase):
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
             os.environ.pop(key, None)
 
-    def test_delayed_run_visibility(self):
-        responses = [subprocess.CalledProcessError(1, "gh"), "abc"]
-        with patch.object(cut, "read", side_effect=responses), patch.object(cut.time, "sleep") as sleep:
-            cut.wait_for_run("7", "abc")
-            sleep.assert_called_once_with(1)
-        with patch.object(cut, "read", return_value="different"), self.assertRaises(ValueError):
-            cut.wait_for_run("7", "abc")
+    def test_manifest_signature_and_tampering(self):
+        home = Path.cwd()
+        key = home / ".config/collie/release-ed25519.pem"
+        key.parent.mkdir(parents=True)
+        public = Path("assets/release-public.pem")
+        public.parent.mkdir()
+        cut.run("openssl", "genpkey", "-algorithm", "ED25519", "-out", key)
+        cut.run("openssl", "pkey", "-in", key, "-pubout", "-out", public)
+        asset = Path("client.tar.gz")
+        asset.write_bytes(b"release")
+        with patch.object(Path, "home", return_value=home):
+            manifest, signature = cut.sign_catalog("desktop-v1.2.3", "a"*40, [asset], home)
+            data = cut.json.loads(manifest.read_bytes())
+            self.assertEqual(data["assets"][0]["sha256"], cut.digest(asset))
+            manifest.write_text("altered")
+            result = subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                                     "-inkey", public, "-in", manifest, "-sigfile", signature],
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            key.chmod(0o644)
+            with self.assertRaises(ValueError):
+                cut.sign_catalog("desktop-v1.2.3", "a"*40, [asset], home)
 
-    def test_reconnect_to_native_run(self):
-        running = '[{"databaseId": 7, "status": "in_progress"}]'
-        with patch.object(cut, "read", return_value=running):
-            self.assertEqual(cut.existing_run("desktop-v1.0.0", "abc"), "7")
-        success = '[{"databaseId": 7, "status": "completed", "conclusion": "success"}]'
-        for expired in (False, True):
-            assets = cut.json.dumps({"artifacts": [{"name": name, "expired": expired} for name in cut.TARGETS]})
-            with patch.object(cut, "read", side_effect=[success, assets]):
-                self.assertEqual(cut.existing_run("desktop-v1.0.0", "abc"), None if expired else "7")
+    def test_hosted_tag_gate(self):
+        commit = "a" * 40
+        for tag in ("desktop-v1.0.0", "android-v1.0.0/x", "android-v1.0.0;bad"):
+            with self.assertRaises(ValueError):
+                hosted.validate("android", tag, commit)
+        with patch.object(cut, "read", return_value="b"*40), self.assertRaises(ValueError):
+            hosted.validate("android", "android-v1.0.0", commit)
+        with patch.object(cut, "read", return_value=commit), patch.object(cut, "run") as command, \
+                patch.object(cut, "version", return_value="1.0.0"):
+            hosted.validate("android", "android-v1.0.0-preview.1", commit)
+            command.assert_called_once_with("git", "merge-base", "--is-ancestor", commit, "origin/main")
+
+    def test_android_dispatch_does_not_need_local_credentials(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(cut, "read", return_value="run") as read:
+            cut.dispatch("android", "android-v1.0.0", "a"*40)
+        self.assertIn("component=android", read.call_args.args)
+        self.assertIn("main", read.call_args.args)
 
     def test_bumps(self):
         self.assertEqual(cut.bump("0.2.9", "patch"), "0.2.10")
@@ -122,7 +146,7 @@ class CutRelease(unittest.TestCase):
             git("tag", "desktop-v1.2.3")
             git("commit", "--allow-empty", "-m", "Fix scrolling")
             git("push", "origin", "main")
-            args = SimpleNamespace(component="desktop", part="minor", preview=False, resume=False, dry_run=False)
+            args = SimpleNamespace(local=False, component="desktop", part="minor", preview=False, resume=False, dry_run=False)
             tag = "desktop-v1.3.0"
             read, publish = cut.read, Mock()
 
@@ -134,7 +158,10 @@ class CutRelease(unittest.TestCase):
                 if cmd[1:3] == ("repo", "view"):
                     return cut.REPO
                 if cmd[1:3] == ("workflow", "run"):
-                    self.assertEqual(cmd[cmd.index("--ref") + 1], tag)
+                    self.assertEqual(cmd[cmd.index("--ref") + 1], "main")
+                    self.assertIn("tag=" + tag, cmd)
+                    self.assertIn("revision=" + git("rev-parse", "HEAD"), cmd)
+                    publish()
                     return "https://github.com/Seavenly/collie/actions/runs/7"
                 if cmd[1:3] == ("run", "view"):
                     return git("rev-parse", "HEAD")
@@ -145,17 +172,6 @@ class CutRelease(unittest.TestCase):
                     subprocess.run(cmd, check=True, capture_output=True)
                 elif cmd[0] == sys.executable or cmd[0] == "scripts/bootstrap.sh":
                     return
-                elif cmd[1:3] == ("run", "watch"):
-                    self.assertIn("--exit-status", cmd)
-                elif cmd[1:3] == ("run", "download"):
-                    make_packages(cmd[-1], git("rev-parse", "HEAD"), "desktop")
-                elif cmd[1:3] == ("release", "create"):
-                    self.assertEqual(cmd[3], tag)
-                    self.assertNotIn("--draft", cmd)
-                    self.assertNotIn("--prerelease", cmd)
-                    self.assertIn("Fix scrolling", cmd[cmd.index("--notes-file") + 1].read_text())
-                    self.assertEqual(len(cmd[-1].read_text().splitlines()), 3)
-                    publish()
                 else:
                     self.fail(cmd)
 
@@ -178,7 +194,7 @@ class CutRelease(unittest.TestCase):
                                    'android:versionName="1.0.0" android:versionCode="12"/>')
             git("add", ".")
             git("commit", "-m", "start")
-            args = SimpleNamespace(component="android", part="patch", preview=True, resume=False, dry_run=False)
+            args = SimpleNamespace(local=True, component="android", part="patch", preview=True, resume=False, dry_run=False)
             def execute(*args):
                 if args[0] == "git":
                     git(*args[1:])

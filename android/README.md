@@ -1490,35 +1490,15 @@ Sessions switch. Physical-device acceptance for the ARM64 APK is pending.
 
 ## Publish an Android update
 
-For a new version intended for the phone, use the VM with the
-[Android toolchain](#build) configured. Increment both `versionName` and
-`versionCode` in `android/AndroidManifest.xml`. Android offers an update
-only when the feed code exceeds the installed code. From the Collie repository root run
+Use `./scripts/release.sh android` from a clean, synced main checkout.
+Add `--preview` for opt-in testing. The coordinator advances the version
+and code, then GitHub Actions builds, checks, signs and publishes the APK.
+See [release instructions](../docs/releases.md) for an explicit local cut.
+Use the same application ID and certificate for every upgrade.
 
-```sh
-./scripts/build-android.sh --publish
-```
-
-The default package is `io.github.seavenly.collie`. Its update feed lives under
-`/app/`. Set `COLLIE_FIREBASE_CONFIG` for push-enabled releases. Omitting it
-builds the same app with the live listener. For the one-time upgrade of the
-old installation, follow [the bridge instructions](PUSH.md) first.
-
-This builds an optimized ARM64 APK, checks the package, signing certificate
-and alignment, then updates the preview and feed. Look for **Verified Check
-for updates over loopback** with the new version and code. This confirms
-that the service returned the expected manifest and the exact signed APK
-through both supported download paths. The feed root, index and versioned
-install page must all serve the same HTML with the current APK link and
-SHA-256 digest. If the live check fails, the publisher
-restores the prior manifest, APKs and download pages under the feed lock.
-The publisher keeps the original
-APK for browsers and older apps. It also creates an `.apk.gz` file and adds
-`gzipBytes` to the manifest when that file is smaller. The app decompresses
-the stream under the APK size limit and checks the original length, SHA-256,
-package, version and signer before saving the APK.
-The publisher rejects apps declaring `REQUEST_INSTALL_PACKAGES`.
-Local builds, including `--release` and `--install`, leave the feed unchanged.
+The historic loopback feed below is retained for older installations and
+the [one-time bridge](PUSH.md). Do not publish new releases independently
+to that feed. Install the first catalog-aware APK manually over the existing app.
 
 A still image can miss a jump during a transition or a stale terminal grid.
 For changes to Command, run the [foldable checks](PARITY.md#verification-boundary)
@@ -1542,8 +1522,8 @@ python3 scripts/component-gallery.py "$target/debug/collie" "$state/gallery.html
 ```
 
 After visual review, archive any existing `reviewed` directory under a unique
-name, rename `candidate` to `reviewed` in the same directory and repeat
-`--publish`. These images cover the shared UI. Check Android host behavior
+name, rename `candidate` to `reviewed` in the same directory and run
+`python3 scripts/release-visuals.py --record-reviewed "$state/reviewed"`. These images cover the shared UI. Check Android host behavior
 separately using [the parity matrix](PARITY.md).
 
 The VM uses `scripts/collie-android-apk-preview.service` to serve

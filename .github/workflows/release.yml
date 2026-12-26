@@ -1,50 +1,77 @@
-name: Build tagged Collie packages
+name: Collie releases
+run-name: ${{ inputs.tag || 'Android benchmark' }}
 on:
   workflow_dispatch:
     inputs:
       component:
         type: choice
         required: true
-        description: Use scripts/release.sh to coordinate publication
-        options: [desktop, server]
+        options: [benchmark, desktop, server, android]
+      tag:
+        type: string
+        description: Exact release tag supplied by scripts/release.sh
+      revision:
+        type: string
+        description: Full tagged commit supplied by scripts/release.sh
 
 permissions:
   contents: read
+concurrency:
+  group: release-${{ inputs.tag || 'benchmark' }}
+  cancel-in-progress: false
+env:
+  COMPONENT: ${{ inputs.component }}
+  TAG: ${{ inputs.tag }}
+  REVISION: ${{ inputs.revision || github.sha }}
 
 jobs:
-  build:
-    if: github.event.repository.private && startsWith(github.ref, format('refs/tags/{0}-v', inputs.component))
+  verify:
+    if: github.repository == 'Seavenly/collie' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release ancestry before running tagged code
+        if: inputs.component != 'benchmark'
+        run: |
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$REVISION" HEAD
+          git checkout --detach "$REVISION"
+          python3 scripts/hosted_release.py validate
+      - run: |
+          python3 scripts/test-release.py
+          python3 scripts/test-cut-release.py
+          python3 scripts/test-android-feed.py
+  native:
+    needs: verify
+    if: inputs.component == 'desktop' || inputs.component == 'server'
     strategy:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ inputs.revision }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Check release tooling
+      - if: inputs.component == 'server'
         run: |
-          rustup show active-toolchain
-          python3 scripts/test-release.py
-          python3 scripts/test-cut-release.py
-      - name: Package server
-        if: inputs.component == 'server'
-        run: |
-          cargo test --locked --workspace --manifest-path server/Cargo.toml
+          cargo test --locked --manifest-path server/Cargo.toml --workspace
           scripts/package-server.sh dist
-      - name: Package desktop client
-        if: inputs.component == 'desktop'
+      - if: inputs.component == 'desktop'
         run: |
           python3 scripts/package-desktop.py
           COLLIE_DEMO=1 target/release/collie --proof artifacts/release-proof
-      - name: Checksum the native package
-        working-directory: dist
+      - working-directory: dist
         run: shasum -a 256 collie-*.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ matrix.runner }}
           path: |
@@ -52,3 +79,137 @@ jobs:
             dist/SHA256SUMS
           retention-days: 1
           if-no-files-found: error
+  visuals:
+    needs: verify
+    if: inputs.component == 'android' || inputs.component == 'benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.component == 'benchmark' && github.sha || inputs.revision }}
+          persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug
+          key: visuals-${{ hashFiles('rust-toolchain.toml', 'scripts/bootstrap.sh', 'Cargo.lock') }}
+          restore-keys: visuals-
+      - run: |
+          scripts/bootstrap.sh
+          export ZIG="$PWD/.deps/zig-0.17.0/zig"
+          cargo build --locked --bin collie
+          python3 scripts/release-visuals.py
+  android:
+    needs: verify
+    if: inputs.component == 'android' || inputs.component == 'benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: android-build
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.component == 'benchmark' && github.sha || inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches/modules-2
+            target/android-ghostty
+            target/aarch64-linux-android/release
+            target/release
+          key: android-${{ hashFiles('rust-toolchain.toml', 'scripts/bootstrap.sh', 'Cargo.lock', 'android/push/*.gradle') }}
+          restore-keys: android-
+      - name: Set up Android tools
+        run: |
+          scripts/bootstrap.sh
+          rustup target add aarch64-linux-android
+          sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358"
+            echo "ANDROID_NDK_LATEST_HOME=$ANDROID_HOME/ndk/28.2.13676358"
+            echo "KOTLIN_HOME=$(dirname "$(dirname "$(realpath "$(command -v kotlinc)")")")"
+          } >> "$GITHUB_ENV"
+      - run: |
+          scripts/test-android-update.sh
+          scripts/test-android-signing.sh
+      - name: Build unsigned Android package
+        env:
+          FIREBASE_CONFIG_B64: ${{ secrets.FIREBASE_CONFIG_B64 }}
+        run: |
+          umask 077
+          export COLLIE_FIREBASE_CONFIG="$RUNNER_TEMP/client.json"
+          trap 'rm -f "$COLLIE_FIREBASE_CONFIG"' EXIT
+          printf %s "$FIREBASE_CONFIG_B64" | base64 -d > "$COLLIE_FIREBASE_CONFIG"
+          unset FIREBASE_CONFIG_B64
+          COLLIE_ANDROID_OUTPUT_DIR="$PWD/dist" scripts/build-android.sh --unsigned
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.component == 'android'
+        with:
+          name: unsigned
+          path: dist/unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    needs: [android, visuals]
+    if: inputs.component == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unsigned
+          path: dist
+      - run: sdkmanager 'build-tools;35.0.0'
+      - run: python3 scripts/hosted_release.py sign-android
+        env:
+          ANDROID_KEY_B64: ${{ secrets.ANDROID_KEY_B64 }}
+          ANDROID_PASSWORD_B64: ${{ secrets.ANDROID_PASSWORD_B64 }}
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed
+          path: dist/collie-android-*.apk
+          retention-days: 1
+          if-no-files-found: error
+  publish:
+    needs: [verify, native, sign]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      ((inputs.component == 'android' && needs.sign.result == 'success') ||
+      (inputs.component != 'android' && needs.native.result == 'success'))
+    permissions:
+      contents: write
+    environment: release-catalog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ${{ inputs.component == 'android' && 'signed' || '*' }}
+          path: dist
+      - run: python3 scripts/hosted_release.py publish
+        env:
+          MANIFEST_KEY_B64: ${{ secrets.MANIFEST_KEY_B64 }}
+          GH_TOKEN: ${{ github.token }}

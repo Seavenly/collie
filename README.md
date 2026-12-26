@@ -1,6 +1,6 @@
 # Collie
 
-See [private releases](docs/releases.md) for prebuilt downloads, local Mac
+See [GitHub releases](docs/releases.md) for prebuilt downloads, local Mac
 signing, updates and rollback. [Cut a release](docs/releases.md#cut-a-release)
 with `./scripts/release.sh COMPONENT --patch`. Add `--dry-run` to see the tags first.
 
@@ -30,9 +30,9 @@ open, and `--from-app` repackages a Rune Rex bundle with its settings.
 
 Build the same Collie client for Android and connect over SSH through NetBird.
 Follow [Android setup and build instructions](android/README.md).
-For a new app version, [publish the Android update](android/README.md#publish-an-android-update)
-with `./scripts/build-android.sh --publish` on the VM. A local build alone
-leaves **Check for updates** unchanged.
+Publish Android with `./scripts/release.sh android`. GitHub Actions builds,
+verifies, signs and publishes the APK. See [releases](docs/releases.md) for
+previews, explicit local builds and recovery.
 
 ## Connect several Rex servers
 

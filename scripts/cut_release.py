@@ -1,4 +1,4 @@
-"""Cut private, independently versioned Collie releases from a clean main branch."""
+"""Cut independently versioned Collie releases from a clean main branch."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import tomllib
 from xml.etree import ElementTree
 
@@ -101,53 +100,25 @@ def packages(folder, name, commit):
     return assets
 
 
-def existing_run(tag, commit):
-    # A dispatch can succeed even when the local watcher is interrupted.
-    result = json.loads(read("gh", "run", "list", "-R", REPO, "--workflow", "release.yml",
-                             "--branch", tag, "--commit", commit, "--event", "workflow_dispatch",
-                             "--limit", "1", "--json", "databaseId,status,conclusion"))
-    if not result:
-        return None
-    job = str(result[0]["databaseId"])
-    if result[0]["status"] != "completed":
-        return job
-    if result[0]["conclusion"] == "success":
-        assets = json.loads(read("gh", "api", f"repos/{REPO}/actions/runs/{job}/artifacts"))
-        if set(TARGETS) <= {item["name"] for item in assets["artifacts"] if not item["expired"]}:
-            return job
-    return None
+def dispatch(name, tag, commit):
+    output = read("gh", "workflow", "run", "release.yml", "-R", REPO, "--ref", "main",
+                  "-f", f"component={name}", "-f", f"tag={tag}", "-f", f"revision={commit}")
+    print(output, flush=True)
 
 
-def wait_for_run(job, commit):
-    # GitHub may return a run URL before the run is visible to the read API.
-    for delay in (1, 2, 4, 8, 15, 30, None):
-        try:
-            revision = read("gh", "run", "view", job, "-R", REPO, "--json", "headSha", "--jq", ".headSha")
-        except subprocess.CalledProcessError:
-            if delay is None:
-                raise
-            time.sleep(delay)
-            continue
-        if revision != commit:
-            raise ValueError("The hosted build used a different revision")
-        return
-
-
-def native(name, tag, commit, folder, resume=False):
-    job = existing_run(tag, commit) if resume else None
-    if not job:
-        output = read("gh", "workflow", "run", "release.yml", "-R", REPO, "--ref", tag, "-f", f"component={name}")
-        match = re.search(r"/actions/runs/(\d+)", output)
-        if not match:
-            raise ValueError("Expected a run URL from gh workflow run. Use a recent GitHub CLI.")
-        job = match[1]
-    print(f"https://github.com/{REPO}/actions/runs/{job}", flush=True)
-    wait_for_run(job, commit)
-    run("gh", "run", "watch", job, "-R", REPO, "--exit-status", "--interval", "15", "--compact")
-    if read("gh", "run", "view", job, "-R", REPO, "--json", "headSha", "--jq", ".headSha") != commit:
-        raise ValueError("The hosted build used a different revision")
-    run("gh", "run", "download", job, "-R", REPO, "--dir", folder)
-    return packages(folder, name, commit)
+def local_native(name, commit, folder):
+    target = re.search(r"^host: (.+)$", read("rustc", "-vV"), re.M)[1]
+    if target not in TARGETS.values():
+        raise ValueError(f"Unsupported release target: {target}")
+    if name == "server":
+        run("cargo", "test", "--locked", "--manifest-path", "server/Cargo.toml", "--workspace")
+        run("scripts/package-server.sh", folder)
+    else:
+        run(sys.executable, "scripts/package-desktop.py")
+        binary = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release/collie"
+        run("env", "COLLIE_DEMO=1", binary, "--proof", folder / "proof")
+        shutil.copy(Path("dist") / f"collie-desktop-{commit[:12]}-{target}.tar.gz", folder)
+    return [folder / f"collie-{name}-{commit[:12]}-{target}.tar.gz"]
 
 
 def android(folder, preview, resume=False):
@@ -157,15 +128,6 @@ def android(folder, preview, resume=False):
     run(sys.executable, "scripts/test-android-feed.py")
     run("scripts/test-android-update.sh")
     apk = folder / f"collie-android-{version('android')}-arm64-v8a.apk"
-    feed = Path.home() / ".local/share/collie/android-releases"
-    manifest = feed / "app" / publisher["MANIFEST"]
-    # If GitHub failed after a successful stable phone update, reuse exactly
-    # the signed bytes already offered to devices for that version code.
-    if (resume and not preview and manifest.is_file()
-            and json.loads(manifest.read_text())["version"] == version("android")):
-        shutil.copyfile(feed / "app" / apk.name, apk)
-        publisher["check_live"](apk, feed, tools, pin, app=True)
-        return [apk]
     subprocess.run(["scripts/build-android.sh", "--release"], check=True,
                    env=dict(os.environ, COLLIE_ANDROID_OUTPUT_DIR=str(folder)))
     (folder / "io.github.seavenly.collie-arm64-v8a.apk").rename(apk)
@@ -173,17 +135,34 @@ def android(folder, preview, resume=False):
     expected = ElementTree.parse(ANDROID).getroot().attrib["{http://schemas.android.com/apk/res/android}versionCode"]
     if (label, code) != (version("android"), int(expected)):
         raise ValueError("APK does not match the release manifest")
-    if preview:
-        publisher["verify_visuals"](label)
-    else:
-        publisher["publish"](apk, feed, tools, pin,
-                             live=True, app=True)
+    publisher["verify_visuals"](label)
     if digest(apk) != sha:
         raise ValueError("APK changed during verification")
     return [apk]
 
 
+def sign_catalog(tag, commit, assets, folder):
+    manifest = folder / "manifest.json"
+    signature = folder / "manifest.sig"
+    data = dict(schema=1, tag=tag, commit=commit, assets=[
+        dict(name=p.name, bytes=p.stat().st_size, sha256=digest(p)) for p in assets])
+    if tag.startswith("android-"):
+        data["versionCode"] = int(ElementTree.parse(ANDROID).getroot().attrib[
+            "{http://schemas.android.com/apk/res/android}versionCode"])
+    manifest.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n")
+    key = Path.home() / ".config/collie/release-ed25519.pem"
+    if not key.is_file() or key.stat().st_mode & 0o077:
+        raise ValueError("Expected an owner-only release signing key")
+    run("openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", manifest, "-out", signature)
+    run("openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", "assets/release-public.pem",
+        "-in", manifest, "-sigfile", signature)
+    return [manifest, signature]
+
+
 def publish(name, tag, commit, assets, folder):
+    if read("git", "ls-remote", "origin", f"refs/tags/{tag}").split() != [commit, f"refs/tags/{tag}"]:
+        raise ValueError("Remote release tag changed")
+    metadata = sign_catalog(tag, commit, assets, folder)
     sums = folder / "SHA256SUMS"
     sums.write_text("".join(f"{digest(p)}  {p.name}\n" for p in assets))
     flags = ["--prerelease", "--latest=false"] if "-preview." in tag else []
@@ -196,7 +175,7 @@ def publish(name, tag, commit, assets, folder):
     comparison = f"[Full comparison](https://github.com/{REPO}/compare/{base}...{tag})" if base else ""
     notes.write_text(f"Built from {commit}. [Installation and rollback](https://github.com/{REPO}/blob/{commit}/docs/releases.md)\n\n{changes}\n\n{comparison}\n")
     run("gh", "release", "create", tag, "-R", REPO, "--verify-tag", "--title",
-        f"Collie {name.title()} {tag.split('-v')[1]}", "--notes-file", notes, *flags, *assets, sums)
+        f"Collie {name.title()} {tag.split('-v')[1]}", "--notes-file", notes, *flags, *assets, *metadata, sums)
 
 
 def check_checkout():
@@ -205,9 +184,9 @@ def check_checkout():
     origin = read("git", "remote", "get-url", "--push", "origin").removesuffix(".git")
     if origin not in (f"https://github.com/{REPO}", f"git@github.com:{REPO}", f"ssh://git@github.com/{REPO}"):
         raise ValueError(f"Expected origin to push to {REPO}")
-    if read("gh", "repo", "view", REPO, "--json", "nameWithOwner,isPrivate", "--jq",
-            'select(.isPrivate) | .nameWithOwner') != REPO:
-        raise ValueError(f"Expected private origin {REPO}")
+    if read("gh", "repo", "view", REPO, "--json", "nameWithOwner", "--jq",
+            '.nameWithOwner') != REPO:
+        raise ValueError(f"Expected origin {REPO}")
     run("git", "fetch", "origin", "main", "--tags")
     if read("git", "rev-parse", "HEAD") != read("git", "rev-parse", "origin/main"):
         raise ValueError("Sync main with origin before cutting a release")
@@ -217,7 +196,7 @@ def release(args):
     names = [*CARGO, "android"] if args.component == "all" else [args.component]
     versions = {name: version(name) if args.resume else bump(version(name), args.part) for name in names}
     tags = {name: f"{name}-v{v}" + ("-preview.1" if args.preview else "") for name, v in versions.items()}
-    print("Planned" if args.dry_run else "Resume" if args.resume else "Cut", ", ".join(tags.values()), flush=True)
+    print("Local" if args.local else "CI", "Planned" if args.dry_run else "Resume" if args.resume else "Cut", ", ".join(tags.values()), flush=True)
     if args.dry_run:
         return
     check_checkout()
@@ -233,7 +212,7 @@ def release(args):
             return
     elif any(read("git", "tag", "--list", tag) for tag in tags.values()):
         raise ValueError("Release tag already exists")
-    if "android" in tags:
+    if args.local and "android" in tags:
         if not (os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")):
             raise ValueError("Set ANDROID_HOME on the trusted Android signing host")
         if not os.environ.get("COLLIE_FIREBASE_CONFIG"):
@@ -248,6 +227,10 @@ def release(args):
         run("git", "push", "--atomic", "origin", "HEAD:refs/heads/main",
             *(f"HEAD:refs/tags/{tag}" for tag in tags.values()))
     commit = read("git", "rev-parse", "HEAD")
+    if not args.local:
+        for name, tag in tags.items():
+            dispatch(name, tag, commit)
+        return
     with tempfile.TemporaryDirectory(prefix="collie-release-") as tmp:
         builds = {}
         for name, tag in tags.items():
@@ -258,7 +241,7 @@ def release(args):
                     raise ValueError("Checkout changed during native builds")
                 builds[name] = android(folder, args.preview, args.resume)
             else:
-                builds[name] = native(name, tag, commit, folder, args.resume)
+                builds[name] = local_native(name, commit, folder)
         for name, tag in tags.items():
             publish(name, tag, commit, builds[name], Path(tmp) / name)
 
@@ -270,7 +253,10 @@ def main():
     for part in ("patch", "minor", "major"):
         group.add_argument("--" + part, action="store_const", const=part, dest="part")
     group.add_argument("--resume", action="store_true", help="retry unpublished tags at HEAD")
-    parser.set_defaults(part="patch")
+    builder = parser.add_mutually_exclusive_group()
+    builder.add_argument("--local", action="store_true", help="Build on this host and publish only its targets")
+    builder.add_argument("--ci", action="store_false", dest="local", help="Dispatch hosted releases (default)")
+    parser.set_defaults(part="patch", local=False)
     parser.add_argument("--preview", action="store_true", help="prerelease only, no Android feed update")
     parser.add_argument("--dry-run", action="store_true", help="print planned tags without changing anything")
     try:

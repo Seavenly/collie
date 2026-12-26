@@ -1,7 +1,6 @@
-# Private releases
+# Collie releases
 
-[Releases](https://github.com/Seavenly/collie/releases) belong to this
-private repository. Each component has its own version. Use an exact tag
+[Releases](https://github.com/Seavenly/collie/releases) are the authoritative catalog for Android, desktop and Collie Server. Each component has its own version. Use an exact tag
 like `android-v0.2.258-preview.1`, `server-v0.1.2-preview.1` or
 `desktop-v0.508.1-preview.1`. Check the listed platforms before choosing a tag.
 The release command publishes automatically after verification. Previews are
@@ -9,7 +8,7 @@ opt-in. The command never installs an update on a running host.
 
 ## Download and verify
 
-Use Python 3.10+ and GitHub CLI authenticated for this repository. To get
+Use Python 3.11+ and GitHub CLI for the command-line fallback. To get
 just the downloader on a machine without a checkout, review
 [scripts/collie-release.py](../scripts/collie-release.py) and save a copy.
 
@@ -78,61 +77,62 @@ clicks, microphone permission and sleep/wake. Reopen the old app to revert.
 
 ## Cut a release
 
-Use a clean, synced main checkout of this private repository. Run one of
-these commands at the repository root. Each command publishes when the
-required checks pass. Use `--dry-run` to print the planned tags without
-changing files, calling GitHub or starting a build.
+Use a clean main checkout synced with origin. Run the coordinator through
+`collie-build-safe` where installed. Start with `scripts/bootstrap.sh` for desktop.
+Use GitHub Actions unless the user explicitly asks for a local build.
 
 ```sh
+./scripts/release.sh all --dry-run
+./scripts/release.sh android --preview
 ./scripts/release.sh desktop --patch
 ./scripts/release.sh server --minor
-./scripts/release.sh android --patch
-./scripts/release.sh all --preview
+./scripts/release.sh all --patch
 ```
 
-Use Python 3.11+, Git, a recent authenticated GitHub CLI that prints the
-workflow run URL, and the pinned Rust toolchain. Run `scripts/bootstrap.sh`
-for desktop and Android builds. GitHub access needs permission to push
-main and tags, dispatch and watch workflows, download artifacts and create
-releases. The coordinator stays running locally, so keep the terminal open.
+The coordinator atomically pushes the version commit and independent tags.
+A competing cut fails the push and must start from the updated main.
+Each tag dispatches a hosted build. Follow its printed run URL to completion.
+The dispatch is not a successful release. Confirm the published tag and
+assets in GitHub Releases before reporting availability. Normal pushes and
+pull requests cannot request publication. Previews consume versions, including
+Android version codes, and are opt-in. Each component publishes independently.
 
-- Choose `--major`, `--minor` or `--patch` (default). Each component advances
-  its own numeric version. Android also increments its version code.
-  `--preview` consumes a version and adds `-preview.1` to the Git tag.
-  The next stable cut bumps again. A preview never updates the phone feed.
-- The command commits the versions and pushes main and the selected tags
-  together. Ordinary pushes never trigger builds. Desktop and server each
-  dispatch a read-only Actions workflow at the exact tag. Standard runners
-  build Linux x86-64, Linux ARM64 and Apple Silicon packages in parallel.
-  Private Actions jobs consume the account's included minutes. Each runner
-  has a 30-minute timeout. The Mac signing key stays on your Mac.
-- Run Android and `all` on the [Android signing host](../android/README.md)
-  with ANDROID_HOME, Kotlin, Java, Gradle, the existing signer and visual
-  baseline, and COLLIE_FIREBASE_CONFIG pointing to the Android client JSON.
-  The release runs feed and updater tests, checks the APK and compares
-  visual captures. Stable cuts update and verify the loopback feed before
-  uploading those exact bytes to GitHub. The phone needs no GitHub token.
-- After all requested builds and tests pass, the coordinator publishes one
-  GitHub release per component with notes and SHA256SUMS. No second approval
-  is required. GitHub uploads and the phone feed are separate operations.
-  An interruption can leave a published feed or some completed releases.
+Use `--local` only on explicit request. It publishes through the same signed
+catalog, using just the current native platform for desktop and server. The
+machine needs OpenSSL 3 and the matching owner-only manifest key at
+`~/.config/collie/release-ed25519.pem`. Android also needs the original
+signer, pinned certificate, SDK, Java, Gradle, Kotlin, reviewed frames and
+`COLLIE_FIREBASE_CONFIG`. Do not replace the signing identity. A local
+development build is not a release.
 
-### Recover a failed cut
+## Hosted signing
 
-A failed build leaves the version commit and tags in place. Fix transient
-environment problems and retry from the same main commit. Include
-`--preview` again when retrying a preview.
+The workflow runs on standard public runners. Restrict the three GitHub
+environments to deployments from the main branch, with no matching tag rule.
+The build job needs only the base64 Android Firebase client JSON in
+`android-build` as `FIREBASE_CONFIG_B64`. Never use a service account.
+The uncached `android-release` job needs `ANDROID_KEY_B64`,
+`ANDROID_PASSWORD_B64` and the pinned `ANDROID_CERT_SHA256`. Only
+`release-catalog` needs `MANIFEST_KEY_B64` (base64 Ed25519 PEM) and
+release write access. Keep offline backups. Restrict write access to trusted
+maintainers and review all workflow, installer and key changes.
 
-```sh
-./scripts/release.sh desktop --resume
-./scripts/release.sh all --preview --resume
-```
+Every new release includes a signed manifest, detached signature and
+checksums. The public key in `assets/release-public.pem` must match the signer.
+Plan key rotation with a client transition before replacing the trust anchor.
+Never overwrite a published version. Old unsigned packages are manual only.
 
-Resume skips published components. For the same tag and commit, it rejoins
-an active workflow or reuses successful builds with unexpired artifacts.
-It also reuses a verified stable APK when the feed has advanced. To finish
-an unaffected component separately, resume just that component before
-advancing main. Check
-for a leftover unpublished GitHub draft if an upload was interrupted.
-If the fix requires source changes, commit them and cut a new version.
-Never move a published tag. Use the installation sections above for rollback.
+Android compares the rendered gallery with the reviewed frame digests.
+After reviewing actual images with the gallery workflow, regenerate the
+digest set with `python3 scripts/release-visuals.py --record-reviewed DIR`.
+A benchmark dispatch uses the same Android build and visual jobs on main
+without production signing or publication.
+
+## Recover a failed cut
+
+Fix transient problems and rerun `./scripts/release.sh COMPONENT --resume`
+on the original tagged main commit. Include the same preview and builder
+flags. Check for an unpublished draft after an interrupted upload. Inspect
+it before any cleanup. For failures requiring code changes cut a new
+version. Never move a release tag. Keep prior installs and the legacy
+Android feed available until the first signed catalog release is installed.

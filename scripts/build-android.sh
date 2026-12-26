@@ -10,6 +10,7 @@ FEED=(--app)
 ABI=arm64-v8a
 INSTALL=0
 PUBLISH=0
+UNSIGNED=0
 PROFILE=dev
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -24,10 +25,11 @@ while [[ $# -gt 0 ]]; do
       ;;
     --install) INSTALL=1 ;;
     --release) PROFILE=release ;;
+    --unsigned) PROFILE=release; UNSIGNED=1 ;;
     --publish) PUBLISH=1; PROFILE=release ;;
     -h|--help)
       echo "Usage: $0 [--abi arm64-v8a|x86_64] [--release] [--install] [--publish] [--legacy-bridge]"
-      echo "--publish builds an optimized ARM64 APK and verifies it on the live Check for updates feed."
+      echo "--publish is reserved for the one-time Classic migration with --legacy-bridge."
       echo "--legacy-bridge targets the old package and feed for one-time migration."
       exit 0
       ;;
@@ -46,6 +48,10 @@ case "$ABI" in
   *) echo "Unsupported Android ABI: $ABI" >&2; exit 2 ;;
 esac
 
+if [[ "$PUBLISH" -eq 1 && "$APP_ID" != dev.collie.prototype ]]; then
+  echo "Use scripts/release.sh android for GitHub Releases. --publish is only for --legacy-bridge." >&2
+  exit 2
+fi
 if [[ "$PUBLISH" -eq 1 && "$ABI" != arm64-v8a ]]; then
   echo "Only ARM64 builds can be published to Check for updates." >&2
   exit 2
@@ -179,6 +185,11 @@ APK="$OUT/collie-android-$ABI.apk"
 if [[ "$APP_ID" != dev.collie.prototype ]]; then
   APK="$OUT/$APP_ID-$ABI.apk"
 fi
+if [[ ${UNSIGNED:-0} == 1 ]]; then
+  [[ "$INSTALL" == 0 && "$PUBLISH" == 0 ]] || exit 2
+  mv "$STAGE/aligned.apk" "$OUT/unsigned.apk"
+  exit 0
+fi
 python3 scripts/sign-android.py "$PROFILE" "$SDK_BUILD/apksigner" "$DEFAULT_OUT" \
   "$STAGE/aligned.apk" "$STAGE/collie.apk"
 "$SDK_BUILD/zipalign" -c -P 16 4 "$STAGE/collie.apk"
@@ -189,7 +200,7 @@ echo "Built APK: $APK"
 if [[ "$PUBLISH" -eq 1 ]]; then
   python3 scripts/publish-android-update.py "$APK" "${FEED[@]}" --live --build-tools "$SDK_BUILD"
 elif [[ "$ABI" == arm64-v8a ]]; then
-  echo "Local build only. Check for updates is unchanged. Use --publish on the VM for an app update."
+  echo "Local build only. Check for updates is unchanged. Use scripts/release.sh android for a release."
 fi
 
 if [[ "$INSTALL" -eq 1 ]]; then
