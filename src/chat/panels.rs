@@ -284,9 +284,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 && let Some(card) = permission::card(c, q, h)
             {
                 items = items.child(card);
-            } else if let Some(q) = blocking(s).filter(|q| q.decision().is_some()) {
-                items = items.child(questions::view(c, q, h));
-            } else if let Some(q) = blocking(s) {
+            } else if let Some(q) = blocking(s).filter(|q| q.decision().is_none()) {
                 items = items.child(ui::label(&q.body).wrap());
                 if let Some(details) = &q.details {
                     items = items.child(ui::question_details::view(details, &q.id, true));

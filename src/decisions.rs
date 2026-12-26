@@ -119,20 +119,6 @@ pub(crate) fn select(s: &mut State, tx: &mut Tx, id: &str) -> bool {
     show(s, tx, Some(q));
     true
 }
-/// The decision editor remains the only place that commits an answer.
-pub(crate) fn prepare_choice(s:&mut State,tx:&mut Tx,question:&Question,choice:&str) {
-    if !s.attention.questions.contains(question) || !select(s,tx,&question.id) {return;}
-    if let Some(d)=s.decisions.as_mut() {
-        let draft=d.draft.text.trim_end();
-        if draft != choice && !draft.ends_with(&format!("\n{choice}")) {
-            d.draft = TextEdit::new(if draft.is_empty() {
-                choice.to_owned()
-            } else {
-                format!("{draft}\n{choice}")
-            });
-        }
-    }
-}
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if let Some(d) = s.decisions.take() {
         tx.focus_when_shown(

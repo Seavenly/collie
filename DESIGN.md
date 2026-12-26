@@ -425,7 +425,10 @@ together in one floating control. Hide redundant destinations and leave
 the last line readable. Jump to the beginning of long replies.
 A share, annotation or second opinion always ends in an editable draft.
 Keep question choices attached to their exact revision until review.
-Use the sidebar reply icon beside the question above the draft. Opening a
+Use the sidebar reply icon beside the question above the draft. Give the
+collapsed request the same rounded background and border as the reading
+jumps. Keep the full 44-point tap target around the inset row. Open Collie
+decisions directly in the decision editor without a second picker. Opening a
 background question focuses the Chat composer. Resolve that specific
 question only after the provider records the reply. Ordinary messages
 leave questions alone. Keep terminal actions for real terminal prompts.

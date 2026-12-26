@@ -14,7 +14,6 @@ mod jumps;
 pub(crate) mod markup;
 mod panels;
 mod permission;
-mod questions;
 pub(crate) mod transfer;
 mod visits;
 pub(crate) use delivery::{receipt, sent};
@@ -45,7 +44,6 @@ pub(crate) struct Chat {
     scope: String,
     archive: bool,
     bridge: permission::Bridge,
-    choices: questions::Choices,
     report: report::Preview,
     attached: Vec<((u64, u32), Vec<attachments::Attachment>)>,
     visit: Visit,
@@ -771,6 +769,10 @@ fn open_request(s: &mut State, id: &str, tx: &mut Tx) {
     let Some(q) = blocking(s).filter(|q| q.id == id) else {
         return;
     };
+    if q.decision().is_some() {
+        crate::decisions::select(s, tx, id);
+        return;
+    }
     if q.kind == "approval"
         && s.chat
             .as_ref()
@@ -779,7 +781,7 @@ fn open_request(s: &mut State, id: &str, tx: &mut Tx) {
     {
         toggle(s, tx);
     } else {
-        let reply = q.asynchronous && q.kind == "question" && q.decision().is_none();
+        let reply = q.asynchronous && q.kind == "question";
         s.chat.as_mut().unwrap().reply_to = reply.then(|| id.to_owned());
         index::panel(s, Panel::Request, tx);
         if reply {

@@ -74,8 +74,10 @@ python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-serv
 ```
 
 Check the narrow and wide table captures for distinct rows, including
-wrapped cells. Inspect the structured question and review screens, then
-the second-opinion destination picker. Verify that neither flow sends.
+wrapped cells. Check the inset decision bar at cover, phone and desktop
+widths. One tap opens the decision editor. Choose an option, close, then
+reopen and verify the draft survives. Check the second-opinion destination
+picker as well. Neither flow should send automatically.
 Compare reading-before and reading-restored after switching to Terminal.
 Inspect the five-image strip and the arrow and ellipse in markup.png. Test
 Data Saver with a fresh visit. On Android, share a URL and multiple files

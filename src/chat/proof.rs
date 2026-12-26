@@ -668,16 +668,43 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             "decision":{"revision":1,"state":"open","messages":[],"blocking":true}}
     }))?;
     rt.update(move |s, _| s.attention.questions.insert(0, structured));
-    for _ in 0..5 {
-        step(&mut rt);
+    rt.update(|s, _| {
+        s.chat.as_mut().unwrap().error = None;
+        s.attention.questions[0].body = "Which release should I prepare for the one-time manual upgrade?".into();
+    });
+    for width in [1380., 256., 390.] {
+        rt.set_viewport((width, 760.), 1.);
+        rt.pointer_move(0., 0.);
+        for _ in 0..6 { step(&mut rt); }
+        let tree = rt.elements();
+        let rect = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect).context("Decision bar");
+        let target = rect("chat-request")?;
+        let surface = rect("chat-request-surface")?;
+        ensure!(target[3] >= 44. && surface[3] < target[3] && surface[0] > target[0]
+            && surface[0] + surface[2] < target[0] + target[2], "Decision bar insets");
+        screenshot(&mut rt, &dir.join(format!("chat-decision-bar-{width}.png")))?;
     }
+    rt.update(|s, _| s.attention.questions[0].body = "Which builds should I run?".into());
+    step(&mut rt);
     tap(&mut rt, "chat-request")?;
-    tap(&mut rt, "chat-choice/0/0")?;
-    tap(&mut rt, "chat-choice/0/1")?;
+    ensure!(rt.state.decisions.is_some() && rt.state.chat.as_ref().unwrap().panel == Panel::None,
+        "One tap should open the native decision without replacing Chat");
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(rt.find("decision-option-0-0").is_some() && rt.find("chat-answer").is_none());
     screenshot(&mut rt, &dir.join("chat-question.png"))?;
-    tap(&mut rt, "chat-answer")?;
-    ensure!(rt.state.decisions.is_some());
+    tap(&mut rt, "decision-option-0-1")?;
+    ensure!(rt.state.decisions.is_some(), "Choosing an option should only draft it");
     screenshot(&mut rt, &dir.join("chat-review-answer.png"))?;
+    tap(&mut rt, "decision-close")?;
+    for _ in 0..8 { step(&mut rt); }
+    let draft = ("chat-choice".to_owned(), "chat-demo".to_owned(), 1);
+    ensure!(rt.state.decision_drafts.get(&draft).is_some_and(|d| d.text == "Desktop - Check the wide layout"));
+    ensure!(rt.state.decisions.is_none() && active(&rt.state) && rt.find("chat-request").is_some());
+    tap(&mut rt, "chat-request")?;
+    for _ in 0..8 { step(&mut rt); }
+    ensure!(rt.state.decisions.is_some() && rt.find("decision-field").is_some()
+        && !rt.state.decision_drafts.contains_key(&draft));
     rt.update(|s, tx| {
         crate::decisions::close(s, tx);
         s.attention.questions.retain(|q| q.id != "chat-choice");

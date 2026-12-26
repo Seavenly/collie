@@ -1150,8 +1150,8 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   with Escape. This leaves the sent message in the conversation. Typing or
   attaching an image restores Send. The phone draft handle shows context
   usage when reported and turns amber at 90%. Open the Chat menu for counts.
-- Select options in a structured Collie question, then review and edit the
-  answer in the decision editor. Prompts without a reliable reply channel
+- Tap a Collie decision above the composer to open the decision editor.
+  Choose an option or write an answer, then review it before sending. Prompts without a reliable reply channel
   still open in Terminal. **Answer approvals
   in Chat** opts this task into one-time approval or denial while Chat is
   open. Start a fresh provider session with updated hooks for this feature.
@@ -1246,8 +1246,8 @@ one draft. A revision change prevents sending an outdated choice. **Close** dism
 You can leave other decisions unanswered. **Send answer**
 queues the answer for acknowledgement. Drafts stay in this window and belong
 to the exact request revision. In Chat, tap the reply bubble above the
-composer to open the pending question. For a Collie decision, choose
-**Write an answer** or **Review answer** to continue in the decision inbox.
+composer to open the pending question. A Collie decision opens directly
+in the decision inbox. Closing the editor returns to the conversation.
 For a Codex background question, send from the opened question to resolve
 it once the reply appears in the transcript. A regular message leaves it
 open. Provider prompts that require terminal input still open in Terminal.

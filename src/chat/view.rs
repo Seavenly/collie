@@ -535,6 +535,14 @@ pub(crate) fn context_handle(s: &State) -> Option<El> {
     )
 }
 
+pub(super) fn floating_row(height: f32) -> El {
+    row()
+        .h(height)
+        .radius(height / 2.)
+        .fill(color(theme::CHROME))
+        .border(1., color(theme::BORDER))
+}
+
 fn compaction() -> El {
     let rule = || rune::el().h(1.).grow(1.).fill(color(theme::MUTED).alpha(0.4));
     row().w_full().items_center().gap(8.).py(8.)
@@ -943,14 +951,28 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .label(&title)
             .w_full()
             .h(44.)
-            .gap(7.)
-            .children((q.kind == "question").then(|| command_ui::question_icon(16.)))
+            .px(10.)
+            .center()
+            .hover(rune::Color::TRANSPARENT)
+            .hover_group_pointer()
             .child(
-                text(if q.kind == "question" { &q.body } else { &title })
-                    .truncate()
+                floating_row(36.)
+                    .key("chat-request-surface")
+                    .group_fill(color(theme::BORDER))
+                    .w_full()
                     .min_w(0.)
-                    .font(type_scale::section())
-                    .color(color(if q.kind == "question" { theme::TEXT } else { theme::LINK })),
+                    .items_center()
+                    .px(12.)
+                    .gap(7.)
+                    .children((q.kind == "question").then(|| command_ui::question_icon(16.)))
+                    .child(
+                        text(if q.kind == "question" { &q.body } else { &title })
+                            .truncate()
+                            .min_w(0.)
+                            .grow(1.)
+                            .font(type_scale::section())
+                            .color(color(if q.kind == "question" { theme::TEXT } else { theme::LINK })),
+                    ),
             ),
         );
     }

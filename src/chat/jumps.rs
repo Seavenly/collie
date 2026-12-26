@@ -7,7 +7,7 @@ use crate::ui::{
     controls::{self, ActionIcon, icon_button},
 };
 use collie_protocol::chat::Kind;
-use rune::{El, row};
+use rune::El;
 
 type Key = (u64, u32);
 
@@ -203,11 +203,8 @@ pub(super) fn buttons(c: &Chat, touch: bool) -> Option<El> {
     }
     let size = controls::target_size(touch, 32.);
     let round = |b: El| b.size(size, size).radius(size / 2.);
-    let mut bar = row()
+    let mut bar = view::floating_row(size)
         .key("chat-jumps")
-        .radius(size / 2.)
-        .fill(color(theme::CHROME))
-        .border(1., color(theme::BORDER))
         .pin(None, None, Some(10.), Some(8.));
     if prompt {
         let icon = if c.jumps.lookup.is_some() {
