@@ -5,6 +5,7 @@ use collie_protocol::chat::Kind;
 
 pub(super) struct Outgoing {
     pub text: String,
+    pub images: Vec<Attachment>,
     pub offset: u64,
     pub delivered: bool,
     pub sent_at: Instant,
@@ -19,15 +20,9 @@ pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) {
         .as_mut()
         .filter(|c| !c.archive && c.target.as_ref() == Some(target))
     {
-        if let Some(images) = s.compact_images.get(target) {
-            for image in images {
-                c.attached.retain(|a| a.path != image.path);
-                c.attached.push(image.clone());
-            }
-            c.attached.drain(..c.attached.len().saturating_sub(24));
-        }
         c.outbox.push(Outgoing {
             text: text.to_owned(),
+            images: s.compact_images.get(target).cloned().unwrap_or_default(),
             offset: c.source_end,
             delivered: false,
             sent_at: Instant::now(),
@@ -65,8 +60,23 @@ impl Chat {
                     e.offset >= m.offset && m.text.trim().replace("\r\n", "\n") == e.text.trim()
                 })
             {
-                self.outbox.remove(i);
-                self.ack = Some((e.offset, e.index));
+                let sent = self.outbox.remove(i);
+                let key = (e.offset, e.index);
+                self.ack = Some(key);
+                if !sent.images.is_empty() && e.images == 0 {
+                    self.attached.push((key, sent.images));
+                    // Evict whole messages so we never remove a partial suffix.
+                    while self.attached.len() > 1
+                        && self
+                            .attached
+                            .iter()
+                            .map(|(_, images)| images.len())
+                            .sum::<usize>()
+                            > 24
+                    {
+                        self.attached.remove(0);
+                    }
+                }
             }
         }
     }

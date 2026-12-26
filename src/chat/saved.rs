@@ -19,21 +19,9 @@ pub(super) struct Saved {
 }
 
 fn excerpt(c: &Chat, entry: &Entry) -> String {
-    let (text, images) = if entry.kind == collie_protocol::chat::Kind::User {
-        let (text, sent) = attachments::display(c, &entry.text);
-        (
-            text.split_whitespace().collect::<Vec<_>>().join(" "),
-            sent.len().max(entry.images.into()),
-        )
-    } else {
-        (panels::preview(entry), entry.images.into())
-    };
+    let text = panels::preview(c, entry);
     if text.is_empty() {
-        return match images {
-            0 => index::label(entry.kind).into(),
-            1 => "Image".into(),
-            n => format!("{n} images"),
-        };
+        return index::label(entry.kind).into();
     }
     text.chars().take(240).collect()
 }

@@ -41,7 +41,7 @@ pub(crate) struct Chat {
     archive: bool,
     bridge: permission::Bridge,
     report: report::Preview,
-    attached: Vec<attachments::Attachment>,
+    attached: Vec<((u64, u32), Vec<attachments::Attachment>)>,
     visit: Visit,
     anchor: Option<u64>,
     viewport_top: f32,
@@ -266,6 +266,7 @@ impl Chat {
             self.usage = Default::default();
             self.ack = None;
             self.outbox.clear();
+            self.attached.clear();
             self.index = Default::default();
             if self.mode().is_some() {
                 self.index.due = Some(Instant::now());

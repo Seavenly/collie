@@ -240,6 +240,32 @@ fn prompt_fill() -> rune::Color {
     color(theme::PANEL).mix(color(theme::ACCENT), 0.12)
 }
 
+fn prompt_text(caption: &str) -> El {
+    text(caption)
+        .font(font(14., 400.).lh(20.))
+        .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
+        .wrap_anywhere()
+        .selectable(true)
+}
+
+fn delivery_icon(icon: ActionIcon, label: &str) -> El {
+    row().size(18., 20.).shrink_by(0.).center().label(label).help(label)
+        .child(controls::action_icon(icon, ui::readable_ink(color(theme::LINK), prompt_fill(), 3.)))
+}
+
+fn prompt_body(card: El, caption: &str, strip: Option<El>, status: Option<El>) -> El {
+    if caption.is_empty() && let Some(images) = strip {
+        return card.child(prompt_row(images, status));
+    }
+    card.child(prompt_row(prompt_text(caption), status)).children(strip)
+}
+
+fn prompt_row(body: El, status: Option<El>) -> El {
+    row().w_full().min_w(0.).gap(5.).items_end()
+        .child(body.grow(1.).min_w(0.))
+        .children(status)
+}
+
 fn prompt_surface(content: El) -> El {
     col()
         .w_full()
@@ -296,15 +322,9 @@ fn message(
     // A path sent through Rex can appear as plain text in the transcript.
     // Only substitute thumbnails this visit already owns. Never read paths
     // supplied by transcript text. Copy and Quote keep the original prompt.
-    let (prompt, previews) = attachments::display(c, &e.text);
-    let content = if user {
-        text(prompt.as_ref())
-            .font(font(14., 400.).lh(20.))
-            .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
-            .wrap()
-            .selectable(true)
-    } else {
-        let mut markdown = rune_kit::Markdown::new(e.text.as_str());
+    let (prompt, previews) = attachments::display(c, e);
+    let content = || {
+        let mut markdown = rune_kit::Markdown::new(prompt.as_ref());
         if !c.archive {
             let cwd = agent.cwd.clone();
             markdown =
@@ -347,7 +367,7 @@ fn message(
             .on_link_tx(terminal::links::open_chat)
             .render(style)
     };
-    let mut card = col()
+    let card = col()
         .key(format!("chat-message/{}/{}", key.0, key.1))
         .w_full()
         .min_w(0.)
@@ -368,36 +388,22 @@ fn message(
             }
         });
     if user {
-        card = card.child(
-            row()
-                .w_full()
-                .min_w(0.)
-                .gap(5.)
-                .items_end()
-                .child(content.grow(1.).min_w(0.))
-                .children((c.ack == Some(key)).then(|| {
-                    text("✓")
-                        .font(type_scale::metadata())
-                        .color(color(theme::LINK))
-                        .label("Confirmed")
-                })),
-        );
-        if e.images > 0 {
-            card = card.child(images::view(c, e, touch));
-        } else if !previews.is_empty() {
-            let mut strip = row()
-                .key(format!("chat-attached-preview/{}/{}", key.0, key.1))
-                .w_full()
-                .gap(4.)
-                .scroll_x();
-            for (i, image) in previews.iter().enumerate() {
-                strip = strip.child(attachments::tile(&format!("sent-image/{}/{}/{i}",key.0,key.1), image, c.target.as_ref().unwrap(), i));
-            }
-            card = card.child(strip);
-        }
-        prompt_surface(card)
+        let strip = if e.images > 0 {
+            Some(images::view(c, e, touch))
+        } else if let Some(target) = c.target.as_ref().filter(|_| !previews.is_empty()) {
+            Some(attachments::strip(
+                format!("chat-attached-preview/{}/{}", key.0, key.1),
+                &format!("sent-image/{}/{}", key.0, key.1),
+                previews,
+                target,
+            ))
+        } else {
+            None
+        };
+        let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
+        prompt_surface(prompt_body(card, &prompt, strip, confirmed))
     } else {
-        card.px(4.).py(5.).child(content)
+        card.px(4.).py(5.).child(content())
     }
 }
 
@@ -747,24 +753,29 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     }
     if !c.history && !c.archive {
         for (i, m) in c.outbox.iter().enumerate() {
-            list = list.child(prompt_surface(
-                col()
-                    .key(format!("chat-outgoing/{i}"))
-                    .w_full()
-                    .min_w(0.)
-                    .gap(4.)
-                    .child(ui::label(if m.delivered {
-                        "Delivered to terminal"
-                    } else {
-                        "Sending…"
-                    }))
-                    .child(
-                        text(attachments::display(c, &m.text).0.into_owned())
-                            .font(type_scale::body())
-                            .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
-                            .wrap(),
-                    ),
-            ));
+            let (icon, label) = if m.delivered {
+                (ActionIcon::Terminal, "Delivered to terminal · Waiting for confirmation")
+            } else {
+                (ActionIcon::Refreshing, "Sending")
+            };
+            let status = Some(delivery_icon(icon, label));
+            let caption = attachments::without_uploads(&m.text, &m.images);
+            let card = col()
+                .key(format!("chat-outgoing/{i}"))
+                .w_full()
+                .min_w(0.)
+                .gap(4.)
+                .role("group")
+                .label(format!("You · {label}"));
+            let strip = c.target.as_ref().filter(|_| !m.images.is_empty()).map(|target| {
+                attachments::strip(
+                    format!("chat-outgoing-images/{i}"),
+                    &format!("chat-outgoing-image/{i}"),
+                    &m.images,
+                    target,
+                )
+            });
+            list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));
         }
     }
     log = log.child(list);

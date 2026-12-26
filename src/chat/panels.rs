@@ -58,8 +58,16 @@ fn line(key: &str, caption: &str, h: f32, action: impl Fn(&mut State, &mut Tx) +
         )
 }
 
-pub(super) fn preview(e: &Entry) -> String {
-    let text = e.text.split_whitespace().collect::<Vec<_>>().join(" ");
+pub(super) fn preview(c: &Chat, e: &Entry) -> String {
+    let (caption, local) = attachments::display(c, e);
+    if caption.is_empty() {
+        match local.len().max(e.images.into()) {
+            0 => {}
+            1 => return "Image".into(),
+            n => return format!("{n} images"),
+        }
+    }
+    let text = caption.split_whitespace().collect::<Vec<_>>().join(" ");
     if matches!(e.kind, Kind::Assistant | Kind::Progress) {
         text.replace("**", "").replace('`', "")
     } else {
@@ -384,7 +392,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 } else {
                     theme::SELECTED
                 };
-                let (excerpt, highlight) = search_excerpt(e, &needle);
+                let (excerpt, highlight) = search_excerpt(c, e, &needle);
                 let spans = highlight
                     .map(|range| {
                         rune::Span::new(range.start, range.end).bg(color(highlight_bg), 2.)
@@ -514,8 +522,8 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
 
 // Keep enough context to recognize a result, while leaving room for the
 // match on a narrow cover screen. The server may have matched the tool title.
-fn search_excerpt(e: &Entry, needle: &str) -> (String, Option<std::ops::Range<usize>>) {
-    let mut excerpt = preview(e);
+fn search_excerpt(c: &Chat, e: &Entry, needle: &str) -> (String, Option<std::ops::Range<usize>>) {
+    let mut excerpt = preview(c, e);
     if needle.is_empty() {
         return (excerpt, None);
     }

@@ -44,26 +44,68 @@ pub(crate) fn attach(
     true
 }
 
-pub(super) fn display<'a>(
-    c: &'a Chat,
-    source: &'a str,
-) -> (std::borrow::Cow<'a, str>, Vec<&'a Attachment>) {
-    let mut text = std::borrow::Cow::Borrowed(source);
-    let mut images = Vec::new();
-    for image in &c.attached {
+// Match only the suffix composed by terminal::composer::payload. A path
+// typed or quoted in the body is still part of the user's message.
+pub(super) fn without_uploads<'a>(source: &'a str, images: &[Attachment]) -> &'a str {
+    let mut body = source.trim_end();
+    for image in images.iter().rev() {
         let path = terminal::clipboard_image::quote_path(&image.path);
-        if let Some(i) = text.find(&path) {
-            text.to_mut().replace_range(i..i + path.len(), "");
-            images.push(image);
+        let Some(prefix) = body.strip_suffix(&path) else {
+            return source;
+        };
+        if !prefix.is_empty() && !prefix.ends_with(char::is_whitespace) {
+            return source;
         }
+        body = prefix.trim_end();
     }
-    if let std::borrow::Cow::Owned(t) = &mut text {
-        t.truncate(t.trim_end().len());
-    }
-    (text, images)
+    body
 }
 
-pub(super) fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
+// Older servers include one placeholder per Codex image. Remove only
+// standalone markers accounted for by the image buttons. Keep raw records
+// intact for Copy, Quote and search.
+fn caption(source: &str, count: u8) -> std::borrow::Cow<'_, str> {
+    const MARKER: &str = "[Image attachment]";
+    if count == 0 {
+        return source.into();
+    }
+    if source == "[an image]" {
+        return "".into();
+    }
+    if source.lines().filter(|line| *line == MARKER).count() != usize::from(count) {
+        return source.into();
+    }
+    source
+        .lines()
+        .filter(|line| *line != MARKER)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into()
+}
+
+pub(super) fn display<'a>(
+    c: &'a Chat,
+    entry: &'a Entry,
+) -> (std::borrow::Cow<'a, str>, &'a [Attachment]) {
+    if entry.images > 0 {
+        return (caption(&entry.text, entry.images), &[]);
+    }
+    let key = (entry.offset, entry.index);
+    let Some((_, images)) = c.attached.iter().find(|(k, _)| *k == key) else {
+        return (entry.text.as_str().into(), &[]);
+    };
+    (without_uploads(&entry.text, images).into(), images)
+}
+
+pub(super) fn strip(key: String, prefix: &str, images: &[Attachment], target: &Target) -> El {
+    let mut strip = row().key(key).w_full().min_w(0.).gap(4.).scroll_x();
+    for (i, image) in images.iter().enumerate() {
+        strip = strip.child(tile(&format!("{prefix}/{i}"), image, target, i));
+    }
+    strip
+}
+
+fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
     let target = target.clone();
     let path = image.path.clone();
     let button = ui::chrome_button(key, "", false, move |s, tx| {
@@ -107,6 +149,7 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
         strip = strip.child(
             row()
                 .key(format!("draft-image/{i}"))
+                .w(96.)
                 .items_center()
                 .shrink_by(0.)
                 .fill(color(theme::FIELD))
@@ -138,4 +181,43 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
         );
     }
     strip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markers_require_matching_attachments() {
+        let raw = "Intro\n[Image attachment]\n[Image attachment]\nLast";
+        assert_eq!(caption(raw, 2), "Intro\nLast");
+        assert_eq!(caption(raw, 1), raw);
+        assert_eq!(caption(raw, 0), raw);
+        assert_eq!(caption("[an image]", 1), "");
+        assert_eq!(caption("[an image]", 0), "[an image]");
+        assert_eq!(
+            caption("A literal [Image attachment]", 1),
+            "A literal [Image attachment]"
+        );
+    }
+
+    #[test]
+    fn remove_only_the_complete_appended_suffix() {
+        let images = ["/a.png", "/b c.png"].map(|path| Attachment {
+            path: path.into(),
+            pixels: None,
+        });
+        assert_eq!(
+            without_uploads("Explain /a.png \n/a.png '/b c.png'", &images),
+            "Explain /a.png"
+        );
+        assert_eq!(without_uploads("/a.png '/b c.png'", &images), "");
+        for raw in [
+            "see /a.png",
+            "see /x/a.png '/b c.png'",
+            "quoted /a.png '/b c.png' inside",
+        ] {
+            assert_eq!(without_uploads(raw, &images), raw);
+        }
+    }
 }

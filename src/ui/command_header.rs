@@ -30,13 +30,7 @@ fn report_glyph() -> El {
 }
 
 pub(crate) fn terminal_glyph() -> El {
-    let ink = color(theme::MUTED);
-    let stroke = rune::LineCap::Round;
-    let shape = rune::Shape::new()
-        .line([1., 4.], [5., 8.], 1.5, stroke, ink)
-        .line([5., 8.], [1., 12.], 1.5, stroke, ink)
-        .line([8., 12.], [15., 12.], 1.5, stroke, ink);
-    rune::canvas(shape).size(16., 16.).a11y_hidden()
+    super::controls::action_icon(super::controls::ActionIcon::Terminal, color(theme::MUTED))
 }
 
 pub(super) fn report_button(s: &State, target: &Target, folded: bool) -> El {

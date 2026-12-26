@@ -424,6 +424,8 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         .find(|e| e.images > 0)
         .context("Attachment")?;
     ensure!(image.images == 5);
+    ensure!(attachments::display(c, image).0 == "How does recovery work?",
+        "Image controls should replace server placeholders");
     let key = format!("chat-image/{}/0", image.offset);
     let last = format!("chat-image/{}/4", image.offset);
     ensure!(rt.find(&key).context("First image")?.1 == rt.find(&last).context("Last image")?.1);
@@ -628,6 +630,32 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, &format!("sent-image/{offset}/{index}/0"))?;
     wait(rt, crate::rex_ui::file_loaded).context("Open sent image")?;
     tap(rt, "rex-close")?;
+    tap(rt, "composer-attach-image")?;
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
+        "again.png",
+        std::fs::read(dir.join("history.png"))?,
+    )))?;
+    wait(rt, |s| s.compact_images.contains_key(&target))?;
+    ensure!(rt.state.compact_drafts[&target].text.is_empty());
+    tap(rt, "compact-terminal-send")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.outbox.first().is_some_and(|m| m.delivered)
+    })).context("Rex receipt for image-only message")?;
+    step(rt);
+    ensure!(rt.find("chat-outgoing-image/0/0").is_some());
+    screenshot(rt, &dir.join("pending-image.png"))?;
+    std::fs::write(std::env::var("COLLIE_CHAT_ACK_FILE")?, b"")?;
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.outbox.is_empty() && c.entries.last().is_some_and(|e| e.text.starts_with("Literal reference:"))
+    })).context("Provider acknowledgement for image-only message")?;
+    let c = rt.state.chat.as_ref().unwrap();
+    let literal = c.entries.last().unwrap();
+    let (body, images) = attachments::display(c, literal);
+    ensure!(body == literal.text && images.is_empty(), "A quoted path became an attachment");
+    let sent = c.entries.iter().find(|e| c.ack == Some((e.offset, e.index))).unwrap();
+    let (body, images) = attachments::display(c, sent);
+    ensure!(body.is_empty() && images.len() == 1);
+    screenshot(rt, &dir.join("image-only.png"))?;
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
     println!(

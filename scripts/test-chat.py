@@ -186,6 +186,15 @@ item = record.get("payload", record.get("message"))
 item["content"][0]["text"] = line
 with open(sys.argv[2], 'a') as stream:
     stream.write(json.dumps(record)+'\\n')
+line = input()
+Path(sys.argv[1]+".only").write_text(line)
+while not Path(sys.argv[1]+".ready").exists():
+    time.sleep(0.02)
+item["content"][0]["text"] = line
+with open(sys.argv[2], 'a') as stream:
+    stream.write(json.dumps(record)+'\\n')
+    item["content"][0]["text"] = "Literal reference: " + line
+    stream.write(json.dumps(record)+'\\n')
 time.sleep(40)
 """)
     command = [
@@ -231,6 +240,7 @@ time.sleep(40)
         COLLIE_HQ_URL=url,
         COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
         COLLIE_CHAT_LIVE_PROOF=provider,
+        COLLIE_CHAT_ACK_FILE=str(root / "sent.ready"),
     )
     subprocess.run(
         [app, "--proof", str(captures / provider)], env=env, check=True, timeout=45
@@ -242,6 +252,9 @@ time.sleep(40)
     prompt = shlex.split((root / "sent.image").read_text())
     assert prompt[:-1] == ["Inspect", "this", "image"]
     uploaded = Path(prompt[-1])
+    [only] = shlex.split((root / "sent.only").read_text())
+    assert Path(only).parent == hq / "clipboard-images"
+    assert Path(only).read_bytes() == (captures / provider / "history.png").read_bytes()
     assert uploaded.parent == hq / "clipboard-images"
     assert uploaded.read_bytes() == (captures / provider / "history.png").read_bytes()
 
