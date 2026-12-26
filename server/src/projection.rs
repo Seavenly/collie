@@ -141,8 +141,8 @@ pub fn attention(
         questions.retain(|q| q["kind"] != "reply");
     }
     for item in &mut questions {
+        flags(item, &["asynchronous"]);
         decode(item, &["review", "details"])?;
-        flags(item, &["async_question"]);
     }
     let mut links = rows(
         &db,

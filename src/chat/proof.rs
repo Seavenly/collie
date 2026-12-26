@@ -349,7 +349,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }))?;
     let mut background = question.clone();
     background.id = "background-question".into();
-    background.async_question = true;
+    background.asynchronous = true;
     rt.update(move |s, _| s.attention.questions.push(background));
     ensure!(!guarded(&rt.state));
     rt.update(move |s, _| s.attention.questions.push(question));

@@ -1,5 +1,5 @@
 SELECT q.id, q.agent, q.session, q.block, q.body, q.created, q.kind,
-    (q.kind = 'question' AND q.event_key GLOB 'codex-async:*') AS async_question,
+    q.event_key GLOB 'codex-async:*' AS asynchronous,
     CASE WHEN r.pr IS NULL THEN 'null' ELSE
         json_object('key', r.pr, 'file', r.file, 'find', r.needle)
     END AS review, coalesce(d.value, 'null') AS details

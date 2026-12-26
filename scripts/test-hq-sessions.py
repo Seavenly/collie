@@ -1188,6 +1188,7 @@ Should I start a canary after review?
         emit("PermissionRequest", "b", tool_name="Bash", tool_input=dict(command, description="Retry"))
         assert sorted(q["kind"] for q in prompts()) == ["approval","question","question"]
         assert all("private fixture command" not in q["body"] for q in prompts())
+        assert all(q["asynchronous"] is False for q in prompts())
         approval = next(q for q in prompts() if q["kind"] == "approval")
         def approval_notice():
             return next(event for event in attention()["notifications"] if event["question"] == approval["id"])
@@ -1219,6 +1220,7 @@ Should I start a canary after review?
              tool_input={"questions":[{"title":"Follow up when ready?"}]})
         followup, = prompts()
         assert followup["body"] == "Follow up when ready?"
+        assert followup["asynchronous"] is True
         emit("UserPromptSubmit", "async-turn")
         assert [q["id"] for q in prompts()] == [followup["id"]], "A replayed prompt cleared its open async question"
         emit("Stop", "async-turn")

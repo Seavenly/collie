@@ -52,6 +52,8 @@ with host["open_db"](root) as db:
         VALUES ('w1', 'one', 's', 'b', 'Check', ?, 1, ?)""", (now + 86400, url))
     db.execute("""INSERT INTO waits (id, session, block, note, until, pr, condition)
         VALUES ('w2', 'free', 'b', 'Approval on #1', 0, 'org/repo#1', 'approval')""")
+    db.execute("""INSERT INTO questions (id, agent, session, block, kind, event_key, body, created)
+        VALUES ('async', 'one', 's', 'b', 'question', 'codex-async:thread:1:call', 'Follow up?', ?)""", (now,))
     for index in range(3):
         key = f"q{index}"
         db.execute("""INSERT INTO questions (id, agent, session, block, kind, event_key, body, created)
@@ -85,6 +87,7 @@ def compare():
 
 
 before = compare()
+assert [q["id"] for q in before["questions"] if q["asynchronous"]] == ["async"]
 assert len(before["reports"]) == 1 and len(before["agents"]) == 1
 assert before["notifications"][0]["title"] == "3 questions from Test"
 with host["open_db"](root) as db:

@@ -2998,9 +2998,11 @@ def attention(root, db, background, *, live=False):
     data = {
         "exact_terminal_close": True,
         "terminal_close_preflight": True,
-        "questions": [dict(row, review=json.loads(row["review"]), details=json.loads(row["details"]))
+        "questions": [dict(row, asynchronous=bool(row["asynchronous"]),
+                           review=json.loads(row["review"]), details=json.loads(row["details"]))
                       for row in db.execute("""
             SELECT q.id, q.agent, q.session, q.block, q.body, q.created, q.kind,
+                q.event_key GLOB 'codex-async:*' AS asynchronous,
                 CASE WHEN r.pr IS NULL THEN 'null' ELSE
                     json_object('key', r.pr, 'file', r.file, 'find', r.needle)
                 END AS review, coalesce(d.value, 'null') AS details

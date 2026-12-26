@@ -2158,7 +2158,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     rt.update(|s, _| {
         s.attention.questions.push(collie::hq::Question {
-            async_question: false,
+            asynchronous: false,
             id: "other-task".into(),
             target: collie::backend::Target {
                 session: "session:demo".into(),
@@ -10211,7 +10211,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     ] {
         rt.update(|s, _| {
             s.attention.questions.push(collie::hq::Question {
-                async_question: false,
+                asynchronous: false,
                 id: format!("split-fixture-{kind}"),
                 agent: None,
                 target: right_target.clone(),

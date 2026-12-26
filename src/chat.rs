@@ -571,7 +571,7 @@ pub(crate) fn blocking(s: &State) -> Option<&hq::Question> {
                 && !q.decision().is_some_and(|d| d.state == "answered")
         })
         // A background question must never mask a real terminal prompt.
-        .min_by_key(|q| (q.kind != "approval", q.async_question, q.decision().is_some(), q.created))
+        .min_by_key(|q| (q.kind != "approval", q.asynchronous, q.decision().is_some(), q.created))
 }
 
 /// A structured provider prompt may interpret Return as permission. Never
@@ -579,7 +579,7 @@ pub(crate) fn blocking(s: &State) -> Option<&hq::Question> {
 pub(crate) fn guarded(s: &State) -> bool {
     blocking(s).is_some_and(|q| {
         q.decision().is_none()
-            && (q.kind == "approval" || (q.kind == "question" && !q.async_question))
+            && (q.kind == "approval" || (q.kind == "question" && !q.asynchronous))
     })
 }
 

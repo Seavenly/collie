@@ -373,7 +373,7 @@ pub struct Question {
     /// Only a server that knows the originating hook can opt out of
     /// prompt interception. Older servers keep the conservative behavior.
     #[serde(default)]
-    pub async_question: bool,
+    pub asynchronous: bool,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(flatten)]

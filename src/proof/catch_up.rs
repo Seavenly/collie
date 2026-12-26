@@ -177,6 +177,38 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.attention.questions.pop();
     });
     step(rt);
+    let decision = rt.state.attention.questions[0].clone();
+    rt.update(|s, _| {
+        let agent = &mut s.attention.agents[0];
+        agent.provider = collie::hq::Provider::Codex;
+        agent.phase = collie::hq::AgentPhase::Working;
+        s.attention.questions[0] = serde_json::from_value(json!({
+            "id":"follow-up","kind":"question","session":target.session,"block":target.block,
+            "agent":"sync","body":"Which approach do you prefer?","asynchronous":true
+        })).unwrap();
+    });
+    step(rt);
+    laptop_scale(rt, false);
+    rt.set_viewport((412., 800.), 1.);
+    step(rt);
+    tap(rt, "mobile-sessions")?;
+    for _ in 0..24 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("async-working.png"))?;
+    visible_controls(rt, &[&ring, &cue])?;
+    rt.update(|s, _| s.attention.agents[0].phase = collie::hq::AgentPhase::Done);
+    step(rt);
+    visible_controls(rt, &[&diamond, &cue])?;
+    rt.update(|s, _| {
+        s.attention.agents[0].phase = collie::hq::AgentPhase::Working;
+        s.attention.questions[0].asynchronous = false;
+    });
+    step(rt);
+    visible_controls(rt, &[&diamond, &cue])?;
+    tap(rt, "close-compact-drawer")?;
+    laptop_scale(rt, true);
+    rt.update(|s, _| s.attention.questions[0] = decision);
     for provider in [collie::hq::Provider::Claude, collie::hq::Provider::Codex] {
         rt.update(|s, _| {
             let agent = &mut s.attention.agents[0];
