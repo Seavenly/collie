@@ -2601,6 +2601,12 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if event.is_command('f') {
+        if !workspace_overlay_open(s) && crate::chat::can_find(s) {
+            if !tx.key_repeat() {
+                crate::chat::find(s, tx);
+            }
+            return true;
+        }
         if s.review.open
             && (crate::terminal::search::open_review(s, tx) || crate::review_ui::focus_find(s, tx))
         {

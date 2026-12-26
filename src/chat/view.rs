@@ -424,6 +424,9 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         .radius(5.)
         .fill(color(theme::FIELD))
         .on_edit(|s: &mut State| &mut s.chat.as_mut().unwrap().query)
+        .on_input_key(|s, event, tx| {
+            event.key == rune::Key::Escape && event.mods == Default::default() && back(s, tx)
+        })
         .on_input_change(|s: &mut State, tx| {
             if let Some(c) = &mut s.chat {
                 c.reset_index(tx)
@@ -530,13 +533,7 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         "Find in chat",
         ActionIcon::Search,
         touch,
-        |s, tx| {
-            if let Some(c) = &mut s.chat {
-                c.search = true;
-                c.reset_index(tx);
-                tx.focus_when_shown(QUERY, false);
-            }
-        },
+        find,
     ));
     bar
 }

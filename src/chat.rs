@@ -149,6 +149,26 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     }
 }
 
+pub(crate) fn can_find(s: &State) -> bool {
+    (visible(s) || s.chat.as_ref().is_some_and(|c| c.archive && reader(s).is_some()))
+        && !viewer_open(s)
+}
+
+pub(crate) fn find(s: &mut State, tx: &mut Tx) {
+    if !can_find(s) {
+        return;
+    }
+    if let Some(c) = &mut s.chat {
+        if !c.search {
+            c.panel = Panel::None;
+            c.search = true;
+            c.reset_index(tx);
+        }
+        c.query.set_selection(0, c.query.text.len());
+        tx.focus_when_shown(QUERY, false);
+    }
+}
+
 pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     let archive = s.chat.as_ref().is_some_and(|c| c.archive);
     if !visible(s) && !archive {

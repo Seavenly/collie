@@ -317,7 +317,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             ],
         );
     }
-    let find = || shortcut("Find in terminal output", format!("{PRIMARY}F"));
+    let find = || {
+        let title = if crate::chat::can_find(s) { "Find in chat" } else { "Find in terminal output" };
+        shortcut(title, format!("{PRIMARY}F"))
+    };
     let font = || {
         shortcut(
             "Adjust or reset terminal text",

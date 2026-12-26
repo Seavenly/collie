@@ -909,7 +909,14 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             }
         }
     }
-    if online && terminal_commands && s.snapshot.frame.is_some() {
+    if terminal_commands && crate::chat::can_find(s) {
+        commands.push(command(
+            "find-chat",
+            "Find in chat",
+            "search messages prompts conversation",
+            crate::chat::find,
+        ));
+    } else if online && terminal_commands && s.snapshot.frame.is_some() {
         commands.push(command(
             "find-output",
             "Find in terminal output",
@@ -1262,6 +1269,7 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
         "sidebar" if command => alternate("S"),
         "inspector" if command => primary("I"),
         "tab-scope" if command => alternate("T"),
+        "find-chat" => primary("F"),
         "find-output" if terminal => primary("F"),
         "split-right" if terminal => primary("D"),
         "split-down" if terminal => alternate("D"),

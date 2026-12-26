@@ -1069,8 +1069,9 @@ Choose **Start new tasks in Chat** in the palette or Chat menu to change
 the default. Opening a completion notification takes you to the latest
 reply. In Archive, **Read chat** opens the retained log without resuming it.
 
-- **Find** shows a timeline of prompts. Type to search messages and tool
-  output across the log. Continue the search in batches on long sessions.
+- **Find** (Ctrl+Shift+F or ⌘F) shows a timeline of prompts. Type to search
+  messages, tool names and output. Clear the query to return to prompts.
+  Continue the search in batches on long sessions.
   Select a result to jump there. **Latest** returns to the live end.
 - Expand a tool to inspect its input, patch or output. Choose **Hide tools**
   in the Chat menu to keep only failures visible. Tap the activity ring for

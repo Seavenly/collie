@@ -90,7 +90,9 @@ pub(crate) fn focus_origin<'a>(s: &'a State, key: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
-    if crate::chat::visible(s) { s.chat = None; }
+    if crate::chat::visible(s) {
+        crate::chat::toggle(s, tx);
+    }
     if let Some(target) = super::input_target(s) {
         let visit = TerminalVisit::capture(s, target);
         open_target(s, tx, RoutedTerminal::Main(visit));

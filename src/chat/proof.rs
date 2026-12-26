@@ -219,6 +219,17 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     screenshot(&mut rt, &dir.join("chat-search-deep.png"))?;
     ensure!(rt.state.compact_drafts[&target].text == "Keep my notes");
     tap(&mut rt, "chat-search-done")?;
+    rt.key(crate::proof::app_chord('f'));
+    step(&mut rt);
+    ensure!(rt.find(QUERY).is_some() && visible(&rt.state), "Find shortcut left Chat");
+    ensure!(rt.state.chat.as_ref().unwrap().query.text == "focused checks");
+    rt.ime(rune::Ime::Commit("updated".into()));
+    step(&mut rt);
+    ensure!(rt.state.chat.as_ref().unwrap().query.text == "updated");
+    ensure!(rt.state.compact_drafts[&target].text == "Keep my notes");
+    rt.key(rune::Key::Escape.into());
+    step(&mut rt);
+    ensure!(rt.find("chat-find").is_some(), "Escape should return to Chat");
     rt.update(|_, tx| tx.scroll_to_bottom_instant(LOG));
     for _ in 0..6 {
         step(&mut rt);
@@ -345,6 +356,13 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     ensure!(rt.find("chat-archive-close").is_some());
     screenshot(&mut rt, &dir.join("chat-archive.png"))?;
+    rt.key(crate::proof::app_chord('f'));
+    step(&mut rt);
+    ensure!(rt.find(QUERY).is_some(), "Find inside the archive");
+    rt.key(rune::Key::Escape.into());
+    step(&mut rt);
+    ensure!(rt.find("chat-archive-close").is_some() && rt.find(QUERY).is_none(),
+        "Escape should leave the archive open");
     message_actions(&mut rt, "chat-message/1/0", true)?;
     ensure!(rt.find("context-menu-item-chat-quote").is_none());
     tap(&mut rt, "context-menu-item-chat-copy")?;
