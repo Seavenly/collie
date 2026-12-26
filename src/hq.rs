@@ -370,6 +370,10 @@ impl Provider {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Question {
     pub id: String,
+    /// Only a server that knows the originating hook can opt out of
+    /// prompt interception. Older servers keep the conservative behavior.
+    #[serde(default)]
+    pub async_question: bool,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(flatten)]

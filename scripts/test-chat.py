@@ -236,6 +236,13 @@ time.sleep(40)
             "INSERT INTO agent_activity VALUES(?, 'working', 'test', 2, ?)",
             (task, int(time.time())),
         )
+        if provider == "codex":
+            db.execute(
+                """INSERT INTO questions(id,session,block,event_key,body,created,kind,agent)
+                   VALUES ('async-test',?,?,?, 'Choose the build contents', ?, 'question', ?)""",
+                (created["session_id"], created["initial_windows"][0]["block_ids"][0],
+                 f"codex-async:{native}:turn:fixture", int(time.time()), task),
+            )
     env.update(
         COLLIE_HQ_URL=url,
         COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
@@ -261,7 +268,7 @@ time.sleep(40)
 
 if __name__ == "__main__":
     app, server, captures = (Path(s).resolve() for s in sys.argv[1:])
-    for provider in ("claude", "codex"):
+    for provider in ("codex", "claude"):
         with (
             tempfile.TemporaryDirectory(prefix="collie-chat-") as directory,
             ExitStack() as stack,

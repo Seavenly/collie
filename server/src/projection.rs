@@ -142,6 +142,7 @@ pub fn attention(
     }
     for item in &mut questions {
         decode(item, &["review", "details"])?;
+        flags(item, &["async_question"]);
     }
     let mut links = rows(
         &db,

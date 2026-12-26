@@ -1105,7 +1105,11 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   When a report is available, choose
   **Task report** from the Chat menu to preview it.
 - Delivery to Rex and a matching prompt in the provider log are separate
-  confirmations. Collie never automatically resends an uncertain message.
+  confirmations. A terminal glyph means Rex has the message. The check
+  mark means the provider recorded it. Collie never automatically resends
+  an uncertain message. With an updated server, you can send a message
+  while a Codex background question is open. A synchronous prompt or
+  permission request still intercepts Send and preserves your draft.
   The square **Stop** button sends Escape to the working agent.
 - Use the existing decision editor for Collie questions. **Answer approvals
   in Chat** opts this task into one-time approval or denial while Chat is

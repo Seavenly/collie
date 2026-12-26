@@ -31,6 +31,8 @@ questions already captured by a native prompt. Keep working where possible.
 Collie Chat can answer a live provider permission request once when the
 user opts in. Leave approval to the user in Chat or Terminal. Never turn a
 permission request into a decision or send approval keys on the user's behalf.
+Codex background questions can remain visible while the user sends other
+messages. Treat only a clear answer as a response to an open question.
 
 Give enough context for someone returning from another session. Explain
 the current behavior, stakes, tradeoffs and reason for your recommendation.

@@ -97,8 +97,18 @@ pub(super) fn display<'a>(
     (without_uploads(&entry.text, images).into(), images)
 }
 
+// Equal bases divide spare space evenly. Once the row can no longer
+// accommodate all the buttons, preserve their hit areas and scroll.
+pub(super) fn preview_row() -> El {
+    row().w_full().min_w(0.).gap(4.).scroll_x()
+}
+
+pub(super) fn preview_cell(button: El) -> El {
+    button.w(48.).min_w(48.).grow(1.).shrink_by(0.)
+}
+
 pub(super) fn strip(key: String, prefix: &str, images: &[Attachment], target: &Target) -> El {
-    let mut strip = row().key(key).w_full().min_w(0.).gap(4.).scroll_x();
+    let mut strip = preview_row().key(key);
     for (i, image) in images.iter().enumerate() {
         strip = strip.child(tile(&format!("{prefix}/{i}"), image, target, i));
     }
@@ -117,16 +127,16 @@ fn tile(key: &str, image: &Attachment, target: &Target, i: usize) -> El {
     })
     .label(format!("Preview image {}", i + 1))
     .help("Preview image")
-    .size(52., 44.)
+    .h(44.)
     .px(0.)
     .center()
     .shrink_by(0.)
     .fill(color(theme::FIELD))
     .preserve_focus_on_press(true);
-    match &image.pixels {
-        Some(p) => button.child(col().size(48., 40.).pixels_fit(p, rune::SurfaceFit::Fit)),
+    preview_cell(match &image.pixels {
+        Some(p) => button.child(col().w_full().h(40.).pixels_fit(p, rune::SurfaceFit::Fit)),
         None => button.child(ui::image_glyph()),
-    }
+    })
 }
 
 pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
@@ -149,7 +159,9 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
         strip = strip.child(
             row()
                 .key(format!("draft-image/{i}"))
-                .w(96.)
+                .w(92.)
+                .min_w(92.)
+                .grow(1.)
                 .items_center()
                 .shrink_by(0.)
                 .fill(color(theme::FIELD))

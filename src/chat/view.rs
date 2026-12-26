@@ -389,7 +389,7 @@ fn message(
         });
     if user {
         let strip = if e.images > 0 {
-            Some(images::view(c, e, touch))
+            Some(images::view(c, e, touch).key(format!("chat-images/{}/{}", key.0, key.1)))
         } else if let Some(target) = c.target.as_ref().filter(|_| !previews.is_empty()) {
             Some(attachments::strip(
                 format!("chat-attached-preview/{}/{}", key.0, key.1),

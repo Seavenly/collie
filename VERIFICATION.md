@@ -102,6 +102,12 @@ scroll back across several pages and jump to Latest. Check selection, links,
 a disconnected host, a replaced transcript and switching between hosts
 with identically named tasks. Verify that an outstanding permission prompt
 receives no text from Chat and that a stale retry cannot cross tasks.
+The Codex fixture keeps an asynchronous question open across actual sends.
+Verify that a simultaneous synchronous prompt takes precedence. Check the
+image row with one, three, five and eight attachments. Buttons should fill
+the row evenly and scroll when needed. Check image-only sends while the
+fixture withholds acknowledgement, then verify the caption and thumbnail
+after acknowledgement. A later literal reference must remain readable.
 
 Use `--spaces` to check rename, cancel, protected and untracked Spaces, and
 empty and shell-only removal. For tracked agents run the following with a

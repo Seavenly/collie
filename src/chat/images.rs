@@ -177,7 +177,7 @@ fn open(s: &mut State, offset: u64, index: u8, count: u8, tx: &mut Tx) {
 }
 
 pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
-    let mut strip = rune::row().w_full().min_w(0.).gap(4.).scroll_x();
+    let mut strip = attachments::preview_row();
     let offset = e.offset;
     let count = e.images;
     for index in 0..count {
@@ -199,10 +199,8 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
         )
         .label(&label)
         .help(&label)
-        .shrink_by(0.)
         .h(44.)
-        .w(if count > 1 { 54. } else { 44. })
-        .px(8.)
+        .px(3.)
         .center()
         .fill(color(theme::FIELD));
         let mut icon = rune::row()
@@ -213,7 +211,7 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
             icon = icon.child(crate::ui::label((index + 1).to_string()));
         }
         button = button.child(icon);
-        strip = strip.child(button);
+        strip = strip.child(attachments::preview_cell(button));
     }
     strip
 }

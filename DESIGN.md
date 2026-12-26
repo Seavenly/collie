@@ -390,7 +390,10 @@ Reserve monospace for code, patches and tool data.
 
 Keep attached images separate from editable text. Give each draft thumbnail
 its own preview and remove targets. Group transcript images in one horizontal
-strip with a numbered icon for each. Load only the selected image. Use the
+strip with a numbered icon for each. Divide the full row evenly, including
+when there is only one image. Scroll horizontally only when fitting all
+images would shrink a touch target below its minimum size. Keep the remove
+action next to its draft image. Load only the selected image. Use the
 full-window reader and keep adjacent images one tap away. Its download
 control saves the original attachment and stays available even if the image
 exceeds the preview dimensions. Closing a preview

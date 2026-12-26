@@ -97,9 +97,34 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.pointer_move(0., 0.);
     let original_theme = rt.state.command.interface_theme();
     let original_entries = rt.state.chat.as_ref().unwrap().entries.clone();
+    for (width, count) in [(412., 1u8), (412., 3), (412., 5), (256., 8), (1380., 3)] {
+        rt.set_viewport((width, 820.), 1.);
+        rt.update(|s, tx| {
+            let c = s.chat.as_mut().unwrap();
+            c.entries[0].images = count;
+            tx.scroll_to_instant(LOG, 0., 0.);
+        });
+        for _ in 0..6 {
+            step(&mut rt);
+        }
+        screenshot(&mut rt, &dir.join(format!("chat-images-{width}-{count}.png")))?;
+        let tree = rt.elements();
+        let rect = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect).context("Image layout");
+        let strip = rect("chat-images/0/0")?;
+        let first = rect("chat-image/0/0")?;
+        let last = rect(&format!("chat-image/0/{}", count - 1))?;
+        ensure!(first[2] >= 44. && first[3] >= 44. && (first[2] - last[2]).abs() <= 1.,
+            "Equal, usable image buttons: {first:?}, {last:?}");
+        let expected = strip[2].max(52. * f32::from(count) - 4.);
+        ensure!((last[0] + last[2] - first[0] - expected).abs() <= 2.,
+            "Image buttons should fill {strip:?}: {first:?} to {last:?}");
+    }
+    rt.set_viewport((412., 820.), 1.);
     rt.update(|s,tx| {
         let c = s.chat.as_mut().unwrap();
         c.entries.retain(|e| matches!(e.kind,Kind::User|Kind::Assistant));
+        c.entries[0].images = 0;
         c.entries[1].text = "### Upload recovery\n\n**Resume from the confirmed byte.** The *only change* lives in `src/worker/upload.rs`. Run `cargo test upload` to verify it.\n\n```rust\nfn resume(bytes: u64) -> u64 {\n    // Skip the saved prefix\n    bytes.max(0)\n}\n```\n\n```diff\n-let start = 0;\n+let start = confirmed;\n```\n\nSee the [recovery notes](https://example.com/recovery) for details.".into();
         tx.scroll_to_bottom_instant(LOG);
     });
@@ -318,6 +343,17 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         rt.find("chat-tool/10/0").is_some()
             && rt.state.chat.as_ref().unwrap().expanded.contains(&(10, 0))
     );
+    let question: hq::Question = serde_json::from_value(serde_json::json!({
+        "id":"sync-question","agent":"chat-demo","session":target.session,"block":target.block,
+        "kind":"question","body":"Choose a target"
+    }))?;
+    let mut background = question.clone();
+    background.id = "background-question".into();
+    background.async_question = true;
+    rt.update(move |s, _| s.attention.questions.push(background));
+    ensure!(!guarded(&rt.state));
+    rt.update(move |s, _| s.attention.questions.push(question));
+    ensure!(guarded(&rt.state) && blocking(&rt.state).unwrap().id == "sync-question");
     let approval = serde_json::from_value(serde_json::json!({
         "id":"test-permission","agent":"chat-demo","session":target.session,"block":target.block,
         "kind":"approval","body":"Allow this command?"
@@ -591,7 +627,13 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Please verify recovery.".into()));
     step(rt);
+    if provider == "codex" {
+        ensure!(rt.find("chat-request").is_some() && ready(&rt.state));
+        screenshot(rt, &dir.join("open-question.png"))?;
+    }
     tap(rt, "compact-terminal-send")?;
+    ensure!(rt.state.chat.as_ref().is_some_and(|c| c.panel == Panel::None && !c.outbox.is_empty()),
+        "Send was redirected to a question instead of submitting the draft");
     wait(rt, |s| {
         s.chat.as_ref().is_some_and(|c| {
             c.entries
