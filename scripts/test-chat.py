@@ -110,6 +110,17 @@ def run(app, server, captures, provider, root, stack):
     parts = prompt["payload" if provider == "codex" else "message"]["content"]
     parts.extend([parts[-1]] * 4)
     if provider == "codex":
+        # Codex CLI wraps clipboard images in input_text metadata.
+        caption, *images = parts
+        parts.clear()
+        for i, block in enumerate(images, 1):
+            parts.extend([
+                {"type": "input_text", "text": f'<image name=[Image #{i}] path="/tmp/codex-clipboard-test{i}.png">'},
+                block,
+                {"type": "input_text", "text": "</image>"},
+            ])
+        caption["text"] = " ".join(f"[Image #{i}]" for i in range(1, 6)) + " " + caption["text"]
+        parts.append(caption)
         delegated = [
             {
                 "type": "response_item",

@@ -61,6 +61,32 @@ pub(super) fn without_uploads<'a>(source: &'a str, images: &[Attachment]) -> &'a
     body
 }
 
+// Codex CLI puts metadata in text blocks on each side of the binary
+// part. Strip only a complete, numbered wrapper tied to an actual image.
+// Its temporary path is never a download source.
+fn codex_caption(mut source: &str, count: u8) -> Option<&str> {
+    for index in 1..=count {
+        let prefix = format!("<image name=[Image #{index}] path=\"");
+        let header = source.strip_prefix(&prefix)?;
+        let (path, rest) = header.split_once("\">\n[Image attachment]\n</image>")?;
+        if path.is_empty() || path.contains(['\n', '\r', '"']) {
+            return None;
+        }
+        source = rest.trim_start();
+    }
+    for index in 1..=count {
+        let label = format!("[Image #{index}]");
+        let Some(rest) = source.strip_prefix(&label) else {
+            break;
+        };
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            break;
+        }
+        source = rest.trim_start();
+    }
+    Some(source)
+}
+
 // Older servers include one placeholder per Codex image. Remove only
 // standalone markers accounted for by the image buttons. Keep raw records
 // intact for Copy, Quote and search.
@@ -68,6 +94,9 @@ fn caption(source: &str, count: u8) -> std::borrow::Cow<'_, str> {
     const MARKER: &str = "[Image attachment]";
     if count == 0 {
         return source.into();
+    }
+    if let Some(text) = codex_caption(source, count) {
+        return text.into();
     }
     if source == "[an image]" {
         return "".into();
@@ -83,18 +112,97 @@ fn caption(source: &str, count: u8) -> std::borrow::Cow<'_, str> {
         .into()
 }
 
+// Terminal paste places the reference before the caption. Chat appends it.
+// On a later visit only recover complete Collie upload tokens at either edge.
+// They are links, never permission to fetch a path while rendering history.
+fn upload_path(token: &str) -> Option<&str> {
+    let path = token
+        .strip_prefix('\'')
+        .and_then(|t| t.strip_suffix('\''))
+        .unwrap_or(token);
+    let (root, name) = path.rsplit_once("/clipboard-images/collie-image-")?;
+    let id = name.strip_suffix(".png")?;
+    (root.starts_with('/')
+        && !root.split('/').any(|part| matches!(part, "." | ".."))
+        && !root.contains(char::is_control)
+        && id.len() == 32
+        && id.bytes().all(|c| c.is_ascii_hexdigit()))
+    .then_some(path)
+}
+
+fn historical(mut text: &str) -> (&str, Vec<Attachment>) {
+    let mut images = Vec::new();
+    if !text.contains("/clipboard-images/collie-image-") {
+        return (text, images);
+    }
+    while images.len() < 24 {
+        let token = text.split_whitespace().next().unwrap_or("");
+        let Some(path) = upload_path(token.trim_end_matches('.')) else {
+            break;
+        };
+        images.push(Attachment {
+            path: path.into(),
+            pixels: None,
+        });
+        text = text[token.len()..].trim_start();
+    }
+    let first = images.len();
+    while images.len() < 24 {
+        let Some(token) = text.split_whitespace().next_back() else {
+            break;
+        };
+        let Some(path) = upload_path(token) else {
+            break;
+        };
+        let Some(body) = text.strip_suffix(token) else {
+            break;
+        };
+        if body.trim_end().ends_with(':') || body.starts_with('>') {
+            break;
+        }
+        images.push(Attachment {
+            path: path.into(),
+            pixels: None,
+        });
+        text = body.trim_end();
+    }
+    images[first..].reverse();
+    (text, images)
+}
+
+pub(super) fn copy_text(entry: &Entry) -> std::borrow::Cow<'_, str> {
+    let body = caption(&entry.text, entry.images);
+    if entry.images > 0 && body.is_empty() {
+        return "[Image attachment]".into();
+    }
+    body
+}
+
 pub(super) fn display<'a>(
     c: &'a Chat,
     entry: &'a Entry,
-) -> (std::borrow::Cow<'a, str>, &'a [Attachment]) {
+) -> (
+    std::borrow::Cow<'a, str>,
+    std::borrow::Cow<'a, [Attachment]>,
+) {
     if entry.images > 0 {
-        return (caption(&entry.text, entry.images), &[]);
+        return (
+            caption(&entry.text, entry.images),
+            std::borrow::Cow::Borrowed(&[]),
+        );
     }
     let key = (entry.offset, entry.index);
     let Some((_, images)) = c.attached.iter().find(|(k, _)| *k == key) else {
-        return (entry.text.as_str().into(), &[]);
+        if entry.kind == collie_protocol::chat::Kind::User && !c.archive {
+            let (body, links) = historical(&entry.text);
+            return (body.into(), links.into());
+        }
+        return (entry.text.as_str().into(), std::borrow::Cow::Borrowed(&[]));
     };
-    (without_uploads(&entry.text, images).into(), images)
+    (
+        without_uploads(&entry.text, images).into(),
+        images.as_slice().into(),
+    )
 }
 
 // Equal bases divide spare space evenly. Once the row can no longer
@@ -198,6 +306,39 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_uploads_are_links_only_at_message_boundaries() {
+        let path = "/home/demo/.local/state/collie-hq/clipboard-images/collie-image-0123456789abcdef0123456789abcdef.png";
+        for value in [format!("{path}. Check this"), format!("Check this {path}")] {
+            let (body, images) = historical(&value);
+            assert_eq!(body, "Check this");
+            assert_eq!(images[0].path, path);
+            assert!(images[0].pixels.is_none());
+        }
+        for raw in [
+            format!("Literal reference: {path}"),
+            format!("Read {path} tomorrow"),
+            format!("> {path}"),
+            format!("{path}.bak"),
+            format!("/../{path}"),
+        ] {
+            assert!(historical(&raw).1.is_empty());
+        }
+    }
+
+    #[test]
+    fn codex_clipboard_caption_preserves_user_text() {
+        let header = "<image name=[Image #1] path=\"/tmp/codex-clipboard-test.png\">\n[Image attachment]\n</image>";
+        let raw = format!("{header}\n[Image #1] See [Image #1] for details.");
+        assert_eq!(caption(&raw, 1), "See [Image #1] for details.");
+        assert_eq!(caption(&raw, 0), raw);
+        assert_eq!(caption(header, 1), "");
+        assert_eq!(
+            caption("Explain <image> and [Image #1]", 1),
+            "Explain <image> and [Image #1]"
+        );
+    }
 
     #[test]
     fn markers_require_matching_attachments() {

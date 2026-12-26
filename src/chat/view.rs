@@ -228,7 +228,7 @@ fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &
             Some("chat-quote") if !c.archive => quote(s, key, selected.as_deref(), tx),
             Some("chat-copy") => command_ui::navigation::copy_and_announce(
                 tx,
-                selected.unwrap_or_else(|| e.text.clone()),
+                selected.unwrap_or_else(|| attachments::copy_text(e).into_owned()),
                 "Copied",
             ),
             _ => {}
@@ -320,8 +320,7 @@ fn message(
         label.push_str(" · Confirmed");
     }
     // A path sent through Rex can appear as plain text in the transcript.
-    // Only substitute thumbnails this visit already owns. Never read paths
-    // supplied by transcript text. Copy and Quote keep the original prompt.
+    // Reuse local thumbnails. Historical links load only on explicit tap.
     let (prompt, previews) = attachments::display(c, e);
     let content = || {
         let mut markdown = rune_kit::Markdown::new(prompt.as_ref());
@@ -394,7 +393,7 @@ fn message(
             Some(attachments::strip(
                 format!("chat-attached-preview/{}/{}", key.0, key.1),
                 &format!("sent-image/{}/{}", key.0, key.1),
-                previews,
+                &previews,
                 target,
             ))
         } else {

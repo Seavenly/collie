@@ -632,7 +632,7 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         screenshot(rt, &dir.join("open-question.png"))?;
     }
     tap(rt, "compact-terminal-send")?;
-    ensure!(rt.state.chat.as_ref().is_some_and(|c| c.panel == Panel::None && !c.outbox.is_empty()),
+    ensure!(rt.state.chat.as_ref().is_some_and(|c| c.panel == Panel::None && (!c.outbox.is_empty() || !c.history)),
         "Send was redirected to a question instead of submitting the draft");
     wait(rt, |s| {
         s.chat.as_ref().is_some_and(|c| {

@@ -539,7 +539,8 @@ fn quote(s: &mut State, key: (u64, u32), selection: Option<&str>, tx: &mut Tx) {
     let Some(entry) = c.entries.iter().find(|e| (e.offset, e.index) == key) else {
         return;
     };
-    let source = selection.unwrap_or(&entry.text);
+    let body = attachments::copy_text(entry);
+    let source = selection.unwrap_or(&body);
     let quote = source
         .lines()
         .map(|line| format!("> {line}"))
