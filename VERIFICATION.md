@@ -16,9 +16,10 @@ for proof in TAB_COUNTS FOLDED_TERMINAL RESPONSIVE; do
 done
 ```
 
-Compare the `tab-counts-*.png` captures for placement above each sidebar,
-including Epic's two columns and Command's narrow rail. Check that the tabs
-stay in the same place across the four drawers at each compact width.
+Check the top bar in `tab-counts-*.png` and `workspace-docked.png`. The tabs
+should stay visible with the left panel hidden. Below the docking width,
+check that the tabs sit directly under the left drawer title in all four
+workspaces, with the divider below them.
 
 ## 0.2.208 - Fold sizing, task actions and background reads
 

@@ -1700,8 +1700,10 @@ pub(super) fn view(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
-            if !s.today.rail.layout(width) {
+        .on_layout_tx(|s: &mut State, [_, _, width, height], tx| {
+            let width_changed = s.today.rail.layout(width);
+            let height_changed = s.today.triage_size.layout(height);
+            if !width_changed && !height_changed {
                 tx.live_only();
             }
         });
@@ -1768,11 +1770,6 @@ pub(super) fn view(
                 .child(triage().w_full().h(triage_height(s)))
         }
         .key("today-rail")
-        .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
-            if !s.today.triage_size.layout(height) {
-                tx.live_only();
-            }
-        })
         .w(rail_width)
         .h_full()
         .min_h(0.0)
@@ -1834,10 +1831,7 @@ pub(super) fn view(
             short_landscape,
         ));
     }
-    workspace
-        .child(crate::ui::workspace_sidebar(s, rail_width(s), touch_controls, rail()))
-        .child(resize_handle())
-        .child(terminal())
+    workspace.child(rail()).child(resize_handle()).child(terminal())
 }
 
 #[cfg(feature = "desktop")]

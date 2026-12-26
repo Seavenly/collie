@@ -4630,10 +4630,13 @@ pub fn view(
             });
     }
     if s.review.queue_visible() {
-        let width = sizing::width(s);
-        let queue = crate::ui::workspace_pane(queue::view(s, width, touch_controls, false));
         layout = layout
-            .child(crate::ui::workspace_sidebar(s, width, touch_controls, queue))
+            .child(crate::ui::workspace_pane(queue::view(
+                s,
+                sizing::width(s),
+                touch_controls,
+                false,
+            )))
             .child(sizing::handle());
     }
     layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls, PatchSpace::default())))

@@ -665,7 +665,7 @@ impl CommandView {
         self.preferences.interface_theme
     }
 
-    fn set_interface_theme(s: &mut State, theme: crate::theme::Theme, tx: &mut Tx) {
+    pub(crate) fn set_interface_theme(s: &mut State, theme: crate::theme::Theme, tx: &mut Tx) {
         if s.command.interface_theme() != theme {
             Self::change(s, move |prefs| prefs.interface_theme = theme);
             tx.announce(format!("{} theme", theme.name()), rune::LiveRegion::Polite);

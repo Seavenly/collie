@@ -8,6 +8,10 @@ Use disposable state for integration tests. Keep existing profiles, credentials,
 hooks and rollback paths working. Never commit machine settings, signing
 materials or Firebase configuration. Release artifacts must exclude them.
 
+When sharing a local artifact in Collie Chat, verify the file exists and
+link to its absolute `file:///` URI on the task host. Encode spaces and
+other reserved characters so the link works on older clients too.
+
 Track the private release migration in issue #1. After release validation,
 return to issue #2 for the mgmt rollout. Keep compilation off mgmt.
 
