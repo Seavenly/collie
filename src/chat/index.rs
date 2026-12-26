@@ -17,6 +17,7 @@ pub(super) enum Panel {
 #[derive(Default)]
 pub(super) struct Index {
     pub hits: Vec<Entry>,
+    pub cursor: Option<(u64, u32)>,
     pub before: Option<u64>,
     pub error: Option<String>,
     pub pending: Option<hq::chat::Pending>,
@@ -53,6 +54,71 @@ impl Chat {
         tx.wake_after(delay);
         tx.scroll_to_y("chat-index", 0.);
     }
+}
+
+pub(super) fn hit_key((offset, index): (u64, u32)) -> String {
+    format!("chat-hit/{offset}/{index}")
+}
+
+// Rendering and keyboard navigation must agree on order, including in the
+// offline demo where entries stand in for a server-side scan.
+pub(super) fn hits<'a>(c: &'a Chat, demo: bool, mode: &str) -> Vec<&'a Entry> {
+    if !demo {
+        return c.index.hits.iter().collect();
+    }
+    let needle = c.query.text.trim().to_lowercase();
+    c.entries
+        .iter()
+        .rev()
+        .filter(|e| match mode {
+            "prompts" => e.kind == Kind::User,
+            "changes" => e.kind == Kind::Patch,
+            "agents" => e.kind == Kind::Agent,
+            _ => {
+                e.title.to_lowercase().contains(&needle) || e.text.to_lowercase().contains(&needle)
+            }
+        })
+        .collect()
+}
+
+pub(super) fn input_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune::Key;
+    if event.mods != Default::default() {
+        return false;
+    }
+    if event.key == Key::Escape {
+        return back(s, tx);
+    }
+    if !matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+        return false;
+    }
+    let Some(c) = s.chat.as_mut().filter(|c| c.search) else {
+        return false;
+    };
+    let rows = hits(c, s.demo, c.mode().unwrap());
+    if rows.is_empty() {
+        // Never let Return during debounce reach the message composer.
+        return true;
+    }
+    let current = rows
+        .iter()
+        .position(|e| c.index.cursor == Some((e.offset, e.index)));
+    let last = rows.len() - 1;
+    let next = match event.key {
+        Key::Up => current.map_or(last, |i| i.saturating_sub(1)),
+        Key::Down => current.map_or(0, |i| (i + 1).min(last)),
+        _ => {
+            if !tx.key_repeat() {
+                let offset = rows[current.unwrap_or(0)].offset;
+                jump(s, offset, tx);
+            }
+            return true;
+        }
+    };
+    let key = (rows[next].offset, rows[next].index);
+    c.index.cursor = Some(key);
+    tx.scroll_into_view_in("chat-index", hit_key(key));
+    true
 }
 
 pub(super) fn panel(s: &mut State, panel: Panel, tx: &mut Tx) {

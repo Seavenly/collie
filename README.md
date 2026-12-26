@@ -1072,7 +1072,8 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
 - **Find** (Ctrl+Shift+F or ⌘F) shows a timeline of prompts. Type to search
   messages, tool names and output. Clear the query to return to prompts.
   Continue the search in batches on long sessions.
-  Select a result to jump there. **Latest** returns to the live end.
+  Tap a result or use ↑/↓ and Return to jump there. Escape closes Find.
+  **Latest** returns to the live end.
 - Expand a tool to inspect its input, patch or output. Choose **Hide tools**
   in the Chat menu to keep only failures visible. Tap the activity ring for
   elapsed time, running tools and delegated work. **Changes** groups

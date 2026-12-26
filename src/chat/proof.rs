@@ -227,9 +227,27 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     step(&mut rt);
     ensure!(rt.state.chat.as_ref().unwrap().query.text == "updated");
     ensure!(rt.state.compact_drafts[&target].text == "Keep my notes");
+    rt.key(rune::Key::Enter.into());
+    step(&mut rt);
+    ensure!(rt.find(QUERY).is_some(), "Empty results must keep Find open");
     rt.key(rune::Key::Escape.into());
     step(&mut rt);
     ensure!(rt.find("chat-find").is_some(), "Escape should return to Chat");
+    rt.key(crate::proof::app_chord('f'));
+    step(&mut rt);
+    rt.ime(rune::Ime::Commit("upload".into()));
+    step(&mut rt);
+    for key in [rune::Key::Down, rune::Key::Down, rune::Key::Down, rune::Key::Up] {
+        rt.key(key.into());
+        step(&mut rt);
+    }
+    ensure!(rt.state.chat.as_ref().unwrap().index.cursor == Some((5, 0)));
+    screenshot(&mut rt, &dir.join("chat-search-keys.png"))?;
+    rt.key(rune::Key::Enter.into());
+    step(&mut rt);
+    ensure!(rt.find(QUERY).is_none() && rt.state.chat.as_ref().unwrap().expanded.contains(&(5, 0)));
+    ensure!(rt.state.compact_drafts[&target].text == "Keep my notes");
+    tap(&mut rt, "chat-tool/5/0")?;
     rt.update(|_, tx| tx.scroll_to_bottom_instant(LOG));
     for _ in 0..6 {
         step(&mut rt);

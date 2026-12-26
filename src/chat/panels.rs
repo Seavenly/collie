@@ -357,29 +357,8 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
     }
     if let Some(mode) = c.mode() {
         let needle = c.query.text.trim().to_lowercase();
-        let demo: Vec<_> = if s.demo {
-            c.entries
-                .iter()
-                .rev()
-                .filter(|e| match mode {
-                    "prompts" => e.kind == Kind::User,
-                    "changes" => e.kind == Kind::Patch,
-                    "agents" => e.kind == Kind::Agent,
-                    _ => {
-                        e.title.to_lowercase().contains(&needle)
-                            || e.text.to_lowercase().contains(&needle)
-                    }
-                })
-                .collect()
-        } else {
-            vec![]
-        };
         let idx = &c.index;
-        let hits: Vec<_> = if s.demo {
-            demo
-        } else {
-            idx.hits.iter().collect()
-        };
+        let hits = index::hits(c, s.demo, mode);
         if mode == "changes" {
             items = items.child(changes::summary(&hits, a, c.archive, h));
         }
@@ -429,10 +408,19 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         for (n, e) in hits.iter().enumerate() {
             if c.search {
                 let offset = e.offset;
+                let key = (offset, e.index);
+                let selected = idx
+                    .cursor
+                    .map_or(mode == "prompts" && current == Some(n), |k| k == key);
+                let highlight_bg = if selected {
+                    theme::PANEL
+                } else {
+                    theme::SELECTED
+                };
                 let (excerpt, highlight) = search_excerpt(e, &needle);
                 let spans = highlight
                     .map(|range| {
-                        rune::Span::new(range.start, range.end).bg(color(theme::SELECTED), 2.)
+                        rune::Span::new(range.start, range.end).bg(color(highlight_bg), 2.)
                     })
                     .into_iter()
                     .collect::<Vec<_>>();
@@ -441,35 +429,38 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 } else {
                     index::label(e.kind).to_owned()
                 };
-                let selected = mode == "prompts" && current == Some(n);
                 items = items.child(
-                    chrome_button(
-                        &format!("chat-hit/{offset}/{}", e.index),
-                        "",
-                        selected,
-                        move |s, tx| index::jump(s, offset, tx),
-                    )
-                    .label(format!("{tag} · {excerpt}"))
-                    .min_h(h)
-                    .w_full()
-                    .min_w(0.)
-                    .gap(8.)
-                    .py(6.)
-                    .child(
-                        text(tag)
-                            .font(type_scale::metadata())
-                            .color(color(if selected { theme::LINK } else { theme::MUTED })),
-                    )
-                    .child(
-                        text(&excerpt)
-                            .spans(spans)
-                            .font(type_scale::body())
-                            .color(color(theme::TEXT))
-                            .grow(1.)
-                            .min_w(0.)
-                            .wrap_anywhere()
-                            .max_lines(3),
-                    ),
+                    controls::list_item(row(), selected, theme::PANEL)
+                        .key(index::hit_key(key))
+                        .role("option")
+                        .focus_selected(selected)
+                        .press_on_return()
+                        .items_center()
+                        .px(8.)
+                        .children(selected.then(ui::selection_edge))
+                        .on_press_tx(move |s, tx| index::jump(s, offset, tx))
+                        .label(format!("{tag} · {excerpt}"))
+                        .min_h(h)
+                        .w_full()
+                        .min_w(0.)
+                        .gap(8.)
+                        .py(6.)
+                        .child(
+                            text(tag)
+                                .w(if mode == "prompts" { 24. } else { 46. })
+                                .font(type_scale::metadata())
+                                .color(color(if selected { theme::LINK } else { theme::MUTED })),
+                        )
+                        .child(
+                            text(&excerpt)
+                                .spans(spans)
+                                .font(type_scale::body())
+                                .color(color(theme::TEXT))
+                                .grow(1.)
+                                .min_w(0.)
+                                .wrap_anywhere()
+                                .max_lines(3),
+                        ),
                 );
             } else {
                 let result = outputs
@@ -506,6 +497,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 |s, tx| {
                     if let Some(c) = &mut s.chat {
                         c.index.hits.clear();
+                        c.index.cursor = None;
                         c.index.outputs.clear();
                         c.index.paused = false;
                         c.index.due = Some(Instant::now());
@@ -530,8 +522,12 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
             }));
         }
     }
-    col()
-        .key("chat-index")
+    let list = if c.search {
+        col().role("listbox").label("Conversation results")
+    } else {
+        col()
+    };
+    list.key("chat-index")
         .min_w(0.)
         .min_h(0.)
         .grow(1.)

@@ -412,7 +412,7 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         .h(h + 4.)
         .fill(color(theme::PANEL));
     if c.search {
-        let input = controls::search_input(
+        let mut input = controls::search_input(
             &c.query,
             QUERY,
             "Find in chat",
@@ -424,14 +424,15 @@ fn toolbar(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         .radius(5.)
         .fill(color(theme::FIELD))
         .on_edit(|s: &mut State| &mut s.chat.as_mut().unwrap().query)
-        .on_input_key(|s, event, tx| {
-            event.key == rune::Key::Escape && event.mods == Default::default() && back(s, tx)
-        })
+        .on_input_key(index::input_key)
         .on_input_change(|s: &mut State, tx| {
             if let Some(c) = &mut s.chat {
                 c.reset_index(tx)
             }
         });
+        if let Some(cursor) = c.index.cursor {
+            input = input.active_descendant(index::hit_key(cursor));
+        }
         let clear = (!c.query.text.is_empty()).then(|| {
             controls::clear_search("chat-search-clear", QUERY, touch, |s, tx| {
                 if let Some(c) = &mut s.chat {
