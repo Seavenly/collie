@@ -5,6 +5,7 @@ mod cleanup;
 mod clipboard;
 mod commands;
 mod database;
+mod default_space;
 mod diff;
 mod engineering;
 mod epics;
@@ -43,6 +44,7 @@ use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 struct Service {
+    default_space: Arc<std::sync::OnceLock<String>>,
     root: Arc<PathBuf>,
     github: Arc<review::feed::Poller>,
     authorization: HeaderValue,
@@ -72,6 +74,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
     let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))?;
     authorization.set_sensitive(true);
     let service = Service {
+        default_space: Default::default(),
         github: Arc::new(review::feed::Poller::restore(&root)),
         root: Arc::new(root.clone()),
         authorization,
@@ -90,6 +93,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
         waits: Default::default(),
         today: Default::default(),
     };
+    default_space::start(service.root.clone(), service.default_space.clone());
     let feed = attention::Feed::start(service.clone(), root.join("attention.sqlite3"));
     launch::resume::deferred::start(service.root.clone(),feed.clone());
     launch::resume::inbox::start(service.root.clone(),feed.clone());

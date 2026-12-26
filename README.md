@@ -371,20 +371,29 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Open **…** beside a Space in the picker, right-click it or hold it on touch.
    Choose **Rename space**, change its color for this profile, reorder it on
    Rex or choose **Set as default space**.
-   The first Space on each server starts as the default. Collie remembers
-   its ID in this profile through renames and reordering. Other Spaces get
-   small colored labels before task titles, except under Space headings.
+   At startup, Collie Server reuses a Space named **Default** or creates
+   an empty one, even on a host with existing Spaces. It remembers the Rex
+   ID through renames and reordering. Existing agents and shells stay put.
+   Each profile can override the host default. Older profiles adopt the host
+   default on upgrade because they saved automatic and manual choices alike.
+   Use **Set as default space** again to keep a previous preference.
+   Other Spaces get small colored labels before task titles, except under
+   Space headings.
    Changing the default keeps every task in place. If an archived agent’s
    original Space is gone, an updated Collie Server uses the default Space on
    that server when resuming it.
    Choose **Remove space…** and review the counts before confirming. To
-   remove the default Space, choose another default first. Move any untracked
-   agent or background viewer elsewhere first. Collie archives tracked agents
+   remove the default Space, choose another default first. If the host's
+   original Space is gone, the next server startup provisions it again.
+   Move any untracked agent or background viewer elsewhere first.
+   Collie archives tracked agents
    before stopping plain terminals. Running commands are interrupted. If a
    step fails, completed steps remain in effect and you can review the
    remaining panes before retrying. Removal leaves project files alone.
    **+ New space** creates a named space. Turn on **Open a shell** if you want one.
-   With one space selected, **New agent** and **New shell** default to it.
+   With one Space selected, **New agent** and **New shell** default to it.
+   With all or multiple Spaces selected, **New agent** uses the destination
+   host’s default Space, even when you are viewing an agent in another Space.
    Choose a different destination in the launch dialog if needed.
    **Sidebar options** groups the filtered agents by space or by status.
    The same action is available in the command palette.

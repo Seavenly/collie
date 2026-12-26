@@ -601,11 +601,42 @@ module["main"]()
         command = [server, "serve", "--port", "0"]
     else:
         command = service_command + ["serve", "--port", "0"]
+    defaults_test = os.environ.get("COLLIE_TEST_DEFAULT_SPACE")
+    if defaults_test and not server:
+        raise ValueError("Default Space checks require COLLIE_TEST_SERVER.")
+    if defaults_test == "reuse":
+        existing = rpc("session.create", {"label": "Default"})["session_id"]
+    if defaults_test == "existing" or (server and os.environ.get("COLLIE_TEST_REMOVE_SPACE")):
+        existing = rpc("session.create", {"label": "Design"})["session_id"]
     service = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env)
     stack.callback(stop, service)
     url = "http://" + service.stdout.readline().split()[-1]
     token_file = root / "hq" / "token"
     token = token_file.read_text().strip()
+    home = None
+    if server:
+        def default_id():
+            with urlopen(Request(url + "/v1/attention?scope=live",
+                                 headers={"Authorization": f"Bearer {token}"}), timeout=5) as reply:
+                return json.load(reply).get("default_spaces")
+        [home] = eventually(default_id, seconds=5)
+    if defaults_test:
+        def catalog():
+            return {s["session_id"]: s["label"] for s in rpc("session.list", {})["sessions"]}
+        expected = {existing: "Design"} if defaults_test == "existing" else {}
+        if defaults_test == "reuse":
+            assert home == existing
+        assert catalog() == {**expected, home: "Default"}, catalog()
+        assert not rpc("session.list_blocks", {"session_id": home})["blocks"]
+        rpc("session.set_label", {"session_id": home, "label": "Home"})
+        stop(service)
+        service = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env)
+        stack.callback(stop, service)
+        url = "http://" + service.stdout.readline().split()[-1]
+        assert eventually(default_id) == [home]
+        assert catalog() == {**expected, home: "Home"}, catalog()
+        print("PASS Default Space on", defaults_test, "host and restart after rename")
+        return
     proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
                      COLLIE_HQ_TOKEN_FILE=str(token_file), XDG_CONFIG_HOME=str(root / "proof-config"))
     if sys.platform == "darwin":
@@ -695,7 +726,7 @@ module["main"]()
         blocks = rpc("session.list_blocks", {"session_id": session})["blocks"]
         expected = 1 if agent_split == "legacy" else 4
         assert len(blocks) == expected and all(block["window_id"] == window_id for block in blocks)
-        assert {item["session_id"] for item in rpc("session.list", {})["sessions"]} == {session}
+        assert {item["session_id"] for item in rpc("session.list", {})["sessions"]} - {home} == {session}
         if agent_split == "legacy":
             assert not list(root.glob("claude-*.json")) and not list(root.glob("codex-*.json"))
             return
@@ -760,7 +791,7 @@ module["main"]()
             cold_env["HOME"] = str(root / "cold-home")
         subprocess.run([str(binary), "--profile", "fixture-shell-cold", "--proof", str(root / "cold-proof")],
                        env=cold_env, check=True, timeout=25)
-        sessions = rpc("session.list", {})["sessions"]
+        sessions = [s for s in rpc("session.list", {})["sessions"] if s["session_id"] != home]
         assert len(sessions) == 1 and sessions[0]["label"] == work_dir.name, sessions
         cold_session = sessions[0]["session_id"]
         cold_blocks = rpc("session.list_blocks", {"session_id": cold_session})["blocks"]
@@ -793,7 +824,10 @@ module["main"]()
             assert len(launches) == 1 and same_dir(launches[0]["cwd"], work_dir)
             assert launches[0]["argv"][-2:] == ["--", prompt], (provider, launches[0]["argv"][-2:])
         assert not list((root / "hq" / "launch-prompts").iterdir()), "A delivered first message was kept on disk"
-        assert "with spaces" in [item["label"] for item in rpc("session.list", {})["sessions"]]
+        if server:
+            assert len(rpc("session.list_blocks", {"session_id": home})["blocks"]) >= 2
+        else:
+            assert "with spaces" in [item["label"] for item in rpc("session.list", {})["sessions"]]
         assert "shell checkout" in [item["label"] for item in rpc("session.list", {})["sessions"]]
         print("PASS each provider receives the unchanged first message as one argument in the chosen directory")
     fixture = {}
@@ -915,7 +949,7 @@ module["main"]()
     if remove_space:
         space = fixture["codex"][1]["session"]
         rpc("session.new_window", {"session_id": space, "layout": layout})
-        scenario = [agent("codex")["id"], space, fixture["claude"][1]["session"]]
+        scenario = [agent("codex")["id"], space, home if server else fixture["claude"][1]["session"]]
         subprocess.run([str(binary), "--profile", "remove-space", "--proof", "artifacts/remove-space"],
                        timeout=50, check=True, env=dict(proof_env, COLLIE_REMOVE_SPACE_PROOF=json.dumps(scenario)))
         assert not any(s["session_id"] == space for s in rpc("session.list", {})["sessions"])

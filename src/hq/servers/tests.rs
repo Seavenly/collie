@@ -58,13 +58,17 @@ fn recompose_replays_cached_members_and_survives_partial_failure() {
     let (a, _) = endpoint(1101);
     let (b, _) = endpoint(1102);
     let mut first = attention(1);
+    first.default_spaces.push("home".into());
     first.exact_terminal_close = true;
     publish(&a, Ok(first.clone()));
     assert_eq!(a.take_update().unwrap().unwrap(), first);
-    publish(&b, Ok(attention(2)));
+    let mut second = attention(2);
+    second.default_spaces.push("home".into());
+    publish(&b, Ok(second));
     let members = vec![("".into(), a.clone()), ("lab".into(), b.clone())];
     let both = Worker::combine(members.clone(), "lab").unwrap();
     let merged = both.take_update().unwrap().unwrap();
+    assert_eq!(merged.default_spaces, ["home".to_owned(), qualify("lab", "home")]);
     assert_eq!(merged.agents.len(), 2);
     assert_ne!(merged.agents[0].id, merged.agents[1].id);
     assert_eq!(

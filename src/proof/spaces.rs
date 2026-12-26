@@ -105,6 +105,11 @@ pub(super) fn run(
     step(rt);
     tap(rt, "space-filter-done")?;
     ensure!(rt.find(&home_pill).is_some() && rt.state.snapshot.selected == selected);
+    rt.update(|s, tx| s.begin_launch(tx));
+    step(rt);
+    ensure!(rt.state.launch.session.as_ref() == Some(&design));
+    rt.update(|s, tx| s.cancel_launch(tx));
+    step(rt);
     tap(rt, &format!("task-space/{other}"))?;
     rt.resolve_popup(Some(&format!("transfer/{design}")))?;
     wait(rt, |s| {
@@ -246,6 +251,18 @@ pub(super) fn tracked(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
     let [agent, space, default]: [String; 3] = serde_json::from_str(fixture)?;
     wait(rt, |s| s.tracked_agent(&agent).is_some() && s.snapshot.sessions.iter()
         .any(|r| r.session_id == space && r.blocks.len() == 2))?;
+    if !rt.state.attention.default_spaces.is_empty() {
+        rt.update(|s, tx| s.begin_launch(tx));
+        step(rt);
+        ensure!(rt.state.launch.session.as_ref() == Some(&default) && !rt.state.launch.new_session);
+        screenshot(rt, &dir.join("default-launch.png"))?;
+        tap(rt, "launch-destination")?;
+        rt.resolve_popup(Some(&format!("space/{space}")))?;
+        step(rt);
+        ensure!(rt.state.launch.session.as_ref() == Some(&space));
+        rt.update(|s, tx| s.cancel_launch(tx));
+        step(rt);
+    }
     let show = |rt: &mut Runtime<State>| -> Result<()> {
         tap(rt, "space-filter")?;
         tap(rt, &format!("space-more/{space}"))?;

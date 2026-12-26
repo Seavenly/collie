@@ -51,7 +51,18 @@ COLLIE_TEST_REMOVE_SPACE=1 COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-s
   python3 scripts/test-hq-sessions.py target/debug/collie
 ```
 
-Inspect `artifacts/remove-space/remove-mixed.png`. A stale conversation must
+With the same server build, verify provisioning on empty and populated hosts,
+reuse of an existing Default, and stable ownership after renaming and restarting.
+
+```sh
+for mode in fresh existing reuse; do
+  COLLIE_TEST_DEFAULT_SPACE="$mode" COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server" \
+    python3 scripts/test-hq-sessions.py
+done
+```
+
+Inspect `artifacts/remove-space/default-launch.png` for the unfiltered agent
+destination and `artifacts/remove-space/remove-mixed.png` for removal. A stale conversation must
 leave the shell running. Successful removal should archive the conversation,
 stop the shell and allow resume into the same server’s default Space.
 

@@ -270,6 +270,7 @@ struct LaunchDraft {
     session: Option<String>,
     new_session: bool,
     explicit_space: bool,
+    use_default_space: bool,
     split: Option<LaunchSplit>,
     repo: Option<(String, String)>,
     review: Option<String>,
@@ -337,6 +338,7 @@ impl Default for LaunchDraft {
             session: None,
             new_session: false,
             explicit_space: false,
+            use_default_space: false,
             split: None,
             repo: None,
             review: None,
@@ -1624,7 +1626,11 @@ impl State {
             self.archive = Arc::new(archive);
         }
         self.attention_loaded = true;
+        let defaults_changed = self.attention.default_spaces != attention.default_spaces;
         self.attention = attention;
+        if defaults_changed {
+            command_ui::CommandView::reconcile_spaces(self);
+        }
         command_ui::inspector::refreshed(self);
         review_ui::sync_question_focus(self, tx);
     }
