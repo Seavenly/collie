@@ -1521,6 +1521,12 @@ pub(crate) fn compact_input(
     sent
 }
 
+/// Only mark the turn as interrupted once its Escape was queued.
+pub(crate) fn interrupt_agent(s: &mut State, tx: &mut Tx) -> bool {
+    key_payload(&Key::Escape.into(), None, false)
+        .is_some_and(|input| compact_input(s, false, tx, input.into()))
+}
+
 pub(crate) fn compact_key(s: &mut State, review: bool, event: KeyEvent, tx: &mut Tx) {
     if let Some(input) = key_payload(&event, None, false)
         && compact_input(s, review, tx, input.into())

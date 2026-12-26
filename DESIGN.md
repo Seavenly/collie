@@ -62,10 +62,12 @@ name specific to the menu. Use vector shapes for icons so font fallback
 cannot change their size or baseline. Center a 16-point canvas in each
 44-point header target. The composer’s image and keyboard share a 20-point
 canvas, the same 16-by-16-point rounded outline and a 1.5-point stroke.
-Group composer actions on 34-point circles inside 44-point targets. Tint
-secondary actions lightly and reserve solid accent fill for Send. In Chat,
-keep Attach and Send fixed on the right. Add the working ring and Stop to
-their left so a change in activity never moves Attach under a finger.
+Inset 34-point rounded squares in 44-point composer targets. Tint secondary
+actions lightly and use solid accent fill for the primary action. Keep Attach
+fixed beside it. In Chat, replace Send with Stop only while working with
+an empty draft. Preserve pending uploads, retries, IME text and handoffs.
+Keep Return independent of Stop. Use the existing draft handle as a context
+meter when both counts are known, keeping the whole row draggable.
 Keep 6 points between a stacked terminal key strip and the text field.
 Reserve this space when choosing the key layout so Send remains reachable. Compare the ink side by side, including at 125%
 scale. A matching touch target alone does not ensure matching visual weight.
@@ -428,11 +430,13 @@ in the transcript, activity panel and changes view.
 Use the theme’s link and error roles and preserve literal patch signs.
 
 Use the existing task header for Chat search and its menu. Keep the
-working ring and Stop together by the composer, Latest floating over
+working ring after the final conversation item, Latest floating over
 history only when needed, requests just above the shared draft,
 and touch actions at least 44 logical pixels high. Follow the tail only when
 the reader is near it. Keep earlier pages anchored. Quoting adds to a draft
-without sending. An empty Chat draft cannot submit a terminal Return.
+without sending. Let touch users select a passage from the message menu,
+adjust it with native handles and act on it without another long press.
+Show selection controls only for an active selection. An empty Chat draft cannot submit a terminal Return.
 Back closes the current Chat panel before leaving Chat. Keep secondary
 actions, context usage and preferences out of the reading column. Use
 the same column for search, saved messages, activity and changes. Preserve

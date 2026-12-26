@@ -114,8 +114,12 @@ headings, file paths, commands, fenced code, diff signs and underlined links.
 Inspect phone, narrow, keyboard, fold and wide captures. Long-press and
 right-click messages to check Quote, Copy and Save. Verify published reports
 appear only on request and closing the preview restores the conversation.
-Check that the activity ring opens Activity, stays still with reduced motion
-and shares the toolbar with Stop without moving messages or the draft.
+Check the activity ring at the conversation tail with reduced motion.
+Verify that Stop occupies the Send slot only for an empty working draft,
+Return cannot trigger it and one tap delivers Escape. Check the handle
+with and without context data. Long-press a response, choose Select text,
+move a handle, then verify Quote preserves the draft and Copy uses only
+the selected passage.
 Verify five images share one row. Open the first, advance and close.
 Preview a draft thumbnail and remove it without changing the composer text.
 Attach another image to a typed prompt. Open the sent thumbnail

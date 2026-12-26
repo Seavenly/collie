@@ -206,6 +206,9 @@ with open(sys.argv[2], 'a') as stream:
     stream.write(json.dumps(record)+'\\n')
     item["content"][0]["text"] = "Literal reference: " + line
     stream.write(json.dumps(record)+'\\n')
+import os,tty
+tty.setcbreak(sys.stdin.fileno())
+Path(sys.argv[1]+".stop").write_bytes(os.read(sys.stdin.fileno(), 16))
 time.sleep(40)
 """)
     command = [
@@ -267,6 +270,8 @@ time.sleep(40)
         "Wrong terminal input"
     )
     assert (captures / provider / "original.png").read_bytes() == base64.b64decode(image)
+    if provider == "claude":
+        assert (root / "sent.stop").read_bytes() == b"\x1b", "Stop should send only Escape"
     prompt = shlex.split((root / "sent.image").read_text())
     assert prompt[:-1] == ["Inspect", "this", "image"]
     uploaded = Path(prompt[-1])

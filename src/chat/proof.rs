@@ -158,7 +158,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             step(&mut rt);
         }
         screenshot(&mut rt, &dir.join(format!("chat-table-{width}.png")))?;
-        ensure!(rt.find("chat-context").is_some());
+        ensure!(rt.find("chat-context").is_some() == rt.find("expand-terminal-draft").is_some());
     }
     rt.set_viewport((412., 820.), 1.);
     rt.update(|s, _| {
@@ -185,17 +185,41 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..5 {
         step(&mut rt);
     }
-    ensure!(rt.find("chat-stop").is_some() && rt.find("chat-find") == search_at);
+    ensure!(rt.find("chat-stop").is_none() && rt.find("chat-find") == search_at);
     ensure!(rt.find("composer-attach-image") == Some(attach_at));
     ensure!(rt.find("compact-terminal-send") == Some(send_at));
-    ensure!(rt.find("chat-stop").unwrap().0 < attach_at.0 && attach_at.0 < send_at.0);
+    ensure!(rt.find("chat-working").is_some());
     // The CPU capture cannot draw a rotated layer. Exercise the moving
     // ring above and capture its reduced-motion pose here.
     rt.set_system_reduced_motion(true);
     for _ in 0..5 {
         step(&mut rt);
     }
+    screenshot(&mut rt, &dir.join("chat-working-draft.png"))?;
+    rt.update(|s, _| {
+        s.compact_drafts.remove(&target);
+        let c = s.chat.as_mut().unwrap();
+        c.usage.tokens = Some(94000);
+        c.usage.window = Some(100000);
+    });
+    for _ in 0..6 {
+        step(&mut rt);
+    }
+    ensure!(rt.find("chat-stop") == Some(send_at));
+    ensure!(rt.find("compact-terminal-send").is_none());
+    ensure!(rt.find("composer-attach-image") == Some(attach_at));
+    ensure!(rt.find("chat-context").is_some());
     screenshot(&mut rt, &dir.join("chat-working.png"))?;
+    rt.update(|s, _| {
+        s.compact_drafts
+            .insert(target.clone(), TextEdit::new("Keep my notes"));
+        s.chat.as_mut().unwrap().usage = Default::default();
+    });
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    ensure!(rt.find("compact-terminal-send") == Some(send_at));
+    ensure!(rt.find("chat-stop").is_none());
     rt.set_system_reduced_motion(false);
     tap(&mut rt, "chat-menu")?;
     tap(&mut rt, "chat-agents")?;
@@ -213,6 +237,51 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(rt.find("chat-stop").is_none());
     ensure!(rt.find("composer-attach-image") == Some(attach_at));
     ensure!(rt.find("compact-terminal-send") == Some(send_at));
+    message_actions(&mut rt, "chat-message/7/0", true)?;
+    tap(&mut rt, "context-menu-item-chat-select")?;
+    for _ in 0..8 {
+        step(&mut rt);
+    }
+    screenshot(&mut rt, &dir.join("chat-select.png"))?;
+    let initial = rt.selected_text().context("Touch Select text")?;
+    ensure!(
+        !initial.is_empty() && !initial.contains('\n'),
+        "Expected one line, got {initial:?}"
+    );
+    let handles = rt.touch_selection_snapshot().context("Selection handles")?;
+    let end = handles.end.context("Trailing handle")?;
+    ensure!(rt.touch_handle_grab(rune::TouchSelectionHandle::End, end.x, end.bottom));
+    rt.touch_handle_drag(handles.start.x + 75., handles.start.top + 8.);
+    rt.touch_handle_release();
+    for _ in 0..4 {
+        step(&mut rt);
+    }
+    let excerpt = rt.selected_text().context("Adjusted selection")?;
+    ensure!(excerpt.len() < initial.len() && !excerpt.is_empty());
+    tap(&mut rt, "chat-selection-quote")?;
+    ensure!(rt.state.compact_drafts[&target].text == format!("Keep my notes\n\n> {excerpt}\n"));
+    rt.update(|s, _| {
+        s.compact_drafts
+            .insert(target.clone(), TextEdit::new("Keep my notes"));
+    });
+    for _ in 0..4 {
+        step(&mut rt);
+    }
+    message_actions(&mut rt, "chat-message/7/0", true)?;
+    tap(&mut rt, "context-menu-item-chat-select")?;
+    for _ in 0..8 {
+        step(&mut rt);
+    }
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let copied = rt.selected_text().context("Passage to copy")?;
+    tap(&mut rt, "chat-selection-copy")?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some(copied.as_str()));
+    ensure!(copied == initial);
+    for _ in 0..4 {
+        step(&mut rt);
+    }
+    ensure!(rt.find("chat-selection").is_none());
     message_actions(&mut rt, "chat-message/7/0", true)?;
     screenshot(&mut rt, &dir.join("chat-actions.png"))?;
     tap(&mut rt, "context-menu-item-chat-save")?;
@@ -965,6 +1034,15 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(body.is_empty() && images.len() == 1);
     let only = sent.offset;
     screenshot(rt, &dir.join("image-only.png"))?;
+    if provider == "claude" {
+        tap(rt, "compact-terminal-input")?;
+        rt.key(rune::Key::Enter.into());
+        step(rt);
+        ensure!(rt.state.chat.as_ref().unwrap().stopped.is_none());
+        tap(rt, "chat-stop")?;
+        wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.stopped.is_some()))
+            .context("Stop after sending")?;
+    }
     tap(rt, "chat-toggle")?;
     tap(rt, "chat-toggle")?;
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.entries.iter().any(|e| e.offset == only)))

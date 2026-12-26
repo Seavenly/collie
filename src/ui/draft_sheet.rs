@@ -213,10 +213,10 @@ pub(super) fn actions(first: Option<El>, second: Option<El>, send: El) -> (El, f
 }
 
 // Keep the visual weight smaller than the full 44-point hit target.
-pub(super) fn action_disc(primary: bool) -> El {
+pub(super) fn action_tile(primary: bool) -> El {
     let ink = color(theme::LINK);
     let inset = (ACTION_HEIGHT - 34.) / 2.;
-    el().size(34., 34.).radius(17.)
+    el().size(34., 34.).radius(9.)
         .fill(if primary { ink } else { ink.alpha(0.13) })
         .pin(Some(inset), Some(inset), None, None)
         .a11y_hidden()
@@ -254,6 +254,7 @@ pub(super) fn glyph(icon: ComposerIcon) -> El {
 }
 
 pub(super) enum SendIcon {
+    Stop,
     Enter,
     Send,
     Pending,
@@ -266,6 +267,7 @@ pub(super) fn send_icon(icon: SendIcon) -> El {
     let shape = rune::Shape::new();
     let stroke = rune::LineCap::Round;
     let shape = match icon {
+        SendIcon::Stop => shape.rounded_rect([3.5, 3.5, 11., 11.], 2., ink),
         SendIcon::Enter => shape.stroke_svg("M14 4V10H4 M8 6L4 10L8 14", 1.8, stroke, ink),
         SendIcon::Send => shape.stroke_svg("M9 14.5V3.5 M4.5 8L9 3.5L13.5 8", 1.8, stroke, ink),
         SendIcon::Pending => [2., 7.5, 13.].into_iter().fold(shape, |dots, x| {

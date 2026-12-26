@@ -62,7 +62,97 @@ pub(super) fn tools(c: &Chat) -> HashMap<&str, &Entry> {
         .collect()
 }
 
-fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &mut Tx) {
+// Resolve both ends through the laid-out text. Markdown byte offsets differ
+// from source offsets, especially for links, tables and styled runs.
+fn select_line(key: (u64, u32), press: rune::PointerPress, tx: &mut Tx) {
+    let card = format!("chat-message/{}/{}", key.0, key.1);
+    tx.element_at_in(
+        card.clone(),
+        press.x,
+        press.y,
+        move |_: &mut State, hit, tx| {
+            let Some(hit) = hit else {
+                tx.select_all_text(card);
+                return;
+            };
+            let [x, _, width, _] = hit.rect();
+            let path = hit.path().to_owned();
+            tx.text_offset_at(path.clone(), x, press.y, move |_: &mut State, left, tx| {
+                tx.text_offset_at(
+                    path.clone(),
+                    x + width,
+                    press.y,
+                    move |_: &mut State, right, tx| {
+                        if let (Some(a), Some(b)) = (left, right)
+                            && a != b
+                        {
+                            tx.select_text(path, a.min(b)..a.max(b));
+                        } else {
+                            tx.select_all_text(card);
+                        }
+                    },
+                );
+            });
+        },
+    );
+}
+
+fn selection_actions(c: &Chat) -> Option<El> {
+    let (key, _) = c.selected.as_ref()?;
+    let key = *key;
+    let mut bar = row()
+        .key("chat-selection")
+        .w_full()
+        .h(44.)
+        .shrink_by(0.)
+        .items_center()
+        .justify_end()
+        .gap(4.)
+        .px(6.)
+        .fill(color(theme::CHROME))
+        .keeps_text_selection();
+    if !c.archive {
+        bar = bar.child(icon_button(
+            "chat-selection-quote",
+            "Quote selection",
+            ActionIcon::Quote,
+            true,
+            move |s, tx| {
+                if let Some(text) = selected_text(s, key, tx) {
+                    quote(s, key, Some(&text), tx);
+                }
+            },
+        ));
+    }
+    Some(
+        bar.child(icon_button(
+            "chat-selection-copy",
+            "Copy selection",
+            ActionIcon::Copy,
+            true,
+            move |s, tx| {
+                if let Some(text) = selected_text(s, key, tx) {
+                    command_ui::navigation::copy_and_announce(tx, text, "Copied");
+                    tx.clear_text_selection();
+                }
+            },
+        ))
+        .child(icon_button(
+            "chat-selection-close",
+            "Clear selection",
+            ActionIcon::Close,
+            true,
+            |_, tx| tx.clear_text_selection(),
+        )),
+    )
+}
+
+fn selected_text(s: &State, key: (u64, u32), tx: &Tx) -> Option<String> {
+    let (current, text) = s.chat.as_ref()?.selected.as_ref()?;
+    (*current == key && tx.text_selection()?.text() == text).then(|| text.clone())
+}
+
+fn message_menu(s: &mut State, key: (u64, u32), event: rune::PointerEvent, tx: &mut Tx) {
     use rune::{PopupItem, PopupMenu};
     let Some(c) = s.chat.as_ref() else { return };
     let identity = (
@@ -76,7 +166,17 @@ fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &
         .as_ref()
         .filter(|(k, _)| *k == key)
         .map(|(_, t)| t.clone());
+    let press = event.window();
     let mut menu = PopupMenu::new();
+    if event.touch()
+        && selected.is_none()
+        && c.entries
+            .iter()
+            .find(|e| (e.offset, e.index) == key)
+            .is_some_and(|e| !attachments::display(c, e).0.trim().is_empty())
+    {
+        menu = menu.item(PopupItem::new("chat-select", "Select text"));
+    }
     if !c.archive {
         menu = menu.item(PopupItem::new(
             "chat-quote",
@@ -120,6 +220,7 @@ fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &
             return;
         };
         match action {
+            Some("chat-select") => select_line(key, press, tx),
             Some("chat-opinion") => {
                 let excerpt = selected.unwrap_or_else(|| attachments::copy_text(e).into_owned());
                 if let Some(source) = reader(s).cloned() {
@@ -222,7 +323,7 @@ fn message(
         label.push_str(" · Confirmed");
     }
     // A path sent through Rex can appear as plain text in the transcript.
-    // Reuse local thumbnails. Historical links load only on explicit tap.
+    // Reuse local thumbnails, then fetch bounded previews for visible uploads.
     let (prompt, previews) = attachments::display(c, e);
     let content = || {
         let mut markdown = rune_kit::Markdown::new(prompt.as_ref());
@@ -277,7 +378,7 @@ fn message(
         .role("group")
         .label(&label)
         .help(&label)
-        .on_secondary_press(move |s: &mut State, press, tx| message_menu(s, key, press, tx))
+        .on_secondary_press_local(move |s: &mut State, press, tx| message_menu(s, key, press, tx))
         .selection_group(true)
         .on_selection_change(move |s: &mut State, change, _| {
             if let Some(c) = &mut s.chat {
@@ -412,60 +513,25 @@ pub(crate) fn menu_button(s: &State, touch: bool) -> El {
     if let Some((used, limit)) = c.context() {
         let ratio = used as f32 / limit as f32;
         let label = format!("Chat menu · {:.0}% context used", ratio * 100.);
-        let ink = color(if ratio >= 0.9 {
-            theme::WORKING
-        } else {
-            theme::LINK
-        });
-        menu = menu.label(&label).help(&label).child(
-            controls::progress_track(ratio, ink)
-                .key("chat-context")
-                .pin(Some(5.), None, Some(5.), Some(2.)),
-        );
+        menu = menu.label(&label).help(&label);
     }
     menu
 }
 
-pub(crate) fn stop_button(s: &State, touch: bool) -> Option<El> {
-    if !shows_activity(s) {
-        return None;
-    }
-    let a = agent(s)?;
-    let revision = a.phase_revision;
-    let owner = a.id.clone();
-    let stopped = s.chat.as_ref()?.stopped == Some(revision);
-    let name = if stopped {
-        "Stopping…"
+pub(crate) fn context_handle(s: &State) -> Option<El> {
+    let (used, limit) = s.chat.as_ref()?.context()?;
+    let ratio = used as f32 / limit as f32;
+    let tone = if ratio >= 0.9 {
+        theme::WORKING
     } else {
-        "Working · Stop"
+        theme::LINK
     };
-    let h = controls::target_size(touch, 28.);
-    let button = chrome_button("chat-stop", "", false, move |s, tx| {
-        stop(s, &owner, revision, tx)
-    })
-    .label(name)
-    .help(name)
-    .size(h, h)
-    .px(0.)
-    .center()
-    .child(
-        rune::el()
-            .size(22., 22.)
-            .center()
-            .child(
-                controls::activity_ring(22., color(theme::WORKING), None)
-                    .key("chat-working")
-                    .a11y_hidden(),
-            )
-            .child(
-                rune::el()
-                    .size(8., 8.)
-                    .radius(1.5)
-                    .fill(color(theme::TEXT))
-                    .pin(Some(7.), Some(7.), None, None),
-            ),
-    );
-    Some(ui::with_availability(button, !stopped && ready(s)))
+    Some(
+        controls::progress_track(ratio, color(tone))
+            .key("chat-context")
+            .w(64.)
+            .fill(color(theme::MUTED).alpha(0.45)),
+    )
 }
 
 fn latest_button(c: &Chat, touch: bool) -> Option<El> {
@@ -758,6 +824,13 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             });
             list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));
         }
+        if shows_activity(s) {
+            list = list.child(
+                row().key("chat-working").role("status").label("Working")
+                    .shrink_by(0.).px(6.).py(2.)
+                    .child(controls::activity_ring(18., color(theme::WORKING), None).a11y_hidden()),
+            );
+        }
     }
     log = log.child(list);
     let mut body = col()
@@ -803,6 +876,9 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                     ).disabled(c.pending.is_some()),
                 ),
         );
+    }
+    if touch && let Some(actions) = selection_actions(c) {
+        body = body.child(actions);
     }
     if c.archive {
         return body;

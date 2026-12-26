@@ -703,6 +703,7 @@ pub(crate) enum ActionIcon {
     /// Refresh while its request is in flight.
     Refreshing,
     Stop,
+    Quote,
     Copy,
     Search,
     Latest,
@@ -735,6 +736,12 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
         }
         ActionIcon::Document => stroke("M3 1.5H9L13 5.5V14.5H3Z M9 1.5V5.5H13 M6 9H10 M6 11.5H9"),
         ActionIcon::Edit => stroke("M2 14L3 10L11.5 1.5L14.5 4.5L6 13Z M9.5 3.5L12.5 6.5"),
+        ActionIcon::Quote => rune::canvas(
+            rune::Shape::new().fill_svg(
+                "M1.5 3H7V8C7 11 5 13 2 13.5V11.5Q5 10.5 5 8.5H1.5Z M9 3H14.5V8C14.5 11 12.5 13 9.5 13.5V11.5Q12.5 10.5 12.5 8.5H9Z",
+                ink,
+            ),
+        ).size(16., 16.).a11y_hidden(),
         ActionIcon::Copy => stroke("M5.5 5.5H14V14H5.5Z M2 10V2H10"),
         ActionIcon::Search => super::search_icon().a11y_hidden(),
         ActionIcon::Download => stroke("M8 2V10 M4.5 6.5L8 10L11.5 6.5 M2 10.5V14H14V10.5"),

@@ -35,7 +35,7 @@ use std::{
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
-pub(crate) use view::{body, button, menu_button, search_button, stop_button};
+pub(crate) use view::{body, button, context_handle, menu_button, search_button};
 
 const LOG: &str = "chat-history";
 const QUERY: &str = "chat-query";
@@ -195,6 +195,8 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.chat.as_ref().is_some_and(|c| c.image.is_some()) {
         images::close(s, tx);
+    } else if s.chat.as_ref().is_some_and(|c| c.selected.is_some()) {
+        tx.clear_text_selection();
     } else if s.chat
         .as_ref()
         .is_some_and(|c| c.search || c.panel != Panel::None)
@@ -694,16 +696,23 @@ fn open_request(s: &mut State, id: &str, tx: &mut Tx) {
     }
 }
 
-fn stop(s: &mut State, owner: &str, revision: u64, tx: &mut Tx) {
-    if visible(s)
-        && agent(s).is_some_and(|a| {
-            a.id == owner && a.phase_revision == revision && a.phase == AgentPhase::Working
-        })
-        && blocking(s).is_none()
+pub(crate) fn stop_action(s: &State) -> Option<(&str, u64, bool)> {
+    if !shows_activity(s) {
+        return None;
+    }
+    let a = agent(s)?;
+    Some((
+        &a.id,
+        a.phase_revision,
+        s.chat.as_ref()?.stopped == Some(a.phase_revision),
+    ))
+}
+
+pub(crate) fn stop(s: &mut State, owner: &str, revision: u64, tx: &mut Tx) {
+    if stop_action(s) == Some((owner, revision, false))
         && ready(s)
-        && s.chat.as_ref().is_some_and(|c| c.stopped != Some(revision))
+        && terminal::interrupt_agent(s, tx)
     {
-        terminal::compact_key(s, false, rune::Key::Escape.into(), tx);
         s.chat.as_mut().unwrap().stopped = Some(revision);
     }
 }

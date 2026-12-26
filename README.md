@@ -1110,7 +1110,9 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   recorded edits by file. Use Review for the current staged or unstaged
   diff and comments. Recorded edits may have failed or been reverted.
 - Long-press or right-click a message to copy or save it. **Quote** adds
-  the message or selected text to the draft. **Saved messages** loads visible
+  the message or selected text to the draft. On touchscreens, choose
+  **Select text**, drag the handles and tap Quote or Copy. With a mouse,
+  drag over the passage and right-click. **Saved messages** loads visible
   excerpts from the transcript on demand. Tap a bookmark to remove it.
   Code blocks have a copy control.
   Tap a thumbnail above the draft to preview it or use its × to remove it.
@@ -1132,8 +1134,11 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   an uncertain message. With an updated server, you can send a message
   while a Codex background question is open. A synchronous prompt or
   permission request still intercepts Send and preserves your draft.
-  The ring around **Stop** beside the composer indicates work in progress.
-  Tap the square to send Escape to the working agent.
+  A ring at the end of the conversation shows work in progress. With an
+  empty draft, Send becomes **Stop**. Tap it to interrupt the working agent
+  with Escape. This leaves the sent message in the conversation. Typing or
+  attaching an image restores Send. The phone draft handle shows context
+  usage when reported and turns amber at 90%. Open the Chat menu for counts.
 - Select options in a structured Collie question, then review and edit the
   answer in the decision editor. Prompts without a reliable reply channel
   still open in Terminal. **Answer approvals
