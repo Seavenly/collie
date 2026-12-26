@@ -9,6 +9,12 @@ import java.net.URI
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicReference
 
+internal fun githubRelease(tag: String, version: String): URI {
+    require(Regex("""[0-9]+\.[0-9]+\.[0-9]+""").matches(version))
+    require(Regex("""android-v${Regex.escape(version)}(-preview\.[0-9]+)?""").matches(tag))
+    return URI("https://github.com/Seavenly/collie/releases/download/$tag")
+}
+
 internal class UpdateUnavailable(message: String, cause: IOException? = null) : IOException(message, cause)
 
 // Each check or download owns its own cancellation flag. A later retry
@@ -28,13 +34,23 @@ internal class UpdateAttempt {
     }
 
     private fun prepare(origin: URI, path: String): HttpURLConnection {
-        require(origin.scheme == "http" && origin.host == "127.0.0.1" &&
-            origin.port in 1..65535 && origin.rawUserInfo == null && origin.rawPath.isEmpty() &&
-            origin.rawQuery == null && origin.rawFragment == null) { "Invalid Collie update connection." }
-        val connection = origin.resolve("/app" + path).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val source = if (origin.scheme == "https") {
+            val match = Regex("""/collie-android-([0-9.]+)-arm64-v8a\.apk""").matchEntire(path)
+                ?: error("Invalid Collie release asset")
+            require(origin == githubRelease(origin.path.substringAfterLast('/'), match.groupValues[1]))
+            URI(origin.toString() + path)
+        } else {
+            require(origin.scheme == "http" && origin.host == "127.0.0.1" &&
+                origin.port in 1..65535 && origin.rawUserInfo == null && origin.rawPath.isEmpty() &&
+                origin.rawQuery == null && origin.rawFragment == null) { "Invalid Collie update connection." }
+            origin.resolve("/app" + path)
+        }
+        val connection = source.toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
         // A .gz file is the payload. Avoid a second layer of HTTP compression.
         connection.setRequestProperty("Accept-Encoding", "identity")
-        connection.instanceFollowRedirects = false
+        // GitHub redirects release downloads to its HTTPS asset storage.
+        // The legacy loopback route still rejects redirects.
+        connection.instanceFollowRedirects = source.scheme == "https"
         connection.connectTimeout = 10_000
         connection.readTimeout = 20_000
         connection.useCaches = false

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.request import Request, urlopen
 
 REPO = "Seavenly/collie"
 
@@ -62,6 +63,32 @@ def unpack(path):
     return root
 
 
+def download(url, path, limit):
+    with urlopen(Request(url, headers={"User-Agent":"Collie-Release"}), timeout=60) as response:
+        if not response.url.startswith("https://"):
+            raise ValueError("Expected HTTPS")
+        with path.open("xb") as out:
+            while chunk := response.read(256 * 1024):
+                if out.tell() + len(chunk) > limit:
+                    raise ValueError("Release asset exceeds its limit")
+                out.write(chunk)
+
+
+def check_manifest(tag, directory, asset, public):
+    base = f"https://github.com/{REPO}/releases/download/{tag}"
+    manifest, signature = directory / "manifest.json", directory / "manifest.sig"
+    download(base + "/manifest.json", manifest, 65536)
+    download(base + "/manifest.sig", signature, 64)
+    subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", public,
+                    "-in", manifest, "-sigfile", signature], check=True)
+    data = json.loads(manifest.read_bytes())
+    expected = {"name":asset["name"], "bytes":asset["size"], "sha256":asset["digest"].removeprefix("sha256:")}
+    if (data.get("schema") != 1 or data.get("tag") != tag or expected not in data.get("assets", [])
+            or not re.fullmatch("[0-9a-f]{40}",data.get("commit",""))):
+        raise ValueError("Signed release does not match the requested asset")
+    return data["commit"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag", help="Exact server-v…, desktop-v… or android-v… tag")
@@ -69,6 +96,8 @@ def main():
     parser.add_argument("--install-server", action="store_true")
     parser.add_argument("--from-app", type=Path, help="Repackage a Mac update using this installed app")
     parser.add_argument("--target", help="Download for a different machine, e.g. x86_64-unknown-linux-gnu")
+    parser.add_argument("--legacy-unsigned", action="store_true", help="Allow historical releases without a signed manifest")
+    parser.add_argument("--public-key", type=Path, default=Path(__file__).resolve().parents[1] / "assets/release-public.pem")
     args = parser.parse_args()
     if not re.fullmatch(r"(server|desktop|android)-v\d+\.\d+\.\d+(-preview\.\d+)?", args.tag):
         parser.error("Use an explicit Collie release tag")
@@ -80,19 +109,24 @@ def main():
         parser.error("Cross-platform downloads cannot be installed locally")
     arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
     target = args.target or arch + ("-apple-darwin" if sys.platform == "darwin" else "-unknown-linux-gnu")
-    api = ["gh", "api", "--hostname", "github.com"]
-    base = f"repos/{REPO}/releases"
-    release = json.loads(subprocess.check_output([*api, f"{base}/tags/{args.tag}"]))
-    asset = select(release, args.tag, target)
     out = args.output.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
-        path = Path(tmp) / asset["name"]
-        with path.open("xb") as file:
-            subprocess.run([*api, "-H", "Accept: application/octet-stream",
-                            f"{base}/assets/{int(asset['id'])}"], stdout=file, check=True)
+        folder = Path(tmp)
+        listing = folder / "listing.json"
+        download(f"https://api.github.com/repos/{REPO}/releases/tags/{args.tag}", listing, 1024*1024)
+        release = json.loads(listing.read_bytes())
+        asset = select(release, args.tag, target)
+        signed = any(a["name"] in ("manifest.json", "manifest.sig") for a in release["assets"])
+        if not signed and not args.legacy_unsigned:
+            raise ValueError("No manifest. Use --legacy-unsigned only for a trusted historical release")
+        commit = check_manifest(args.tag, folder, asset, args.public_key) if signed else None
+        path = folder / asset["name"]
+        download(f"https://github.com/{REPO}/releases/download/{args.tag}/{path.name}", path, 512*1024*1024)
         verify(path, asset)
         source = path if path.suffix == ".apk" else unpack(path)
+        if commit and source.is_dir() and (source / "REVISION").read_text().strip() != commit:
+            raise ValueError("Signed revision mismatch")
         destination = out / source.name
         if destination.exists() or destination.is_symlink():
             raise ValueError(f"Destination exists. Choose another --output directory for {destination.name}")

@@ -26,6 +26,29 @@ their Collie paths and leaves links at the old ones. Rerunning
 `~/.local/bin/rune-hq` at `collie-hq`. Reports with `rune-review` links still
 open, and `--from-app` repackages a Rune Rex bundle with its settings.
 
+## Check for updates
+
+Open **Settings → Updates** or search Commands for **Check for updates**.
+Stable is the default. Preview includes prereleases for this check. Collie
+uses public GitHub Releases without a GitHub login or an SSH connection to
+a particular update host. Only packages with a matching signed manifest
+and platform are eligible.
+
+For a single host use **Servers → your server → Updates**. Collie shows
+the running Rex version and checks the upstream stable version. It never
+installs or restarts Rex. Collie Server upgrades require a managed install,
+Python 3.10+, access to public GitHub downloads on the host and permission
+to execute the update helper over pinned Collie SSH or a local installation.
+Terminal-only and explicitly disconnected hosts are left alone.
+
+Review the version and confirm the service restart. If the client disconnects,
+reopen Updates to see the outcome. The managed installer checks compatibility
+and service health and attempts to restore the previous version on failure.
+**Roll back server** uses its saved recovery record after a client-managed
+upgrade. Keep previous release directories while existing hooks refer to them.
+
+For the first manual installation and recovery, see [releases](docs/releases.md).
+
 ## Run on Android
 
 Build the same Collie client for Android and connect over SSH through NetBird.

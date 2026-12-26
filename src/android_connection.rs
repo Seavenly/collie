@@ -22,7 +22,6 @@ pub(crate) struct ConnectionView {
     pending: Option<ConnectionCheck>,
     connections: Arc<Connections>,
     joining: bool,
-    update_forward: Option<HqForward>,
     pub(crate) identity: Option<Identity>,
     wake: Option<Waker>,
     host: TextEdit,
@@ -66,7 +65,6 @@ impl Default for ConnectionView {
             pending: None,
             connections: Arc::default(),
             joining: false,
-            update_forward: None,
             identity: None,
             wake: None,
             host: TextEdit::new(""),
@@ -174,13 +172,6 @@ fn start(
     };
     s.worker = Some(Worker::empty(move || wake(), selected));
     s.archive_undo = None;
-    if s.android
-        .profile
-        .as_ref()
-        .is_some_and(|old| old.rex != profile.rex)
-    {
-        s.android.update_forward = None;
-    }
     s.android.profile = Some(profile);
     // Hand the service the complete set at once. During Activity recreation
     // it can keep the old lease until every enabled endpoint is registered.
@@ -368,37 +359,9 @@ pub(crate) fn clear_activation(s: &mut State, id: &str) {
 }
 
 pub(crate) fn detach(s: &mut State, id: &str) {
-    if id.is_empty() {
-        s.android.update_forward = None;
-    }
     clear_activation(s, id);
     Arc::make_mut(&mut s.android.connections).remove(id);
     sync_alerts(s);
-}
-
-pub(crate) fn check_for_updates(s: &mut State) -> Result<()> {
-    if s.android.update_forward.is_none() {
-        let profile = s
-            .android
-            .rex_profile()
-            .context("Connect to Rex before checking for updates")?;
-        let identity = s
-            .android
-            .identity
-            .clone()
-            .context("SSH identity unavailable")?;
-        s.android.update_forward = Some(HqForward::updates(profile.clone(), identity)?);
-    }
-    let forward = s
-        .android
-        .update_forward
-        .as_ref()
-        .context("Update connection unavailable")?;
-    ensure!(
-        crate::android_host::dispatch("checkCollieUpdates", &forward.origin)?,
-        "Android is not ready to check for updates"
-    );
-    Ok(())
 }
 
 impl ConnectionView {

@@ -618,30 +618,27 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("connection-edit-server").is_none());
     screenshot(rt, &dir.join("about.png"))?;
     tap(rt, "connection-check-updates")?;
-    visible_controls(rt, &["server-error", "connection-check-updates"])?;
-    screenshot(rt, &dir.join("about-offline.png"))?;
-    visible_controls(rt, &["server-settings/"])?;
-    ensure!(
-        rt.find("server-settings/mac").is_none(),
-        "Only the update source belongs in About"
-    );
-    let revision = rt.state.terminal_interaction_revision;
-    rt.set_keyboard_inset(650.);
-    step(rt);
-    ensure!(
-        visible_controls(rt, &["server-settings/"]).is_err(),
-        "Short pane must exercise scrolling"
-    );
-    rt.key(rune::Key::End.into());
-    step(rt);
-    visible_controls(rt, &["server-settings/"])?;
-    rt.key(rune::Key::Home.into());
-    step(rt);
-    visible_controls(rt, &["server-error"])?;
-    ensure!(rt.state.terminal_interaction_revision == revision);
-    rt.set_keyboard_inset(0.);
+    visible_controls(rt, &["updates-Stable", "updates-Preview"])?;
+    screenshot(rt, &dir.join("updates.png"))?;
+    tap(rt, "updates-install/")?;
+    visible_controls(rt, &["updates-confirm", "updates-cancel"])?;
+    screenshot(rt, &dir.join("update-confirm.png"))?;
+    tap(rt, "updates-cancel")?;
+    tap(rt, "updates-rollback/")?;
+    tap(rt, "updates-cancel")?;
+    tap(rt, "updates-Preview")?;
+    android_back(rt);
+    android_back(rt);
+    tap(rt, "settings-updates")?;
+    visible_controls(rt, &["updates-Stable"])?;
+    android_back(rt);
+    tap(rt, "settings-servers")?;
+    rt.update(|s, _| super::preview_device_actions(s));
     step(rt);
     tap(rt, "server-settings/")?;
+    tap(rt, "server-updates")?;
+    visible_controls(rt, &["updates-Stable"])?;
+    android_back(rt);
     visible_controls(rt, &["connection-edit-server", "server-back"])?;
     tap(rt, "server-diagnostics")?;
     rt.update(|s, _| servers::demo_handoff(s));
@@ -674,18 +671,9 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     android_back(rt);
     visible_controls(rt, &["connection-edit-server"])?;
     android_back(rt);
-    visible_controls(rt, &["connection-check-updates", "server-settings/"])?;
-    ensure!(
-        crate::proof::focused(rt, "server-settings/"),
-        "Back lost the update server"
-    );
-    println!("PASS update error leads to its server and returns to About with focus");
-    rt.update(|s, _| s.connection_details.device.as_mut().unwrap().update = |_| Ok(()));
-    step(rt);
-    tap(rt, "connection-check-updates")?;
-    ensure!(rt.find("server-error").is_none());
-    visible_controls(rt, &["connection-check-updates"])?;
-    android_back(rt);
+    visible_controls(rt, &["server-settings/"])?;
+    tap(rt, "server-settings-home")?;
+    println!("PASS catalog and per-host updates return to their originating pages");
     tap(rt, "settings-servers")?;
     visible_controls(rt, &["server-add"])?;
     android_back(rt);

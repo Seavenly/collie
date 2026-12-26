@@ -9,6 +9,7 @@ mod chat;
 mod decisions;
 mod command_ui;
 mod connection_ui;
+mod updates;
 mod epic_ui;
 mod journal;
 #[cfg(collie_webview)]

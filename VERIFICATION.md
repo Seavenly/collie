@@ -408,6 +408,24 @@ the terminal size, focus, ownership and presence of the docked editor.
 
 ### Data and releases
 
+Before publishing, run the release and recovery checks with disposable state.
+
+```sh
+python3 scripts/test-release.py
+python3 scripts/test-cut-release.py
+python3 scripts/test-client-update.py
+cargo test --locked --lib updates::
+cargo test --locked --lib updates::catalog::tests::live_discovery -- --ignored --nocapture
+```
+
+The last check reads public GitHub and Rex metadata. On a clean main checkout,
+use `scripts/release.sh all --dry-run` to check the planned tags. Inspect
+Settings → Updates, each server’s Updates page and the confirmation on a
+narrow screen. Verify changed frames before regenerating the reviewed set
+as described in [the release guide](docs/releases.md). Test interruption
+and rollback with a disposable managed server. Verify that Rex stays online.
+
+
 `python3 scripts/measure-client.py --feeds` compares the same authenticated
 loopback requests with and without revalidation. Each row uses a fresh
 client, one initial fetch and unchanged responses at the usual foreground
@@ -586,7 +604,7 @@ folding, keyboard timing and notification delivery still need a device.
 | Terminal and touch | Drawer cancellation, flick, composition while folding, narrow action targets, clipboard and lost-receipt recovery. Test fixtures exercise keyboard clearance, selection and reconnect without replaying stale input. | Check real selection handles, keyboard behavior, TalkBack traversal and physical posture changes on Android. |
 | Android host | JVM tests cover stale Activity callbacks, alert delivery logic, WebView navigation and update integrity. An isolated Android 16 emulator connects to six disposable Rex sessions. | Native Apple WebView, real network handoff, vendor background limits and actual device installation need their respective hosts. |
 | Performance and traffic | First shared layout, repeated layout times, Linux memory samples, large diff parsing, delayed Rex typing, catalog bytes and Android encrypted traffic. | Physical frame presentation, cellular accounting and battery draw remain open. |
-| Release | Signed ARM64 publication validates the APK and compares 64 shared frames before changing the feed. Feed tests exercise stale manifests, changed bytes and blocked publication. | The release VM verifies HTTP through loopback. The phone's final SSH and package installer steps require that phone. |
+| Release | CI checks the reviewed gallery, signed APK identity and signed GitHub catalog. Exercise the historical feed only for migration. | Confirm the final download and package installer on a phone. |
 
 ### Test environment notes
 

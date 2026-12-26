@@ -18,7 +18,6 @@ use tokio::{
 
 pub(super) static REX: Counter = Counter::new();
 pub(super) static HQ: Counter = Counter::new();
-#[cfg(any(target_os = "android", test))]
 pub(super) static UPDATES: Counter = Counter::new();
 
 // Read each cell once so both breakdowns always describe the same bytes,

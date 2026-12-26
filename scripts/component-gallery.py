@@ -51,7 +51,8 @@ SCREENS = {
     ],
     "SERVER_UI": [
         ("servers-usage", "Agent usage · selected server"),
-        ("about-offline", "About Collie · update unavailable"),
+        ("updates", "Updates · available versions"),
+        ("update-confirm", "Updates · restart confirmation"),
         ("servers-phone-195", "Server directory · narrow"),
         ("servers-desktop", "Server directory · desktop"),
     ],

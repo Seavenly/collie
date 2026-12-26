@@ -45,6 +45,7 @@ jobs:
           python3 scripts/test-release.py
           python3 scripts/test-cut-release.py
           python3 scripts/test-android-feed.py
+          python3 scripts/test-client-update.py
   native:
     needs: verify
     if: inputs.component == 'desktop' || inputs.component == 'server'
