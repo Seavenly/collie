@@ -1,5 +1,6 @@
 //! A Chat visit follows one verified conversation in one Rex block. The
 //! terminal keeps ownership of input, draft persistence and send receipts.
+mod activity;
 mod attachments;
 mod changes;
 mod delivery;

@@ -58,115 +58,6 @@ pub(super) fn tools(c: &Chat) -> HashMap<&str, &Entry> {
         .collect()
 }
 
-pub(super) fn activity(e: &Entry, result: Option<&Entry>, open: bool, touch: bool) -> El {
-    let key = (e.offset, e.index);
-    let failed = e.failed || result.is_some_and(|r| r.failed);
-    let accent = if failed {
-        theme::ERROR_TEXT
-    } else {
-        theme::MUTED
-    };
-    let summary = e
-        .text
-        .lines()
-        .find(|line| !line.starts_with("*** Begin Patch"))
-        .unwrap_or("");
-    let title = if failed {
-        format!("{} failed", e.title)
-    } else {
-        e.title.clone()
-    };
-    let action = chrome_button(
-        &format!("chat-tool/{}/{}", key.0, key.1),
-        "",
-        open,
-        move |s, tx| {
-            tx.wake_after(Duration::ZERO);
-            if let Some(c) = &mut s.chat
-                && !c.expanded.remove(&key)
-            {
-                c.expanded.insert(key);
-            }
-        },
-    )
-    .label(format!("{title} {summary}"))
-    .h(if touch { 44. } else { 30. })
-    .w_full()
-    .min_w(0.)
-    .gap(7.)
-    .px(8.)
-    .child(
-        text(if open { "−" } else { "+" })
-            .font(type_scale::title())
-            .color(color(accent)),
-    )
-    .child(
-        text(&title)
-            .font(type_scale::control())
-            .color(color(accent))
-            .truncate()
-            .max_w(130.),
-    )
-    .child(
-        text(summary)
-            .font(type_scale::control())
-            .color(color(theme::TEXT))
-            .truncate()
-            .grow(1.)
-            .min_w(0.),
-    );
-    let mut card = col()
-        .key(format!("chat-activity/{}/{}", key.0, key.1))
-        .w_full()
-        .min_w(0.)
-        .radius(5.)
-        .fill(color(theme::FIELD))
-        .child(action);
-    if open {
-        let mut detail = col().px(10.).py(8.).gap(4.).min_w(0.).w_full();
-        for entry in std::iter::once(e).chain(result) {
-            if entry.kind == Kind::Result {
-                detail = detail.child(
-                    text("Output")
-                        .font(type_scale::section())
-                        .color(color(accent)),
-                )
-            }
-            if entry.kind == Kind::Patch {
-                for line in entry.text.lines().take(160) {
-                    let role = if line.starts_with('+') {
-                        theme::ANSI_BRIGHT_GREEN
-                    } else if line.starts_with('-') {
-                        theme::ERROR_TEXT
-                    } else {
-                        theme::TEXT
-                    };
-                    detail = detail.child(
-                        text(line)
-                            .font(ui::mono())
-                            .wrap()
-                            .selectable(true)
-                            .color(color(role)),
-                    );
-                }
-                if entry.text.lines().count() > 160 {
-                    detail = detail.child(ui::label("More lines in the terminal"));
-                }
-            } else {
-                detail = detail.child(
-                    text(&entry.text)
-                        .font(ui::mono())
-                        .wrap()
-                        .selectable(true)
-                        .color(color(theme::TEXT)),
-                );
-            }
-        }
-        card = card.child(detail.selection_group(true));
-    }
-    card
-}
-
 fn message_menu(s: &mut State, key: (u64, u32), press: rune::PointerPress, tx: &mut Tx) {
     use rune::{PopupItem, PopupMenu};
     let Some(c) = s.chat.as_ref() else { return };
@@ -629,8 +520,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .filter(|e| e.kind != Kind::Result && !e.call.is_empty())
         .map(|e| e.call.as_str())
         .collect();
-    // Fold only successful runs. Keep edits, plans, failures and the
-    // currently running command individually inspectable.
+    // Pair by ID before grouping so interleaved results stay with their calls.
     let rows: Vec<_> = c
         .entries
         .iter()
@@ -654,27 +544,17 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 })
                 .count();
             group_end = i + run;
-            let key = (e.offset, e.index);
-            let open = c.groups.contains(&key);
-            collapsed = run >= 4 && !open;
-            if run >= 4 {
-                let action = if open { "Hide" } else { "Show" };
-                list = list.child(
-                    chrome_button(
-                        &format!("chat-group/{}/{}", key.0, key.1),
-                        &format!("{action} {run} completed tools"),
-                        open,
-                        move |s, _| {
-                            if let Some(c) = &mut s.chat
-                                && !c.groups.remove(&key)
-                            {
-                                c.groups.insert(key);
-                            }
-                        },
-                    )
-                    .w_full()
-                    .h(if touch { 44. } else { 30. }),
-                );
+            collapsed = false;
+            if run >= 2 {
+                let batch = &rows[i..group_end];
+                // A result arriving while the user inspects its input must
+                // never fold the open detail out from under them.
+                let open = batch.iter().any(|e| {
+                    let key = (e.offset, e.index);
+                    c.groups.contains(&key) || c.expanded.contains(&key)
+                });
+                collapsed = !open;
+                list = list.child(activity::group(batch, open, touch));
                 count += 1;
             }
         }
@@ -699,7 +579,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 {
                     continue;
                 }
-                activity(e, output, c.expanded.contains(&(e.offset, e.index)), touch)
+                activity::card(e, output, c.expanded.contains(&(e.offset, e.index)), touch)
             }
         };
         count += 1;

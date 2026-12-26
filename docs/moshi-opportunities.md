@@ -14,7 +14,7 @@ Removing the phone app can leave services and provider hooks on the host. Keep h
 
 ### 1. Read the full reply and quote it
 
-Open a completed task from its notification. Show the prompt and the full final answer, wrapped to the cover screen. Select a sentence, tap Comment, dictate a correction and review it in the existing draft. Let code and wide tables scroll independently. Preserve the terminal’s size, scroll position and draft. This solves a different problem from Catch up, which summarizes where things stand.
+Open a completed task from its notification. Show the prompt and the full final answer, wrapped to the cover screen. Select a sentence, tap Quote, write a correction and review it in the existing draft. Let code and wide tables scroll independently. Preserve the terminal’s size, scroll position and draft. This solves a different problem from Catch up, which summarizes where things stand.
 
 [Chat view](https://getmoshi.app/docs/chat-view) · [Chat view codex](https://getmoshi.app/docs/chat-view-codex) · [Chat view claude code](https://getmoshi.app/docs/chat-view-claude-code)
 
@@ -39,12 +39,6 @@ Offer “Mute completions for an hour” on a task or its notification. Keep Don
 [Notifications](https://getmoshi.app/docs/notifications) · [Agents usages](https://getmoshi.app/docs/agents-usages)
 
 ## Worth trying if the need comes up
-
-### Dictation corrections and spoken replies
-
-For recurring transcription mistakes, offer editable project vocabulary in the composer. Suggest “Scrawl” for “scroll” in a capture discussion, but leave “scroll the page” alone. Apply only to confirmed dictated input. Start with a manual Read aloud action on the full reply, skipping code and tables. Avoid silent rewriting of shell input and automatic sending.
-
-[Voice](https://getmoshi.app/docs/voice)
 
 ### Point at the broken UI
 
@@ -145,3 +139,14 @@ The key test for the first proposal is whether you can read and quote a long com
 ## Follow-up
 
 The first priority expanded to a full native Chat view for Claude Code and Codex. Keep the other candidates here for later discussion.
+
+### Chat tool presentation
+
+Use the recorded operation and call ID to group reads, searches and
+commands. Keep edits and reported failures separate. Show a neutral count
+for opaque calls and retain the original input and result on expansion.
+This completes the tool presentation recommendation.
+
+Live response streaming is deferred. Exclude shell or JavaScript
+interpretation, inferred task outcomes and terminal scraping from the
+roadmap. Keep dictation outside Collie.

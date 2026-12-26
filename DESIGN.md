@@ -398,7 +398,13 @@ full-window reader and keep adjacent images one tap away. Its download
 control saves the original attachment and stays available even if the image
 exceeds the preview dimensions. Closing a preview
 must preserve the draft and the reading position.
-Collapse tool details, retain failures in quiet mode and pair outputs by call.
+Pair outputs by call ID. Use a full-row disclosure with an operation icon
+and an accessible name. Group adjacent calls with results unless they
+include a reported failure, image, edit, plan, delegated work or search
+target. Keep failures visible in quiet mode. Keep an inspected call open
+when its result arrives. Count operations, never distinct files or inferred
+outcomes. Keep opaque inputs behind the disclosure. Use the same details
+in the transcript, activity panel and changes view.
 Use the theme’s link and error roles and preserve literal patch signs.
 
 Keep Find, Latest, the activity ring and Stop in the Chat toolbar, requests just above the shared draft,

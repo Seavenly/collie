@@ -315,7 +315,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     tap(&mut rt, "context-menu-item-chat-copy")?;
     rt.update(|s, tx| {
         let c = s.chat.as_mut().unwrap();
-        for i in 0..5 {
+        for i in 0..8 {
             let mut call = c.entries[5].clone();
             let mut result = c.entries[6].clone();
             call.offset = 10 + i * 2;
@@ -323,7 +323,20 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             call.call = format!("batch-{i}");
             result.call = call.call.clone();
             result.failed = i == 4;
-            c.entries.extend([call, result]);
+            let (name, body) = match i {
+                0 | 1 => ("Read", "src/worker/upload.rs"),
+                2 => ("Glob", "*.rs"),
+                3 => ("Grep", "upload"),
+                4 => ("Run", "cargo test upload"),
+                _ => ("exec", "await eval(load('helper'))('example')"),
+            };
+            call.title = name.into();
+            call.text = body.into();
+            result.text = if result.failed { "Process exited with code 1" } else { "fixture output" }.into();
+            c.entries.push(call);
+            if i != 7 {
+                c.entries.push(result);
+            }
         }
         tx.scroll_to_bottom_instant(LOG);
     });
@@ -332,6 +345,57 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     ensure!(rt.find("chat-tool/10/0").is_none());
     ensure!(rt.find("chat-tool/18/0").is_some());
+    let tree = rt.accessibility_json();
+    for (key, label) in [
+        ("chat-group/10/0", "Show 2 reads · 2 searches"),
+        ("chat-group/20/0", "Show 2 tool calls"),
+        ("chat-tool/18/0", "Run failed cargo test upload"),
+        ("chat-tool/24/0", "Tool call"),
+    ] {
+        let node = crate::proof::accessibility_node(&tree, key).context(key)?;
+        ensure!(node["name"].as_str().map(str::trim) == Some(label), "{key}: {node}");
+    }
+    for width in [1380., 412., 256.] {
+        rt.set_viewport((width, 800.), 1.);
+        rt.update(|_, tx| tx.scroll_to_bottom_instant(LOG));
+        for _ in 0..8 {
+            step(&mut rt);
+        }
+        screenshot(&mut rt, &dir.join(format!("chat-tools-{width}.png")))?;
+    }
+    tap(&mut rt, "chat-group/20/0")?;
+    tap(&mut rt, "chat-tool/20/0")?;
+    ensure!(rt.accessibility_json().to_string().contains("await eval(load"));
+    screenshot(&mut rt, &dir.join("chat-tool-detail.png"))?;
+    tap(&mut rt, "chat-group/20/0")?;
+    ensure!(rt.find("chat-tool/20/0").is_none());
+    // A pending call joins the previous group once the result arrives.
+    // The open script must stay available until explicitly collapsed.
+    tap(&mut rt, "chat-tool/24/0")?;
+    rt.update(|s, tx| {
+        let c = s.chat.as_mut().unwrap();
+        let mut result = c.entries[6].clone();
+        result.call = "batch-7".into();
+        result.offset = 25;
+        result.text = "Late result".into();
+        c.entries.push(result);
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    let tree = rt.accessibility_json();
+    ensure!(tree.to_string().contains("Late result"));
+    ensure!(
+        crate::proof::accessibility_node(&tree, "chat-group/20/0")
+            .is_some_and(|node| node["name"] == "Hide 3 tool calls")
+    );
+    rt.set_viewport((1380., 840.), 1.);
+    for _ in 0..8 {
+        step(&mut rt);
+    }
+    tap(&mut rt, "chat-group/20/0")?;
+    ensure!(rt.find("chat-tool/24/0").is_none());
     tap(&mut rt, "chat-group/10/0")?;
     ensure!(rt.find("chat-tool/10/0").is_some());
     tap(&mut rt, "chat-menu")?;

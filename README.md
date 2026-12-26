@@ -1088,7 +1088,11 @@ reply. In Archive, **Read chat** opens the retained log without resuming it.
   Continue the search in batches on long sessions.
   Tap a result or use ↑/↓ and Return to jump there. Escape closes Find.
   **Latest** returns to the live end.
-- Expand a tool to inspect its input, patch or output. Choose **Hide tools**
+- Two or more adjacent calls with results can share a row such as
+  **2 reads · 1 search**. Counts refer to calls, including repeated reads.
+  Tap the row to see each tool, then tap a tool for its input and output.
+  Edits, reported failures, images and calls awaiting a result stay separate.
+  Choose **Hide tools**
   in the Chat menu to keep only failures visible. Tap the activity ring for
   elapsed time, running tools and delegated work. **Changes** groups
   recorded edits by file. Use Review for the current staged or unstaged

@@ -265,7 +265,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 .filter(|e| e.kind == Kind::Tool && !outputs.contains_key(e.call.as_str()))
                 .take(4)
             {
-                items = items.child(view::activity(
+                items = items.child(activity::card(
                     e,
                     None,
                     c.expanded.contains(&(e.offset, e.index)),
@@ -443,7 +443,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                     .copied()
                     .or_else(|| idx.outputs.get(&e.call).and_then(Option::as_ref));
                 let expanded = c.expanded.contains(&(e.offset, e.index));
-                items = items.child(view::activity(e, result, expanded, touch));
+                items = items.child(activity::card(e, result, expanded, touch));
                 if expanded && !e.call.is_empty() && result.is_none() && !s.demo {
                     items = items.child(ui::label(if idx.outputs.contains_key(&e.call) {
                         "No recorded result available"

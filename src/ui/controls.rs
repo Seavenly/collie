@@ -696,6 +696,8 @@ pub(crate) fn secondary_button(
 
 #[derive(Clone, Copy)]
 pub(crate) enum ActionIcon {
+    Document,
+    Edit,
     Terminal,
     Refresh,
     /// Refresh while its request is in flight.
@@ -731,6 +733,8 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
                 .size(16., 16.)
                 .a11y_hidden()
         }
+        ActionIcon::Document => stroke("M3 1.5H9L13 5.5V14.5H3Z M9 1.5V5.5H13 M6 9H10 M6 11.5H9"),
+        ActionIcon::Edit => stroke("M2 14L3 10L11.5 1.5L14.5 4.5L6 13Z M9.5 3.5L12.5 6.5"),
         ActionIcon::Copy => stroke("M5.5 5.5H14V14H5.5Z M2 10V2H10"),
         ActionIcon::Search => super::search_icon().a11y_hidden(),
         ActionIcon::Download => stroke("M8 2V10 M4.5 6.5L8 10L11.5 6.5 M2 10.5V14H14V10.5"),

@@ -72,6 +72,12 @@ HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
 python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
 ```
 
+Inspect the demo captures `chat-tools-256.png`, `chat-tools-412.png`,
+`chat-tools-1380.png` and `chat-tool-detail.png`. Repeated reads and searches
+should share one row. A failed command and an unmatched call stay separate.
+Opaque calls should show their script only after expansion. Check that Find
+reveals the matching output even with tools hidden.
+
 The live check uses disposable Rex and Collie Server instances, synthetic
 provider records and a recording process. Check both providers for history,
 image decode, a historical subagent result and a jump back more than
