@@ -10,6 +10,7 @@ use rune::{El, col};
 use std::sync::{Arc, mpsc};
 
 pub(super) struct Image {
+    zoom: crate::ui::image_reader::Zoom,
     offset: u64,
     pub(super) index: u8,
     count: u8,
@@ -161,6 +162,7 @@ fn open(s: &mut State, offset: u64, index: u8, count: u8, tx: &mut Tx) {
         .as_ref()
         .and_then(|w| w.chat_image(&c.owner, &c.generation, offset, index).ok());
     c.image = Some(Image {
+        zoom: Default::default(),
         offset,
         index,
         count,
@@ -289,7 +291,9 @@ pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         .min_h(0.)
         .center();
     let content = if let Some(p) = &im.pixels {
-        area.pixels_fit(p, rune::SurfaceFit::Fit).label(&title)
+        ui::image_reader::view(area, p, &title, &im.zoom, |s| {
+            Some(&mut s.chat.as_mut()?.image.as_mut()?.zoom)
+        })
     } else if im.loading.is_some() {
         area.child(
             controls::action_icon(ActionIcon::Refreshing, color(theme::LINK))

@@ -733,6 +733,9 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
                 "Markdown heading must render without source markers");
         }
         screenshot(rt, &dir.join(format!("chat-preview-{name}.png")))?;
+        if name == "image" {
+            image_gestures(rt, dir)?;
+        }
         tap(rt, "rex-save")?;
         rt.resolve_file_dialog_handle(None)?;
         step(rt);
@@ -743,5 +746,50 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(std::fs::read(&destination)? == std::fs::read(path)?);
         std::fs::remove_file(&destination)?;
     }
+    Ok(())
+}
+
+fn image_gestures(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
+    use rune::TouchPhase::{Ended, Moved, Started};
+    let (x, y) = rt.find("rex-scroll").context("Image viewport")?;
+    let old_font = rt.state.command.terminal_font_size();
+    let double_tap = |rt: &mut rune::Runtime<State>, t: f64| {
+        for (id, time) in [(71, t), (72, t + 0.1)] {
+            rt.touch(id, Started, x - 50., y - 60., time);
+            rt.touch(id, Ended, x - 50., y - 60., time + 0.02);
+            step(rt);
+        }
+    };
+    let transform = |rt: &rune::Runtime<State>| {
+        crate::rex_ui::image_transform(&rt.state).context("Image transform")
+    };
+    let fit = (1., [0., 0.]);
+    ensure!(transform(rt)? == fit);
+    double_tap(rt, 1.);
+    let zoomed = transform(rt)?;
+    ensure!(zoomed.0 > 1. && zoomed.1[0] > 0., "Double tap should enlarge at the finger");
+    screenshot(rt, &dir.join("chat-preview-zoom.png"))?;
+    rt.touch(73, Started, x, y, 2.);
+    rt.touch(73, Moved, x + 30., y - 30., 2.03);
+    step(rt);
+    rt.touch(73, Moved, x + 120., y - 130., 2.08);
+    rt.touch(73, Ended, x + 120., y - 130., 2.1);
+    step(rt);
+    let panned = transform(rt)?;
+    ensure!(panned.0 == zoomed.0 && panned.1[0] > zoomed.1[0] && panned.1[1] < zoomed.1[1],
+        "Drag should pan the image");
+    screenshot(rt, &dir.join("chat-preview-pan.png"))?;
+    double_tap(rt, 3.);
+    ensure!(transform(rt)? == fit, "Double tap should restore fit");
+    rt.touch(74, Started, x - 40., y, 4.);
+    rt.touch(75, Started, x + 40., y, 4.01);
+    rt.touch(74, Moved, x - 85., y, 4.05);
+    rt.touch(75, Moved, x + 85., y, 4.06);
+    rt.touch(74, Ended, x - 85., y, 4.08);
+    rt.touch(75, Ended, x + 85., y, 4.09);
+    step(rt);
+    ensure!(transform(rt)?.0 > 1., "Pinch should zoom the image");
+    screenshot(rt, &dir.join("chat-preview-pinch.png"))?;
+    ensure!(old_font == rt.state.command.terminal_font_size());
     Ok(())
 }

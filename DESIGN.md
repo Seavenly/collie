@@ -348,7 +348,9 @@ regardless of link label. Render Markdown with Chat typography. Give the
 reader the full available viewport with a single compact filename toolbar
 for Refresh, Download and Close. Fit the entire image below it at the
 largest undistorted size, without a fixed dialog cap, cropping or scrolling
-to see the bottom. Let documents scroll beneath the toolbar. Inline
+to see the bottom. Zoom around the tap or pinch position, keep panning
+within the image and restore fit on the next double-tap. Start each new
+image at fit. Keep the toolbar fixed while zooming or scrolling. Inline
 conversation thumbnails stay compact to preserve the reading position.
 
 Keep host, path and size available as secondary details. Show them before

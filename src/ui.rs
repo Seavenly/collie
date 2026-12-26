@@ -10,6 +10,7 @@ use collie::{
 use rune::tok::TextStyle;
 use rune::{Align, Color, Cx, El, Key, KeyEvent, Side, Tx, col, el, row, text, text_input};
 
+pub(crate) mod image_reader;
 pub(crate) mod brand;
 pub(crate) mod controls;
 pub(crate) mod command_header;

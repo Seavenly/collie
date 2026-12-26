@@ -32,6 +32,7 @@ enum Display {
     Image(rune::Pixels),
 }
 struct File {
+    zoom: crate::ui::image_reader::Zoom,
     path: String,
     size: u64,
     save_only: bool,
@@ -63,6 +64,7 @@ pub(crate) fn preview(
         details: None,
         error: None,
         file: Some(File {
+            zoom: Default::default(),
             path,
             save_only: false,
             size: 0,
@@ -662,6 +664,7 @@ fn document_link(s: &mut State, url: &str, tx: &mut Tx) {
 }
 
 fn reader(
+    zoom: &crate::ui::image_reader::Zoom,
     cache: &Cache,
     host: &str,
     error: Option<&str>,
@@ -706,9 +709,9 @@ fn reader(
         .child(controls::close_button("rex-close", touch, close).press_on_return());
     let area = col().key("rex-scroll").w_full().grow(1.).min_h(0.);
     let content = match &cache.content {
-        Display::Image(pixels) => area
-            .pixels_fit(pixels, rune::SurfaceFit::Fit)
-            .label(name.to_owned()),
+        Display::Image(pixels) => crate::ui::image_reader::view(area, pixels, name, zoom, |s| {
+            Some(&mut s.rex_details.as_mut()?.file.as_mut()?.zoom)
+        }),
         Display::Text(source) => {
             let markdown = path
                 .extension()
@@ -794,7 +797,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
             .as_ref()
             .filter(|c| c.path == file.path && c.target == *target && c.epoch == dialog.epoch)
     {
-        return Some(reader(cache, &host, dialog.error.as_deref(), bounds, touch));
+        return Some(reader(&file.zoom, cache, &host, dialog.error.as_deref(), bounds, touch));
     }
     body = body.child(label(host).wrap_anywhere());
     if let Some((port, suffix)) = &dialog.web.link {
@@ -1052,6 +1055,11 @@ fn only_explicit_loopback_http_is_forwarded() {
     ] {
         assert!(route(url).is_none())
     }
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn image_transform(s: &State) -> Option<(f32, [f32; 2])> {
+    Some(s.rex_details.as_ref()?.file.as_ref()?.zoom.transform())
 }
 
 #[cfg(feature = "desktop")]

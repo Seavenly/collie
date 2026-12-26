@@ -55,6 +55,9 @@ its excerpt without shifting the current page. Sending the same prompt from hist
 live end, acknowledge only the new prompt and show one response before
 returning to Rex. The server suite also exercises live permission
 hooks against mismatched IDs, repeat answers and handoff to Terminal.
+Use the screenshot in the file reader to double-tap away from the center,
+pan, restore fit and pinch. Verify that the toolbar stays fixed, the image
+remains clipped to the viewport and the terminal font size is unchanged.
 Check a remote APK larger than 8 MiB with the live Chat fixture. Cancel the
 save picker, reopen it and compare the saved bytes with the original. Check
 that Markdown and PNG links open directly in Preview, even with a Download

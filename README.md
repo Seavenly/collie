@@ -1393,7 +1393,10 @@ For static overviews, a task report works without a running server.
 artifact path such as `/tmp/result.png` or `/tmp/review.patch`. Use an explicit
 file URI for spaces and unusual names. Supported files open in a full-window
 reader. Markdown uses Chat formatting, plain text stays selectable and
-images fit the available space without cropping. Use the download icon beside Refresh to save a copy. Installers,
+images fit the available space without cropping. Pinch or use Ctrl + wheel
+to zoom around a detail, then drag to move around the image. Double-tap
+or double-click to switch between fit and a closer view. The same gestures
+work on Chat attachments. Use the download icon to save a copy. Installers,
 archives and files Collie cannot preview open a download dialog with the
 host, path and size. Choose **Download** and select a destination in the
 system file picker. Collie stages the bytes privately before writing the selected file.
