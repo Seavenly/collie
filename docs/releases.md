@@ -6,6 +6,13 @@ like `android-v0.2.258-preview.1`, `server-v0.1.2-preview.1` or
 The release command publishes automatically after verification. Previews are
 opt-in. The command never installs an update on a running host.
 
+Android releases include the signed `.apk` for direct installation and,
+when smaller, a gzip copy (`.apk.gz`) for in-app downloads. Both CI and
+local publishing include both files in the signed manifest and checksums.
+The app shows the transfer size and verifies the expanded APK against the
+original signed size and SHA-256 before handing it to Android. For a manual
+install, download the `.apk`.
+
 ## One-time transition
 
 1. Install the first signed catalog APK from its Android release over the

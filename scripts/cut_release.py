@@ -162,6 +162,14 @@ def sign_catalog(tag, commit, assets, folder):
 def publish(name, tag, commit, assets, folder):
     if read("git", "ls-remote", "origin", f"refs/tags/{tag}").split() != [commit, f"refs/tags/{tag}"]:
         raise ValueError("Remote release tag changed")
+    if name == "android":
+        apk, = assets
+        compact = folder / (apk.name + ".gz")
+        writer = runpy.run_path(str(Path(__file__).with_name("publish-android-update.py")))["write_compressed"]
+        with compact.open("wb") as output:
+            writer(apk, output)
+        if compact.stat().st_size < apk.stat().st_size:
+            assets = [apk, compact]
     metadata = sign_catalog(tag, commit, assets, folder)
     sums = folder / "SHA256SUMS"
     sums.write_text("".join(f"{digest(p)}  {p.name}\n" for p in assets))

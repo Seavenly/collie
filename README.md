@@ -45,8 +45,9 @@ installs or restarts Rex. Collie Server upgrades require a managed install,
 Python 3.10+, access to public GitHub downloads on the host and permission
 to execute the update helper over pinned Collie SSH or a local installation.
 Terminal-only and explicitly disconnected hosts are left alone. If the
-Collie Server check fails, open **Details** for diagnostics or use **Retry**
-to check just that host. The time above the list is the last successful
+Collie Server check fails, the row shows a red ×. Open **…** for
+diagnostics or use the refresh icon beside the host to retry just that check.
+The time above the list is the last successful
 release catalog check in UTC.
 
 Use **Settings → Servers** to manage connections. **Settings → Updates**
@@ -56,7 +57,7 @@ its stable channel. See [GitHub Releases](https://github.com/Seavenly/collie/rel
 for release notes and earlier versions.
 
 Each host becomes actionable as soon as its status and package are ready.
-When at least two servers have updates, **Update all servers** lists the
+When at least two servers have updates, **Update all** lists the
 eligible hosts and exact version changes for confirmation. The review also
 explains exclusions, including hosts still checking. Collie restarts one
 server at a time and verifies its running version before continuing. A

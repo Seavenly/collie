@@ -45,6 +45,50 @@ pub(crate) fn mixed_hosts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Current components must be visible and aligned: {checks:?}"
     );
     screenshot(rt, &dir.join("updates-current.png"))?;
+    let bounds = |rt: &Runtime<State>| {
+        ["connection-dialog", "updates-host/", "updates-host/mac"].map(|key| {
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        })
+    };
+    let current = bounds(rt);
+    let (_pending, rx) = mpsc::channel();
+    rt.update(move |s, _| {
+        s.updates.pending = Some(rx);
+        s.updates.hosts.clear();
+        s.updates.releases.clear();
+        s.updates.rex = None;
+        s.updates.note = "Checking releases…".into();
+    });
+    for _ in 0..5 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("updates-loading.png"))?;
+    let loading = bounds(rt);
+    ensure!(
+        loading == current,
+        "Updates moved: {loading:?} → {current:?}"
+    );
+    rt.update(|s, tx| {
+        check(s, None, tx);
+        s.updates.hosts.get_mut("").unwrap().1 = Err("No response".into());
+        s.updates.note = "Release check failed".into();
+        s.updates.catalog_error = Some("Could not reach GitHub Releases".into());
+        s.updates.releases.clear();
+        s.updates.rex = None;
+    });
+    step(rt);
+    ensure!(
+        rt.find("updates-retry/").is_some() && bounds(rt) == current,
+        "Failed checks moved the dialog: {:?}",
+        bounds(rt)
+    );
+    screenshot(rt, &dir.join("updates-failed.png"))?;
+    tap(rt, "updates-catalog-error")?;
+    ensure!(rt.find("updates-catalog-error/content").is_some());
     tap(rt, "connection-close")?;
     crate::proof::laptop_scale(rt, true);
     ensure!((rt.zoom() - 1.25).abs() < 0.01);
@@ -55,12 +99,18 @@ pub(crate) fn mixed_hosts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         retry(s, "", tx);
         let release = json!({
             "schema":1, "tag":"android-v1.0.0","commit":"a".repeat(40),"versionCode":999,
-            "assets":[{"name":"collie-android-1.0.0-arm64-v8a.apk","sha256":"b".repeat(64),"bytes":32400000}]
+            "assets":[{"name":"collie-android-1.0.0-arm64-v8a.apk","sha256":"b".repeat(64),"bytes":61515236},
+                {"name":"collie-android-1.0.0-arm64-v8a.apk.gz","sha256":"c".repeat(64),"bytes":28397909}]
         });
         s.updates.releases[1] = serde_json::from_value(release).unwrap();
     });
     step(rt);
     ensure!(rt.find("update-device").is_some());
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|v| v.contains("28.4 MB")))
+    );
     screenshot(rt, &dir.join("updates-apk.png"))?;
     tap(rt, "connection-close")?;
     crate::proof::laptop_scale(rt, false);

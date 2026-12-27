@@ -107,6 +107,17 @@ impl Release {
         };
         self.assets.iter().find(|a| a.name == name)
     }
+    pub fn compressed_apk(&self) -> Option<&Asset> {
+        if !self.tag.starts_with("android-") {
+            return None;
+        }
+        let apk = self.asset("android")?;
+        self.assets.iter().find(|a| {
+            a.name.strip_suffix(".gz") == Some(apk.name.as_str())
+                && (1..apk.bytes).contains(&a.bytes)
+        })
+    }
+
     #[cfg(not(target_os = "android"))]
     pub fn url(&self, asset: &Asset) -> String {
         format!("{DOWNLOAD}/{}/{}", self.tag, asset.name)
@@ -207,7 +218,13 @@ pub(super) fn catalog(agent: &ureq::Agent, previews: bool) -> Result<Vec<Release
             }
             let bytes = get(agent, &format!("{DOWNLOAD}/{tag}/manifest.json"), 64 * 1024)?;
             let sig = get(agent, &format!("{DOWNLOAD}/{tag}/manifest.sig"), 64)?;
-            let release = verify(tag, &bytes, &sig, &der[12..])?;
+            let mut release = verify(tag, &bytes, &sig, &der[12..])?;
+            // Only offer the optional transport if GitHub also lists it.
+            if component == "android" {
+                release
+                    .assets
+                    .retain(|a| item.assets.iter().any(|f| f.name == a.name));
+            }
             for t in fresh {
                 let asset = release.asset(t).context("Missing signed platform asset")?;
                 ensure!(
@@ -256,6 +273,24 @@ mod tests {
         assert!(key("server-v0.10.0", "desktop", true).is_none());
         assert!(key("server-v0.10.0/../../", "server", true).is_none());
     }
+    #[test]
+    fn android_transport_requires_a_smaller_matching_asset() {
+        let mut release: Release = serde_json::from_value(serde_json::json!({
+            "schema":1,"tag":"android-v1.2.3","commit":"a".repeat(40),"versionCode":10,
+            "assets":[{"name":"collie-android-1.2.3-arm64-v8a.apk","bytes":100,"sha256":"b".repeat(64)}]
+        })).unwrap();
+        assert!(release.compressed_apk().is_none());
+        let mut copy = release.assets[0].clone();
+        copy.name.push_str(".gz");
+        release.assets.push(copy);
+        assert!(release.compressed_apk().is_none());
+        release.assets[1].bytes = 46;
+        assert_eq!(release.compressed_apk().unwrap().bytes, 46);
+        assert_eq!(release.asset("android").unwrap().bytes, 100);
+        release.assets[1].name = "other.apk.gz".into();
+        assert!(release.compressed_apk().is_none());
+    }
+
     #[test]
     fn signature_binds_tag_and_content() {
         let k = signature::Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();

@@ -190,7 +190,9 @@ The installed version controls the upgrade. Versions 0.2.216 through
 opens the Android installer directly.
 
 Starting with 0.2.206, Collie shows the transfer size before you approve
-a download. It uses the smaller compressed file when the feed offers one.
+a download. For GitHub releases, Collie prefers the smaller `.apk.gz` transfer
+when both GitHub and the signed manifest list it. Older releases and clients
+can still use the regular APK.
 Download progress uses that transfer size and counts resumed bytes only once.
 If the connection drops, **Resuming** keeps the current percentage visible
 while Collie reconnects to the download.

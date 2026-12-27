@@ -109,7 +109,8 @@ internal class CollieUpdates(private val activity: Activity) {
             // channel. Derive the URL here, then independently check APK identity.
             val json = JSONObject(origin)
             val release = CollieRelease(json.getString("version"), json.getLong("versionCode"),
-                json.getLong("bytes"), json.getString("sha256"))
+                json.getLong("bytes"), json.getString("sha256"),
+                if (json.isNull("gzipBytes")) null else json.getLong("gzipBytes"))
             val source = githubRelease(json.getString("tag"), release.version)
             val current = installed()
             val eligible = release.eligible(current.packageName, version(current))

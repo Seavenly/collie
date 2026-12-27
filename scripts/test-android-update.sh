@@ -42,6 +42,13 @@ fun main() {
     }.toByteArray()
     val compact = release.copy(gzipBytes = zipped.size.toLong())
     check(compact.path == release.path + ".gz")
+    val origin = githubRelease("android-v0.2.172", release.version)
+    for (file in listOf(release, compact)) {
+        check(updateSource(origin, file.path).toString() == origin.toString() + file.path)
+    }
+    for (invalid in listOf(compact.path + ".gz", "/../" + compact.path, compact.path.replace("172", "173"))) {
+        check(runCatching { updateSource(origin, invalid) }.isFailure)
+    }
     check(compact.downloadBytes == zipped.size.toLong() && release.downloadBytes == release.bytes)
     // The saved APK is always uncompressed, even if the feed changes transport.
     check(compact.matchesSaved(release.savedKey, apk.inputStream()))

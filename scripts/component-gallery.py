@@ -60,6 +60,7 @@ SCREENS = {
         ("updates-apk", "Updates · Android download at 125%"),
         ("updates-badge", "Settings · update available"),
         ("updates-batch", "Updates · sequential server confirmation"),
+        ("updates-failed", "Updates · failed checks"),
         ("updates-current", "Updates · current device and two hosts"),
         ("update-confirm", "Updates · restart confirmation"),
         ("servers-phone-195", "Server directory · narrow"),

@@ -1,5 +1,6 @@
 """Exercise the release coordinator without contacting GitHub or the live phone feed."""
 from contextlib import chdir, redirect_stdout
+import gzip
 import io
 import os
 from pathlib import Path
@@ -43,6 +44,24 @@ class CutRelease(unittest.TestCase):
         # A git hook or CI checkout can export repository pointers.
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
             os.environ.pop(key, None)
+
+    def test_android_publishes_both_transports(self):
+        apk = Path("collie-android-1.0.0-arm64-v8a.apk")
+        apk.write_bytes(b"signed APK" * 1000)
+        tag, commit = "android-v1.0.0", "a" * 40
+        with patch.object(cut, "read", side_effect=[f"{commit} refs/tags/{tag}", "", ""]), \
+                patch.object(cut, "sign_catalog", return_value=[]) as sign, patch.object(cut, "run") as upload:
+            cut.publish("android", tag, commit, [apk], Path.cwd())
+        assets = sign.call_args.args[2]
+        self.assertEqual(len(assets), 2)
+        raw, compact = assets
+        self.assertEqual(raw, apk)
+        self.assertEqual(compact.name, apk.name + ".gz")
+        self.assertLess(compact.stat().st_size, apk.stat().st_size)
+        self.assertEqual(gzip.decompress(compact.read_bytes()), apk.read_bytes())
+        for asset in assets:
+            self.assertIn(asset, upload.call_args.args)
+            self.assertIn(cut.digest(asset), Path("SHA256SUMS").read_text())
 
     def test_manifest_signature_and_tampering(self):
         home = Path.cwd()

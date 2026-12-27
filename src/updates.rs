@@ -49,6 +49,7 @@ pub(crate) struct Updates {
     rex: Option<String>,
     hosts: BTreeMap<String, (servers::Config, Result<host::Status, String>)>,
     note: String,
+    catalog_error: Option<String>,
     pending: Option<Receiver<Event>>,
 }
 enum Event {
@@ -129,14 +130,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Event::Catalog(result)) => match result {
                 Ok(releases) => {
                     s.updates.note = if releases.is_empty() {
-                        "No signed releases on this channel.".into()
+                        "No signed releases".into()
                     } else {
                         String::new()
                     };
                     s.updates.releases = releases;
                     s.updates.checked = Some(time::OffsetDateTime::now_utc());
                 }
-                Err(e) => s.updates.note = format!("Couldn’t check GitHub Releases. {e}"),
+                Err(e) => {
+                    s.updates.note = "Release check failed".into();
+                    s.updates.catalog_error = Some(e);
+                }
             },
             Ok(Event::Rex(version)) => s.updates.rex = version,
             Ok(Event::Host(id, config, result)) => {
@@ -299,7 +303,8 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     } else {
         u.hosts.clear();
     }
-    u.note = "Checking GitHub Releases…".into();
+    u.catalog_error = None;
+    u.note = "Checking releases…".into();
     if !u.desktop_staged {
         u.result.clear();
     }
@@ -446,7 +451,11 @@ fn device(s: &mut State, release: &Release, tx: &mut Tx) {
     #[cfg(target_os = "android")]
     {
         let asset = release.asset("android").unwrap();
-        let data = json!({"version":release.version(),"versionCode":release.code,"sha256":asset.sha256,"bytes":asset.bytes,"tag":release.tag});
+        let data = json!({
+            "version": release.version(), "versionCode": release.code, "tag": release.tag,
+            "sha256": asset.sha256, "bytes": asset.bytes,
+            "gzipBytes": release.compressed_apk().map(|a| a.bytes),
+        });
         if !matches!(
             crate::android_host::dispatch("checkCollieUpdates", &data.to_string()),
             Ok(true)
