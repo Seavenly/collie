@@ -52,6 +52,12 @@ SCREENS = {
     "SERVER_UI": [
         ("servers-usage", "Agent usage · selected server"),
         ("updates", "Updates · available versions"),
+        ("updates-wide", "Updates · desktop servers"),
+        ("updates-error", "Updates · host diagnostics"),
+        ("updates-retry", "Updates · recovered host"),
+        ("updates-progress", "Updates · health check"),
+        ("updates-restore", "Updates · rollback confirmation"),
+        ("updates-apk", "Updates · Android download at 125%"),
         ("updates-badge", "Settings · update available"),
         ("updates-batch", "Updates · sequential server confirmation"),
         ("updates-notes", "Updates · release notes"),

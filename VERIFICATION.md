@@ -484,11 +484,15 @@ The last check reads public GitHub and Rex metadata. On a clean main checkout,
 use `scripts/release.sh all --dry-run` to check the planned tags. Inspect
 Settings → Updates, each server’s Updates page and the confirmation on a
 narrow screen. Check the Settings badge after closing Updates, notes,
-history, persistent channel selection and the batch host list. Confirm a
-busy or offline peer does not block a ready server and a failed health
-check prevents the next restart. Verify changed frames before regenerating the reviewed set
-as described in [the release guide](docs/releases.md). Test interruption
-and rollback with a disposable managed server. Verify that Rex stays online.
+history, persistent channel selection and the batch host list. Check that
+expanding history keeps the header still, that Back cancels the review, and
+that retrying one host leaves a ready peer actionable. Verify the APK size,
+download cancellation, saved-file reuse and Android installation consent.
+Confirm a busy or offline peer does not block a ready server and a failed
+health check prevents the next restart. Verify changed frames before
+regenerating the reviewed set as described in [the release
+guide](docs/releases.md). Test interruption and rollback with a disposable
+managed server. Verify that Rex stays online.
 
 
 `python3 scripts/measure-client.py --feeds` compares the same authenticated

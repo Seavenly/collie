@@ -170,16 +170,18 @@ search Commands for **Check for updates**. Select Stable or Preview.
 The choice persists. While the app is visible, Collie checks after launch
 and every six hours unless Data saver is active. A dot beside Settings
 indicates a Collie update. Open Release notes before choosing a download.
-The catalog is public and uses HTTPS. Choose the available version, then
-**Download**. Collie verifies the package ID, version,
-SHA-256 and signing certificate. On Android 10 and newer it saves the APK
-in Downloads and opens Downloads. Tap the new Collie APK and confirm in
-Android. If Downloads does not open, use **Files → Downloads**. On older
-devices or if Downloads cannot create the file, choose where to save it.
+The catalog is public and uses HTTPS. Review the version and size, then
+choose **Download APK**. Collie verifies the package ID, version, SHA-256
+and signing certificate. On Android 10 and newer it saves the APK in
+Downloads. When Collie says the APK is ready, choose **Open Downloads**. Tap
+the named APK and confirm installation in Android. The installed version
+changes only after Android finishes. If Downloads does not open, use **Files
+→ Downloads**. On older devices or if Downloads cannot create the file,
+choose where to save it.
 Stop if Play Protect blocks the installation.
 
 After a verified save with the current updater on Android 10 or newer,
-**Check for updates** checks the last saved file against the current release
+**Download APK** checks the last saved file against the current release
 and offers **Open Downloads** if it still matches. Only the entry created by
 Collie is read. If it was deleted, moved or changed, you can download again.
 

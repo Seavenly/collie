@@ -103,7 +103,7 @@ internal class CollieUpdates(private val activity: Activity) {
                 return
             }
         }
-        run("Checking for updates…", {
+        run("Checking saved APK…", {
             removeOldDownloads()
             // Rust has checked the release signature and bound it to the selected
             // channel. Derive the URL here, then independently check APK identity.
@@ -119,32 +119,29 @@ internal class CollieUpdates(private val activity: Activity) {
             if (!release.eligible(current.packageName, version(current))) {
                 dialog("Collie is up to date", "You’re running ${current.versionName}.")
             } else if (filename != null) {
-                AlertDialog.Builder(activity)
-                    .setTitle("Collie ${release.version} is downloaded")
-                    .setMessage("Verified $filename in Downloads. Tap the file to install.")
-                    .setNegativeButton("Later", null)
-                    .setPositiveButton("Open Downloads") { _, _ -> openDownloads(filename) }
-                    .show()
+                ready(release, filename)
+            } else if (!migrating) {
+                // Download APK already showed the selected version and size.
+                download(source, release, origin)
             } else {
                 val size = Formatter.formatFileSize(activity, release.downloadBytes)
-                val hint = if (migrating) {
-                    "Keep Classic until you’ve checked your connections in the new app."
-                } else {
-                    "You’re running ${current.versionName}."
-                }
-                val next = if (Build.VERSION.SDK_INT >= 29) {
-                    "Downloads will open. Tap Collie-${release.version}.apk to install."
-                } else {
-                    "Choose where to save the APK, then open it in Files."
-                }
                 AlertDialog.Builder(activity)
-                    .setTitle(if (migrating) "Move to Collie" else "Collie ${release.version} is available")
-                    .setMessage("$hint Download and verify $size? $next")
+                    .setTitle("Move to Collie")
+                    .setMessage("Keep Classic until you’ve checked your connections in the new app. Download and verify $size?")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Download") { _, _ -> download(source, release, origin) }
                     .show()
             }
         }
+    }
+
+    private fun ready(release: CollieRelease, filename: String) {
+        AlertDialog.Builder(activity)
+            .setTitle("Collie ${release.version} is ready to install")
+            .setMessage("Downloaded and verified. Tap $filename in Downloads, then confirm installation in Android.")
+            .setNegativeButton("Later", null)
+            .setPositiveButton("Open Downloads") { _, _ -> openDownloads(filename) }
+            .show()
     }
 
     private fun download(origin: URI, release: CollieRelease, metadata: String) {
@@ -202,7 +199,7 @@ internal class CollieUpdates(private val activity: Activity) {
                 .putString("uri", uri.toString()).apply()
             runCatching { downloadName(uri) }.getOrNull() ?: update.filename
         }, discard = { update.discard() }, cancellable = false) { filename ->
-            if (filename == null) chooseDestination(update) else openDownloads(filename)
+            if (filename == null) chooseDestination(update) else ready(update.release, filename)
         }
     }
 
@@ -311,7 +308,7 @@ internal class CollieUpdates(private val activity: Activity) {
                                 .setTitle("Update unavailable")
                                 .setMessage(error.message)
                                 .setNegativeButton("Close", null)
-                                .setPositiveButton("Check again") { _, _ -> check(retryOrigin) }
+                                .setPositiveButton("Retry") { _, _ -> check(retryOrigin) }
                                 .show()
                         } else {
                             dialog("Update unavailable", error.message ?: "Try checking for updates again.")

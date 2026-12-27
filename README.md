@@ -44,7 +44,10 @@ the running Rex version and checks the upstream stable version. It never
 installs or restarts Rex. Collie Server upgrades require a managed install,
 Python 3.10+, access to public GitHub downloads on the host and permission
 to execute the update helper over pinned Collie SSH or a local installation.
-Terminal-only and explicitly disconnected hosts are left alone.
+Terminal-only and explicitly disconnected hosts are left alone. If the
+Collie Server check fails, open **Details** for diagnostics or use **Retry**
+to check just that host. The time above the list is the last successful
+release catalog check in UTC.
 
 Open **Release notes** to read the GitHub release description. Device
 **Version history** shows when this profile first ran each recent version.
@@ -53,18 +56,22 @@ on that host, with dates in UTC and current rollback availability.
 
 Each host becomes actionable as soon as its status and package are ready.
 When at least two servers have updates, **Update all servers** lists the
-eligible hosts and exact version changes for confirmation. A host still
-checking is excluded. Collie restarts one server at a time and verifies
-its running version before continuing. A failed check, lost connection
-or changed profile stops the queue. Completed upgrades remain installed.
-Closing the dialog keeps the queue running. Keep the client running for
-the whole batch. A server already updating can finish if the client exits.
+eligible hosts and exact version changes for confirmation. The review also
+explains exclusions, including hosts still checking. Collie restarts one
+server at a time and verifies its running version before continuing. A
+failed check, lost connection or changed profile stops the queue. Completed
+upgrades remain installed. The panel keeps per-host results, including
+skipped servers, until the next server operation or client exit. Closing the
+dialog keeps the queue running. Keep the client running for the whole batch.
+A server already updating can finish if the client exits.
 
-Review the version and confirm the service restart. If the client disconnects,
-reopen Updates to see the outcome. The managed installer checks compatibility
-and service health and attempts to restore the previous version on failure.
-**Roll back server** uses its saved recovery record after a client-managed
-upgrade. Keep previous release directories while existing hooks refer to them.
+Review the version and confirm the service restart. If the client
+disconnects, reopen Updates to see the outcome. The managed installer checks
+compatibility and service health and attempts to restore the previous
+version on failure. Open **Update history** to roll back using the saved
+recovery record. If the service is down, available recovery actions appear
+directly on the host. Keep previous release directories while existing hooks
+refer to them.
 
 For the first manual installation and recovery, see [releases](docs/releases.md).
 

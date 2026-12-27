@@ -164,11 +164,13 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["settings-servers", "settings-about", "reduce-motion"])?;
     screenshot(rt, &dir.join("settings-desktop.png"))?;
     tap(rt, "settings-updates")?;
+    screenshot(rt, &dir.join("updates-wide.png"))?;
     tap(rt, "updates-all")?;
     visible_controls(rt, &["updates-all-confirm", "updates-all-cancel"])?;
     for _ in 0..5 { step(rt); }
     screenshot(rt, &dir.join("updates-batch.png"))?;
     tap(rt, "updates-all-cancel")?;
+    crate::updates::proof::mixed_hosts(rt, dir)?;
     tap(rt, "connection-close")?;
     ensure!(rt.state.updates.available(&rt.state));
     tap(rt, "sidebar-settings")?;
@@ -631,18 +633,23 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("about.png"))?;
     tap(rt, "connection-check-updates")?;
     visible_controls(rt, &["updates-Stable", "updates-Preview"])?;
+    let anchor = rt.find("server-heading");
     screenshot(rt, &dir.join("updates.png"))?;
     tap(rt, "updates-notes/")?;
     screenshot(rt, &dir.join("updates-notes.png"))?;
     tap(rt, "updates-history/")?;
+    ensure!(rt.find("server-heading") == anchor);
     screenshot(rt, &dir.join("updates-history.png"))?;
     tap(rt, "updates-history/")?;
     tap(rt, "updates-install/")?;
     visible_controls(rt, &["updates-confirm", "updates-cancel"])?;
     screenshot(rt, &dir.join("update-confirm.png"))?;
     tap(rt, "updates-cancel")?;
+    tap(rt, "updates-history/")?;
     tap(rt, "updates-rollback/")?;
-    tap(rt, "updates-cancel")?;
+    screenshot(rt, &dir.join("updates-restore.png"))?;
+    android_back(rt);
+    ensure!(rt.find("updates-rollback/").is_some());
     tap(rt, "updates-Preview")?;
     ensure!(rt.state.command.update_preview());
     android_back(rt);

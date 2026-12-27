@@ -6,7 +6,7 @@ mod desktop;
 mod host;
 mod panel;
 pub(crate) use host::SSH_COMMAND;
-pub(crate) use panel::panel;
+pub(crate) use panel::{cancel_review, panel};
 
 use crate::{State, servers};
 use catalog::Release;
@@ -41,13 +41,15 @@ pub(crate) struct Updates {
     review: Vec<Plan>,
     expanded: Option<String>,
     result: String,
+    outcomes: Vec<(String, String)>,
+    checked: Option<time::OffsetDateTime>,
+    retries: BTreeMap<String, Receiver<Event>>,
     desktop_staged: bool,
     releases: Vec<Release>,
     rex: Option<String>,
     hosts: BTreeMap<String, (servers::Config, Result<host::Status, String>)>,
     note: String,
     pending: Option<Receiver<Event>>,
-    confirm: Option<(String, bool)>,
 }
 enum Event {
     Catalog(Result<Vec<Release>, String>),
@@ -118,6 +120,7 @@ fn automatic(s: &mut State, tx: &mut Tx) {
         || s.connection_details.open
         || s.updates.operation.is_some()
         || s.updates.pending.is_some()
+        || !s.updates.retries.is_empty()
     {
         tx.wake_after(Duration::from_secs(60));
         return;
@@ -138,6 +141,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         String::new()
                     };
                     s.updates.releases = releases;
+                    s.updates.checked = Some(time::OffsetDateTime::now_utc());
                 }
                 Err(e) => s.updates.note = format!("Couldn’t check GitHub Releases. {e}"),
             },
@@ -152,8 +156,24 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    let u = &mut s.updates;
+    u.retries.retain(|id, rx| match rx.try_recv() {
+        Ok(Event::Host(_, cfg, result)) => {
+            let busy = result.as_ref().is_ok_and(|st| st.busy);
+            u.hosts.insert(id.clone(), (cfg, result));
+            changed = true;
+            busy
+        }
+        Err(mpsc::TryRecvError::Empty) => true,
+        Err(mpsc::TryRecvError::Disconnected) => {
+            changed = true;
+            false
+        }
+        _ => unreachable!(),
+    });
     changed |= poll_operation(s, start_next);
-    if s.updates.pending.is_some() || s.updates.operation.is_some() {
+    if s.updates.pending.is_some() || !s.updates.retries.is_empty() || s.updates.operation.is_some()
+    {
         tx.wake_after(Duration::from_millis(150));
     }
     changed
@@ -168,20 +188,25 @@ fn poll_operation(s: &mut State, next: fn(&mut State)) -> bool {
                 let verified = result
                     .as_ref()
                     .is_ok_and(|st| s.updates.active.as_ref().is_some_and(|p| p.verified(st)));
+                let version = result.as_ref().ok().and_then(|st| st.running.clone());
                 s.updates.hosts.insert(id, (cfg, result));
                 if !busy {
-                    let name = s.updates.active.take().unwrap().name;
+                    let item = s.updates.active.take().unwrap();
                     s.updates.operation = None;
                     if verified {
-                        if s.updates.queue.is_empty() {
-                            s.updates.result = format!("Verified {name} · Update complete");
+                        let verb = if item.expected.is_none() {
+                            "Restored"
                         } else {
+                            "Updated"
+                        };
+                        s.updates
+                            .outcomes
+                            .push((item.name, format!("{verb} to {}", version.unwrap())));
+                        if !s.updates.queue.is_empty() {
                             next(s);
                         }
                     } else {
-                        s.updates.queue.clear();
-                        s.updates.result =
-                            format!("Stopped at {name}. Check server status before retrying.");
+                        s.updates.stop(item.name, "Couldn’t verify · Check again");
                     }
                 }
             }
@@ -195,9 +220,11 @@ fn poll_operation(s: &mut State, next: fn(&mut State)) -> bool {
             Err(mpsc::TryRecvError::Empty) => break,
             Err(mpsc::TryRecvError::Disconnected) => {
                 s.updates.operation = None;
-                s.updates.active = None;
-                s.updates.queue.clear();
-                s.updates.result = "Lost contact. Refresh to check the outcome.".into();
+                if let Some(item) = s.updates.active.take() {
+                    s.updates.stop(item.name, "Lost contact · Check again");
+                } else {
+                    s.updates.result = "Lost contact. Refresh to check the outcome.".into();
+                }
             }
         }
         changed = true;
@@ -228,6 +255,39 @@ fn spawn_host(s: &State, id: String, cfg: servers::Config, request: Value, tx: S
     });
 }
 
+// A retry must not discard sibling results or interrupt discovery on slower hosts.
+fn retry(s: &mut State, id: &str, tx: &mut Tx) {
+    if s.updates.operation.is_some()
+        || s.updates.retries.contains_key(id)
+        || !servers::is_enabled(s, id)
+    {
+        return;
+    }
+    let Ok(cfg) = servers::config(s, id) else {
+        return;
+    };
+    s.updates.expanded = None;
+    if s.demo {
+        s.updates.hosts.insert(
+            id.into(),
+            (
+                cfg,
+                Ok(host::Status {
+                    target: TARGETS[0].into(),
+                    running: Some("0.1.11".into()),
+                    ..Default::default()
+                }),
+            ),
+        );
+        return;
+    }
+    let (sender, rx) = mpsc::channel();
+    s.updates.hosts.remove(id);
+    s.updates.retries.insert(id.into(), rx);
+    spawn_host(s, id.into(), cfg, json!({"action":"check"}), sender);
+    tx.wake_after(Duration::from_millis(100));
+}
+
 pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     s.updates.dismiss();
     if s.updates.operation.is_some() {
@@ -237,6 +297,9 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     let (sender, rx) = mpsc::channel();
     let u = &mut s.updates;
     u.pending = Some(rx);
+    u.retries.clear();
+    u.checked = None;
+    u.rex = None;
     u.releases.clear();
     if let Some(id) = filter {
         u.hosts.remove(id);
@@ -260,6 +323,7 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
                             target: TARGETS[0].into(),
                             running: Some("0.1.10".into()),
                             recovery: Some("demo".into()),
+                            verified: true,
                             history: vec![host::Entry {
                                 at: 1798243200,
                                 previous: Some("0.1.9".into()),
@@ -277,6 +341,10 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
             "assets":[{"name":"collie-server-aaaaaaaaaaaa-x86_64-unknown-linux-gnu.tar.gz","sha256":"b".repeat(64),"bytes":13000000}]
         })).expect("demo release"));
         state(s).releases[0].notes = "• Improved server recovery and workspace checks.".into();
+        state(s).releases.push(serde_json::from_value(json!({
+            "schema":1, "tag":"desktop-v0.508.4","commit":"a".repeat(40),
+            "assets":[{"name":format!("collie-desktop-aaaaaaaaaaaa-{}.tar.gz",target()),"sha256":"b".repeat(64),"bytes":13000000}]
+        })).expect("demo client release"));
         state(s).rex = Some("1.0.1".into());
         return;
     }
@@ -351,8 +419,7 @@ fn start_next(s: &mut State) {
     if plan(s, &item.id, item.expected.is_none())
         .is_none_or(|p| p.config != item.config || p.request != item.request)
     {
-        s.updates.result = format!("{} changed. Check again.", item.name);
-        s.updates.queue.clear();
+        s.updates.stop(item.name, "Selection changed · Check again");
         return;
     }
     item.request["operation"] = json!(uuid::Uuid::new_v4().to_string());
@@ -365,11 +432,6 @@ fn start_next(s: &mut State) {
         sender,
     );
     s.updates.hosts.remove(&item.id);
-    s.updates.result = format!(
-        "Updating {} · {} remaining",
-        item.name,
-        s.updates.queue.len()
-    );
     s.updates.operation = Some(rx);
     s.updates.active = Some(item);
 }
@@ -379,17 +441,11 @@ fn begin(s: &mut State, plans: Vec<Plan>, tx: &mut Tx) {
         return;
     }
     s.updates.dismiss();
+    s.updates.outcomes.clear();
     s.updates.queue = plans.into();
+    tx.scroll_to_instant("updates-scroll", 0., 0.);
     start_next(s);
     tx.wake_after(Duration::from_millis(100));
-}
-
-fn perform(s: &mut State, id: &str, rollback: bool, tx: &mut Tx) {
-    if let Some(item) = plan(s, id, rollback) {
-        begin(s, vec![item], tx)
-    } else {
-        s.updates.result = "Server changed. Check again.".into();
-    }
 }
 
 fn device(s: &mut State, release: &Release, tx: &mut Tx) {
@@ -423,8 +479,17 @@ fn device(s: &mut State, release: &Release, tx: &mut Tx) {
 }
 
 impl Updates {
+    fn stop(&mut self, name: String, reason: &str) {
+        self.outcomes.push((name, reason.into()));
+        self.outcomes
+            .extend(self.queue.drain(..).map(|p| (p.name, "Skipped".into())));
+    }
+
+    pub(crate) fn reviewing(&self) -> bool {
+        !self.review.is_empty()
+    }
+
     pub(crate) fn dismiss(&mut self) {
-        self.confirm = None;
         self.review.clear();
         self.expanded = None;
     }
@@ -450,6 +515,9 @@ impl Updates {
         })
     }
 }
+
+#[cfg(feature = "desktop")]
+pub(crate) mod proof;
 
 #[cfg(all(test, feature = "desktop"))]
 mod tests {
@@ -498,6 +566,7 @@ mod tests {
             };
             s.updates.active = Some(first.clone());
             first.id = "two".into();
+            first.name = "two".into();
             s.updates.queue.push_back(first);
             let (sender, rx) = mpsc::channel();
             s.updates.operation = Some(rx);
@@ -531,6 +600,12 @@ mod tests {
             drop(sender);
             poll_operation(&mut s, |s| s.updates.active = s.updates.queue.pop_front());
             assert!(s.updates.queue.is_empty());
+            assert_eq!(s.updates.outcomes[0].0, "one");
+            if outcome == "success" {
+                assert_eq!(s.updates.outcomes[0].1, "Updated to 2.0.0");
+            } else {
+                assert_eq!(s.updates.outcomes[1], ("two".into(), "Skipped".into()));
+            }
             assert_eq!(
                 s.updates.active.as_ref().map(|p| p.id.as_str()),
                 (outcome == "success").then_some("two")

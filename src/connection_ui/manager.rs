@@ -98,6 +98,9 @@ pub(super) fn updates(s: &mut State, id: Option<&str>, tx: &mut Tx) {
 }
 
 fn back(s: &mut State, tx: &mut Tx) {
+    if matches!(s.connection_details.page, Page::Updates(_)) && crate::updates::cancel_review(s, tx) {
+        return;
+    }
     match &s.connection_details.page {
         Page::Updates(None) if s.connection_details.direct_updates => {
             close(s);
@@ -667,7 +670,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         Page::About => ("About Collie", about(s, touch), None),
         Page::Updates(id) => (
             "Updates",
-            crate::updates::panel(s, id.as_deref(), touch),
+            crate::updates::panel(s, id.as_deref(), touch, dialog_width - 2. * pad),
             None,
         ),
         Page::Details(id) => {
@@ -737,13 +740,21 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             .help(heading),
         )
         .child(controls::close_button("connection-close", touch, |s, _| close(s)));
-    form_overlay("connection-overlay", bounds).child(
+    let mut overlay = form_overlay("connection-overlay", bounds);
+    let margin = if short { 4. } else { 12. };
+    let mut limit = (height - margin * 2.).clamp(0., if touch { 830. } else { 660. });
+    if matches!(view.page, Page::Updates(_)) && !s.updates.reviewing() {
+        // Keep the header still as disclosures grow. The compact confirmation
+        // is a separate page, centered like the other server dialogs.
+        let top = margin.max((height - if touch { 600. } else { 580. }) * 0.5);
+        overlay = overlay.justify_start().pt(top);
+        limit = limit.min((height - top - margin).max(0.));
+    }
+    overlay.child(
         controls::dialog("connection-dialog", heading, theme::PANEL)
             .modal_tx(true, back)
             .w(dialog_width)
-            .max_h(
-                (height - if short { 8. } else { 24. }).clamp(0., if touch { 830. } else { 660. }),
-            )
+            .max_h(limit)
             .child(header)
             .child(divider().key("server-header-divider"))
             .child(

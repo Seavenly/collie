@@ -126,6 +126,38 @@ impl ListViewport {
     }
 }
 
+/// Inline settings sections expose their state independently of the chevron.
+pub(crate) fn settings_disclosure(
+    key: &str,
+    title: &str,
+    open: bool,
+    height: f32,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let path = if open {
+        "M3 6L8 11L13 6"
+    } else {
+        "M6 3L11 8L6 13"
+    };
+    chrome_button(key, title, false, action)
+        .expanded(open)
+        .w_full()
+        .h(height)
+        .justify_start()
+        .px(5.)
+        .child(rune::el().grow(1.))
+        .child(
+            rune::canvas(rune::Shape::new().stroke_svg(
+                path,
+                1.5,
+                rune::LineCap::Round,
+                super::color(crate::theme::MUTED),
+            ))
+            .size(16., 16.)
+            .a11y_hidden(),
+        )
+}
+
 /// Open a related page within Settings.
 pub(crate) fn settings_link(
     key: &str,
