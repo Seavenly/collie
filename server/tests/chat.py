@@ -34,6 +34,23 @@ def read(agent, query="", auth=token, status=200, find="", plain=False, compact=
         return raw.decode() if plain else json.loads(raw)
 
 
+def user_record(provider, session, *texts):
+    if provider == "claude":
+        return {
+            "type": "user",
+            "sessionId": session,
+            "message": {"content": "\n".join(texts)},
+        }
+    return {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text} for text in texts],
+        },
+    }
+
+
 def permission(agent, action, question="", status=200):
     conn = http.client.HTTPConnection(sys.argv[1], timeout=6)
     conn.request(
@@ -185,15 +202,24 @@ for provider in ("claude", "codex"):
         read(task, status=404)
     else:
         read(task, status=404)
-    source.write_text(
-        "".join(json.dumps(row) + "\n" for row in (header, hidden, message))
+    instructions = "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nhidden-input\n</INSTRUCTIONS>"
+    environment = "<environment_context>\n<cwd>/home/test</cwd>\n</environment_context>"
+    question = "# AGENTS.md instructions\n\nCan you explain this file?"
+    records = (
+        header,
+        user_record(provider, session, instructions, environment),
+        hidden,
+        user_record(provider, session, question),
+        message,
     )
+    source.write_text("".join(json.dumps(row) + "\n" for row in records))
     read(task, auth="wrong", status=404)
     read(task, "?path=/tmp/test", status=400)
     first = read(task)
     if provider == "claude":
         assert first["generation"] != empty["generation"]
         assert read(task, poll) == first
+    assert first["entries"][-2]["text"] == question
     assert first["entries"][-1]["text"] == "Hello"
     query = f"?generation={first['generation']}&after={first['end']}"
     with source.open("a") as stream:

@@ -7,6 +7,21 @@ fn string(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
+// The pathless startup heading can also introduce a real user question.
+fn agents_context(text: &str) -> bool {
+    let Some((heading, body)) = text.split_once('\n') else {
+        return false;
+    };
+    heading.trim_end() == "# AGENTS.md instructions"
+        && body.trim_start().starts_with("<INSTRUCTIONS>")
+        && body.split_once("</INSTRUCTIONS>").is_some_and(|(_, rest)| {
+            let rest = rest.trim();
+            rest.is_empty()
+                || (rest.starts_with("<environment_context>")
+                    && rest.ends_with("</environment_context>"))
+        })
+}
+
 fn bounded(s: &str, limit: usize) -> String {
     if s.len() <= limit {
         return s.to_owned();
@@ -165,6 +180,9 @@ pub(super) fn project(
             return;
         }
         let text = text.trim();
+        if kind == Kind::User && agents_context(text) {
+            return;
+        }
         if text.is_empty() && title.is_empty() {
             return;
         }
