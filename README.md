@@ -49,10 +49,11 @@ Collie Server check fails, open **Details** for diagnostics or use **Retry**
 to check just that host. The time above the list is the last successful
 release catalog check in UTC.
 
-Open **Release notes** to read the GitHub release description. Device
-**Version history** shows when this profile first ran each recent version.
-Server **Update history** shows the last ten verified upgrades and restores
-on that host, with dates in UTC and current rollback availability.
+Use **Settings → Servers** to manage connections. **Settings → Updates**
+shows installed versions for this device and each server. A checkmark
+means the installed version matches the selected release. Rex always uses
+its stable channel. See [GitHub Releases](https://github.com/Seavenly/collie/releases)
+for release notes and earlier versions.
 
 Each host becomes actionable as soon as its status and package are ready.
 When at least two servers have updates, **Update all servers** lists the
@@ -68,8 +69,8 @@ A server already updating can finish if the client exits.
 Review the version and confirm the service restart. If the client
 disconnects, reopen Updates to see the outcome. The managed installer checks
 compatibility and service health and attempts to restore the previous
-version on failure. Open **Update history** to roll back using the saved
-recovery record. If the service is down, available recovery actions appear
+version on failure. Open the server’s **…** menu in Updates to roll back
+using the saved recovery record. If the service is down, available recovery actions appear
 directly on the host. Keep previous release directories while existing hooks
 refer to them.
 

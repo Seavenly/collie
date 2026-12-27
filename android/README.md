@@ -165,11 +165,11 @@ same public key. In **Settings** → **Servers**, choose the original server
 and tap **Edit connection**. Collie checks the new Rex and Collie Server
 settings before replacing the saved connection. **Back** discards the edits.
 
-Choose **Settings → Updates**, **About Collie → Check for updates** or
+Choose **Settings → Updates** or
 search Commands for **Check for updates**. Select Stable or Preview.
 The choice persists. While the app is visible, Collie checks after launch
 and every six hours unless Data saver is active. A dot beside Settings
-indicates a Collie update. Open Release notes before choosing a download.
+indicates a Collie update.
 The catalog is public and uses HTTPS. Review the version and size, then
 choose **Download APK**. Collie verifies the package ID, version, SHA-256
 and signing certificate. On Android 10 and newer it saves the APK in
@@ -206,7 +206,7 @@ Cancel asks Android to close the active connection in the background, even
 if the server has stopped responding. The network timeout remains a fallback.
 If the update server is unavailable, **Check again** requests the latest
 release information. Collie asks before downloading again. A failed check
-leaves About Collie open so you can retry or return to Settings.
+leaves Updates open so you can retry or return to Settings.
 
 Older clients and browser downloads use the original APK, including when
 upgrading from 0.2.205 to 0.2.206.
@@ -1595,7 +1595,7 @@ python3 scripts/publish-android-update.py "$APK" --app --live \
 The publisher rejects downgrades and conflicting builds with the same code.
 Successful publication removes superseded APKs, compressed copies and versioned install pages.
 Confirm that **Check for updates** offers the new version in
-**Settings** → **About Collie** on both displays and through **Commands**.
+**Settings** → **Updates** on both displays and through **Commands**.
 
 ## Build
 

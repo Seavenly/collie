@@ -13,7 +13,6 @@ pub(crate) const SSH_COMMAND: &str = "python3 -I -c 'import sys,json;SOURCE=json
 
 #[derive(Deserialize, Clone, Default)]
 pub(super) struct Entry {
-    pub at: u64,
     pub previous: Option<String>,
     pub version: String,
     pub rollback: bool,

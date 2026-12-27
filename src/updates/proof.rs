@@ -19,6 +19,32 @@ pub(crate) fn mixed_hosts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("updates-install/mac").is_some());
     screenshot(rt, &dir.join("updates-retry.png"))?;
 
+    // The device and two current hosts should fit on a folded phone without scrolling.
+    rt.set_viewport((430., 620.), 1.);
+    rt.update(|s, tx| {
+        check(s, None, tx);
+        for (_, result) in s.updates.hosts.values_mut() {
+            let st = result.as_mut().unwrap();
+            st.running = Some("0.1.11".into());
+            st.verified = false;
+            st.message = "Verified Collie Server 0.1.11".into();
+        }
+        s.updates.rex = Some("1.0.0".into());
+    });
+    for _ in 0..5 {
+        step(rt);
+    }
+    let checks: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter(|node| node.help.as_deref() == Some("Up to date") && node.visible[3] >= 15.)
+        .map(|node| node.rect[0] + node.rect[2])
+        .collect();
+    ensure!(
+        checks.len() == 5 && checks.iter().all(|x| (x - checks[0]).abs() <= 1.),
+        "Current components must be visible and aligned: {checks:?}"
+    );
+    screenshot(rt, &dir.join("updates-current.png"))?;
     tap(rt, "connection-close")?;
     crate::proof::laptop_scale(rt, true);
     ensure!((rt.zoom() - 1.25).abs() < 0.01);

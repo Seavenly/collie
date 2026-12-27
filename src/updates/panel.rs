@@ -11,12 +11,6 @@ use crate::{
 };
 use rune::{El, Tx, col, row};
 
-fn date(at: u64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(at as i64)
-        .map(|d| format!("{} UTC", d.date()))
-        .unwrap_or_else(|_| "Unknown date".into())
-}
-
 fn line(text: impl Into<String>) -> El {
     label(text).w_full().wrap_anywhere()
 }
@@ -56,15 +50,6 @@ fn details(
     body
 }
 
-fn notes(body: El, u: &Updates, key: String, r: &Release, h: f32) -> El {
-    if r.notes.is_empty() {
-        return body;
-    }
-    details(body, u, key, "Release notes", h, || {
-        format!("{}\n{}", r.tag, r.notes)
-    })
-}
-
 fn review(s: &mut State, plans: Vec<Plan>, tx: &mut Tx) {
     let cancel = if plans.len() > 1 {
         "updates-all-cancel"
@@ -78,6 +63,10 @@ fn review(s: &mut State, plans: Vec<Plan>, tx: &mut Tx) {
 
 pub(crate) fn cancel_review(s: &mut State, tx: &mut Tx) -> bool {
     let Some(first) = s.updates.review.first() else {
+        if let Some(key) = s.updates.expanded.take() {
+            tx.focus_when_shown(&key, tx.by_keys());
+            return true;
+        }
         return false;
     };
     let key = if s.updates.review.len() > 1 {
@@ -221,7 +210,7 @@ fn progress(mut body: El, u: &Updates) -> El {
     body
 }
 
-fn component(title: &str, version: &str, release: Option<&Release>, checked: bool) -> El {
+fn component(title: &str, version: &str, release: Option<&Release>, checked: bool, h: f32) -> El {
     let newer = release.filter(|r| r.newer(version));
     let versions = newer.map_or_else(
         || version.to_owned(),
@@ -229,19 +218,8 @@ fn component(title: &str, version: &str, release: Option<&Release>, checked: boo
     );
     let mut group = col().min_w(0.).w_full().gap(4.);
     let current = release.is_some_and(|r| r.version() == version);
-    group = group.child(version_row(title, &versions, false, false));
-    if current {
-        group = group.child(
-            row()
-                .items_center()
-                .gap(5.)
-                .child(controls::action_icon(
-                    controls::ActionIcon::Check,
-                    color(theme::DONE),
-                ))
-                .child(label("Up to date")),
-        );
-    } else if newer.is_none() {
+    group = group.child(version_row(title, &versions, false, current, h));
+    if !current && newer.is_none() {
         if let Some(r) = release {
             group = group.child(line(format!("Channel version · {}", r.version())));
         } else if checked {
@@ -265,6 +243,7 @@ fn device_section(mut body: El, s: &State, h: f32) -> El {
             crate::connection_ui::display_version(s),
             release,
             u.checked.is_some(),
+            h,
         ));
     if let Some(r) = release {
         if r.newer(crate::CLIENT_VERSION) && !u.desktop_staged {
@@ -283,51 +262,39 @@ fn device_section(mut body: El, s: &State, h: f32) -> El {
                 .disable_action_if(u.operation.is_some()),
             );
         }
-        body = notes(body, u, "updates-device-notes".into(), r, h);
-    }
-    let versions = s.command.client_versions();
-    if !versions.is_empty() {
-        body = details(
-            body,
-            u,
-            "updates-device-history".into(),
-            "Version history",
-            h,
-            || {
-                let mut lines = vec!["First run of each version on this profile".to_string()];
-                lines.extend(
-                    versions
-                        .iter()
-                        .map(|(at, v)| format!("{} · {v}", date(*at))),
-                );
-                lines.join("\n")
-            },
-        );
     }
     body
 }
 
-fn version_row(name: &str, value: &str, quiet: bool, current: bool) -> El {
+fn version_row(name: &str, value: &str, quiet: bool, current: bool, h: f32) -> El {
     let ink = color(if quiet { theme::MUTED } else { theme::TEXT });
     let mut r = row()
         .w_full()
         .items_center()
         .gap(6.)
         .child(label(name).color(ink).w(84.))
-        .child(label(value).color(ink).min_w(0.).shrink().wrap_anywhere());
+        .child(
+            label(value)
+                .color(ink)
+                .min_w(0.)
+                .grow(1.)
+                .shrink()
+                .wrap_anywhere(),
+        );
     if current {
         r = r
-            .child(controls::action_icon(
+            .child(row().w(h).justify_center().child(controls::action_icon(
                 controls::ActionIcon::Check,
                 color(theme::DONE),
-            ))
+            )))
+            .help("Up to date")
             .role("status")
             .label(format!("{name} {value}, up to date"));
     }
     r
 }
 
-fn rex(s: &State, id: &str) -> El {
+fn rex(s: &State, id: &str, h: f32) -> El {
     let running = s
         .worker
         .as_ref()
@@ -338,10 +305,10 @@ fn rex(s: &State, id: &str) -> El {
         })
         .or_else(|| s.demo.then(|| "1.0.0".into()));
     let Some(v) = running else {
-        return version_row("Rex", "Offline", true, false);
+        return version_row("Rex", "Offline", true, false, h);
     };
     let value = match s.updates.rex.as_deref() {
-        Some(latest) if latest == v => return version_row("Rex", &v, true, true),
+        Some(latest) if latest == v => return version_row("Rex", &v, true, true, h),
         Some(latest)
             if catalog::numeric(&v)
                 .zip(catalog::numeric(latest))
@@ -353,7 +320,7 @@ fn rex(s: &State, id: &str) -> El {
         None if s.updates.pending.is_some() => format!("{v} · Checking…"),
         None => format!("{v} · Latest unavailable"),
     };
-    version_row("Rex", &value, true, false)
+    version_row("Rex", &value, true, false, h)
 }
 
 fn with_action(body: El, info: El, button: El, wide: bool) -> El {
@@ -373,19 +340,58 @@ fn with_action(body: El, info: El, button: El, wide: bool) -> El {
     }
 }
 
+fn needs_attention(st: &host::Status) -> bool {
+    // Older helpers can report a successful check without the verified flag.
+    !st.verified
+        && !st.message.is_empty()
+        && !st
+            .running
+            .as_ref()
+            .is_some_and(|v| st.message == format!("Verified Collie Server {v}"))
+}
+
 fn server_section(s: &State, host: servers::Server, h: f32, wide: bool) -> El {
     let u = &s.updates;
     let id = &host.id;
     let locked = u.operation.is_some();
+    let menu = format!("updates-more/{id}");
+    let open = u.expanded.as_ref() == Some(&menu);
+    let restore = host.hq.then(|| plan(s, id, true)).flatten();
+    let show_recovery = restore.is_some()
+        && u.hosts[id]
+            .1
+            .as_ref()
+            .is_ok_and(|st| st.running.is_none() || needs_attention(st));
+    let has_menu = restore.is_some() && !show_recovery;
+    let title = if has_menu {
+        let name = format!("Recovery options for {}", host.name);
+        let toggle = menu.clone();
+        row()
+            .w_full()
+            .items_center()
+            .child(heading(&host.name).min_w(0.).shrink().grow(1.))
+            .child(
+                controls::more_button(&menu, open, move |s, _| {
+                    s.updates.expanded = (!open).then(|| toggle.clone());
+                })
+                .size(h, h)
+                .expanded(open)
+                .help(&name)
+                .label(name)
+                .disable_action_if(locked),
+            )
+    } else {
+        heading(&host.name)
+    };
     let mut body = col()
         .key(format!("updates-host/{id}"))
         .w_full()
-        .gap(6.)
-        .child(heading(&host.name));
+        .gap(if has_menu { 3. } else { 6. })
+        .child(title);
     if !host.enabled {
         return body.child(line("Disconnected"));
     }
-    let rex = rex(s, id).key(format!("updates-rex/{id}"));
+    let rex = rex(s, id, h).key(format!("updates-rex/{id}"));
     if !host.hq {
         return body.child(line("Terminal only")).child(rex);
     }
@@ -437,7 +443,7 @@ fn server_section(s: &State, host: servers::Server, h: f32, wide: bool) -> El {
         .iter()
         .find(|r| r.tag.starts_with("server-") && r.asset(&st.target).is_some());
     let summary = if let Some(v) = &st.running {
-        component("Collie Server", v, release, u.checked.is_some())
+        component("Collie Server", v, release, u.checked.is_some(), h)
     } else {
         line("Collie Server · Unavailable")
     };
@@ -461,45 +467,16 @@ fn server_section(s: &State, host: servers::Server, h: f32, wide: bool) -> El {
     } else {
         body = body.child(info)
     }
-    if st.busy || (!st.verified && !st.message.is_empty()) {
+    let failed = needs_attention(st);
+    if st.busy || failed {
         body = body.child(line(if st.message.is_empty() {
             "Update in progress"
         } else {
             &st.message
         }));
     }
-    if let Some(r) = release {
-        body = notes(body, u, format!("updates-notes/{id}"), r, h)
-    }
-    let history = format!("updates-history/{id}");
-    if !st.history.is_empty() || st.recovery.is_some() {
-        body = details(body, u, history.clone(), "Update history", h, || {
-            let mut entries = st
-                .history
-                .iter()
-                .map(|e| {
-                    format!(
-                        "{} · {} → {}{}",
-                        date(e.at),
-                        e.previous.as_deref().unwrap_or("Offline"),
-                        e.version,
-                        if e.rollback { " · Restored" } else { "" }
-                    )
-                })
-                .collect::<Vec<_>>();
-            if st.recovery.is_none() {
-                entries.push("No rollback available".into());
-            }
-            if entries.is_empty() {
-                entries.push("No recorded updates".into());
-            }
-            entries.join("\n")
-        });
-    }
-    if (u.expanded.as_ref() == Some(&history)
-        || st.running.is_none()
-        || (!st.verified && !st.message.is_empty()))
-        && let Some(item) = plan(s, id, true)
+    if (open || show_recovery)
+        && let Some(item) = restore
     {
         let title = rollback_version(st).map_or_else(
             || "Roll back server".into(),
@@ -526,15 +503,26 @@ pub(crate) fn panel(s: &State, filter: Option<&str>, touch: bool, width: f32) ->
         return confirmation(s, h).key("updates-review");
     }
     let locked = u.operation.is_some();
-    let mut buttons = row().w_full().gap(4.).items_center();
+    let mut buttons = controls::segmented_group("Release channel")
+        .grow(1.)
+        .min_w(0.);
     for (preview, name) in [(false, "Stable"), (true, "Preview")] {
         let selected = preview == s.command.update_preview();
         let id = filter.map(str::to_owned);
         buttons = buttons.child(
-            chrome_button(&format!("updates-{name}"), name, selected, move |s, tx| {
-                crate::command_ui::CommandView::set_update_preview(s, preview);
-                check(s, id.as_deref(), tx)
-            })
+            controls::segment(
+                &format!("updates-{name}"),
+                name,
+                selected,
+                touch,
+                move |s, tx| {
+                    if selected {
+                        return;
+                    }
+                    crate::command_ui::CommandView::set_update_preview(s, preview);
+                    check(s, id.as_deref(), tx)
+                },
+            )
             .grow(1.)
             .h(h)
             .disable_action_if(locked),
@@ -547,16 +535,21 @@ pub(crate) fn panel(s: &State, filter: Option<&str>, touch: bool, width: f32) ->
         controls::ActionIcon::Refresh
     };
     let mut body = col().key("updates-list").w_full().gap(10.).child(
-        buttons.key("updates-channel").child(
-            controls::icon_button(
-                "updates-refresh",
-                "Check again",
-                icon,
-                touch,
-                move |s, tx| check(s, scope.as_deref(), tx),
-            )
-            .disable_action_if(locked),
-        ),
+        row()
+            .w_full()
+            .items_center()
+            .gap(6.)
+            .child(buttons.key("updates-channel"))
+            .child(
+                controls::icon_button(
+                    "updates-refresh",
+                    "Check again",
+                    icon,
+                    touch,
+                    move |s, tx| check(s, scope.as_deref(), tx),
+                )
+                .disable_action_if(locked),
+            ),
     );
     if !u.note.is_empty() {
         body = body.child(line(&u.note));

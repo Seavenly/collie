@@ -140,20 +140,6 @@ impl CommandView {
         Self::change(s, move |prefs| prefs.update_preview = preview);
     }
 
-    pub(crate) fn client_versions(&self) -> &[(u64, String)] {
-        &self.preferences.client_versions
-    }
-
-    pub(crate) fn record_client_version(s: &mut State) {
-        let now = crate::ui::unix_time();
-        Self::change(s, move |prefs| {
-            if prefs.client_versions.first().is_none_or(|(_, v)| v != crate::CLIENT_VERSION) {
-                prefs.client_versions.insert(0, (now, crate::CLIENT_VERSION.into()));
-                prefs.client_versions.truncate(10);
-            }
-        });
-    }
-
     pub(crate) fn data_saver(&self) -> bool {
         self.preferences.data_saver
     }

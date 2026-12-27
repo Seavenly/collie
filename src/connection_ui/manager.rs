@@ -17,7 +17,6 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 pub(super) enum ServerOrigin {
     #[default]
     Directory,
-    About,
     Usage(Option<String>),
 }
 
@@ -25,7 +24,6 @@ pub(super) enum ServerOrigin {
 pub(super) enum Page {
     #[default]
     List,
-    About,
     Updates(Option<String>),
     Details(String),
     Server(String),
@@ -37,7 +35,6 @@ impl Page {
     pub(super) fn scroll_key(&self) -> &'static str {
         match self {
             Self::Updates(_) => "updates-scroll",
-            Self::About => "about-scroll",
             Self::Details(_) => "connection-details-scroll",
             Self::List => "server-directory-scroll",
             Self::Server(_) => "server-settings-scroll",
@@ -49,10 +46,8 @@ impl Page {
 
 fn navigate(s: &mut State, page: Page, focus: &str, tx: &mut Tx) {
     let view = &mut s.connection_details;
-    if matches!(page, Page::List | Page::About) {
+    if matches!(page, Page::List) {
         view.server_origin = ServerOrigin::Directory;
-    } else if matches!(view.page, Page::About) {
-        view.server_origin = ServerOrigin::About;
     }
     view.page = page;
     view.form = None;
@@ -74,24 +69,21 @@ pub(super) fn settings(s: &mut State, id: &str, tx: &mut Tx) {
 }
 
 fn home(s: &mut State, tx: &mut Tx) {
-    let about = matches!(s.connection_details.page, Page::About);
+    let key = if matches!(s.connection_details.page, Page::Updates(_)) {
+        "settings-updates"
+    } else {
+        "settings-servers"
+    };
     close(s);
     crate::command_ui::shortcuts::open_settings(s, tx);
-    tx.focus_when_shown(
-        if about {
-            "settings-about"
-        } else {
-            "settings-servers"
-        },
-        tx.by_keys(),
-    );
+    tx.focus_when_shown(key, tx.by_keys());
 }
 
 pub(super) fn updates(s: &mut State, id: Option<&str>, tx: &mut Tx) {
     navigate(
         s,
         Page::Updates(id.map(str::to_owned)),
-        "updates-Stable",
+        if s.command.update_preview() { "updates-Preview" } else { "updates-Stable" },
         tx,
     );
     crate::updates::check(s, id, tx);
@@ -102,18 +94,10 @@ fn back(s: &mut State, tx: &mut Tx) {
         return;
     }
     match &s.connection_details.page {
-        Page::Updates(None) if s.connection_details.direct_updates => {
-            close(s);
-            crate::command_ui::shortcuts::open_settings(s, tx);
-            tx.focus_when_shown("settings-updates", tx.by_keys());
-        }
-        Page::Updates(None) => navigate(s, Page::About, "connection-check-updates", tx),
+        Page::Updates(None) if s.connection_details.from_settings => home(s, tx),
+        Page::Updates(None) => close(s),
         Page::Updates(Some(id)) => settings(s, &id.clone(), tx),
         Page::Server(id) => match &s.connection_details.server_origin {
-            ServerOrigin::About => {
-                navigate(s, Page::About, "server-settings/", tx);
-                tx.scroll_into_view_in(Page::About.scroll_key(), "server-settings/");
-            }
             ServerOrigin::Usage(origin) => {
                 let (server, origin) = (id.clone(), origin.clone());
                 close(s);
@@ -129,7 +113,7 @@ fn back(s: &mut State, tx: &mut Tx) {
         Page::Edit(None) => navigate(s, Page::List, "server-add", tx),
         Page::Details(id) => settings(s, &id.clone(), tx),
         Page::List if !s.connection_details.from_settings => close(s),
-        Page::List | Page::About => home(s, tx),
+        Page::List => home(s, tx),
     }
 }
 
@@ -393,28 +377,6 @@ fn directory(s: &State, servers: &[Server], narrow: bool, touch: bool) -> El {
     body
 }
 
-fn about(s: &State, touch: bool) -> El {
-    col()
-        .w_full()
-        .gap(10.)
-        .child(label(format!("Version {}", super::display_version(s))))
-        .child(divider())
-        .child(
-            primary_button(
-                "connection-check-updates",
-                "Check for updates",
-                super::check_updates,
-            )
-            .h(if touch { 44. } else { 34. })
-            .w_full(),
-        )
-        .child(
-            label("Check this device and your servers on GitHub Releases.")
-                .w_full()
-                .wrap_anywhere(),
-        )
-}
-
 fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
     let (state, tone) = status(server);
     let id = server.id.clone();
@@ -667,7 +629,6 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                 )),
             )
         }
-        Page::About => ("About Collie", about(s, touch), None),
         Page::Updates(id) => (
             "Updates",
             crate::updates::panel(s, id.as_deref(), touch, dialog_width - 2. * pad),
@@ -723,7 +684,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     };
     let back_page = matches!(
         view.page,
-        Page::Server(_) | Page::Details(_) | Page::About | Page::Updates(_)
+        Page::Server(_) | Page::Details(_) | Page::Updates(_)
     );
     let header = controls::header_row(narrow || short, touch, back_page)
         .key("server-header")
@@ -731,11 +692,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             controls::icon_button("server-back", "Back", controls::ActionIcon::Back, touch, back)
         }))
         .child(
-            controls::header_title(if narrow && matches!(view.page, Page::About) {
-                "About"
-            } else {
-                heading
-            })
+            controls::header_title(heading)
             .key("server-heading")
             .help(heading),
         )
@@ -746,7 +703,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     if matches!(view.page, Page::Updates(_)) && !s.updates.reviewing() {
         // Keep the header still as disclosures grow. The compact confirmation
         // is a separate page, centered like the other server dialogs.
-        let top = margin.max((height - if touch { 600. } else { 580. }) * 0.5);
+        let top = margin.max((height - limit).max(height * 0.16) * 0.5);
         overlay = overlay.justify_start().pt(top);
         limit = limit.min((height - top - margin).max(0.));
     }

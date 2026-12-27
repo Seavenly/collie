@@ -177,7 +177,7 @@ class FeedTest(unittest.TestCase):
             self.assertEqual(preview, (root / "install-0.2.206.html").read_text())
             self.assertIn(f'href="{download.name}" download', preview)
             self.assertIn(data["sha256"], preview)
-            for label in ("Settings", "About Collie", "Connected", "Details", "Check for updates", "Downloads"):
+            for label in ("Settings → Updates", "Connected", "Details", "Download APK", "Downloads"):
                 self.assertIn(label, preview)
             self.assertIn(f'{data["bytes"]:,} bytes', preview)
 

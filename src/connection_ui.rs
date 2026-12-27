@@ -35,7 +35,6 @@ use crate::{
 #[derive(Default)]
 pub(super) struct View {
     pub open: bool,
-    pub(crate) direct_updates: bool,
     copy: crate::ui::controls::CopyState,
     next_sample: Option<std::time::Instant>,
     report_copy: crate::ui::controls::CopyState,
@@ -154,13 +153,10 @@ pub(super) fn from_usage(s: &mut State, id: &str, return_focus: Option<String>, 
     }
 }
 
-pub(crate) fn from_settings(s: &mut State, tx: &mut Tx, about: bool) {
+pub(crate) fn from_settings(s: &mut State, tx: &mut Tx) {
     crate::command_ui::shortcuts::toggle(s, tx);
     open(s, tx);
     s.connection_details.from_settings = true;
-    if about {
-        s.connection_details.page = manager::Page::About;
-    }
 }
 
 pub(crate) fn close(s: &mut State) {
@@ -568,7 +564,6 @@ fn copy(s: &mut State, tx: &mut Tx) {
 pub(crate) fn check_updates(s: &mut State, tx: &mut Tx) {
     if !s.connection_details.open {
         open(s, tx);
-        s.connection_details.page = manager::Page::About;
     }
     manager::updates(s, None, tx);
 }

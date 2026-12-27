@@ -1033,10 +1033,10 @@ fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
             .help("Show shortcut hints at the bottom of workspace panes"),
         )
         .children((!s.demo).then(|| profile_control(crate::journal::setting(s), control_height)));
-    let link = |key: &str, title: &str, detail: String, about: bool| {
-        crate::ui::controls::settings_link(key, title, &detail, control_height, move |s, tx| {
-            crate::connection_ui::from_settings(s, tx, about)
-        })
+    let update_detail = if s.updates.available(s) {
+        "Available".to_string()
+    } else {
+        format!("Collie {}", crate::connection_ui::display_version(s))
     };
     let servers = crate::servers::summary(s).as_ref().map_or_else(
         || crate::servers::name(s, "").unwrap_or_default().into(),
@@ -1102,23 +1102,19 @@ fn settings(s: &State, dialog: &Dialog, touch: bool, width: f32) -> El {
         .children(alerts)
         .children(crate::notifications::channel_settings(s))
         .child(divider())
-        .child(link("settings-servers", "Servers", servers, false))
+        .child(crate::ui::controls::settings_link(
+            "settings-servers", "Servers", &servers, control_height,
+            crate::connection_ui::from_settings,
+        ))
         .child(crate::ui::controls::settings_link(
             "settings-updates",
             "Updates",
-            if s.updates.available(s) { "Available" } else { "" },
+            &update_detail,
             control_height,
             |s, tx| {
-                crate::connection_ui::from_settings(s, tx, true);
-                s.connection_details.direct_updates = true;
+                crate::connection_ui::from_settings(s, tx);
                 crate::connection_ui::check_updates(s, tx);
             },
-        ))
-        .child(link(
-            "settings-about",
-            "About Collie",
-            crate::connection_ui::display_version(s).into(),
-            true,
         ))
         .child(divider())
         .child(settings_heading("This profile"))

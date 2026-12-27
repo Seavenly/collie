@@ -597,11 +597,12 @@ fn connection(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> 
     rt.set_viewport((412., 840.), 1.);
     step(rt);
     tap(rt, "server-settings-home")?;
-    tap(rt, "settings-about")?;
+    tap(rt, "settings-updates")?;
     rt.update(|s, _| crate::connection_ui::preview_device_actions(s));
     step(rt);
-    visible_controls(rt, &["connection-check-updates"])?;
-    screenshot(rt, &dir.join("about-phone.png"))?;
+    visible_controls(rt, &["updates-Stable", "updates-Preview"])?;
+    ensure!(rt.find("updates-more/").is_none(), "Terminal-only hosts cannot roll back");
+    screenshot(rt, &dir.join("updates-phone.png"))?;
     tap(rt, "connection-close")?;
     if rt.state.compact_drawer.is_some() {
         android_back(rt);

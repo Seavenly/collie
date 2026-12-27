@@ -483,9 +483,10 @@ cargo test --locked --lib updates::catalog::tests::live_discovery -- --ignored -
 The last check reads public GitHub and Rex metadata. On a clean main checkout,
 use `scripts/release.sh all --dry-run` to check the planned tags. Inspect
 Settings → Updates, each server’s Updates page and the confirmation on a
-narrow screen. Check the Settings badge after closing Updates, notes,
-history, persistent channel selection and the batch host list. Check that
-expanding history keeps the header still, that Back cancels the review, and
+narrow screen. Check the Settings badge, channel selection and batch host list.
+At 430 × 620, check that all five current versions and their checkmarks
+fit without scrolling. Verify rollback from the server’s overflow menu,
+that Back cancels the review, and
 that retrying one host leaves a ready peer actionable. Verify the APK size,
 download cancellation, saved-file reuse and Android installation consent.
 Confirm a busy or offline peer does not block a ready server and a failed

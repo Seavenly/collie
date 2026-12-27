@@ -170,6 +170,11 @@ When arrow keys browse results while a search field keeps focus, expose the high
 
 Shortcuts and Settings share a dialog. Give each its own view and keep the shortcut query when switching. Settings groups size and theme above panel hints, the optional terminal prefix, and the local journal. The Theme menu shows the saved choice and previews the built-in palettes. Arrow keys browse, Return applies, and Escape closes one layer at a time. Choosing a theme or closing the menu returns focus to Theme and preserves the shortcut search.
 
+Settings separates connections from software. Servers manages connections.
+Updates shows the device and host versions, with one aligned status column
+for Collie and Rex. Use the shared segmented control for the release channel.
+Keep recovery in the host overflow menu unless the service needs attention.
+
 Use the same 44-point Settings targets on phones and wide touch layouts. Keep the explanation of a switch stable so changing it leaves neighboring controls in place. Keep the Shortcuts action in the header above the keyboard. Keep Close visible and let the settings scroll if they need more room.
 
 Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve the name and help of each control for keyboard and pointer discovery.

@@ -21,8 +21,6 @@ pub(super) struct Asset {
 #[derive(Clone, Deserialize, Debug)]
 pub(super) struct Release {
     schema: u8,
-    #[serde(skip)]
-    pub notes: String,
     pub tag: String,
     pub commit: String,
     pub assets: Vec<Asset>,
@@ -33,7 +31,6 @@ pub(super) struct Release {
 #[derive(Deserialize)]
 struct Listing {
     tag_name: String,
-    body: Option<String>,
     draft: bool,
     prerelease: bool,
     assets: Vec<File>,
@@ -41,25 +38,6 @@ struct Listing {
 #[derive(Deserialize)]
 struct File {
     name: String,
-}
-
-fn notes(body: &str) -> String {
-    let mut text = String::new();
-    for line in body.lines().map(str::trim).filter(|line| {
-        !line.is_empty()
-            && !line.starts_with("Built from ")
-            && !line.starts_with("[Full comparison]")
-    }) {
-        if text.len() + line.len() > 8192 {
-            text.push_str("…");
-            break;
-        }
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.extend(line.chars().filter(|c| !c.is_control()));
-    }
-    text
 }
 
 pub(super) fn numeric(value: &str) -> Option<[u32; 3]> {
@@ -229,9 +207,7 @@ pub(super) fn catalog(agent: &ureq::Agent, previews: bool) -> Result<Vec<Release
             }
             let bytes = get(agent, &format!("{DOWNLOAD}/{tag}/manifest.json"), 64 * 1024)?;
             let sig = get(agent, &format!("{DOWNLOAD}/{tag}/manifest.sig"), 64)?;
-            let mut release = verify(tag, &bytes, &sig, &der[12..])?;
-            // GitHub descriptions are display-only. Never interpret links or markup.
-            release.notes = notes(item.body.as_deref().unwrap_or_default());
+            let release = verify(tag, &bytes, &sig, &der[12..])?;
             for t in fresh {
                 let asset = release.asset(t).context("Missing signed platform asset")?;
                 ensure!(
@@ -271,15 +247,6 @@ mod tests {
             offers.len()
         );
         Ok(())
-    }
-    #[test]
-    fn release_descriptions_are_bounded_plain_text() {
-        assert_eq!(
-            notes("Built from sha. [Installation](url)\n\n- Fix UI\r\n[Full comparison](url)"),
-            "- Fix UI"
-        );
-        assert!(notes(&"test".repeat(4000)).len() < 8200);
-        assert_eq!(notes("  - Update\0 server  "), "- Update server");
     }
     #[test]
     fn channels_and_versions() {

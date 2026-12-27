@@ -92,13 +92,6 @@ const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 pub(crate) fn setup(s: &mut State) {
     if !s.demo {
-        if s.command
-            .client_versions()
-            .first()
-            .is_none_or(|(_, v)| v != crate::CLIENT_VERSION)
-        {
-            crate::command_ui::CommandView::record_client_version(s);
-        }
         s.updates.next_check = Some(std::time::Instant::now() + Duration::from_secs(15));
     }
 }
@@ -313,7 +306,7 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     if s.demo {
         u.pending = None;
         u.note = "Demo · No downloads or changes".into();
-        for server in servers::list(s) {
+        for server in servers::list(s).into_iter().filter(|h| h.enabled && h.hq) {
             if let Ok(config) = servers::config(s, &server.id) {
                 state(s).hosts.insert(
                     server.id,
@@ -325,7 +318,6 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
                             recovery: Some("demo".into()),
                             verified: true,
                             history: vec![host::Entry {
-                                at: 1798243200,
                                 previous: Some("0.1.9".into()),
                                 version: "0.1.10".into(),
                                 rollback: false,
@@ -340,7 +332,6 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
             "schema":1, "tag":"server-v0.1.11","commit":"a".repeat(40),
             "assets":[{"name":"collie-server-aaaaaaaaaaaa-x86_64-unknown-linux-gnu.tar.gz","sha256":"b".repeat(64),"bytes":13000000}]
         })).expect("demo release"));
-        state(s).releases[0].notes = "• Improved server recovery and workspace checks.".into();
         state(s).releases.push(serde_json::from_value(json!({
             "schema":1, "tag":"desktop-v0.508.4","commit":"a".repeat(40),
             "assets":[{"name":format!("collie-desktop-aaaaaaaaaaaa-{}.tar.gz",target()),"sha256":"b".repeat(64),"bytes":13000000}]
