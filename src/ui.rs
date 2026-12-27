@@ -514,8 +514,7 @@ pub(super) fn workspace_pane(content: El) -> El {
 /// The panels sit `inset` in from every window edge, the same as the gap between two
 /// panels, so a frame of equal width goes all round the window, as in Herdr. A short
 /// window's hairline inset stays top and bottom only, leaving its width to the panels.
-fn inset_workspace(content: El, key: &str, drawers: DrawerLayout) -> El {
-    let inset = drawers.inset;
+fn inset_workspace(inset: f32) -> El {
     col()
         .key("workspace-inset")
         .w_full()
@@ -523,7 +522,6 @@ fn inset_workspace(content: El, key: &str, drawers: DrawerLayout) -> El {
         .min_h(0.0)
         .py(inset)
         .px(if inset >= 1.0 { inset } else { 0.0 })
-        .child(motion::workspace(key, content, drawers.reduced_motion))
 }
 
 pub(crate) fn search_icon() -> El {
@@ -1974,17 +1972,8 @@ fn app(
         workspace_pane(view)
     };
     if touch_layout {
-        return col()
-            .key("root")
-            .instant_changes()
-            .w_full()
-            .h_full()
-            .fill(color(theme::CANVAS))
-            .children((!folded).then_some(header))
-            .child(inset_workspace(
-                touch_workspace(s, center, "command-workspace", drawers),
-                "command-content", drawers,
-            ));
+        let workspace = col().key("command-workspace").w_full().grow(1.0).min_h(0.0).child(center);
+        return workspace_page(s, (!folded).then_some(header), workspace, drawers);
     }
     let (sidebar_width, inspector_width) = crate::command_ui::pane_sizes::layout_widths(s, width);
     let mut workspace = row()
@@ -2011,14 +2000,7 @@ fn app(
                 touch_controls,
             )));
     }
-    col()
-        .key("root")
-        .instant_changes()
-        .w_full()
-        .h_full()
-        .fill(color(theme::CANVAS))
-        .child(header)
-        .child(inset_workspace(workspace, "command-content", drawers))
+    workspace_page(s, Some(header), workspace, drawers)
 }
 
 fn workspace_page(
@@ -2032,28 +2014,34 @@ fn workspace_page(
         "epic-content"
     } else if s.today.open {
         "today-content"
-    } else {
+    } else if s.review.open {
         "review-content"
-    };
-    if drawers.mobile_navigation {
-        let content = inset_workspace(content, page, drawers);
-        let page = col().w_full().min_h(0.0).grow(1.0).children(header).child(content);
-        root.child(touch_workspace(s, page, "mobile-navigation-workspace", DrawerLayout { inset: 0.0, ..drawers }))
     } else {
-        // Match Command's drawer origin below the compact toolbar.
-        let content = if drawers.compact {
-            touch_workspace(s, content, "mobile-navigation-workspace", drawers)
+        "command-content"
+    };
+    let content = motion::workspace(page, content, drawers.reduced_motion);
+    // Keep the overlay mounted across compact page changes. Rune can then
+    // slide the outgoing drawer tree away intact while the new page takes focus.
+    let frame = inset_workspace(drawers.inset);
+    if drawers.mobile_navigation && drawers.width < LANDSCAPE_TOOLBAR_WIDTH {
+        let page = col().w_full().min_h(0.0).grow(1.0).children(header).child(frame.child(content));
+        let host = col().key("mobile-navigation-workspace").w_full().grow(1.0).min_h(0.0);
+        root.child(touch_workspace(s, host, page, DrawerLayout { inset: 0.0, ..drawers }))
+    } else {
+        // Keep the page under the same parent when docking so terminal focus survives.
+        let workspace = if drawers.compact {
+            touch_workspace(s, frame, content, drawers)
         } else {
-            content
+            frame.child(content)
         };
-        root.children(header).child(inset_workspace(content, page, drawers))
+        root.children(header).child(workspace)
     }
 }
 
 fn touch_workspace(
     s: &State,
+    host: El,
     center: El,
-    key: &str,
     drawers: DrawerLayout,
 ) -> El {
     let DrawerLayout { width, height, inset: workspace_inset, keyboard_open, mobile_navigation: navigation_in_drawer, reduced_motion, .. } = drawers;
@@ -2217,15 +2205,12 @@ fn touch_workspace(
     } else {
         center
     };
-    let workspace = col()
-        .key(key)
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
+    let horizontal = if workspace_inset >= 1.0 { workspace_inset } else { 0.0 };
+    let workspace = host
         .child(center)
         .child(col()
             .key("compact-drawer-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pin(Some(horizontal), Some(workspace_inset), Some(horizontal), Some(workspace_inset))
             .clip_rounded(0.0)
             .children(drawer.into_iter().flatten()));
     if drawer_swipes_available(s) {

@@ -21,6 +21,41 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
+fn check_workspace_exit(
+    rt: &mut Runtime<State>,
+    page: &str,
+    outgoing: (&str, &str),
+    reduced: bool,
+    dir: &Path,
+) -> Result<()> {
+    let (title, body) = outgoing;
+    let mut previous = 0.0;
+    for frame in 0..20 {
+        let elements = rt.elements();
+        let find = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key));
+        if let Some(panel) = find("compact-drawer") {
+            ensure!(
+                !reduced && panel.exiting && panel.rect[0] < previous && frame < 19,
+                "Drawer should slide off the left edge over {page}, frame {frame}"
+            );
+            previous = panel.rect[0];
+            ensure!(
+                find("compact-drawer-title").is_some_and(|e| e.text.as_deref() == Some(title))
+                    && find("workspace-tabs").is_some_and(|e| e.exiting)
+                    && find(body).is_some_and(|e| e.exiting),
+                "Drawer changed from {title} while closing over {page}, frame {frame}"
+            );
+            if frame == 4 {
+                capture_presented(rt, &dir.join(format!("switch-{page}.png")))?;
+            }
+        } else {
+            ensure!(reduced || frame > 4, "Drawer vanished on the way to {page}");
+        }
+        rt.frame(1.0 / 60.0);
+    }
+    Ok(())
+}
+
 pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
     state.last_hq_read = Some(0);
     // Avoid GPU-only rotation in the sample frames, while keeping real drawer motion.
@@ -45,16 +80,20 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
         rt.set_system_reduced_motion(reduced);
         settle(&mut rt);
         for side in [Drawer::Sessions, Drawer::Details] {
-            for (route, page) in [
-                ("show-today", "today"),
-                ("show-review", "review"),
-                ("show-epic", "epic"),
-                ("workspace-command", "command"),
+            for (route, page, outgoing) in [
+                ("show-today", "today", ("Sessions", "block/block:demo")),
+                ("show-review", "review", ("Today", "mobile-today-sidebar")),
+                ("show-epic", "epic", ("Review queue", "review-queue")),
+                ("workspace-command", "command", ("Epics", "epic-index")),
             ] {
                 touch(&mut rt, "mobile-sessions", &mut time)?;
                 settle(&mut rt);
                 touch(&mut rt, route, &mut time)?;
-                settle(&mut rt);
+                if side == Drawer::Sessions {
+                    check_workspace_exit(&mut rt, page, outgoing, reduced, dir)?;
+                } else {
+                    settle(&mut rt);
+                }
                 visible_controls(&rt, &["mobile-sessions", "mobile-details"])?;
                 ensure!(rt.state.compact_drawer.is_none());
                 for round in 1..=2 {
