@@ -263,7 +263,7 @@ fn check_motion<const REDUCED: bool>() -> Result<()> {
     Ok(())
 }
 
-fn check_segments<const REDUCED: bool>() -> Result<()> {
+fn check_segments<const REDUCED: bool>(dir: &Path) -> Result<()> {
     let mut state = init();
     state.compact_layout = false;
     let mut rt = Runtime::with_text(
@@ -316,11 +316,36 @@ fn check_segments<const REDUCED: bool>() -> Result<()> {
             == start,
         "Initial selection moved"
     );
+    // Sample inside the destination, away from its label and focus ring.
+    let surface = |rt: &mut Runtime<State>, phase: &str| -> Result<[u8; 4]> {
+        let (pixels, width) = capture_presented(rt, &dir.join(format!("segment-{phase}.png")))?;
+        let i = 4 * ((end[1] as usize + 5) * width as usize + (end[0] + end[2]) as usize - 6);
+        Ok(pixels[i..i + 4].try_into()?)
+    };
+    let idle = surface(&mut rt, "idle")?;
     let mut previous = start;
     // Interrupt the first selection, return to All, then let Requests settle.
-    for (key, frames) in [("requests", 3), ("all", 10), ("requests", 10)] {
+    let taps = [("requests", 3), ("all", 10), ("requests", 10)];
+    for (index, (key, frames)) in taps.into_iter().enumerate() {
         let (x, y) = rt.find(key).context("Missing segment target")?;
+        if index == 0 {
+            rt.pointer_move(x, y);
+            for _ in 0..8 {
+                rt.frame(step);
+            }
+            ensure!(
+                surface(&mut rt, "hover")? == idle,
+                "Segment flashed on hover"
+            );
+        }
         rt.pointer_down(x, y);
+        if index == 0 {
+            rt.frame(step);
+            ensure!(
+                surface(&mut rt, "pressed")? == idle,
+                "Segment flashed on press"
+            );
+        }
         rt.pointer_up(x, y);
         let target = if key == "all" { start } else { end };
         for frame in 0..frames {
@@ -345,6 +370,12 @@ fn check_segments<const REDUCED: bool>() -> Result<()> {
             if REDUCED || frame == 9 {
                 ensure!(fill == target, "Selection did not settle on {key}");
             } else if frame == 0 {
+                if index == 0 {
+                    ensure!(
+                        surface(&mut rt, "release")? == idle,
+                        "Segment flashed ahead of the slide"
+                    );
+                }
                 ensure!(
                     fill[0] > previous[0].min(target[0]) && fill[0] < previous[0].max(target[0]),
                     "Selection jumped toward {key}"
@@ -357,8 +388,8 @@ fn check_segments<const REDUCED: bool>() -> Result<()> {
 }
 
 pub(super) fn run(dir: &Path) -> Result<()> {
-    check_segments::<false>()?;
-    check_segments::<true>()?;
+    check_segments::<false>(dir)?;
+    check_segments::<true>(dir)?;
     check_motion::<true>()?;
     check_motion::<false>()?;
     let mut frames = Vec::new();

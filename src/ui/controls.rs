@@ -256,7 +256,10 @@ pub(crate) fn segment(
     touch: bool,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
+    // A second tint at the destination flashes off just as the selection starts moving.
     let button = chrome_button(key, title, false, action)
+        .hover(rune::Color::TRANSPARENT)
+        .press(rune::Color::TRANSPARENT)
         .role("radio")
         .checked(selected)
         .h(target_size(touch, 28.))
@@ -284,7 +287,6 @@ pub(crate) fn segment(
     // behind this button's own content once the selection lands.
     button
         .paint_order(-1)
-        .hover(rune::Color::TRANSPARENT)
         .child(
             moving("selection")
                 .paint_order(-1)
