@@ -208,6 +208,15 @@ async fn dispatch(
             .uri()
             .path()
             .strip_prefix("/v1/agents/")
+            .and_then(|s| s.strip_suffix("/completions"))
+            .filter(|id| commands::valid(id))
+        {
+            return transcript::completions::get(&service, request.headers(), agent).await;
+        }
+        if let Some(agent) = request
+            .uri()
+            .path()
+            .strip_prefix("/v1/agents/")
             .and_then(|s| s.strip_suffix("/chat"))
             .filter(|id| commands::valid(id))
         {

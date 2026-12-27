@@ -70,14 +70,19 @@ fn fetch<T: Send + 'static>(
 }
 
 impl Worker {
-    fn chat_url(&self, agent: &str, generation: Option<&str>) -> Result<(Client, String)> {
+    fn agent_endpoint(&self, agent: &str, endpoint: &str) -> Result<(Client, String)> {
         let client = self.client_for(server_of(agent))?;
         let id = local(agent);
         ensure!(
             id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             "Invalid chat identity"
         );
-        let mut url = format!("{}/v1/agents/{id}/chat", client.origin);
+        let url = format!("{}/v1/agents/{id}/{endpoint}", client.origin);
+        Ok((client, url))
+    }
+
+    fn chat_url(&self, agent: &str, generation: Option<&str>) -> Result<(Client, String)> {
+        let (client, mut url) = self.agent_endpoint(agent, "chat")?;
         if let Some(generation) = generation {
             ensure!(
                 generation.len() == 24 && generation.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -158,6 +163,11 @@ impl Worker {
             url.push_str(&format!("&{direction}={offset}"));
         }
         Ok((client, url))
+    }
+
+    pub fn completions(&self, agent: &str) -> Result<Pending<Vec<collie_protocol::chat::Completion>>> {
+        let (client, url) = self.agent_endpoint(agent, "completions")?;
+        request(client, url, None, |response| decode(response, 1024 * 1024))
     }
 
     pub fn chat_page(&self, agent: &str, cursor: Option<(&str, u64, bool)>) -> Result<Pending> {

@@ -12,6 +12,8 @@ import time
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 def run(app, server, captures, provider, root, stack):
@@ -21,6 +23,32 @@ def run(app, server, captures, provider, root, stack):
     tools = root / ".local/bin"
     tools.mkdir(parents=True)
     (tools / "rex").symlink_to(Path(rex).resolve())
+    # A second provider invocation may only enumerate the catalog. It must
+    # never receive a draft, launch tools or start a model turn.
+    probe = tools / provider
+    probe.write_text("""#!/usr/bin/python3
+import json, sys
+from pathlib import Path
+root = Path.cwd()
+assert root == Path.home()
+command = {"name": "fixture-review", "description": "Review the changes", "enabled": True}
+first = json.loads(input())
+if Path(sys.argv[0]).name == "codex":
+    assert sys.argv[1:] == ["app-server"] and first["method"] == "initialize"
+    print(json.dumps({"id": first["id"], "result": {}}), flush=True)
+    assert json.loads(input())["method"] == "initialized"
+    request = json.loads(input())
+    assert request["method"] == "skills/list" and request["params"]["cwds"] == [str(root)]
+    result = {"cwd": str(root), "skills": [command, dict(command, name="fixture-hidden", enabled=False)]}
+    print(json.dumps({"id": request["id"], "result": {"data": [result]}}), flush=True)
+else:
+    assert json.loads(sys.argv[sys.argv.index("--settings")+1])["disableAllHooks"] is True
+    assert "--strict-mcp-config" in sys.argv and "--no-session-persistence" in sys.argv
+    assert first["request"]["subtype"] == "initialize" and not sys.stdin.read()
+    print(json.dumps({"type": "control_response", "response": {"request_id": first["request_id"],
+          "response": {"commands": [command]}}}))
+""")
+    probe.chmod(0o700)
     socket = root / "rex.sock"
     config = root / "init.lua"
     config.touch()
@@ -276,6 +304,13 @@ time.sleep(40)
                 (created["session_id"], created["initial_windows"][0]["block_ids"][0],
                  f"codex-async:{native}:turn:fixture", int(time.time()), task),
             )
+    endpoint = f"{url}/v1/agents/{task}/completions"
+    try:
+        urlopen(endpoint, timeout=5)
+    except HTTPError as error:
+        assert error.code == 404
+    else:
+        raise AssertionError("Unauthenticated catalog access")
     env.update(
         COLLIE_HQ_URL=url,
         COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
@@ -288,6 +323,11 @@ time.sleep(40)
     assert (root / "sent").read_text() == "Please verify recovery.", (
         "Wrong terminal input"
     )
+    auth = {"Authorization": "Bearer " + (hq / "token").read_text().strip()}
+    with urlopen(Request(endpoint, headers=auth), timeout=8) as response:
+        catalog = json.load(response)
+        assert [item["name"] for item in catalog if item["name"].startswith("fixture-")] == ["fixture-review"]
+        assert all(set(item) == {"name", "description"} for item in catalog)
     assert (captures / provider / "original.png").read_bytes() == base64.b64decode(image)
     if provider == "claude":
         assert (root / "sent.stop").read_bytes() == b"\x1b", "Stop should send only Escape"

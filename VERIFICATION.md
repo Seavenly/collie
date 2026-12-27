@@ -123,6 +123,11 @@ HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
 python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
 ```
 
+Inspect `demo/chat-commands.png` and both providers’ `skill-menu.png`
+captures. Check the highlighted match, keyboard clearance, truncation and
+touch targets. The live fixture uses isolated provider executables and a
+recording terminal to check discovery and selection without sending a draft.
+
 ### Chat network regression checks
 
 The server workspace suite verifies that both provider formats return identical

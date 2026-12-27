@@ -9,6 +9,7 @@ use crate::{
     command_ui::{CommandView, navigation},
 };
 
+pub(crate) mod completion;
 pub(crate) mod retry;
 
 pub(crate) struct Submission {

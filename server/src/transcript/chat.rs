@@ -91,6 +91,41 @@ fn watch(file: &File) -> Option<std::os::fd::OwnedFd> {
 #[cfg(not(target_os = "linux"))]
 fn watch(_: &File) -> Option<std::os::fd::OwnedFd> { None }
 
+pub(super) struct Verified {
+    file: File,
+    id: String,
+    pub(super) codex: bool,
+    pub(super) cwd: String,
+}
+
+pub(super) fn verified(
+    db: &rusqlite::Connection,
+    agent: &str,
+    live: bool,
+) -> Result<Verified> {
+    let (provider, id, cwd): (String, String, String) = db.query_row(
+        "SELECT provider,agent_id,cwd FROM agent_sessions
+         WHERE id=?1 AND (?2=0 OR archived_at IS NULL) AND background_viewer=0 AND provider IN ('claude','codex')",
+        (agent, live),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let source =
+        super::lookup::discover(&id, Some(&provider), None)?.context("No transcript")?;
+    ensure!(
+        source.files.len() == 1 && source.cwd == Path::new(&cwd),
+        "Unverified source"
+    );
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&source.files[0])?;
+    ensure!(file.metadata()?.is_file(), "Invalid source");
+    let codex = provider == "codex";
+    let original = super::lookup::opened_directory(file.try_clone()?, &id, codex, false)?;
+    ensure!(original.as_ref() == Some(&source.cwd), "Source changed");
+    Ok(Verified { file, id, codex, cwd })
+}
+
 pub(crate) async fn get(
     service: &Service,
     headers: &HeaderMap,
@@ -204,27 +239,8 @@ async fn read(service: &Service, headers: &HeaderMap, agent: &str, query: &str, 
     let root = service.root.clone();
     database::with_connection(&service.root, move |db| {
         let _permit = permit;
-        let (provider, id, cwd): (String, String, String) = db.query_row(
-            "SELECT provider,agent_id,cwd FROM agent_sessions
-             WHERE id=? AND background_viewer=0 AND provider IN ('claude','codex')",
-            [agent],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        let source =
-            super::lookup::discover(&id, Some(&provider), None)?.context("No transcript")?;
-        ensure!(
-            source.files.len() == 1 && source.cwd == Path::new(&cwd),
-            "Unverified source"
-        );
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&source.files[0])?;
+        let Verified { mut file, id, codex, .. } = verified(db, &agent, false)?;
         let meta = file.metadata()?;
-        ensure!(meta.is_file(), "Invalid source");
-        let codex = provider == "codex";
-        let original = super::lookup::opened_directory(file.try_clone()?, &id, codex, false)?;
-        ensure!(original.as_ref() == Some(&source.cwd), "Source changed");
         let version = Sha256::digest(format!("{id}:{}:{}", meta.dev(), meta.ino()));
         let generation = format!("{version:x}")[..24].to_string();
         if let Some(offset) = detail {

@@ -319,6 +319,39 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     let attach_at = rt.find("composer-attach-image").context("Idle Attach")?;
     let send_at = rt.find("compact-terminal-send").context("Idle Send")?;
     screenshot(&mut rt, &dir.join("chat-idle.png"))?;
+    let saved = rt.state.compact_drafts.remove(&target);
+    tap(&mut rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Preedit("/".into(), None, Vec::new()));
+    step(&mut rt);
+    ensure!(rt.find("composer-suggestions").is_none());
+    rt.ime(rune::Ime::Commit("/".into()));
+    for _ in 0..4 { step(&mut rt); }
+    ensure!(rt.find("completion-0").is_some(), "Missing slash menu");
+    rt.key(rune::Key::Down.into());
+    step(&mut rt);
+    screenshot(&mut rt, &dir.join("chat-commands.png"))?;
+    rt.key(rune::Key::Enter.into());
+    step(&mut rt);
+    ensure!(rt.state.compact_drafts[&target].text == "/diff ");
+    ensure!(rt.find("composer-suggestions").is_none());
+    rt.key(rune::Key::Command('a').into());
+    step(&mut rt);
+    rt.ime(rune::Ime::Commit("/mo".into()));
+    for _ in 0..3 { step(&mut rt); }
+    ensure!(rt.find("completion-0").is_some(), "No match for {:?}", rt.state.compact_drafts[&target].text);
+    rt.key(rune::Key::Escape.into());
+    step(&mut rt);
+    ensure!(rt.find("composer-suggestions").is_none() && visible(&rt.state));
+    ensure!(crate::proof::focused(&rt, "compact-terminal-input"), "Escape blurred the input");
+    rt.ime(rune::Ime::Commit("d".into()));
+    for _ in 0..3 { step(&mut rt); }
+    ensure!(rt.find("completion-0").is_some(), "Menu did not reopen for {:?}", rt.state.compact_drafts[&target].text);
+    rt.key(rune::Key::Tab.into());
+    step(&mut rt);
+    ensure!(rt.state.compact_drafts[&target].text == "/model ", "Tab left {:?}", rt.state.compact_drafts[&target].text);
+    rt.state.compact_drafts.remove(&target);
+    if let Some(draft) = saved { rt.state.compact_drafts.insert(target.clone(), draft); }
+    for _ in 0..4 { step(&mut rt); }
     rt.update(|s, _| {
         s.attention
             .agents
@@ -1237,6 +1270,23 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     }
     screenshot(rt, &dir.join("live.png"))?;
     tap(rt, "compact-terminal-input")?;
+    let target = rt.state.snapshot.selected.clone().context("Completion target")?;
+    let prefix = if provider == "codex" { "Use $fixture" } else { "/fixture" };
+    rt.ime(rune::Ime::Commit(prefix.into()));
+    wait(rt, |s| crate::terminal::composer::completion::fixture_ready(s))
+        .context("Provider catalog did not reach the composer")?;
+    for _ in 0..3 { step(rt); }
+    screenshot(rt, &dir.join("skill-menu.png"))?;
+    tap(rt, "completion-0")?;
+    ensure!(rt.state.compact_drafts[&target].text == format!("{prefix}-review "));
+    ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
+    ensure!(crate::proof::focused(rt, "compact-terminal-input"));
+    rt.update(|s, tx| {
+        s.compact_drafts.get_mut(&target).unwrap().clear();
+        terminal::composer::draft_changed(s, false, &target);
+        tx.instant();
+    });
+    step(rt);
     rt.ime(rune::Ime::Commit("Inspect this image".into()));
     step(rt);
     tap(rt, "composer-attach-image")?;

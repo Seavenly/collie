@@ -114,6 +114,7 @@ pub struct State {
     decision_drafts: decisions::Drafts,
     visits: catch_up::Visits,
     decisions: Option<decisions::Dialog>,
+    completion: terminal::composer::completion::Menu,
     chat: Option<chat::Chat>,
     chat_routing: chat::Routing,
     chat_transfer: Option<chat::transfer::Transfer>,
@@ -1753,6 +1754,7 @@ fn init() -> State {
         decision_drafts: Default::default(),
         visits: Default::default(),
         decisions: None,
+        completion: Default::default(),
         chat: None,
         chat_routing: Default::default(),
         chat_transfer: None,
@@ -2251,6 +2253,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= rex_ui::poll(s, tx);
     changed |= chat::poll(s, tx);
+    changed |= terminal::composer::completion::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
     catch_up::observe(s);
     changed |= chat::markup::poll(s, tx);

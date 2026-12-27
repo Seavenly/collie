@@ -1200,6 +1200,12 @@ for the task you see in Chat or Terminal. Alerts for other tasks stay on
 your phone. Visiting a task leaves Activity entries and pending decisions
 unchanged.
 
+- **Command suggestions** open when you start a draft with `/` in Chat or
+  the terminal composer for a tracked task. In Codex, type `$` at the start
+  of any word to mention a skill. Keep typing to filter, then tap a suggestion
+  or use ↑/↓ and Return or Tab. Selection edits the draft. Add arguments
+  and send when ready. Escape dismisses the menu. Some commands open a
+  picker in Terminal or run without adding a message to Chat.
 - **Find** (Ctrl+Shift+F or ⌘F) shows a timeline of prompts. Type to search
   messages, tool names and output. Clear the query to return to prompts.
   Continue the search in batches on long sessions.
@@ -1281,6 +1287,20 @@ It reads completed records from the agent’s local conversation log while the
 view is active. A reply can appear after it finishes streaming in Terminal.
 Hooks supply activity and requests. Rex delivers your input. Opening Chat
 does not launch a second agent or call a model.
+
+On the first request for suggestions, Collie Server can start a short-lived
+provider process in the verified task directory. It requests Claude Code's
+command list or Codex's skills without sending a prompt. Results are cached
+briefly and filtered on the device. Common built-ins supplement discovery.
+Commands that depend on the live session, including MCP commands, may be missing.
+
+Claude discovery disables hooks for that invocation, isolates MCP servers
+and skips session persistence. Managed hooks can override this setting.
+The server uses local file names instead when it detects managed Claude
+settings. For hosts where policy may be delivered remotely, set
+`COLLIE_HQ_COMPLETION_PROBES=0` in the server environment to prevent either
+provider from being started for suggestions. This fallback lists conventional
+project and user commands and skills and may differ from the CLI menu.
 
 Conversation text, tool output and images can contain private information.
 The server accepts a tracked agent ID and checks the provider session and

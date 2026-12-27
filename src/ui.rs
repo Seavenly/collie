@@ -1295,7 +1295,8 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
     ))
         // Workspace controls can take these keys before the focused surface.
         .on_key_preview(|s: &mut State, event, tx| {
-            crate::review_ui::patch_toolbar::android_back(s, event, tx)
+            crate::terminal::composer::completion::key(s, event, tx)
+                || crate::review_ui::patch_toolbar::android_back(s, event, tx)
                 || crate::review_ui::agent_picker_back(s, event, tx)
                 || crate::review_ui::questions_back(s, event, tx)
                 || (crate::system_back::is_back(event) && tx.focus_within("compact-composer")
@@ -1303,6 +1304,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                         || close_expanded_terminal_draft(s, tx)))
                 || crate::command_ui::leader::preview(s, event, tx)
         })
+        .children(crate::terminal::composer::completion::view(s, width, height))
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
         .child(
             el().key(if compact {
@@ -2706,6 +2708,7 @@ pub(crate) fn compact_composer(
         let field = terminal_draft_field(
             input_key, "Terminal input", "Type…", draft, target, review,
             move |s, tx| {
+                if terminal::composer::completion::accept(s, tx) { return; }
                 if expanded {
                     terminal::composer::drafts_mut(s, review)
                         .entry(edit_target.clone()).or_default().insert("\n");
@@ -2715,6 +2718,7 @@ pub(crate) fn compact_composer(
                 }
             },
         );
+        let field = terminal::composer::completion::field(s, field);
         let field = if sheet {
             field
         } else {

@@ -118,3 +118,15 @@ pub fn upload_references(mut text: &str) -> (&str, Vec<&str>) {
     images[first..].reverse();
     (text, images)
 }
+
+/// Names exclude the provider-specific trigger. No skill bodies or local paths.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Completion {
+    pub name: String,
+    pub description: String,
+}
+
+pub fn completion_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && !name.starts_with("__")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+}
