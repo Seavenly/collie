@@ -13,14 +13,19 @@ pub(crate) struct Paste {
     pending: Option<Pending>,
 }
 
-type Thumbnail = (u32,u32,Vec<u8>);
+type Thumbnail = (u32, u32, Vec<u8>);
+
+struct SavedImage {
+    path: String,
+    thumbnail: Option<Thumbnail>,
+}
 
 struct Pending {
     visit: RoutedTerminal,
     revision: u64,
     from_picker: bool,
     chat_owner: Option<String>,
-    reply: oneshot::Receiver<Result<(String, Option<Thumbnail>), String>>,
+    reply: oneshot::Receiver<Result<Vec<SavedImage>, String>>,
 }
 
 fn current(s: &State, visit: &RoutedTerminal, owner: Option<&str>) -> bool {
@@ -70,7 +75,7 @@ pub(super) fn stage(
         return;
     }
     let image = image.clone();
-    stage_image(s, visit, revision, false, tx, || Ok(image));
+    stage_images(s, visit, revision, false, tx, std::iter::once(Ok(image)));
 }
 
 pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool {
@@ -88,9 +93,10 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let from_draft = owner.is_some() || super::picker_from_draft(s, tx);
     let options =
         rune::FileDialogOptions::new().filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
-    tx.pick_file(options, move |s: &mut State, result, tx| {
-        let file = match result {
-            Ok(Some(file)) => file,
+    tx.pick_files(options, move |s: &mut State, result, tx| {
+        let files = match result {
+            Ok(Some(files)) if files.is_empty() => return,
+            Ok(Some(files)) => files,
             Ok(None) => return,
             Err(error) => {
                 navigation::set_feedback(
@@ -102,21 +108,21 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
             }
         };
         if !current(s, &visit, owner.as_deref()) || s.terminal_interaction_revision != revision {
-            navigation::set_feedback(s, "Terminal changed. Select the image again.".into(), tx);
+            navigation::set_feedback(s, "Terminal changed. Choose images again.".into(), tx);
             return;
         }
         if let Some(id) = &owner
             && (!crate::chat::ready(s) || !hq_available(s, visit.target())
                 || crate::chat::input_owner(s, visit.target()) != Some(id.as_str()))
         {
-            navigation::set_feedback(s, "Reconnect to the same chat and select the image again.".into(), tx);
+            navigation::set_feedback(s, "Reconnect to the same chat and choose images again.".into(), tx);
             return;
         }
         if matches!(&visit, RoutedTerminal::Main(_)) && !hq_available(s, visit.target()) {
             if super::file_upload::uploading(s) {
                 navigation::set_feedback(s, "A file is already being uploaded to Rex.".into(), tx);
             } else if super::input_target(s).as_ref() == Some(visit.target()) {
-                super::file_upload::upload(s, visit.target().clone(), file, tx);
+                super::file_upload::upload_files(s, visit.target().clone(), files, tx);
             } else {
                 navigation::set_feedback(
                     s,
@@ -134,7 +140,7 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
             },
             false,
         );
-        stage_image(s, visit, revision, true, tx, move || read_image(file));
+        stage_images(s, visit, revision, true, tx, files.into_iter().map(read_image));
     });
 }
 
@@ -193,13 +199,23 @@ fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
     Ok(buffer.into_inner())
 }
 
-fn stage_image(
+fn thumbnail(png: &[u8]) -> Option<Thumbnail> {
+    let crate::worker::download::Content::Image { width, height, rgba } =
+        crate::worker::download::decode(png).ok()? else {
+        return None;
+    };
+    let image = image::RgbaImage::from_raw(width, height, rgba)?;
+    let small = DynamicImage::ImageRgba8(image).thumbnail(160, 160).into_rgba8();
+    Some((small.width(), small.height(), small.into_raw()))
+}
+
+fn stage_images(
     s: &mut State,
     visit: RoutedTerminal,
     revision: u64,
     from_picker: bool,
     tx: &mut Tx,
-    load: impl FnOnce() -> Result<ClipboardImage, String> + Send + 'static,
+    images: impl ExactSizeIterator<Item = Result<ClipboardImage, String>> + Send + 'static,
 ) {
     if s.terminal_interaction_revision != revision {
         return;
@@ -213,7 +229,7 @@ fn stage_image(
         return;
     };
     let chat_owner = crate::chat::input_owner(s, visit.target()).map(str::to_owned);
-    let preview=chat_owner.is_some();
+    let preview = chat_owner.is_some();
     let destination = worker.image_destination();
     let wake = wake.clone();
     let target = visit.target().clone();
@@ -221,18 +237,26 @@ fn stage_image(
     match std::thread::Builder::new()
         .name("rex-clipboard-image".into())
         .spawn(move || {
-            let saved = load().and_then(|image| {
-                let path=destination.save(&target,image.png()).map_err(|error|error.to_string())?;
-                let thumb=if preview {
-                    match crate::worker::download::decode(image.png()){
-                        Ok(crate::worker::download::Content::Image{width,height,rgba})=>image::RgbaImage::from_raw(width,height,rgba)
-                            .map(|img|image::DynamicImage::ImageRgba8(img).thumbnail(160,160).into_rgba8())
-                            .map(|img|(img.width(),img.height(),img.into_raw())),
-                        _=>None,
-                    }
-                }else{None};
-                Ok((path,thumb))
-            });
+            // Decode one file at a time. Only paths and small previews survive
+            // until we can recheck the destination and apply the whole selection.
+            let count = images.len();
+            let save = |image: ClipboardImage| {
+                let path = destination.save(&target, image.png()).map_err(|e| e.to_string())?;
+                let thumbnail = if preview { thumbnail(image.png()) } else { None };
+                Ok(SavedImage { path, thumbnail })
+            };
+            let saved = images
+                .enumerate()
+                .map(|(index, image)| {
+                    image.and_then(&save).map_err(|error| {
+                        if count == 1 {
+                            error
+                        } else {
+                            format!("Image {} of {count} failed. {error}", index + 1)
+                        }
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>();
             let _ = deliver.send(saved);
             wake();
         }) {
@@ -269,7 +293,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .expect("clipboard image request");
     if !current(s, &pending.visit, pending.chat_owner.as_deref()) {
         if pending.from_picker {
-            navigation::set_feedback(s, "Terminal changed. Image not attached.".into(), tx);
+            navigation::set_feedback(s, "Terminal changed. Nothing attached.".into(), tx);
             return true;
         }
         return was_visible;
@@ -288,38 +312,46 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if result.is_ok() && ((!focused && !chat_picker) || s.terminal_interaction_revision != pending.revision) {
         navigation::set_feedback(
             s,
-            "Terminal input changed. Image saved on Rex but not attached.".into(),
+            "Terminal input changed. Saved on Rex but not attached.".into(),
             tx,
         );
         return true;
     }
     match result {
-        Ok((path,thumb)) => {
-            if let Some(owner)=pending.chat_owner {
-                let pixels=thumb.map(|(w,h,rgba)|rune::Pixels::from_rgba(w,h,rgba));
-                if !crate::chat::attach(s,pending.visit.target(),&owner,path,pixels,tx){
-                    navigation::set_feedback(s,"Image saved on Rex. Reattach from the original Chat draft.".into(),tx);
+        Ok(images) => {
+            if let Some(owner) = pending.chat_owner {
+                let attachments = images.into_iter().map(|image| crate::chat::Attachment {
+                    path: image.path,
+                    pixels: image.thumbnail.map(|(w, h, rgba)| rune::Pixels::from_rgba(w, h, rgba)),
+                });
+                if !crate::chat::attach(s, pending.visit.target(), &owner, attachments, tx) {
+                    navigation::set_feedback(s, "Reattach from the original Chat draft.".into(), tx);
                 }
                 return true;
             }
             // Keep consecutive attachments and the typed prompt separate.
-            let text = format!("{} ", quote_path(&path));
+            let count = images.len();
+            let mut text = String::new();
+            for image in images {
+                text.push_str(&quote_path(&image.path));
+                text.push(' ');
+            }
             if pending.visit.input(s, paste_event(&text).into()) {
                 follow_clipboard(s, tx, pending.visit.preview());
                 if let RoutedTerminal::Main(_) = &pending.visit {
                     let destination = navigation::upload_destination(s, pending.visit.target());
-                    navigation::confirm_upload(s, &destination, tx);
+                    navigation::confirm_upload(s, &destination, count, tx);
                 }
             } else {
                 navigation::set_feedback(
                     s,
-                    "Image saved on Rex but not attached. Retry after reconnecting.".into(),
+                    "Saved on Rex but not attached. Retry after reconnecting.".into(),
                     tx,
                 );
             }
         }
         Err(error) => {
-            navigation::set_feedback(s, format!("Could not attach the image. {error}"), tx)
+            navigation::set_feedback(s, format!("Could not attach selection. {error}"), tx)
         }
     }
     true

@@ -15860,11 +15860,18 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         } else {
             tap_terminal_action(rt, action)?;
         }
-        rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
-            filename, std::fs::read(&fixture)?,
-        )))?;
+        ensure!(rt.file_dialog_multiple() == image);
+        let file = rune::FileHandle::from_bytes(filename, std::fs::read(&fixture)?);
+        if image {
+            rt.resolve_file_dialog_handles(Some(vec![
+                file,
+                rune::FileHandle::from_bytes("second.png", std::fs::read(&fixture)?),
+            ]))?;
+        } else {
+            rt.resolve_file_dialog_handle(Some(file))?;
+        }
         wait(rt, |s| {
-            let suffix = if image { "screenshot.png" } else { "recording.mp4" };
+            let suffix = if image { "second.png" } else { "recording.mp4" };
             s.snapshot.frame.as_ref().is_some_and(|frame| {
                 frame.contents().replace('\n', "").contains(suffix)
             })

@@ -973,7 +973,7 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     file_download(rt, dir)?;
     wait(rt, ready)?;
     tap(rt, "composer-attach-image")?;
-    ensure!(rt.file_dialog().is_some(), "Chat image picker");
+    ensure!(rt.file_dialog_multiple(), "Chat should accept multiple images");
     rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
         "screen.png",
         std::fs::read(dir.join("history.png"))?,
@@ -1240,16 +1240,18 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     rt.ime(rune::Ime::Commit("Inspect this image".into()));
     step(rt);
     tap(rt, "composer-attach-image")?;
-    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
-        "screen.png",
-        std::fs::read(dir.join("history.png"))?,
-    )))?;
+    rt.resolve_file_dialog_handles(Some(vec![
+        rune::FileHandle::from_bytes("screen.png", std::fs::read(dir.join("history.png"))?),
+        rune::FileHandle::from_bytes("logo.png", std::fs::read(dir.join("original.png"))?),
+    ]))?;
     wait(rt, |s| {
-        s.compact_images.contains_key(&target)
+        let images = draft_images(s, false, &target);
+        images.len() == 2 && images.iter().all(|image| image.pixels.is_some())
     })
     .context("Attach to a typed draft")?;
     ensure!(rt.state.compact_drafts[&target].text == "Inspect this image");
     step(rt);
+    screenshot(rt, &dir.join("picked-together.png"))?;
     tap(rt, "compact-terminal-send")?;
     wait(rt, |s| {
         s.chat.as_ref().is_some_and(|c| {

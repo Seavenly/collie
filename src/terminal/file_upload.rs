@@ -11,6 +11,7 @@ use super::{TerminalVisit, input_target};
 #[derive(Default)]
 pub(crate) struct Upload {
     target: Option<Target>,
+    count: usize,
     pending: Option<watch::Receiver<UploadStatus>>,
 }
 
@@ -57,25 +58,30 @@ pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn upload(s: &mut State, target: Target, file: FileHandle, tx: &mut Tx) -> bool {
+    upload_files(s, target, vec![file], tx)
+}
+
+pub(super) fn upload_files(s: &mut State, target: Target, files: Vec<FileHandle>, tx: &mut Tx) -> bool {
     let (reply, pending) = watch::channel(UploadStatus::Preparing);
+    let count = files.len();
     if !s.send(Command::UploadFile {
         target: target.clone(),
         selection: s.snapshot.selection_ack,
-        file,
+        files,
         reply,
     }) {
         return false;
     }
-    begin(s, target, pending);
+    begin(s, target, count, pending);
     if tx.focused() != Some("compact-terminal-input") {
         tx.focus_when_shown("terminal", false);
     }
     true
 }
 
-fn begin(s: &mut State, target: Target, pending: watch::Receiver<UploadStatus>) {
+fn begin(s: &mut State, target: Target, count: usize, pending: watch::Receiver<UploadStatus>) {
     navigation::clear_upload_receipt(s);
-    s.file_upload = Upload { target: Some(target), pending: Some(pending) };
+    s.file_upload = Upload { target: Some(target), count, pending: Some(pending) };
 }
 
 pub(crate) fn overlay(s: &State, width: f32) -> Option<rune::El> {
@@ -126,9 +132,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .map(|target| navigation::upload_destination(s, target))
         .unwrap_or_else(|| "the original terminal".into());
     match result {
-        Ok(()) => navigation::confirm_upload(s, &destination, tx),
+        Ok(()) => navigation::confirm_upload(s, &destination, s.file_upload.count, tx),
         Err(error) => {
-            s.notice = format!("Could not attach the file to {destination}. {error}");
+            s.notice = format!("Upload to {destination} failed. {error}");
             tx.announce(&s.notice, rune::LiveRegion::Polite);
         }
     }
@@ -138,7 +144,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 #[cfg(feature = "desktop")]
 pub(crate) fn fixture(s: &mut State) -> watch::Sender<UploadStatus> {
     let (sender, pending) = watch::channel(UploadStatus::Preparing);
-    begin(s, s.snapshot.selected.clone().expect("Selected upload fixture"), pending);
+    begin(s, s.snapshot.selected.clone().expect("Selected upload fixture"), 1, pending);
     sender
 }
 

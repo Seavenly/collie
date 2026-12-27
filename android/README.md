@@ -107,8 +107,8 @@ video, document, or other file up to 512 MiB through the Rex connection.
 The percentage shows how much Collie has sent. Wait for Rex to confirm
 the upload and paste the path into the terminal before pressing **Enter**.
 
-For a PNG or JPEG, tap the image icon next to the keyboard button in
-Command or Review’s Agent pane. Your draft stays in the composer. If the
+Tap the image icon in Chat, Command or Review’s Agent pane to select one
+or more PNG or JPEG images. Your draft stays in the composer. If the
 buttons would crowd the text, hold the terminal and choose **Attach image**.
 Command also lists it under **Terminal actions**. With Collie Server connected, Collie
 converts JPEGs to PNG. If Collie Server is unavailable, Command sends the original

@@ -39,6 +39,26 @@ fn upload_storage_warning_identifies_the_host() {
 pub(super) async fn to_terminal(
     endpoint: Endpoint,
     target: Target,
+    files: Vec<FileHandle>,
+    progress: impl Fn(UploadStatus),
+) -> Result<()> {
+    let count = files.len();
+    for (index, file) in files.into_iter().enumerate() {
+        if index > 0 {
+            progress(UploadStatus::Preparing);
+        }
+        let result = upload_one(&endpoint, &target, file, &progress).await;
+        if count == 1 {
+            return result;
+        }
+        result.with_context(|| format!("{index} of {count} files attached before the upload stopped"))?;
+    }
+    Ok(())
+}
+
+async fn upload_one(
+    endpoint: &Endpoint,
+    target: &Target,
     file: FileHandle,
     progress: impl Fn(UploadStatus),
 ) -> Result<()> {
@@ -47,11 +67,11 @@ pub(super) async fn to_terminal(
         sent: 0,
         total: size,
     });
-    let mut backend = Backend::connect_endpoint(&endpoint).await?;
+    let mut backend = Backend::connect_endpoint(endpoint).await?;
     backend.attach(&target.session).await?;
     let response = backend
         .terminal_call(
-            &target,
+            target,
             "upload_begin",
             json!({"name": name, "size": size, "ref": format!("upload:{}", uuid::Uuid::new_v4())}),
         )
@@ -67,7 +87,7 @@ pub(super) async fn to_terminal(
     )?;
     ensure!(ticket.len() == 16, "Invalid Rex upload ticket");
     let wire = tokio::time::timeout(Duration::from_secs(10), async {
-        let mut wire = connect_socket(&endpoint, "/api/data", PROTOCOL).await?;
+        let mut wire = connect_socket(endpoint, "/api/data", PROTOCOL).await?;
         let mut hello = vec![1];
         hello.extend(ticket);
         wire.send(Message::Binary(hello.into())).await?;

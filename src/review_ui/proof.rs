@@ -6413,7 +6413,7 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
         1,
         image::ExtendedColorType::Rgb8,
     )?;
-    for (index, (name, bytes)) in [("Screenshot.png", png), ("Photo.jpeg", jpeg)]
+    for (index, (name, bytes)) in [("Screenshot.png", png.clone()), ("Photo.jpeg", jpeg)]
         .into_iter()
         .enumerate()
     {
@@ -6440,7 +6440,13 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
                         vec!["png".into(), "jpg".into(), "jpeg".into()]
                     )]
         );
-        rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(name, bytes)))?;
+        ensure!(rt.file_dialog_multiple());
+        let mut files = vec![rune::FileHandle::from_bytes(name, bytes)];
+        if index == 1 {
+            files.push(rune::FileHandle::from_bytes("another.png", png.clone()));
+        }
+        let expected_paths = 1 + index + files.len();
+        rt.resolve_file_dialog_handles(Some(files))?;
         wait(rt, |s| {
             s.snapshot.review.agent.as_ref().is_some_and(|frame| {
                 frame.as_ref().is_ok_and(|frame| {
@@ -6449,7 +6455,7 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
                         .replace('\n', "")
                         .matches("collie-image-")
                         .count()
-                        == index + 2
+                        == expected_paths
                 })
             })
         })
@@ -6461,7 +6467,7 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
     let frame = rt.state.snapshot.review.agent.as_ref().context("Agent frame")?
         .as_ref().map_err(|message| anyhow::anyhow!("{message}"))?;
     let paths = frame.contents().replace('\n', "");
-    ensure!(paths.split_whitespace().filter(|part| part.contains("collie-image-")).count() == 3,
+    ensure!(paths.split_whitespace().filter(|part| part.contains("collie-image-")).count() == 4,
         "Image paths should be separated even when the draft is still being edited");
     screenshot(rt, &dir.join("review-phone-image-attached.png"))?;
     ensure!(

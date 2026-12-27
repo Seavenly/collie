@@ -820,8 +820,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    and the IDs of the selected session and terminal.
    Drag to select output or double-click a word. Copy with **Command-C** on
    Mac or **Control-Shift-C** on Linux. Right-click for **Copy selection**,
-   **Paste**, or **Find output**. Use **Attach image** for a PNG or JPEG,
-   or **Attach file** in Command for other files. Collie pastes the path and
+   **Paste**, or **Find output**. Use **Attach image** to select one or more
+   PNG or JPEG images, or **Attach file** in Command for other files. Collie
+   pastes the paths in picker order and
    leaves submission to you. Right-click an underlined terminal web link
    to copy its address or open the displayed host in your browser.
    With HQ connected, **Control-V** saves a clipboard image on the Rex host

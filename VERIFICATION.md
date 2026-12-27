@@ -197,8 +197,9 @@ move a handle, then verify Quote preserves the draft and Copy uses only
 the selected passage.
 Verify five images share one row. Open the first, advance and close.
 Preview a draft thumbnail and remove it without changing the composer text.
-Attach another image to a typed prompt. Open the sent thumbnail
-and compare the file referenced by the recording terminal with the original.
+Select two images together with a typed prompt. Check both thumbnails in
+`picked-together.png` and verify the draft text stays intact. Open the first
+sent thumbnail and compare both files in picker order with the originals.
 Check that an approval returns to Terminal with the draft intact. Inspect saved messages,
 search excerpts, changes, activity and the one-time permission panel.
 Open an archived chat without resuming it. Check that the composer and

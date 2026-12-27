@@ -292,8 +292,10 @@ time.sleep(40)
     if provider == "claude":
         assert (root / "sent.stop").read_bytes() == b"\x1b", "Stop should send only Escape"
     prompt = shlex.split((root / "sent.image").read_text())
-    assert prompt[:-1] == ["Inspect", "this", "image"]
-    uploaded = Path(prompt[-1])
+    assert prompt[:-2] == ["Inspect", "this", "image"]
+    uploaded, logo = map(Path, prompt[-2:])
+    assert logo.parent == hq / "clipboard-images"
+    assert logo.read_bytes() == base64.b64decode(image)
     [only] = shlex.split((root / "sent.only").read_text())
     assert Path(only).parent == hq / "clipboard-images"
     assert Path(only).read_bytes() == (captures / provider / "history.png").read_bytes()

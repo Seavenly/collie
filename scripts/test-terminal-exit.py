@@ -522,9 +522,12 @@ while key := os.read(0, 1):
                 print("PASS live terminal columns", " → ".join(actual))
             if mode in ("file-upload", "image-upload"):
                 args = shlex.split(receipt.read_text())
-                assert len(args) == 1, args
-                uploaded = Path(args[0])
-                assert uploaded.is_absolute() and uploaded.read_bytes() == picked.read_bytes()
+                expected = ["screenshot.png", "second.png"] if mode == "image-upload" else ["recording.mp4"]
+                assert len(args) == len(expected), args
+                for path, suffix in zip(args, expected):
+                    uploaded = Path(path)
+                    assert path.endswith(suffix) and uploaded.is_absolute(), args
+                    assert uploaded.read_bytes() == picked.read_bytes()
                 print("PASS terminal upload preserves the exact selected file")
             if mode == "journal":
                 summary = Path(__file__).with_name("journal-summary.py")

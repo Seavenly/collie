@@ -233,7 +233,7 @@ pub enum Command {
     UploadFile {
         target: Target,
         selection: u64,
-        file: rune::FileHandle,
+        files: Vec<rune::FileHandle>,
         reply: tokio::sync::watch::Sender<UploadStatus>,
     },
     TakeTerminalSize {
@@ -763,13 +763,13 @@ async fn connected(
                         });
                     }
                     #[cfg(feature = "client")]
-                    Command::UploadFile { target, selection, file, reply }
+                    Command::UploadFile { target, selection, files, reply }
                         if state.selected.as_ref() == Some(&target) && state.selection_ack == selection =>
                     {
                         let endpoint = endpoint.clone();
                         let wake = wake.clone();
                         uploads.spawn_local(async move {
-                            let result = upload::to_terminal(endpoint, target, file, |status| {
+                            let result = upload::to_terminal(endpoint, target, files, |status| {
                                 if reply.send(status).is_ok() {
                                     wake();
                                 }

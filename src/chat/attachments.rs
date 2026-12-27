@@ -27,8 +27,7 @@ pub(crate) fn attach(
     s: &mut State,
     target: &Target,
     owner: &str,
-    path: String,
-    pixels: Option<rune::Pixels>,
+    images: impl IntoIterator<Item = Attachment>,
     tx: &mut Tx,
 ) -> bool {
     if input_owner(s, target) != Some(owner) {
@@ -38,7 +37,7 @@ pub(crate) fn attach(
     s.compact_images
         .entry(target.clone())
         .or_default()
-        .push(Attachment { path, pixels });
+        .extend(images);
     terminal::composer::draft_changed(s, false, target);
     tx.focus_when_shown("compact-terminal-input", false);
     true

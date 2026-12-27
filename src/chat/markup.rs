@@ -218,7 +218,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 *item = Attachment { path, pixels };
                 terminal::composer::draft_changed(s, false, &e.target);
             } else {
-                attachments::attach(s, &e.target, &e.owner, path, pixels, tx);
+                attachments::attach(s, &e.target, &e.owner, [Attachment { path, pixels }], tx);
             }
             if s.rex_details.is_some() {
                 crate::rex_ui::close(s, tx);

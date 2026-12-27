@@ -444,8 +444,12 @@ pub(crate) fn upload_destination(s: &State, target: &Target) -> String {
     }
 }
 
-pub(crate) fn confirm_upload(s: &mut State, destination: &str, tx: &mut Tx) {
-    let message = format!("File path pasted in {destination}");
+pub(crate) fn confirm_upload(s: &mut State, destination: &str, count: usize, tx: &mut Tx) {
+    let message = if count == 1 {
+        format!("File path pasted in {destination}")
+    } else {
+        format!("{count} file paths pasted in {destination}")
+    };
     tx.announce(&message, rune::LiveRegion::Polite);
     publish_feedback(s, message, FeedbackLocation::Upload, tx);
 }
