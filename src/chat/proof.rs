@@ -305,6 +305,54 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         screenshot(&mut rt, &dir.join(format!("chat-table-{width}.png")))?;
         ensure!(rt.find("chat-context").is_some() == rt.find("expand-terminal-draft").is_some());
     }
+    rt.set_viewport((412., 700.), 1.);
+    rt.update(|s, tx| {
+        s.chat.as_mut().unwrap().entries.last_mut().unwrap().text = concat!(
+            "| Language | Agent familiarity | Dynamic execution | Rust integration | My assessment |\n",
+            "|---|---|---|---|---|\n",
+            "| JavaScript | Excellent | Excellent | Good | Preferred |\n",
+            "| Lua | Good | Excellent | Excellent | Strong alternative |\n",
+            "| Rhai | Limited | Excellent | Excellent | Interesting for simpler workflows |\n",
+            "| Python | Excellent | Excellent | More involved | Larger runtime footprint |\n",
+            "| Rust | Excellent | Requires compilation | Native | Best for engine implementation |\n",
+            "| YAML/JSON | Excellent | Limited | Excellent | Useful for metadata and settings |",
+        ).into();
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..6 {
+        step(&mut rt);
+    }
+    screenshot(&mut rt, &dir.join("chat-table-start.png"))?;
+    let last_column = |rt: &rune::Runtime<State>| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("c4"))
+            .map(|e| e.rect).context("Last table column")
+    };
+    let before = last_column(&rt)?;
+    let y = before[1] + before[3] + 20.;
+    // Start inside the drawer gesture bands, on a body row.
+    let swipe = |rt: &mut rune::Runtime<State>, x: f32, dx: f32, dy: f32, t: f64| -> Result<()> {
+        use rune::TouchPhase::{Ended, Moved, Started};
+        rt.touch(82, Started, x, y, t);
+        rt.touch(82, Moved, x + dx * 0.2, y + dy * 0.2, t + 0.03);
+        rt.touch(82, Moved, x + dx, y + dy, t + 0.08);
+        rt.touch(82, Ended, x + dx, y + dy, t + 0.1);
+        for _ in 0..90 {
+            step(rt);
+        }
+        ensure!(rt.state.compact_drawer.is_none() && rt.state.drawer_drag.is_none());
+        Ok(())
+    };
+    swipe(&mut rt, 350., -310., 0., 1.)?;
+    screenshot(&mut rt, &dir.join("chat-table-end.png"))?;
+    let after = last_column(&rt)?;
+    ensure!(after[0] < before[0] && after[0] + after[2] <= 412. && after[1] == before[1],
+        "Table swipe should reveal the last column in place: {before:?} -> {after:?}");
+    swipe(&mut rt, 40., 310., 0., 2.)?;
+    let restored = last_column(&rt)?;
+    ensure!((restored[0] - before[0]).abs() < 1., "Swipe back to the first column: {before:?} -> {restored:?}");
+    let bottom = rt.state.chat.as_ref().unwrap().viewport.offset();
+    swipe(&mut rt, 350., 0., 100., 3.)?;
+    ensure!(rt.state.chat.as_ref().unwrap().viewport.offset() < bottom, "Scroll Chat over the table");
     rt.set_viewport((412., 820.), 1.);
     rt.update(|s, _| {
         let c = s.chat.as_mut().unwrap();

@@ -16,6 +16,11 @@ for proof in TAB_COUNTS FOLDED_TERMINAL RESPONSIVE; do
 done
 ```
 
+With the keyboard visible and the folded composer collapsed, swipe the
+shortcut strip inward from each edge. Check `folded-keys-scrolled.png`.
+The keys should move while both drawers stay closed and the draft keeps
+focus. Verify that edge swipes on the terminal still open the drawers.
+
 Check the top bar in `tab-counts-*.png` and `workspace-docked.png`. The tabs
 should stay visible with the left panel hidden. Below the docking width,
 check that the tabs sit directly under the left drawer title in all four
@@ -173,7 +178,10 @@ on and off. Loopback measurements do not represent carrier billing.
 ### Chat layout and interaction
 
 Check the narrow and wide table captures for distinct rows, including
-wrapped cells. Check the inset decision bar at cover, phone and desktop
+wrapped cells. Compare `chat-table-start.png` and `chat-table-end.png`.
+A sideways swipe across a row should reveal the entire last column without
+moving the transcript. On a phone, also swipe vertically over the table
+to scroll Chat. Check the inset decision bar at cover, phone and desktop
 widths. One tap opens the decision editor. Selecting an option leaves the
 field empty. Type context, switch options, then tap again to clear the
 selection. Close and reopen to verify that the choice and text survive

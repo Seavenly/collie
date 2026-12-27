@@ -288,6 +288,8 @@ fn file_reference(cwd: &str, value: &str) -> Option<String> {
     terminal::links::chat_file(cwd, value).map(|link| link.url)
 }
 
+const MESSAGE_PAD: f32 = 4.;
+
 fn message(
     c: &Chat,
     e: &Entry,
@@ -313,14 +315,13 @@ fn message(
     // Reuse local thumbnails, then fetch bounded previews for visible uploads.
     let (prompt, previews) = attachments::display(c, e);
     let content = || {
-        let mut markdown = rune_kit::Markdown::new(prompt.as_ref());
+        let mut markdown = ui::markdown::document(prompt.as_ref());
         if !c.archive {
             let cwd = agent.cwd.clone();
             markdown =
                 markdown.code_link(color(theme::INFO), move |value| file_reference(&cwd, value));
         }
         markdown
-            .selectable(true)
             .code_frame_key(key)
             .code_frame(move |block, frame| {
                 let source = frame.source.to_owned();
@@ -393,7 +394,7 @@ fn message(
         let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
         prompt_surface(prompt_body(card, &prompt, strip, confirmed))
     } else {
-        card.px(4.).py(5.).child(content())
+        card.px(MESSAGE_PAD).py(5.).child(content())
     }
 }
 
@@ -608,7 +609,9 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .child(toolbar(s, c, touch))
             .child(panels::content(s, c, a, touch));
     }
-    let style = crate::ui::markdown::style(font(14., 400.).lh(21.));
+    const LIST_PAD: f32 = 10.;
+    let style = ui::markdown::style(font(14., 400.).lh(21.))
+        .text_width(c.markdown_width);
     let mut log = col()
         .key(LOG)
         .grow(1.)
@@ -647,8 +650,17 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .w_full()
         .max_w(780.)
         .min_w(0.)
-        .px(10.)
+        .px(LIST_PAD)
         .py(10.)
+        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+            // Give Rune the space available for wrapping before it scrolls a table.
+            let available = width - 2. * (LIST_PAD + MESSAGE_PAD);
+            if let Some(c) = &mut s.chat && c.markdown_width != available {
+                c.markdown_width = available;
+            } else {
+                tx.live_only();
+            }
+        })
         .gap(ROW_GAP)
         .shrink_by(0.);
     if c.start > 0 {

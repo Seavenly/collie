@@ -9,6 +9,50 @@ use super::{
 };
 use crate::State;
 
+// Exercise the collapsed composer, where both drawer gestures are active.
+pub(super) fn shortcut_swipes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let draft = active_composer_text(&rt.state).to_owned();
+    tap(rt, "compact-terminal-keys")?;
+    for _ in 0..18 {
+        step(rt);
+    }
+    let [x, y, w, h] = rt.presented("compact-keys-scroll").context("Shortcut strip")?.0;
+    let y = y + h / 2.;
+    let escape_x = |rt: &Runtime<State>| {
+        rt.elements().into_iter()
+            .find(|e| e.key.as_deref() == Some("compact-special-key/escape"))
+            .map(|e| e.rect[0]).context("Escape shortcut")
+    };
+    let origin = escape_x(rt)?;
+    for (start, dx, t) in [(x + w - 28., -230., 2.), (x + 28., 230., 3.)] {
+        let before = escape_x(rt)?;
+        rt.touch(120, TouchPhase::Started, start, y, t);
+        rt.touch(120, TouchPhase::Moved, start + dx * 0.25, y, t + 0.05);
+        step(rt);
+        ensure!(rt.state.drawer_drag.is_none(), "Shortcut swipe started a drawer drag");
+        rt.touch(120, TouchPhase::Moved, start + dx, y, t + 0.2);
+        step(rt);
+        let offset = escape_x(rt)?;
+        rt.touch(120, TouchPhase::Ended, start + dx, y, t + 0.3);
+        for _ in 0..60 {
+            step(rt);
+        }
+        ensure!(rt.state.compact_drawer.is_none() && focused(rt, "compact-terminal-input"));
+        ensure!(active_composer_text(&rt.state) == draft);
+        if dx < 0. {
+            ensure!(offset < origin - 100., "Keys should move left under the finger");
+            screenshot(rt, &dir.join("folded-keys-scrolled.png"))?;
+        } else {
+            ensure!(offset > before + 100., "Keys should return toward the start");
+        }
+    }
+    tap(rt, "compact-terminal-keys")?;
+    for _ in 0..18 {
+        step(rt);
+    }
+    Ok(())
+}
+
 pub(super) fn continuity(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let selected = rt.state.snapshot.selected.clone();
     let text = active_composer_text(&rt.state).to_owned();

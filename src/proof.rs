@@ -2483,6 +2483,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((412.0, 800.0), 1.0);
     rt.set_keyboard_inset(440.0);
     step(rt);
+    mobile::shortcut_swipes(rt, dir)?;
     tap(rt, "expand-terminal-draft")?;
     for _ in 0..18 { step(rt); }
     tap(rt, "compact-terminal-keys")?;

@@ -1,0 +1,31 @@
+--- a/crates/rune/src/runtime/input/edge_drag.rs
++++ b/crates/rune/src/runtime/input/edge_drag.rs
+@@ -64,6 +64,7 @@
+         let mut candidates: EdgeCandidates = [None; 4];
+         let (viewport, safe) = (self.viewport, self.safe_area());
+         let mut at = self.chain_start(x, y);
++        let mut horizontal_pan = false;
+         while let Some(i) = at {
+             if self.subtree_exiting(i) || !self.allowed(i) {
+                 break;
+@@ -75,7 +76,8 @@
+                 if (0.0..=t[2] - t[0]).contains(&lx) && (0.0..=t[3] - t[1]).contains(&ly) {
+                     for edge in SwipeEdge::ALL {
+                         let slot = edge.index();
+-                        if candidates[slot].is_none()
++                        if !(horizontal_pan && matches!(edge, SwipeEdge::Left | SwipeEdge::Right))
++                            && candidates[slot].is_none()
+                             && let Some((width, _)) = drags.get(edge)
+                             && in_zone(edge, *width, viewport, safe, x, y)
+                         {
+@@ -84,6 +86,10 @@
+                     }
+                 }
+             }
++            // Horizontal strips with overflow take priority over an enclosing drawer.
++            // Keep edge gestures on two-axis surfaces such as the terminal.
++            horizontal_pan |= n.scroll.is_some() && n.scroll_axes.has(true) && !n.scroll_axes.has(false)
++                && self.scroll.scrolls.get(&n.id).is_some_and(|st| st.x.max > 0.0);
+             at = n.parent;
+         }
+         candidates

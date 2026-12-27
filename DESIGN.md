@@ -292,7 +292,8 @@ During Rex recovery, preserve the selected agent and editable text, and
 enable delivery when the live terminal route returns. Keep Keys and Send
 reachable while browsing the shortcut strip above the folded keyboard.
 The folded sheet keeps terminal shortcuts in one horizontally scrollable
-row. Put Reorder keys at its end and show movement controls directly above
+row. Swipes starting on the strip scroll the keys even in the drawer gesture
+bands. Keep the draft focused. Put Reorder keys at the end and show movement controls directly above
 the row while editing.
 Give the folded composer one line and a full-width Expand draft handle.
 The handle follows the finger and slides the same draft over the terminal, leaving the terminal
@@ -461,8 +462,9 @@ exceeds the preview dimensions. Closing a preview
 must preserve the draft and the reading position.
 Give Markdown tables a distinct header, horizontal rules between rows,
 subtle column separators and enough cell padding to follow wrapped rows.
-Use tabular digits for comparable figures. Preserve the same treatment
-across Chat and shared Markdown previews.
+Use tabular digits for comparable figures. Let wide tables scroll sideways
+within the text column while vertical swipes keep scrolling the document.
+Preserve the same treatment across Chat and shared Markdown previews.
 
 Preserve the reading position when switching surfaces. Display a context
 gauge only with verified usage and capacity from the same provider sample.

@@ -54,6 +54,7 @@ pub(crate) struct Chat {
     first_unread: Option<(u64, u32)>,
     viewport_top: f32,
     viewport_height: f32,
+    markdown_width: f32,
     thumbnails: images::Thumbnails,
     detail: activity::Detail,
     viewport: crate::ui::controls::ListViewport,

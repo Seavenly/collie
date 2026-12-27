@@ -2,9 +2,14 @@
 use super::{TextStyle, color};
 use crate::theme;
 use rune_kit::{
-    MarkdownStyle,
+    Markdown, MarkdownStyle,
     syntax::{Syntax, SyntaxTheme},
 };
+
+pub(crate) fn document(source: &str) -> Markdown {
+    // Rune couples table scrolling and unwrapped code. Keep code within the text column.
+    Markdown::new(source).selectable(true).scroll_wide(true).wrap_code(true)
+}
 
 pub(crate) fn style(body: TextStyle) -> MarkdownStyle {
     let dark = theme::active().is_dark();

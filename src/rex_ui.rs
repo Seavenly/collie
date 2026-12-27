@@ -733,9 +733,8 @@ fn reader(
             let document = if source.trim().is_empty() {
                 label("Empty file")
             } else if markdown {
-                rune_kit::Markdown::new(source.as_str())
+                crate::ui::markdown::document(source.as_str())
                     .html_as_text(true)
-                    .selectable(true)
                     .on_link_tx(document_link)
                     .render(&crate::ui::markdown::style(font(14., 400.).lh(21.)))
             } else {

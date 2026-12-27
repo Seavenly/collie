@@ -756,8 +756,7 @@ fn description(pr: &Overview) -> Option<El> {
             .max_w(720.0)
             .min_w(0.0)
             .child(
-                rune_kit::Markdown::new(source.as_str())
-                    .selectable(true)
+                crate::ui::markdown::document(source.as_str())
                     .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| {
                         if let Err(error) = tx.open_url(url) {
                             s.review.message = Some(error.to_string());
