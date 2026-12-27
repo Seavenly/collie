@@ -120,7 +120,9 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         if (!CollieNotificationDelivery.isOwner(this)) return
         val allowed = permission()
         val blocked = if (allowed) blockedChannel() else null
-        emit(JSONObject().put("permission", allowed).put("blockedChannel", blocked).toString())
+        val status = JSONObject().put("permission", allowed).put("blockedChannel", blocked)
+        if (foreground) status.put("activeEvents", org.json.JSONArray(CollieNotificationDelivery.activeEvents(manager)))
+        emit(status.toString())
         syncBackgroundConnection()
     }
 
@@ -143,6 +145,10 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         if (!CollieNotificationDelivery.isOwner(this)) return
         val command = JSONObject(raw)
         when (command.optString("op")) {
+            "viewed" -> {
+                val ids = command.getJSONArray("ids")
+                CollieNotificationDelivery.clearViewed(manager, (0 until ids.length()).map { ids.getString(it) }.toSet())
+            }
             "pushResult" -> push.result(command)
             "relayChoice" -> {
                 push.toggle(feeds, command)

@@ -1629,6 +1629,10 @@ impl State {
         self.attention_loaded = true;
         let defaults_changed = self.attention.default_spaces != attention.default_spaces;
         self.attention = attention;
+        #[cfg(all(target_os = "android", collie_webview))]
+        {
+            self.desktop_alerts.checked_target = None;
+        }
         if defaults_changed {
             command_ui::CommandView::reconcile_spaces(self);
         }
@@ -2386,6 +2390,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= review_ui::drafts::poll_preparation(s, tx);
     changed |= command_ui::navigation::sync_workspace(s, tx);
     command_ui::navigation::observe(s);
+    #[cfg(all(target_os = "android", collie_webview))]
+    notifications::android::clear_viewed(s);
     changed |= journal::poll(s, tx);
     changed |= terminal::ime::poll(s, tx);
     changed |= terminal::font_zoom::cancel_hidden(s);

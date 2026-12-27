@@ -33,12 +33,15 @@ use std::{
 pub(crate) struct View {
     delivery: (String, bool),
     permission: bool,
+    active_events: Vec<String>,
+    pub(crate) checked_target: Option<crate::backend::Target>,
 }
 
 #[derive(Default)]
 struct Inbox {
     delivery: Option<(String, bool)>,
     permission: Option<(bool, Option<&'static str>)>,
+    active_events: Option<Vec<String>>,
     activation: Option<(String, Option<String>, Option<String>)>,
     reply: Option<(String, String, String)>,
     error: Option<String>,
@@ -485,7 +488,14 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
                 Some("collie-attention") => Some("Activity alerts off"),
                 _ => None,
             };
-            inbox(|inbox| inbox.permission = Some((permitted, blocked)));
+            inbox(|inbox| {
+                inbox.permission = Some((permitted, blocked));
+                if let Some(events) = event["activeEvents"].as_array() {
+                    inbox.active_events = Some(
+                        events.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+                    );
+                }
+            });
         });
     }
     let wake = inbox(|inbox| {
@@ -681,6 +691,10 @@ pub(crate) fn configure(s: &State, connections: &Arc<Connections>) {
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let (delivery, permission, activation, error) = inbox(|inbox| {
+        if let Some(events) = inbox.active_events.take() {
+            s.desktop_alerts.active_events = events;
+            s.desktop_alerts.checked_target = None;
+        }
         (
             inbox.delivery.take(),
             inbox.permission.take(),
@@ -721,6 +735,36 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     changed
+}
+
+// Recheck on resume, a session switch, or fresh attention data. A cold start
+// can restore the terminal before HQ supplies its agent and request mappings.
+pub(crate) fn clear_viewed(s: &mut State) {
+    if s.desktop_alerts.active_events.is_empty()
+        || s.window_focused != Some(true)
+        || s.android.editing
+        || s.command.restore_workspace.is_some()
+        || s.notification_activation.is_some()
+        || s.selecting.is_some()
+    {
+        return;
+    }
+    let Some(target) = crate::terminal::visible_session(s) else {
+        return;
+    };
+    if s.desktop_alerts.checked_target.as_ref() == Some(target) {
+        return;
+    }
+    let target = target.clone();
+    let viewed = super::viewed::take_viewed(
+        &mut s.desktop_alerts.active_events,
+        &s.attention,
+        &target,
+    );
+    s.desktop_alerts.checked_target = Some(target);
+    if !viewed.is_empty() {
+        dispatch(json!({"op":"viewed", "ids":viewed}));
+    }
 }
 
 // Never pass notification text straight to a PTY. The agent could have

@@ -1143,6 +1143,11 @@ Choose **Start new tasks in Chat** in the palette or Chat menu to change
 the default. Opening a completion notification takes you to the latest
 reply. In Archive, **Read chat** opens the retained log without resuming it.
 
+On Android, opening Collie directly or switching tasks clears phone alerts
+for the task you see in Chat or Terminal. Alerts for other tasks stay on
+your phone. Visiting a task leaves Activity entries and pending decisions
+unchanged.
+
 - **Find** (Ctrl+Shift+F or ⌘F) shows a timeline of prompts. Type to search
   messages, tool names and output. Clear the query to return to prompts.
   Continue the search in batches on long sessions.

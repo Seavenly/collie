@@ -22,6 +22,7 @@ internal object CollieNotificationDelivery {
     private const val CHANNEL = CollieAlertDeliveryState.ACTIVITY
     private const val COMPLETIONS = CollieAlertDeliveryState.COMPLETIONS
     private const val SCOPE = "dev.collie.alert.scope"
+    private const val EVENT = "dev.collie.alert.event"
     internal val idPattern = CollieAlertDeliveryState.idPattern
     private val handler = Handler(Looper.getMainLooper())
     private val state = CollieAlertDeliveryState()
@@ -30,7 +31,7 @@ internal object CollieNotificationDelivery {
     fun isOwner(owner: Any) = state.isOwner(owner)
     fun serviceDemand(owner: Any, available: Boolean?, requested: Boolean, permitted: Boolean) =
         state.serviceDemand(owner, available, requested, permitted)
-    fun resume(owner: Any) = state.resume(owner)
+    @Synchronized fun resume(owner: Any) = state.resume(owner)
     fun pause(owner: Any) = state.pause(owner)
     fun detach(owner: Any) = state.detach(owner)
 
@@ -83,7 +84,9 @@ internal object CollieNotificationDelivery {
 
     const val REPLY = "collie.notification.reply"
 
-    fun show(
+    // A Firebase delivery may already be building a banner when the Activity
+    // resumes. Finish posting before the foreground snapshot, or suppress it.
+    @Synchronized fun show(
         app: Context, id: String, scope: String, fullTitle: String, serverLabel: String,
         preview: JSONObject? = null,
     ) {
@@ -107,7 +110,10 @@ internal object CollieNotificationDelivery {
             .setSmallIcon(smallIcon(app))
             .setOnlyAlertOnce(true)
             .setContentTitle(title)
-            .addExtras(android.os.Bundle().apply { putString(SCOPE, scope) })
+            .addExtras(android.os.Bundle().apply {
+                putString(SCOPE, scope)
+                putString(EVENT, id)
+            })
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -146,6 +152,25 @@ internal object CollieNotificationDelivery {
             notification.addAction(builder.build())
         }
         manager.notify(CollieAlertDeliveryState.notificationTag(id), 1, notification.build())
+    }
+
+    // Completion tags are reused per server. Read the actual event even after
+    // a process restart and check it again before cancelling a shared slot.
+    fun activeEvents(manager: NotificationManager): List<String> =
+        manager.activeNotifications.mapNotNull { item ->
+            item.notification.extras.getString(EVENT)?.takeIf {
+                item.tag == CollieAlertDeliveryState.notificationTag(it)
+            }
+        }
+
+    fun clearViewed(manager: NotificationManager, viewed: Set<String>) {
+        for (item in manager.activeNotifications) {
+            val extras = item.notification.extras
+            val id = extras.getString(EVENT) ?: continue
+            if (state.canClearViewed(id, item.tag, extras.getString(SCOPE), viewed)) {
+                manager.cancel(item.tag, item.id)
+            }
+        }
     }
 
     private fun clear(context: Context) {

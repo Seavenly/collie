@@ -48,6 +48,18 @@ pub(super) struct Grids {
     panes: RefCell<HashMap<Target, RowCache>>,
 }
 
+#[cfg(all(target_os = "android", collie_webview))]
+pub(crate) fn visible_session(s: &State) -> Option<&Target> {
+    let target = routes::visible_target(s, Surface::Command)?;
+    if crate::chat::archive_visible(s) {
+        return None;
+    }
+    // Selection can move before the first frame for the new terminal arrives.
+    (crate::chat::visible(s)
+        || s.snapshot.frame.as_ref().is_some_and(|frame| frame.target == *target))
+        .then_some(target)
+}
+
 pub const CELL_H: f32 = 19.0;
 pub(crate) const DEFAULT_FONT_SIZE: u8 = 13;
 pub(crate) const MIN_FONT_SIZE: u8 = 9;

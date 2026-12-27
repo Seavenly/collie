@@ -92,6 +92,10 @@ internal class CollieAlertDeliveryState {
 
     fun scope(id: String): String? = feeds[server(id)]?.scope
 
+    fun canClearViewed(id: String, tag: String?, scope: String?, viewed: Set<String>): Boolean =
+        foreground === activity && activity != null && scope != null && scope == scope(id) &&
+            tag == notificationTag(id) && id in viewed
+
     fun setEnabled(value: Boolean): Boolean {
         val clear = enabled && !value
         enabled = value

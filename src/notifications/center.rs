@@ -241,18 +241,23 @@ impl Destination {
 }
 
 fn live_terminal<'a>(s: &'a State, event: &'a Notification) -> Option<&'a Target> {
-    let target = match event.agent.as_deref() {
-        Some(id) => {
-            &s.attention
-                .agents
-                .iter()
-                .find(|agent| agent.id == id && agent.archived_at.is_none())?
-                .target
-        }
-        None => event.target.as_ref()?,
-    };
+    let target = event_target(&s.attention, event)?;
     terminal_for(s, target)?;
     Some(target)
+}
+
+pub(super) fn event_target<'a>(
+    attention: &'a collie::hq::Attention,
+    event: &'a Notification,
+) -> Option<&'a Target> {
+    match event.agent.as_deref() {
+        Some(id) => {
+            attention.agents.iter()
+                .find(|agent| agent.id == id && agent.archived_at.is_none())
+                .map(|agent| &agent.target)
+        }
+        None => event.target.as_ref(),
+    }
 }
 
 // A day or edition belongs to its originating HQ. An explicit PR link

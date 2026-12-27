@@ -204,6 +204,11 @@ PY
   Collie open on a different task. Verify the completion appears in Activity
   without an Android notification. Repeat in the background and check that
   tapping the completion notification opens the correct terminal.
+- Background Collie on task A. Send a question to A and finish a turn on B.
+  Open Collie from the launcher. Only A’s banner should clear. Check that
+  the question is still pending and unread in Activity. Switch to B and
+  verify its banner clears. Repeat after stopping the background process
+  with `adb shell am kill io.github.seavenly.collie` to check cold restore.
 - A registration can belong to another device or be stale. With **all**
   servers connected, background Collie and complete a task on the new host.
   Check for `FCM accepted completion` there, confirm the phone receives the

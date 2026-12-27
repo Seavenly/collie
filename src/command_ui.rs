@@ -88,7 +88,7 @@ pub(crate) struct CommandView {
     pending_handoff: Option<navigation::Handoff>,
     preferences: preferences::Preferences,
     connection_scope: Option<String>,
-    restore_workspace: Option<u64>,
+    pub(crate) restore_workspace: Option<u64>,
     restore_deadline: Option<std::time::Instant>,
     workspace_view: Option<navigation::WorkspaceResume>,
     review_checkpoint: Option<std::time::Instant>,

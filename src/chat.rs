@@ -213,8 +213,12 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     }
 }
 
+pub(crate) fn archive_visible(s: &State) -> bool {
+    s.chat.as_ref().is_some_and(|c| c.archive && reader(s).is_some())
+}
+
 pub(crate) fn can_find(s: &State) -> bool {
-    ((visible(s) && !launching(s)) || s.chat.as_ref().is_some_and(|c| c.archive && reader(s).is_some()))
+    ((visible(s) && !launching(s)) || archive_visible(s))
         && !viewer_open(s)
 }
 

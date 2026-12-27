@@ -23,6 +23,8 @@ mod completion;
 #[cfg(any(all(target_os = "android", collie_webview), test))]
 pub(crate) mod live_alerts;
 mod rex_completion;
+#[cfg(any(all(target_os = "android", collie_webview), test))]
+mod viewed;
 #[cfg(target_os = "macos")]
 pub(crate) use desktop as system;
 
