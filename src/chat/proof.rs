@@ -231,6 +231,10 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     // A demo visit deliberately disables link activation. Use the fixture's online
     // snapshot without a worker so we can inspect the exact requested Rex path.
     let notice = rt.state.notice.clone();
+    // Polling without a worker can set a connection error and schedule a retry.
+    // Preserve the demo conversation for the subsequent gallery captures.
+    let chat = rt.state.chat.as_ref().unwrap();
+    let prior_read = (chat.error.clone(), chat.due);
     rt.update(|s, _| s.demo = false);
     for url in [
         "file:///workspace/artifacts/navigation/workspace-390-command.png",
@@ -258,6 +262,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.update(|s, _| {
         s.demo = true;
         s.notice = notice;
+        let chat = s.chat.as_mut().unwrap();
+        (chat.error, chat.due) = prior_read;
     });
     println!("PASS tapping absolute and relative Markdown links selects the same Rex file");
     rt.update(|s,tx| {
