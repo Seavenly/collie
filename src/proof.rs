@@ -489,6 +489,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             cx.reduced_motion(true);
             ui::view_for_device(s, cx, true).on_paste(crate::terminal::paste_text)
         }
+    } else if std::env::var("COLLIE_MULTI_SERVER_PROOF").as_deref() == Ok("motion") {
+        |s, cx| ui::view_for_device(s, cx, true)
     } else if adaptive_phone {
         |s, cx| {
             cx.reduced_motion(true);

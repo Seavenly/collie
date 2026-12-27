@@ -27,7 +27,7 @@ fn wait(rt: &mut Runtime<State>, check: impl Fn(&State) -> bool) -> Result<()> {
 
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()> {
     let socket = std::env::var("COLLIE_SECOND_SOCKET")?;
-    if phase == "add" {
+    if matches!(phase, "add" | "motion") {
         wait(rt, |s| shows(s, "FIRST"))?;
         ensure!(!servers::multiple(&rt.state));
         let config = servers::Config {
@@ -57,6 +57,21 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
                 && s.archive.agents.len() == 2
                 && s.attention.notifications.len() == 4
         })?;
+        if phase == "motion" {
+            // Switching Rex workers publishes a new snapshot in the same frame.
+            rt.poll = Some(poll);
+            rt.set_touch_controls(true);
+            rt.set_viewport((390., 800.), 1.);
+            rt.update(|s, tx| s.begin_launch(tx));
+            let remote = format!("launch-server/{owner}");
+            let mut time = 0.;
+            super::drawer_motion::slide(rt, &mut time, dir, "launch-server/", &remote, false)?;
+            wait(rt, |s| shows(s, "SECOND"))?;
+            super::drawer_motion::slide(rt, &mut time, dir, &remote, "launch-server/", false)?;
+            wait(rt, |s| shows(s, "FIRST"))?;
+            println!("PASS live server selection motion in both directions");
+            return Ok(());
+        }
         ensure!(servers::portable_links_ready(&rt.state));
         let first = &rt.state.attention.agents[0];
         let second = &rt.state.attention.agents[1];

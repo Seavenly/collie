@@ -482,6 +482,16 @@ pub(crate) fn view(
         .flex_wrap()
         .gap(6.0)
         .child(providers);
+    let space_width = (width - 2.0 * (inset + content_pad)).clamp(0.0, 225.0);
+    // A server with no existing spaces replaces the picker with a label.
+    // Give both the same slot so wrapping cannot recenter the dialog mid-slide.
+    let space_slot = |item: El| {
+        if crate::servers::multiple(s) && draft.review.is_none() && !draft.from_triage {
+            row().min_w(space_width).grow(1.).h(choice_height).items_center().justify_end().child(item)
+        } else {
+            item
+        }
+    };
     let new_destination = if draft.reuse_review {
         "Project space"
     } else {
@@ -501,7 +511,7 @@ pub(crate) fn view(
                 .filter(|space| !space.label.is_empty())
                 .map_or("Existing space", |space| space.label.as_str())
         };
-        choices = choices.child(el().grow(1.0)).child(
+        choices = choices.child(el().grow(1.0)).child(space_slot(
             chrome_button("launch-destination", "", new_space, choose_space)
             .h(choice_height)
             .gap(6.)
@@ -518,11 +528,11 @@ pub(crate) fn view(
             .border(1.0, color(theme::BORDER))
             .checked(new_space)
             .disable_action_if(draft.pending)
-            .max_w((width - 2.0 * (inset + content_pad)).clamp(0.0, 225.0))
+            .max_w(space_width)
             .help("Choose an existing space on this server or create a new one"),
-        );
+        ));
     } else {
-        choices = choices.child(el().grow(1.0)).child(label(new_destination));
+        choices = choices.child(el().grow(1.0)).child(space_slot(label(new_destination)));
     }
 
     let cwd = form_field(&draft.cwd)

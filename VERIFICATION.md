@@ -26,6 +26,20 @@ should stay visible with the left panel hidden. Below the docking width,
 check that the tabs sit directly under the left drawer title in all four
 workspaces, with the divider below them.
 
+## Segmented control motion
+
+Run the touch proof with a disposable home and the live server check with Rex on PATH.
+
+```sh
+HOME="$(mktemp -d)" COLLIE_DEMO=1 COLLIE_DRAWER_MOTION_PROOF=1 target/debug/collie --proof artifacts/drawer-motion
+python3 scripts/test-multi-server.py target/debug/collie artifacts/server-motion --motion
+```
+
+Inspect the `slide-*.png` frames. On the first tap in Details and when switching
+servers or providers in New Agent, the underline should stay level and centered
+under the moving fill. The dialog should stay in place even if only one host
+has existing spaces. With Reduce Motion enabled the selection lands immediately.
+
 ## Command Spaces
 
 With Rex on PATH, run both checks against a local build. Each uses disposable

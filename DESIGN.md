@@ -165,6 +165,9 @@ field background. Give every choice in a group the same stable group ID,
 unique within the window. Slide one selected fill and its centered underline
 together over 120 ms with ease-out. Fit the fill to the new choice while the
 underline stays 16 points wide. Keep labels, badges and hit targets still.
+Keep the underline centered on the fill at a constant distance from its bottom
+edge. Keep the row stationary when a choice changes content below it. The first
+tap and taps during a refresh use the same slide as subsequent taps.
 Show the initial selection immediately. The moving selection provides tap
 feedback. Keep segment backgrounds clear on hover and press so the destination
 doesn’t flash before the slide. Preserve the keyboard focus ring.

@@ -256,8 +256,14 @@ pub(crate) fn segment(
     touch: bool,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
+    let select = move |s: &mut State, tx: &mut Tx| {
+        if !selected {
+            s.interaction_motion_frame = Some(tx.clock());
+        }
+        action(s, tx);
+    };
     // A second tint at the destination flashes off just as the selection starts moving.
-    let button = chrome_button(key, title, false, action)
+    let button = chrome_button(key, title, false, select)
         .hover(rune::Color::TRANSPARENT)
         .press(rune::Color::TRANSPARENT)
         .role("radio")
@@ -295,7 +301,9 @@ pub(crate) fn segment(
                 .fill(super::color(crate::theme::SELECTED)),
         )
         .child(
+            // Keep the track distinct from unkeyed icons and labels when the selection moves.
             rune::row()
+                .key(format!("{key}/underline-track"))
                 .pin(Some(0.), None, Some(0.), Some(1.))
                 .justify_center()
                 .child(selection_line(moving("underline"))),

@@ -1626,7 +1626,7 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             .press_on_return()
             .on_press_tx(crate::journal::press("workspace-tab", move |s, tx| {
                 if Drawer::dismiss(s).is_some() {
-                    s.workspace_drawer_exit_frame = Some(tx.clock());
+                    s.interaction_motion_frame = Some(tx.clock());
                 }
                 action(s, tx);
             }))

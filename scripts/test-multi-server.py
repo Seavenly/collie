@@ -65,7 +65,7 @@ def serve_hq(marker, created, token):
     return server, dismissed
 
 
-def run(binary, output):
+def run(binary, output, *, motion=False):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="collie-hosts-") as scratch:
         root = Path(scratch)
@@ -115,6 +115,10 @@ def run(binary, output):
                 prefix = "COLLIE_" if len(hosts) == 1 else "COLLIE_SECOND_"
                 env[prefix + "HQ_URL"] = f"http://127.0.0.1:{host.server_port}"
                 env[prefix + "HQ_TOKEN_FILE"] = str(token_file)
+            if motion:
+                subprocess.run([binary, "--proof", output], check=True, timeout=45,
+                               env=dict(env, COLLIE_MULTI_SERVER_PROOF="motion"))
+                return
             for phase in ("retry-home", "add", "retry-hq", "restore", "disconnected", "secondary"):
                 if phase == "secondary":
                     # The local host is disabled until this phase reconnects it.
@@ -146,4 +150,4 @@ def run(binary, output):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), motion="--motion" in sys.argv[3:])

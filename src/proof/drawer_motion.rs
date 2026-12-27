@@ -21,6 +21,56 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
+// Sample the live touch route, including polls that run alongside the first tap.
+pub(super) fn slide(
+    rt: &mut Runtime<State>,
+    time: &mut f64,
+    dir: &Path,
+    from: &str,
+    to: &str,
+    reduced: bool,
+) -> Result<()> {
+    settle(rt);
+    let rect = |rt: &Runtime<State>, key: &str| {
+        rt.presented(key)
+            .map(|p| p.0)
+            .with_context(|| format!("Missing {key}"))
+    };
+    let start = rect(rt, &format!("{from}/selection"))?;
+    let end = rect(rt, to)?;
+    let center = |r: [f32; 4]| r[0] + r[2] / 2.;
+    touch(rt, to, time)?;
+    let mut previous = 0.;
+    for frame in 0..10 {
+        let fill = rect(rt, &format!("{to}/selection"))?;
+        let line = rect(rt, &format!("{to}/underline"))?;
+        let progress = (center(fill) - center(start)) / (center(end) - center(start));
+        ensure!(
+            rect(rt, to)? == end
+                && fill[1] == end[1]
+                && fill[3] == end[3]
+                && (center(line) - center(fill)).abs() < 0.1
+                && line[2] == 16.
+                && (line[1] + line[3] - (fill[1] + fill[3] - 1.)).abs() < 0.1,
+            "{to} moved off track at frame {frame}: {start:?} -> {end:?}, {fill:?}, {line:?}"
+        );
+        if reduced || frame >= 8 {
+            ensure!(fill == end, "{to} did not settle at frame {frame}");
+        } else {
+            ensure!(
+                progress >= previous && (frame != 0 || (0.1..0.4).contains(&progress)),
+                "{to} skipped its slide at frame {frame}: {progress}"
+            );
+        }
+        if !reduced && frame == 1 {
+            capture_presented(rt, &dir.join(format!("slide-{}.png", to.replace('/', "-"))))?;
+        }
+        previous = progress;
+        rt.frame(1. / 60.);
+    }
+    Ok(())
+}
+
 fn check_workspace_exit(
     rt: &mut Runtime<State>,
     page: &str,
@@ -92,6 +142,27 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
         .headless_runtime(size, Env::new(true, 1.0));
     cpu_boot::attach_text(&mut rt.text.atlas);
     let mut time = 0.0;
+    settle(&mut rt);
+    touch(&mut rt, "mobile-details", &mut time)?;
+    settle(&mut rt);
+    slide(
+        &mut rt,
+        &mut time,
+        dir,
+        "attention-all",
+        "attention-current",
+        false,
+    )?;
+    slide(
+        &mut rt,
+        &mut time,
+        dir,
+        "attention-current",
+        "attention-all",
+        false,
+    )?;
+    touch(&mut rt, "close-compact-drawer", &mut time)?;
+    settle(&mut rt);
     let mut failures = Vec::new();
     for reduced in [false, true] {
         rt.set_system_reduced_motion(reduced);
@@ -172,5 +243,20 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
         failures.is_empty(),
         "Unexpected opening motion: {failures:?}"
     );
+    rt.update(|s, tx| {
+        crate::servers::demo(s);
+        s.begin_launch(tx);
+    });
+    for reduced in [false, true] {
+        rt.set_system_reduced_motion(reduced);
+        settle(&mut rt);
+        for (a, b) in [
+            ("launch-server/", "launch-server/mac"),
+            ("choose-claude", "choose-codex"),
+        ] {
+            slide(&mut rt, &mut time, dir, a, b, reduced)?;
+            slide(&mut rt, &mut time, dir, b, a, reduced)?;
+        }
+    }
     Ok(())
 }
