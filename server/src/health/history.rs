@@ -122,7 +122,9 @@ pub struct Store {
 }
 impl Store {
     pub fn open(root: &Path) -> Result<Self> {
-        let path = root.join("health.sqlite3");
+        // SQLite NOFOLLOW checks every path component, including macOS /var.
+        // Resolve only the state directory so both opens still reject a linked file.
+        let path = root.canonicalize()?.join("health.sqlite3");
         use rusqlite::OpenFlags;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let file = std::fs::OpenOptions::new()

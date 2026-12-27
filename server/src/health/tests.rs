@@ -218,3 +218,20 @@ fn sampler_cost() {
         start.elapsed() / 1000
     );
 }
+
+#[test]
+fn health_history_accepts_symlinked_parent_but_rejects_linked_database() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    std::fs::create_dir(&root).unwrap();
+    let alias = dir.path().join("var");
+    symlink(&root, &alias).unwrap();
+    let state = alias.join("collie");
+    std::fs::create_dir(&state).unwrap();
+    drop(history::Store::open(&state).unwrap());
+    let db = root.join("collie/health.sqlite3");
+    assert!(db.is_file());
+    symlink(db, root.join("health.sqlite3")).unwrap();
+    assert!(history::Store::open(&alias).is_err());
+}
