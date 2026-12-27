@@ -46,7 +46,8 @@ fn check_workspace_exit(
                 "Drawer changed from {title} while closing over {page}, frame {frame}"
             );
             if frame == 4 {
-                capture_presented(rt, &dir.join(format!("switch-{page}.png")))?;
+                let from = title.to_ascii_lowercase().replace(' ', "-");
+                capture_presented(rt, &dir.join(format!("switch-{from}-{page}.png")))?;
             }
         } else {
             ensure!(reduced || frame > 4, "Drawer vanished on the way to {page}");
@@ -60,6 +61,22 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
     state.last_hq_read = Some(0);
     // Avoid GPU-only rotation in the sample frames, while keeping real drawer motion.
     Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
+    // Returning to Command with a pending question refreshes relative ages
+    // in the same frame as the tab press, just as a live workspace does.
+    state.attention.questions.push(collie::hq::Question {
+        asynchronous: false,
+        id: "other-task".into(),
+        target: collie::backend::Target {
+            session: "session:demo".into(),
+            block: "block:review".into(),
+        },
+        agent: None,
+        body: "Ready for review?".into(),
+        created: 1,
+        kind: "question".into(),
+        review: None,
+        details: None,
+    });
     let size = (412.0, 800.0);
     let spec = rune::AppSpec {
         families: ("Inter", "ui-monospace"),
@@ -81,6 +98,10 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
         settle(&mut rt);
         for side in [Drawer::Sessions, Drawer::Details] {
             for (route, page, outgoing) in [
+                ("show-today", "today", ("Sessions", "block/block:demo")),
+                ("today-command", "command", ("Today", "mobile-today-sidebar")),
+                ("show-review", "review", ("Sessions", "block/block:demo")),
+                ("review-back", "command", ("Review queue", "review-queue")),
                 ("show-today", "today", ("Sessions", "block/block:demo")),
                 ("show-review", "review", ("Today", "mobile-today-sidebar")),
                 ("show-epic", "epic", ("Review queue", "review-queue")),

@@ -1622,7 +1622,12 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             .focusable(true)
             .focus_selected(current)
             .press_on_return()
-            .on_press_tx(crate::journal::press("workspace-tab", action))
+            .on_press_tx(crate::journal::press("workspace-tab", move |s, tx| {
+                if Drawer::dismiss(s).is_some() {
+                    s.workspace_drawer_exit_frame = Some(tx.clock());
+                }
+                action(s, tx);
+            }))
             .h(height)
             .min_w(if touch { 44.0 } else { 0.0 })
             .radius(4.0)
@@ -1711,29 +1716,23 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             command_key,
             "Command",
             command,
-            |s, tx| {
-                Drawer::dismiss(s);
-                crate::command_ui::navigation::command(s, tx);
-            },
+            crate::command_ui::navigation::command,
         ));
     if s.hq_expected() {
         tabs = tabs
             .child(tab("show-today", "Today", s.today.open, |s, tx| {
-                Drawer::dismiss(s);
                 s.set_notification_center_open(false);
                 if !s.today.open {
                     s.back_to_today(tx);
                 }
             }))
             .child(tab("show-review", "Review", s.review.open, |s, tx| {
-                Drawer::dismiss(s);
                 s.set_notification_center_open(false);
                 if !s.review.open {
                     s.show_review(tx);
                 }
             }))
             .child(tab("show-epic", "Epic", s.epic.open, |s, tx| {
-                Drawer::dismiss(s);
                 s.set_notification_center_open(false);
                 s.show_epic(tx);
             }));

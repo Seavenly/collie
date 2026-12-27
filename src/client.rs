@@ -175,6 +175,7 @@ pub struct State {
     clipboard_image: terminal::clipboard_image::Paste,
     file_upload: terminal::file_upload::Upload,
     compact_drawer: Option<ui::Drawer>,
+    workspace_drawer_exit_frame: Option<f64>,
     drawer_drag: Option<(ui::Drawer, f32)>,
     compact_images: HashMap<Target, Vec<crate::chat::Attachment>>,
     compact_drafts: HashMap<Target, TextEdit>,
@@ -1814,6 +1815,7 @@ fn init() -> State {
         clipboard_image: terminal::clipboard_image::Paste::default(),
         file_upload: Default::default(),
         compact_drawer: None,
+        workspace_drawer_exit_frame: None,
         drawer_drag: None,
         compact_images: HashMap::new(),
         compact_drafts: HashMap::new(),
@@ -2398,7 +2400,10 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_review_previews(tx, changed);
     changed |= s.poll_review_agent_size(tx);
     changed |= s.poll_review_tuicr_size(tx);
-    if changed {
+    // Rune merges all polls with the tab press before committing the frame.
+    // An instant refresh (e.g. Command's age labels) would drop the exiting
+    // drawer. The workspace already snaps its own layout and terminal rows.
+    if changed && s.workspace_drawer_exit_frame != Some(tx.clock()) {
         tx.instant();
     }
     changed
