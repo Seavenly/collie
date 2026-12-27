@@ -684,7 +684,10 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
     let narrow_touch = touch && width < 250.0;
     let mut header = row()
         .key("inspector-header")
-        .h(target_size(touch, 31.0))
+        .min_h(target_size(touch, 31.))
+        // Only the segmented well needs external space. Other header controls
+        // inset their own paint so Archive keeps room for results above the IME.
+        .py(if activity_header { crate::ui::controls::BAR_INSET } else { 0. })
         .px(if narrow_touch { 4.0 } else { 7.0 })
         .gap(4.0)
         .items_center()
@@ -698,7 +701,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
             .role("group")
             .label("Inspector panels");
         let (key, title) = active.tab();
-        let control = chrome_button(
+        let control = crate::ui::controls::toolbar_button(
             key,
             if activity_header { "" } else { title },
             false,
@@ -1001,7 +1004,7 @@ pub(crate) fn folded_requests(s: &State) -> Option<El> {
     }
     let caption = if count == 1 { "1 request".into() } else { format!("{count} requests") };
     let title = format!("Details. {caption} across all tasks");
-    Some(chrome_button("mobile-details", "", false, |s, tx| {
+    Some(crate::ui::controls::toolbar_button("mobile-details", "", false, |s, tx| {
         Drawer::Details.toggle(s, tx);
         if s.compact_drawer != Some(Drawer::Details) {
             return;
@@ -1068,7 +1071,7 @@ pub(crate) fn terminal_requests(s: &State, target: &Target, narrow: bool) -> Opt
         }
     };
     Some(with_availability(
-        chrome_button("terminal-task-requests", &caption, false, open)
+        crate::ui::controls::toolbar_button("terminal-task-requests", &caption, false, open)
             .press_on_return()
             .h(25.0)
             .px(if narrow { 3.0 } else { 7.0 })

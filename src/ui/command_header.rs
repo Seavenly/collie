@@ -1,5 +1,5 @@
 //! One folded Command frame for terminals and every document destination.
-use super::{Drawer, chrome_button, color, compact_drawer_button, type_scale, with_availability};
+use super::{Drawer, color, controls::toolbar_button, compact_drawer_button, type_scale, with_availability};
 use crate::{
     State,
     command_ui::{self, terminal_tools},
@@ -36,7 +36,7 @@ pub(crate) fn terminal_glyph() -> El {
 pub(super) fn report_button(s: &State, target: &Target, folded: bool) -> El {
     let owner = target.clone();
     with_availability(
-        chrome_button(
+        toolbar_button(
             "open-task-report",
             if folded { "" } else { "Report" },
             false,
@@ -128,7 +128,7 @@ pub(super) fn terminal(s: &State, catalog: &command_ui::Catalog<'_>, retry: bool
         let help = terminal_tools::resize_help(s);
         let target = target.clone();
         Some(
-            chrome_button("resize-terminal-fit", "", false, move |s, tx| {
+            toolbar_button("resize-terminal-fit", "", false, move |s, tx| {
                 terminal_tools::resize_here(s, &target, tx);
             })
             .label(&help)

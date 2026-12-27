@@ -417,7 +417,7 @@ pub(super) fn header_action(s: &State, width: f32, height: f32, touch: bool) -> 
         (false, Some(provider)) => provider.name().into(),
         (false, None) => "Filters".into(),
     };
-    Some(chrome_button("archive-toggle-filters", &caption, archive.filters_open, |s, tx| {
+    Some(crate::ui::controls::toolbar_button("archive-toggle-filters", &caption, archive.filters_open, |s, tx| {
         let view = &mut s.command.inspector.archive;
         view.filters_open = !view.filters_open;
         tx.scroll_to_instant(SCROLL, 0., 0.);
@@ -485,7 +485,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
     ] {
         let selected = archive.provider == provider;
         providers = providers.child(
-            crate::ui::controls::segment(key, title, selected, touch, move |s, tx| {
+            crate::ui::controls::segment("archive-provider", key, title, selected, touch, move |s, tx| {
                 change_provider(s, tx, provider)
             })
             .preserve_focus_on_press(touch)

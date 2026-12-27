@@ -280,6 +280,7 @@ pub(super) fn panel(s: &State, id: &str, touch: bool, width: f32) -> El {
     for (i, name) in ["1h", "6h", "24h", "7d", "30d"].into_iter().enumerate() {
         ranges = ranges.child(
             controls::segment(
+                "health-range",
                 &format!("health-range-{i}"),
                 name,
                 i == h.range,

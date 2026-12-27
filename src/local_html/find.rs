@@ -3,7 +3,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 use super::native::{self, FindStatus};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, controls, label},
+    ui::{color, controls::{self, toolbar_button}, label},
 };
 
 const INPUT: &str = "browser-find-input";
@@ -132,7 +132,7 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
         None
     };
     let arrow = |key, title, name, backwards| {
-        chrome_button(key, title, false, move |s, tx| {
+        toolbar_button(key, title, false, move |s, tx| {
             step(s, backwards);
             if !touch || tx.by_keys() {
                 tx.focus(INPUT, true);

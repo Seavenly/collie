@@ -263,7 +263,7 @@ fn destination(s: &State, touch: bool, width: f32) -> El {
             row().items_center()
         } else {
             let key = format!("launch-server/{id}");
-            controls::segment(&key, "", selected, touch, move |s, tx| choose_server(s, &id, tx))
+            controls::segment("launch-server", &key, "", selected, touch, move |s, tx| choose_server(s, &id, tx))
                 .label(&server.name)
                 .disable_action_if(draft.pending || !server.enabled)
         };
@@ -453,7 +453,7 @@ pub(crate) fn view(
         }
         let title = provider.map_or("Shell", |p| p.name());
         let selected = provider == (!draft.shell).then_some(draft.provider);
-        let choice = controls::segment(key, "", selected, touch, move |s, tx| {
+        let choice = controls::segment("launch-provider", key, "", selected, touch, move |s, tx| {
             if !s.launch.pending {
                 if let Some(provider) = provider {
                     s.launch.provider = provider;
@@ -683,7 +683,7 @@ pub(crate) fn view(
             }
             let selected = draft.review_depth == depth;
             mode = mode.child(
-                controls::segment(key, title, selected, touch, move |s, _| {
+                controls::segment("review-depth", key, title, selected, touch, move |s, _| {
                     if !s.launch.pending {
                         s.launch.review_depth = depth;
                     }

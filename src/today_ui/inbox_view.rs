@@ -384,7 +384,7 @@ pub(super) fn filters(s: &State, width: f32, touch: bool) -> Option<El> {
                 .filter(|entry| tag.includes(&entry.item.tag))
                 .count();
             let selected = browser.tag == tag;
-            crate::ui::controls::segment(&tag.key(), tag.caption(), selected, touch, move |s, tx| {
+            crate::ui::controls::segment("today-inbox-tags", &tag.key(), tag.caption(), selected, touch, move |s, tx| {
                 s.today.inbox.tag = tag;
                 s.today.filter_changed(tx);
             })

@@ -250,7 +250,7 @@ fn header(s: &State, catalog: &Catalog<'_>, touch: bool, compact: bool) -> El {
                 .w_full()
                 .items_center()
                 .px(if compact { 2. } else { 9. })
-                .py(3.)
+                .py(crate::ui::controls::BAR_INSET)
                 .child(trigger)
                 .children((!compact).then(|| super::options_button(s, touch))),
         )

@@ -217,7 +217,7 @@ pub(super) fn button(r: &ReviewState, touch_controls: bool) -> Option<El> {
         format!("Tuicr notes ({count})")
     };
     Some(
-        chrome_button(BUTTON, &title, r.local_comments.open, |s, tx| {
+        crate::ui::controls::toolbar_button(BUTTON, &title, r.local_comments.open, |s, tx| {
             s.review.local_comments.open = !s.review.local_comments.open;
             s.review.local_comments.anchor = None;
             if s.review.local_comments.open {

@@ -16,6 +16,8 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 
 Use 4–6 logical points between adjacent controls, 8–12 for panel insets and related content, and 14–16 for dialog padding. A quiet toolbar control is normally 24–28 points high. A form's main action is 30 points high. Use rounded 4–6 point control corners and 8-point search dialogs. Keep footer metadata at 11–12 points and main content at 13–14 unless the surface has its own reading scale. Treat these as starting dimensions and check fitted layouts around long titles, selected rows, and failure copy.
 
+**Inset controls.** Use `ui::controls::toolbar_button` for actions that fill a row and `toolbar_surface` for custom toolbar paint. Leave 4–6 logical points of visible space above and below controls inside a bounded header, toolbar, composer or footer. Keep fills, outlines, underlines and the entire segmented well clear of the surrounding dividers in every state, including hover, press and selection. Allow another 2 points inside the well around the moving selection. Check the open overflow menu and selected tabs on narrow screens. Preserve 44-point touch targets by spacing the row or insetting the paint within the hit area. Structural dividers and full-row list highlights can span their containers.
+
 A Rune proof at `9d893ab` compared Inter and Geist with the same sizes, weights, palette, and monospace slot. The Finder prompt occupied less width in Geist at 125% scale. The long Today title wrapped on the same word, and both typefaces fit the report-linked Review header. Keep Inter for the live interface while evaluating the specimens.
 
 ## Interaction cost
@@ -79,13 +81,25 @@ the keyboard opens, the sheet expands and the device unfolds.
 
 ## Interaction and motion
 
-Use `ui::controls` for pane tabs, search controls, list selection, dialog surfaces, switches and status messages. The caller owns the destination, action, key and focus policy. Use `ui::type_scale` for shared labels, section headings, reading text and metadata. Keep specialized terminal, code and document scales independent.
+Use `ui::controls` for segmented choices, pane tabs, search controls, list selection, dialog surfaces, switches and status messages. The caller owns the destination, action, key and focus policy. Use `ui::type_scale` for shared labels, section headings, reading text and metadata. Keep specialized terminal, code and document scales independent.
 
 Use the compact `Feedback::text` treatment where a footer must stay one line. Use `Feedback::row` in a list or form and `Feedback::panel` when the entire pane has no content. Keep delayed or unavailable data distinct from a successful empty result. Include the action that can resolve a failure when one is available. Give the entire message a single accessible name.
 
-Keep timings in `ui::motion`. Hover settles in 80 ms and clears in 100 ms. Press tint appears immediately and releases over 120 ms. Filled buttons compress slightly on press. List rows hold their position. Dialog backdrops fade while the panel and focus target land immediately. Workspace content enters from 72% opacity over 120 ms. Old content leaves immediately to avoid overlapping text. Sliding panels settle in 220 ms and exit in 180 ms. A gesture controls travel directly until release.
+Use short transitions to show where a selection moved or how a surface
+opened. Start on input and let another tap reverse or redirect the motion
+from its current position. Keep actions, keyboard focus and accessibility
+state immediate. Put the transition in the shared control so every screen
+gets the same behavior.
 
-Reserve movement for deliberate interactions. Refresh, scrolling, keyboard insets and terminal reflow must keep their exact geometry. Reduce Motion skips the workspace entrance, holds activity marks still and disables press scaling. The component proof checks the destination’s opacity, input geometry and keyboard focus with Reduce Motion enabled and disabled.
+Keep timings in `ui::motion`. Hover settles in 80 ms and clears in 100 ms. Press tint appears immediately and releases over 120 ms. Filled buttons compress slightly on press. List rows hold their position. Dialog backdrops fade while the panel and focus target land immediately. Workspace content enters from 72% opacity over 120 ms. Old content leaves immediately to avoid overlapping text.
+
+Slide a sidebar or drawer as one surface. Follow the finger during a drag,
+then settle open in 220 ms or close in 180 ms. Use the same 220 ms ease-out
+for the text composer as it expands, collapses or makes room for Keys.
+Keep the editor mounted so the draft, caret and focus survive the transition.
+Clip outgoing controls inside their own area.
+
+Reserve movement for deliberate interactions. Refresh, scrolling, keyboard insets and terminal reflow must keep their exact geometry. Reduce Motion lands selections, panels and the composer immediately, skips the workspace entrance, holds activity marks still and disables press scaling. The component proof checks the destination’s opacity, input geometry and keyboard focus with Reduce Motion enabled and disabled.
 
 ### Verify transitions in motion
 
@@ -147,7 +161,11 @@ same foreground tones as neighboring controls.
 
 For a short list of mutually exclusive choices in a form, use
 `ui::controls::segmented_group` and `segment`. Put the choices on one
-field background with a selected fill and a centered underline. Keep
+field background. Give every choice in a group the same stable group ID,
+unique within the window. Slide one selected fill and its centered underline
+together over 120 ms with ease-out. Fit the fill to the new choice while the
+underline stays 16 points wide. Keep labels, badges and hit targets still.
+Show the initial selection immediately. Keep
 identity colors and icons visible in either state. Wrap whole choices
 when space is tight. Show a fixed value as plain content. Use a picker
 when the list can grow beyond a few options.
@@ -249,7 +267,7 @@ divider below the tabs to separate navigation from the space filter and
 other workspace controls. Hide the strip when Command is the only
 workspace. Keep pane navigation local to each workspace.
 
-Crossfade the workspace selection underline in 120 ms. Keep focus, hit targets and terminal rows still. On Android, respect the animator setting at startup and on resume.
+Clear the old workspace tab underline immediately and fade in the new one over 120 ms. Keep focus, hit targets and terminal rows still. On Android, respect the animator setting at startup and on resume.
 
 On compact windows, put the terminal first and open Sessions and Details as
 drawers. Reuse the same sidebar and inspector content in the drawer and on

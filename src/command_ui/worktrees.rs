@@ -894,7 +894,7 @@ pub(super) fn touch_picker(s: &State) -> Option<El> {
 }
 
 pub(super) fn refresh(s: &State, touch: bool) -> El {
-    chrome_button(
+    crate::ui::controls::toolbar_button(
         "git-refresh",
         if s.command.worktree.pending { "Reading…" } else { "Refresh" },
         false,

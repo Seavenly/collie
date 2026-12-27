@@ -4,7 +4,7 @@ use crate::{
     ui::{chrome_button, color, dot, font, label},
 };
 use collie::hq::Notification;
-use rune::{Color, Cx, El, Key, LineCap, Path, ScrollSpec, Shape, Tx, canvas, col, el, row, text};
+use rune::{Cx, El, Key, LineCap, Path, ScrollSpec, Shape, Tx, canvas, col, el, row, text};
 
 #[cfg(all(target_os = "android", collie_webview))]
 pub(crate) mod android;
@@ -190,35 +190,19 @@ pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
         .quad_to([8.0, 15.4], [9.6, 13.8]);
     let glyph = Shape::new().stroke_path(&bell, 1.2, LineCap::Round, tone);
     Some(
-        row()
-            .key("show-notifications")
-            .role("button")
+        crate::ui::controls::toolbar_button("show-notifications", "", open, |s, tx| {
+            if s.show_notifications {
+                s.close_notifications(tx);
+            } else {
+                s.open_notifications(tx);
+            }
+        })
             .label(&title)
             .help(title)
             .expanded(open)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(1.0, 0.0, color(theme::LINK))
             .size(52.0, if compact { 44.0 } else { 28.0 })
-            .center()
+            .px(0.)
             .gap(4.0)
-            .radius(4.0)
-            .fill(if open {
-                color(theme::SELECTED)
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(color(theme::BORDER))
-            .on_press_tx(crate::journal::press(
-                "show-notifications",
-                |s: &mut State, tx| {
-                    if s.show_notifications {
-                        s.close_notifications(tx);
-                    } else {
-                        s.open_notifications(tx);
-                    }
-                },
-            ))
             .child(
                 canvas(glyph)
                     .key("notifications-glyph")

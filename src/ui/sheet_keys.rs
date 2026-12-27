@@ -2,7 +2,7 @@
 use crate::ui::ActionAvailability;
 use rune::{Color, El, Key, KeyEvent, Mods, Tx, col, row};
 
-use super::{TerminalKeys, button, chrome_button, color};
+use super::{TerminalKeys, button, color, controls};
 use crate::{State, command_ui::CommandView, theme};
 
 const ROW_HEIGHT: f32 = 44.0;
@@ -109,7 +109,20 @@ fn move_key(s: &mut State, id: &'static str, position: usize, tx: &mut Tx) {
 }
 
 fn action(key: &str, label: &str, perform: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    button(key, label, perform)
+    keycap(key, label, false, perform)
+}
+
+pub(super) fn keycap(
+    key: &str,
+    label: &str,
+    selected: bool,
+    perform: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let surface = rune::el()
+        .fill(color(if selected { theme::SELECTED } else { theme::BORDER }))
+        .group_fill(color(theme::SELECTED));
+    let surface = if selected { surface.border(1., color(theme::LINK)) } else { surface };
+    controls::toolbar_surface(button(key, label, perform), key, surface, 0.)
         .preserve_focus_on_press(true)
         .press_on_return()
         .h(44.0)
@@ -137,9 +150,9 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
-fn shortcut(key: &'static TerminalKey, review: bool, editing: bool) -> El {
+fn shortcut(key: &'static TerminalKey, review: bool, editing: bool, picked: bool) -> El {
     let id = key.id;
-    action(&key_name(id), key.label, move |s, tx| {
+    keycap(&key_name(id), key.label, picked, move |s, tx| {
         if editing {
             if let Editing::Active { selected, .. } = &mut s.sheet_key_edit {
                 *selected = Some(id);
@@ -155,7 +168,7 @@ fn shortcut(key: &'static TerminalKey, review: bool, editing: bool) -> El {
 
 pub(super) fn grouped(review: bool, inline: bool, id: &str) -> El {
     let key = KEYS.iter().find(|key| key.id == id).expect("known terminal shortcut");
-    let button = shortcut(key, review, false);
+    let button = shortcut(key, review, false, false);
     if inline { button.px(6.) } else { button.px(1.).grow(1.) }
 }
 
@@ -172,14 +185,10 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
     };
     let buttons = order.iter().filter_map(|id| KEYS.iter().find(|key| key.id == *id)).map(|key| {
         let id = key.id;
-        let button = shortcut(key, review, editing).h(height);
-        if !editing {
-            return button;
-        }
         let picked = selected.is_some_and(|(selected, _)| selected == id);
-        let button = button.focus_selected(picked).description("Select this key to move it");
-        if picked {
-            button.fill(color(theme::SELECTED)).border(1.0, color(theme::LINK))
+        let button = shortcut(key, review, editing, picked).h(height);
+        if editing {
+            button.focus_selected(picked).description("Select this key to move")
         } else {
             button
         }
@@ -247,7 +256,7 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
         tx.announce(message, rune::LiveRegion::Polite);
         tx.scroll_to_x(SCROLL, 0.0);
     }).label(hint).w(52.).h(height).disable_action_if(!undo && s.command.sheet_key_order().is_empty());
-    let done = chrome_button("sheet-key-done", "Done", false, finish)
+    let done = controls::toolbar_button("sheet-key-done", "Done", false, finish)
         .label("Finish reordering terminal keys")
         .preserve_focus_on_press(true).press_on_return().h(height).min_w(44.0);
     if packed {

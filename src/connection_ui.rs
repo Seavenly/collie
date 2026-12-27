@@ -258,12 +258,9 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         (state.to_owned(), tone, help)
     };
     let menu = summary.is_some() && tone == "done";
-    let button = row()
-        .key("connection-details")
-        .role("button")
+    let button = crate::ui::controls::toolbar_button("connection-details", "", false, open)
         .label(if summary.is_some() { help.clone() } else { format!("{state}. Open Servers") })
         .help(help)
-        .focusable(true)
         .h(32.0)
         .w(if icon_only {
             28.0
@@ -275,11 +272,6 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         .px(5.0)
         .gap(6.0)
         .items_center()
-        .radius(5.0)
-        .hover(color(theme::BORDER))
-        .on_press_tx(crate::journal::press("connection-details", open))
-        .press_on_return()
-        .focus_ring(1.0, -1.0, color(theme::LINK))
         .child(if icon_only {
             if let Some(servers::Summary { online, total, warnings }) = summary.filter(|info| info.total < 10) {
                 let ink = if warnings.is_empty() { theme::MUTED } else { theme::WORKING };

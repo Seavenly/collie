@@ -62,7 +62,7 @@ use crate::{
     State,
     pane_resize::PaneSize,
     theme,
-    ui::{button, chrome_button, color, divider, font, label},
+    ui::{button, color, controls::toolbar_button, divider, font, label},
 };
 use collie::{
     backend::Target,
@@ -3943,7 +3943,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
                     side,
                     missing_stages: missing_stages.clone(),
                 };
-                let control = size_action(chrome_button(
+                let control = size_action(toolbar_button(
                     &format!("local-conflict/{}", side.query()),
                     side.label(),
                     side == *current,
@@ -3959,7 +3959,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         {
             for (key, label, scope) in working_copy_scopes(r, active) {
                 actions = actions.child(
-                    size_action(chrome_button(key, label, active == &scope, move |s, tx| {
+                    size_action(toolbar_button(key, label, active == &scope, move |s, tx| {
                         s.change_local_scope(scope.clone(), tx)
                     })),
                 );
@@ -3967,7 +3967,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         }
         if !patch_loaded {
             actions = actions.child(
-                size_action(chrome_button("local-diff-refresh", "Refresh", false, |s, _| {
+                size_action(toolbar_button("local-diff-refresh", "Refresh", false, |s, _| {
                     s.reload_local_diff(s.review.local_context, false);
                 }))
                 .disable_action_if(r.pending),
@@ -4009,7 +4009,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
             .cloned()
     {
         buttons = buttons.child(
-            chrome_button("review-return-to-report", "Report", false, move |s, tx| {
+            toolbar_button("review-return-to-report", "Report", false, move |s, tx| {
                 if s.retains_parked_report(&report) && !s.html.in_review() {
                     if !crate::local_html::back_to_patch_source(s, tx) {
                         s.toggle_review_report(tx);
@@ -4096,7 +4096,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         ));
     }
     if r.today_origin.is_some() {
-        buttons = buttons.child(chrome_button(
+        buttons = buttons.child(toolbar_button(
             "review-back-to-today",
             "Back to Today",
             false,
@@ -4104,7 +4104,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         ));
     }
     if r.came_from_epic() {
-        buttons = buttons.child(chrome_button(
+        buttons = buttons.child(toolbar_button(
             "review-back-to-epic",
             "Back to Epic",
             false,
@@ -4121,7 +4121,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
         } else {
             "git-review-branch"
         };
-        buttons = buttons.child(chrome_button(
+        buttons = buttons.child(toolbar_button(
             "review-back-to-git",
             "Back to Git",
             false,
@@ -4378,7 +4378,7 @@ pub fn toolbar(s: &State, header: El, header_action: impl Fn(El) -> El) -> El {
         return header;
     }
     let queue_visible = s.review.queue_visible();
-    let queue = chrome_button("review-queue-toggle", "", false, toggle_queue)
+    let queue = toolbar_button("review-queue-toggle", "", false, toggle_queue)
         .press_on_return()
         .label(queue_action(s))
         .help("Toggle Review queue visibility")
@@ -4386,7 +4386,7 @@ pub fn toolbar(s: &State, header: El, header_action: impl Fn(El) -> El) -> El {
     let header = header.child(header_action(crate::command_ui::panel_icon(queue, true, queue_visible)));
     if let Some(label) = agent_action(s) {
         let agent_visible = s.review.show_agent;
-        let agent = chrome_button("review-agent-toggle", "", false, toggle_agent)
+        let agent = toolbar_button("review-agent-toggle", "", false, toggle_agent)
             .press_on_return()
             .label(label)
             .help("Toggle Review agent visibility")

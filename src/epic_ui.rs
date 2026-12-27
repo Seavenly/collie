@@ -27,8 +27,8 @@ use crate::{
     review_ui::TodayReviewVisit,
     theme,
     ui::{
-        anchored_menu, chrome_button, color,
-        controls::{self, ActionIcon, pane_tab, target_size},
+        anchored_menu, color,
+        controls::{self, ActionIcon, pane_tab, target_size, toolbar_button},
         divider, font, label, menu_item, terminal_for, with_availability,
     },
 };
@@ -1082,7 +1082,7 @@ fn graph_driver(s: &State, model: &Model, compact: bool, touch: bool) -> Option<
     let caption = format!("{provider} · {}", agent.title);
     let id = agent.id.clone();
     Some(
-        chrome_button("epic-graph-driver", &caption, false, move |s, tx| {
+        toolbar_button("epic-graph-driver", &caption, false, move |s, tx| {
             s.open_holder(&id, tx);
         })
         .press_on_return()
@@ -1124,7 +1124,7 @@ pub(crate) fn story_panel_action(s: &State) -> Option<&'static str> {
 }
 
 pub(super) fn panels_button(s: &State) -> El {
-    chrome_button(PANELS, "Panels", s.epic.panels_open, |s, tx| {
+    toolbar_button(PANELS, "Panels", s.epic.panels_open, |s, tx| {
         s.epic.panels_open = !s.epic.panels_open;
         if s.epic.panels_open && tx.by_keys() {
             tx.focus_when_shown(panel_index_action(s).0, true);
@@ -1199,7 +1199,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
         controls::icon_button("epic-refresh", "Refresh epic evidence", icon, touch, State::refresh_epic_evidence)
             .size(size, size)
     } else {
-        chrome_button("epic-refresh", if reading { "Updating" } else { "Refresh" }, false, State::refresh_epic_evidence)
+        toolbar_button("epic-refresh", if reading { "Updating" } else { "Refresh" }, false, State::refresh_epic_evidence)
             .h(size).w(66.).px(4.)
     };
     row()
@@ -1207,7 +1207,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
         .items_center()
         .gap(4.0)
         .child(
-            chrome_button(
+            toolbar_button(
                 "epic-filter-done",
                 completed,
                 hidden,
@@ -1223,7 +1223,7 @@ fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
             } else {
                 "Locate".into()
             };
-            chrome_button("epic-locate", &caption, false, |s, tx| {
+            toolbar_button("epic-locate", &caption, false, |s, tx| {
                 if let Some(key) = &s.epic.selected {
                     reveal_story(tx, key);
                     tx.focus(FOCUS, false);

@@ -1120,7 +1120,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64, touch: bool) -> El {
 
 pub(super) fn scope_buttons(s: &State, compact: bool, touch: bool) -> El {
     let this_task = s.command.preferences.attention_this_task;
-    let mut buttons = crate::ui::controls::segmented_group("Agent activity").py(0.);
+    let mut buttons = crate::ui::controls::segmented_group("Agent activity").key("attention-scopes");
     for (current, key, title) in [
         (false, "attention-all", "All"),
         (
@@ -1131,7 +1131,7 @@ pub(super) fn scope_buttons(s: &State, compact: bool, touch: bool) -> El {
     ] {
         let active = this_task == current;
         buttons = buttons.child(
-            crate::ui::controls::segment(key, title, active, touch, move |s, tx| scope(s, tx, current))
+            crate::ui::controls::segment("activity-scope", key, title, active, touch, move |s, tx| scope(s, tx, current))
                 .press_on_return()
                 .on_key(|s, event, tx| move_focus(s, event, tx, None))
                 .label(if current { "This task" } else { "All tasks" })

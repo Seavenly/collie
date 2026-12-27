@@ -16,8 +16,8 @@ use rune::{Align, El, GridTrack, ScrollSpec, Tx, col, el, row, text};
 use crate::{
     State, servers, theme,
     ui::{
-        chrome_button, color,
-        controls::{ActionIcon, Feedback, close_button, dialog_header, icon_button},
+        color,
+        controls::{ActionIcon, Feedback, close_button, dialog_header, icon_button, toolbar_button},
         divider, font, form_overlay, label, relative_age, unix_time,
     },
 };
@@ -71,7 +71,7 @@ impl Default for Dialog {
 
 pub(crate) fn button(s: &State) -> El {
     let problem = s.usage_watch.problem;
-    chrome_button("show-agent-usage", "Usage", false, open)
+    toolbar_button("show-agent-usage", "Usage", false, open)
         .label(if problem {
             "Agent usage. Some usage couldn’t be collected."
         } else {

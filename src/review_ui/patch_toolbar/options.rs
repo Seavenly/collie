@@ -76,9 +76,9 @@ impl Item {
         button
     }
 
-    fn radio(&self, row_height: f32) -> El {
+    fn radio(&self, group: &str, row_height: f32) -> El {
         let action = self.action.clone();
-        let button = controls::segment(self.key, &self.title, self.selected, row_height >= 44., move |s, tx| {
+        let button = controls::segment(group, self.key, &self.title, self.selected, row_height >= 44., move |s, tx| {
             action(s, tx)
         })
         .role("menuitemradio")
@@ -191,6 +191,6 @@ fn choice_row(title: &str, items: &[Item; 3], row_height: f32) -> El {
                 .role("group")
                 .w_full()
                 .min_w(0.0)
-                .children(items.iter().map(|item| item.radio(row_height))),
+                .children(items.iter().map(|item| item.radio(title, row_height))),
         )
 }

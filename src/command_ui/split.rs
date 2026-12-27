@@ -10,7 +10,7 @@ use rune::{El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
 use super::{Catalog, Tab, tab_name};
 use crate::{
     State, terminal, theme,
-    ui::{chrome_button, color, font, label, menu_item, terminal_for},
+    ui::{controls::toolbar_button, color, font, label, menu_item, terminal_for},
 };
 
 mod drag;
@@ -258,7 +258,7 @@ pub(super) fn zoomed(s: &State) -> bool {
 
 pub(crate) fn restore_control(s: &State) -> Option<El> {
     (zoomed(s) && has_controls(s) && visible(s)).then(|| {
-        chrome_button("pane-zoom", "Show panes", false, zoom)
+        toolbar_button("pane-zoom", "Show panes", false, zoom)
             .press_on_return()
             .h(26.0)
     })

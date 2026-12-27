@@ -13,7 +13,7 @@ use super::{
 
 use crate::{
     State,
-    ui::{chrome_button, controls},
+    ui::controls::{self, toolbar_button},
 };
 
 const INPUT: &str = "terminal-search-input";
@@ -357,7 +357,7 @@ pub(crate) fn bar(
     });
     let search = controls::find_field(search, clear, touch);
     let arrow = |key, title, name, direction| {
-        chrome_button(key, title, false, move |s, tx| {
+        toolbar_button(key, title, false, move |s, tx| {
             navigate(s, direction, tx);
             tx.focus(INPUT, false);
         })
@@ -376,7 +376,7 @@ pub(crate) fn bar(
     let actions = [
         arrow(OLDER, "↑", "Older match", 1),
         arrow(NEWER, "↓", "Newer match", -1),
-        chrome_button(DONE, "Done", false, close).shortcut_hint("Escape"),
+        toolbar_button(DONE, "Done", false, close).shortcut_hint("Escape"),
     ];
     let height = touch_height.unwrap_or(if preview.is_some() {
         33.

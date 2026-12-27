@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{anchored_menu, chrome_button, color, controls::target_size, font, label, menu_item},
+    ui::{anchored_menu, color, controls::{target_size, toolbar_button}, font, label, menu_item},
 };
 
 const PANEL: &str = "today-brief";
@@ -263,7 +263,7 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
     // the Today action that appears when browsing history.
     let stacked = touch && !two_rows && width < 380.0;
     let choose = |title: &str| {
-        chrome_button("engineering/switch", title, s.today.choosing_brief, |s, tx| {
+        toolbar_button("engineering/switch", title, s.today.choosing_brief, |s, tx| {
             s.today.choosing_brief = true;
             if tx.by_keys() {
                 tx.focus_when_shown("engineering/choose", true);
@@ -340,7 +340,7 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
         reset(tx);
     };
     let current = || {
-        chrome_button("today-current", "Today", false, today)
+        toolbar_button("today-current", "Today", false, today)
             .label("Return to today's brief")
             .h(button_height)
             .px(if two_rows { 2.0 } else { 8.0 })
@@ -350,7 +350,7 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
         if let Some(day) = &s.today.day {
             // Keep a direct return action on phones without taking space
             // from the historical date or moving the day arrows.
-            chrome_button("today-current", "", false, today)
+            toolbar_button("today-current", "", false, today)
                 .label(format!("Viewing {day}. Return to today's brief"))
                 .h(button_height)
                 .px(0.0)
@@ -411,7 +411,7 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
     ] {
         let available = s.today.adjacent(forward).is_some();
         if available || reserve {
-            let arrow = chrome_button(
+            let arrow = toolbar_button(
                 key,
                 if compact { glyph } else { title },
                 false,

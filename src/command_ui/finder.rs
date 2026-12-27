@@ -8,7 +8,7 @@ use rune::{El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col,
 use super::{Catalog, Group, Tab, navigation::SearchOrigin};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, relative_age, search_overlay, unix_time},
+    ui::{color, controls::toolbar_button, divider, font, label, relative_age, search_overlay, unix_time},
 };
 
 const INPUT: &str = "finder-input";
@@ -217,7 +217,7 @@ fn filters(active: Scope, touch: bool, width: f32, inbox: usize) -> El {
         .max_w(width - 14.);
     for scope in [Scope::All, Scope::Inbox, Scope::Pinned, Scope::Working] {
         let key = scope.key();
-        let filter = crate::ui::controls::segment(key, scope.caption(), active == scope, touch, move |s, tx| {
+        let filter = crate::ui::controls::segment("finder-scope", key, scope.caption(), active == scope, touch, move |s, tx| {
             scope.select(s, tx);
             if scroll {
                 tx.scroll_into_view_in("finder-scopes", key);
@@ -1125,13 +1125,13 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
             Scope::Pinned if dialog_width < 220. => "Pins",
             _ => caption,
         };
-        chrome_button("finder-clear-scope", &format!("{short} ×"), true, |s, tx| {
+        toolbar_button("finder-clear-scope", &format!("{short} ×"), true, |s, tx| {
             Scope::All.select(s, tx);
         })
         .label(format!("Clear {caption} filter and search all tasks"))
         .press_on_return()
     } else {
-        chrome_button("finder-commands", if dialog_width < 220. && bar_height == 50. { "Cmd" } else { "Commands" }, false, commands)
+        toolbar_button("finder-commands", if dialog_width < 220. && bar_height == 50. { "Cmd" } else { "Commands" }, false, commands)
             .label("Commands")
     };
     let clear = (!finder.query.text.is_empty()).then(|| {
@@ -1162,7 +1162,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
                     .all()
                     .filter(|tab| Scope::Inbox.includes(s, tab))
                     .count();
-                row().px(7.).child(filters(finder.scope, touch, dialog_width, inbox))
+                row().key("finder-filter-row").px(7.)
+                    .pb(crate::ui::controls::BAR_INSET)
+                    .child(filters(finder.scope, touch, dialog_width, inbox))
             }))
             .child(divider())
             .child(

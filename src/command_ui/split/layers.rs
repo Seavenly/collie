@@ -14,7 +14,7 @@ use crate::{
         navigation::{self, FocusOrigin},
         showing_shell_workspace, terminal_tools,
     },
-    ui::{anchored_menu, chrome_button, menu_item, terminal_for, with_availability},
+    ui::{anchored_menu, controls::toolbar_button, menu_item, terminal_for, with_availability},
 };
 
 const TRIGGER: &str = "terminal-floating-panes";
@@ -162,7 +162,7 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
         .as_ref()
         .is_some_and(|visit| visit.is_current(s));
     Some(with_availability(
-        chrome_button(TRIGGER, "Panes", expanded, |s, tx| {
+        toolbar_button(TRIGGER, "Panes", expanded, |s, tx| {
             if s.command.split.layers.menu.is_some() {
                 close(s, tx);
                 return;

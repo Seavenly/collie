@@ -2678,6 +2678,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("connection-details").is_none());
     tap(rt, "mobile-details")?;
     visible_controls(rt, &["connection-details", "close-compact-drawer"])?;
+    let viewport = rt.presented("inspector-activity-scroll").context("Short Details viewport")?.0;
+    ensure!(viewport[3] > 0., "Details collapsed above the keyboard: {viewport:?}");
     tap(rt, "connection-details")?;
     ensure!(rt.find("connection-dialog").is_some());
     android_back(rt);
@@ -2988,6 +2990,15 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "mobile-details")?;
     capture(rt, &dir.join("command-phone-details.png"))?;
+    for (outer, inner, inset) in [
+        ("inspector-header", "attention-scopes", 4.),
+        ("attention-scopes", "attention-all/selection", 2.),
+    ] {
+        let [_, y, _, h] = rt.presented(outer).context(outer)?.0;
+        let [_, top, _, height] = rt.presented(inner).context(inner)?.0;
+        ensure!(top >= y + inset && top + height <= y + h - inset,
+            "{inner} must stay inset within {outer}");
+    }
     let (_, opacity) = rt.presented("compact-drawer-header").context("Details header")?;
     ensure!(opacity >= 0.99, "Reduced motion faded the Details drawer to {opacity}");
     let ([_, _, width, _], _) = rt.presented("agent-inspector").context("Details drawer")?;

@@ -4,7 +4,7 @@ use rune::{El, Tx, text};
 use super::Detail;
 use crate::{
     State, theme,
-    ui::{anchored_menu, chrome_button, color, font, menu_item},
+    ui::{anchored_menu, color, controls::toolbar_button, font, menu_item},
 };
 
 pub(super) const BUTTON: &str = "review-tools";
@@ -179,7 +179,7 @@ fn close(s: &mut State, tx: &mut Tx) {
 pub(super) fn trigger(s: &State, height: f32) -> Option<El> {
     choices(s).next()?;
     Some(
-        chrome_button(BUTTON, "Tools", s.review.tools_open, open)
+        toolbar_button(BUTTON, "Tools", s.review.tools_open, open)
             .label("Review tools")
             .expanded(s.review.tools_open)
             .press_on_return()

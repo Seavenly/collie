@@ -704,6 +704,7 @@ fn event_row(
     event: &Notification,
     now: u64,
     control_height: f32,
+    short: bool,
     narrow: bool,
     text_width: f32,
 ) -> El {
@@ -875,7 +876,7 @@ fn event_row(
         .min_w(0.0)
         .gap(if narrow { 2. } else { 4. })
         .px(10.0)
-        .py(if narrow { 4. } else { 7. })
+        .py(if narrow || short { 4. } else { 7. })
         .radius(6.0)
         .focusable(true)
         .label(host.map_or_else(
@@ -987,14 +988,14 @@ pub(crate) fn view(
         }
     }
     let cover = width < 240.;
-    let mut filter = controls::segmented_group("Notification type").py(if short { 0. } else { 2. });
+    let mut filter = controls::segmented_group("Notification type");
     for (key, title, requests_only, count) in [
         ("notification-all", "All", false, all),
         ("notification-needs-you", "Needs you", true, requests),
     ] {
         let active = s.notification_needs_you == requests_only;
         filter = filter.child(
-            controls::segment(key, title, active, touch, move |s, tx| select_scope(s, tx, requests_only))
+            controls::segment("notification-type", key, title, active, touch, move |s, tx| select_scope(s, tx, requests_only))
                 .px(if cover { 2. } else { 6. })
                 .label(format!("{title}, {count} notifications"))
                 .help(if requests_only {
@@ -1121,6 +1122,7 @@ pub(crate) fn view(
                         &s.attention.notifications[rows[index]],
                         now,
                         control_height,
+                        short,
                         narrow,
                         text_width,
                     )
@@ -1134,6 +1136,7 @@ pub(crate) fn view(
                 &s.attention.notifications[index],
                 now,
                 control_height,
+                short,
                 narrow,
                 text_width,
             )
@@ -1186,7 +1189,7 @@ pub(crate) fn view(
             .help_when_truncated(error)
     });
     if short {
-        list = list.gap(3.).children(warning);
+        list = list.gap(controls::BAR_INSET).children(warning);
         // Let the first match take priority above a tall keyboard. Filters
         // are still reachable by scrolling, even with a single result.
         if searching && single_result && available < 250. {

@@ -1192,7 +1192,7 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
         )
         .children((!inline_filter).then(|| el().grow(1.0)))
         .child(
-            chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
+            crate::ui::controls::toolbar_button(SCOPE_BUTTON, scope, scope_open, open_scope)
                 .label(format!("Review scope. {scope}"))
                 .expanded(scope_open)
                 .press_on_return()
@@ -1204,7 +1204,7 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
                 .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
         )
         .child(
-            chrome_button(SEARCH_BUTTON, "", filtering, show_filter)
+            crate::ui::controls::toolbar_button(SEARCH_BUTTON, "", filtering, show_filter)
                 .size(action_size, action_size)
                 .px(4.0)
                 .label("Filter reviews or open a GitHub pull request")

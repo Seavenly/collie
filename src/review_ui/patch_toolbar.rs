@@ -9,7 +9,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, divider, font, menu_item},
+    ui::{color, controls::toolbar_button, divider, font, menu_item},
 };
 
 mod filter;
@@ -191,7 +191,7 @@ pub(super) fn reading_actions(s: &State, touch: bool) -> (bool, bool) {
 }
 
 pub(super) fn options_button(options: bool, caption: &str, height: f32) -> El {
-    let trigger = chrome_button(OPTIONS, caption, options, |s, tx| {
+    let trigger = toolbar_button(OPTIONS, caption, options, |s, tx| {
         toggle_options(s, tx, false);
     })
     .label("Patch options")
@@ -239,7 +239,7 @@ pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) 
         .children(local_comments::button(r, touch_controls))
         .children(report_scope_button(r, height, compact_report_tools))
         .children(show_wrap.then(|| {
-            chrome_button("diff-wrap-toggle", "Wrap", r.display.wrap_lines, toggle_wrap)
+            toolbar_button("diff-wrap-toggle", "Wrap", r.display.wrap_lines, toggle_wrap)
                 .h(height)
                 .min_w(height)
                 .checked(r.display.wrap_lines)
@@ -249,7 +249,7 @@ pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) 
                 .preserve_focus_on_press(true)
         }))
         .children(show_find.then(|| {
-            chrome_button("diff-find-toggle", "", r.finder.open, find_in_patch)
+            toolbar_button("diff-find-toggle", "", r.finder.open, find_in_patch)
                 .size(height, height)
                 .px(0.0)
                 .label("Find in patch")
@@ -264,7 +264,7 @@ pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) 
 fn report_scope_button(r: &super::ReviewState, height: f32, compact: bool) -> Option<El> {
     if r.hunk_focus.is_some() {
         return Some(
-            chrome_button("diff-hunk-focus-exit", "Exit focus", false, |s, tx| {
+            toolbar_button("diff-hunk-focus-exit", "Exit focus", false, |s, tx| {
                 s.review.toggle_hunk_focus(tx);
             })
             .h(height)
@@ -281,7 +281,7 @@ fn report_scope_button(r: &super::ReviewState, height: f32, compact: bool) -> Op
         ("Show full patch", "Full patch")
     };
     Some(
-        chrome_button("diff-scope-linked", if compact { short } else { title }, false, |s, tx| {
+        toolbar_button("diff-scope-linked", if compact { short } else { title }, false, |s, tx| {
             s.review.toggle_report_scope(tx)
         })
         .h(height)
@@ -904,7 +904,7 @@ fn menu_body(menu: &Menu, group: Option<Group>, row_height: f32) -> El {
         .items_center()
         .justify_between()
         .children(group.map(|group| {
-            chrome_button(BACK, &format!("‹  {}", group.title()), false, leave_group)
+            toolbar_button(BACK, &format!("‹  {}", group.title()), false, leave_group)
                 .label(format!("Back from {}", group.title()))
                 .shortcut_hint("Escape")
                 .press_on_return()

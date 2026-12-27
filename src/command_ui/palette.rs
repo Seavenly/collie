@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, label, search_overlay, terminal_for, theme_swatches},
+    ui::{color, controls::toolbar_button, divider, label, search_overlay, terminal_for, theme_swatches},
 };
 
 const INPUT: &str = "palette-query";
@@ -1401,7 +1401,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let search = crate::ui::controls::search_bar(
         query,
         clear,
-        chrome_button("palette-tasks", "Tasks", false, tasks),
+        toolbar_button("palette-tasks", "Tasks", false, tasks),
         crate::ui::controls::close_button("palette-close", touch, close),
         touch,
         dialog_width,

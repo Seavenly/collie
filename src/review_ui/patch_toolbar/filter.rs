@@ -5,14 +5,14 @@ use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{chrome_button, color, controls, font, label, search_icon},
+    ui::{color, controls::{self, toolbar_button}, font, label, search_icon},
 };
 
 const INPUT: &str = "patch-options-query";
 const RESULTS: &str = "patch-options-matches";
 
 pub(super) fn trigger(row_height: f32) -> El {
-    chrome_button("patch-options-filter", "", false, open)
+    toolbar_button("patch-options-filter", "", false, open)
         .label("Filter patch actions")
         .shortcut_hint("/")
         .press_on_return()
@@ -206,7 +206,7 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32, row_height:
         .gap(4.)
         .h(input_height)
         .child(
-            chrome_button("patch-options-search-back", "‹", false, back)
+            toolbar_button("patch-options-search-back", "‹", false, back)
                 .label("Back to patch options")
                 .help("Back to patch options")
                 .shortcut_hint("Escape")

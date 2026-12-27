@@ -16,6 +16,7 @@ import tempfile
 SCREENS = {
     "CHAT": [
         ("chat-phone", "Conversation · cover"),
+        ("chat-menu", "Chat · open menu"),
         ("chat-patch", "Chat · expanded patch"),
         ("chat-search", "Chat · Find"),
         ("chat-fold", "Chat · inner display"),
@@ -125,6 +126,7 @@ SCREENS = {
         ("folded-keys-short", "Short editor"),
     ],
     "RESPONSIVE": [
+        ("command-phone-details", "Details · agent filters"),
         ("command-hinge-keyboard-scale125", "Hinge · 125%"),
         ("command-256-keyboard-scale125", "Narrow · 125%"),
         ("command-cutout-keyboard-scale80", "Cutout · 80%"),

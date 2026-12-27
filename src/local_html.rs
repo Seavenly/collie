@@ -20,7 +20,7 @@ use crate::{
     command_ui::navigation::ReportReadingPosition,
     reports::{self, Binding, PatchLinkError, PatchReturn, PatchWorkspace, Source},
     theme,
-    ui::{chrome_button, color, font, label, menu_item, primary_button, with_availability},
+    ui::{color, controls::toolbar_button, font, label, menu_item, primary_button, with_availability},
 };
 
 mod find;
@@ -1853,7 +1853,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
     let tight_padding = compact && view.toolbar_width < 220.0;
     let showing_tools = compact && view.showing_tools();
     let action = |key, label, handler: fn(&mut State, &mut Tx)| {
-        size_toolbar_action(chrome_button(key, label, false, handler), touch)
+        size_toolbar_action(toolbar_button(key, label, false, handler), touch)
     };
     let secondary = |key, label, handler: fn(&mut State, &mut Tx)| {
         if showing_tools {
@@ -1989,7 +1989,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
     }
     let find = || {
         (touch && can_find(s)).then(|| {
-            chrome_button("browser-find", "", view.find.is_some(), find_in_page)
+            toolbar_button("browser-find", "", view.find.is_some(), find_in_page)
                 .label("Find in page")
                 .help("Find text in the current page")
                 .shortcut_hint(browser_chord("F"))

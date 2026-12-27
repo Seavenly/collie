@@ -12,7 +12,7 @@ use super::{Detail, TUICR_INPUT, preview_card, terminal_content};
 use crate::{
     State, terminal, theme,
     ui::{
-        button, chrome_button, color, label, terminal_composer_field, terminal_composer_row,
+        button, color, controls::toolbar_button, label, terminal_composer_field, terminal_composer_row,
         terminal_for,
     },
 };
@@ -181,7 +181,7 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
         bar = bar.child(label("Connecting input…"));
     } else if preview.tuicr_owns_size {
         bar = bar.child(
-            chrome_button(
+            toolbar_button(
                 "review-release-tuicr",
                 "Release size",
                 false,
@@ -191,7 +191,7 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
         );
     } else if preview.tuicr_interactive {
         bar = bar.child(label("Shared size")).child(
-            chrome_button(
+            toolbar_button(
                 "review-fit-tuicr",
                 "Take size",
                 false,
@@ -256,7 +256,7 @@ fn touch_keys(target: &Target, visit: &terminal::ReviewVisit, composing: bool) -
         .gap(3.0)
         .children(keys.into_iter().map(|(id, caption, label, key)| {
             let visit = visit.clone();
-            chrome_button(&format!("tuicr-key/{id}"), caption, false, move |s, tx| {
+            toolbar_button(&format!("tuicr-key/{id}"), caption, false, move |s, tx| {
                 terminal::tuicr_touch_key(s, &visit, key.clone(), tx);
             })
             .label(label)
@@ -269,7 +269,7 @@ fn touch_keys(target: &Target, visit: &terminal::ReviewVisit, composing: bool) -
         .child({
             let target = target.clone();
             let visit = visit.clone();
-            chrome_button("review-tuicr-compose", "Aa", composing, move |s, tx| {
+            toolbar_button("review-tuicr-compose", "Aa", composing, move |s, tx| {
                 if !terminal::tuicr_touch_current(s, &visit) {
                     return;
                 }

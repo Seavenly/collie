@@ -2202,7 +2202,7 @@ fn kind_picker(current: Kind, touch: bool) -> El {
         .children(Kind::ALL.into_iter().map(|kind| {
             let caption = kind.label();
             let key = format!("review-draft-kind/{}", caption.to_ascii_lowercase());
-            crate::ui::controls::segment(&key, caption, kind == current, touch, move |s, _| {
+            crate::ui::controls::segment("draft-type", &key, caption, kind == current, touch, move |s, _| {
                 if let Some(Panel {
                     page: Page::Editor(editor),
                     ..

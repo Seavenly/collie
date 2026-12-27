@@ -146,7 +146,7 @@ fn methods(s: &State, touch: bool) -> El {
     ] {
         let current = s.wait_mode == mode;
         modes = modes.child(
-            controls::segment(key, title, current, touch, move |s, tx| {
+            controls::segment("wait-mode", key, title, current, touch, move |s, tx| {
                 s.wait_mode = mode;
                 s.wait_error = None;
                 tx.focus_when_shown(focus, false);
@@ -278,7 +278,7 @@ fn pull(s: &State, touch: bool) -> El {
         ("wait-for-change", PrCondition::Change),
     ]
     .map(|(key, condition)| {
-        controls::segment(key, condition.label(), s.wait_condition == condition, touch, move |s, _| {
+        controls::segment("wait-condition", key, condition.label(), s.wait_condition == condition, touch, move |s, _| {
             s.wait_condition = condition;
             s.wait_error = None;
         })

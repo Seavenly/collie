@@ -11,7 +11,7 @@ use std::collections::HashMap;
 pub(crate) fn button(s: &State, folded: bool) -> El {
     let open = active(s);
     let label = if open { "Terminal" } else { "Chat" };
-    let mut b = chrome_button(
+    let mut b = controls::toolbar_button(
         "chat-toggle",
         if folded { "" } else { label },
         false,
@@ -490,7 +490,7 @@ pub(crate) fn menu_button(s: &State, touch: bool) -> El {
     let mut menu = if touch {
         controls::more_button("chat-menu", selected, open)
     } else {
-        chrome_button("chat-menu", "", selected, open)
+        controls::toolbar_button("chat-menu", "", selected, open)
             .px(0.)
             .child(chat_glyph())
     }

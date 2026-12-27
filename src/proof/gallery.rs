@@ -263,7 +263,102 @@ fn check_motion<const REDUCED: bool>() -> Result<()> {
     Ok(())
 }
 
+fn check_segments<const REDUCED: bool>() -> Result<()> {
+    let mut state = init();
+    state.compact_layout = false;
+    let mut rt = Runtime::with_text(
+        state,
+        |s: &State, cx: &mut Cx<State>| {
+            cx.reduced_motion(REDUCED);
+            col()
+                .instant_changes()
+                .padding(12.)
+                .fill(color(theme::PANEL))
+                .child(
+                    segmented_group("Filter")
+                        .self_start()
+                        .child(segment(
+                            "filter",
+                            "all",
+                            "All",
+                            !s.compact_layout,
+                            false,
+                            |s, _| s.compact_layout = false,
+                        ))
+                        .child(segment(
+                            "filter",
+                            "requests",
+                            "Requests",
+                            s.compact_layout,
+                            false,
+                            |s, _| s.compact_layout = true,
+                        )),
+                )
+        },
+        (200., 60.),
+        Env {
+            system_dark: true,
+            scale: 1.,
+        },
+        TextSystem::new(&[], ("Inter", "ui-monospace")),
+    );
+    let step = 1. / 60.;
+    rt.frame(step);
+    let start = rt.presented("all").context("Missing first segment")?.0;
+    let end = rt
+        .presented("requests")
+        .context("Missing second segment")?
+        .0;
+    ensure!(
+        rt.presented("all/selection")
+            .context("Missing initial fill")?
+            .0
+            == start,
+        "Initial selection moved"
+    );
+    let mut previous = start;
+    // Interrupt the first selection, return to All, then let Requests settle.
+    for (key, frames) in [("requests", 3), ("all", 10), ("requests", 10)] {
+        let (x, y) = rt.find(key).context("Missing segment target")?;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        let target = if key == "all" { start } else { end };
+        for frame in 0..frames {
+            rt.frame(step);
+            let fill = rt
+                .presented(&format!("{key}/selection"))
+                .context("Missing fill")?
+                .0;
+            let line = rt
+                .presented(&format!("{key}/underline"))
+                .context("Missing underline")?
+                .0;
+            ensure!(
+                rt.presented("all").map(|p| p.0) == Some(start)
+                    && rt.presented("requests").map(|p| p.0) == Some(end),
+                "Segment targets moved"
+            );
+            ensure!(
+                line[2] == 16. && (fill[0] + fill[2] / 2. - line[0] - line[2] / 2.).abs() <= 1.,
+                "Underline detached"
+            );
+            if REDUCED || frame == 9 {
+                ensure!(fill == target, "Selection did not settle on {key}");
+            } else if frame == 0 {
+                ensure!(
+                    fill[0] > previous[0].min(target[0]) && fill[0] < previous[0].max(target[0]),
+                    "Selection jumped toward {key}"
+                );
+            }
+            previous = fill;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn run(dir: &Path) -> Result<()> {
+    check_segments::<false>()?;
+    check_segments::<true>()?;
     check_motion::<true>()?;
     check_motion::<false>()?;
     let mut frames = Vec::new();

@@ -6,8 +6,8 @@ use crate::{
     pane_resize::{self, Edge, Limits, PaneSize},
     theme,
     ui::{
-        chrome_button, color,
-        controls::{pane_tab, target_size},
+        color,
+        controls::{pane_tab, target_size, toolbar_button},
         font, label, terminal_for,
     },
 };
@@ -1396,7 +1396,7 @@ fn source_panel(s: &State, source: &SourceView, touch: bool, width: f32) -> El {
                     } else {
                         "Edit in terminal"
                     };
-                    chrome_button(
+                    toolbar_button(
                         "today-source-edit",
                         if condensed { "Edit" } else { label },
                         false,
@@ -1416,7 +1416,7 @@ fn source_panel(s: &State, source: &SourceView, touch: bool, width: f32) -> El {
                     .disable_action_if(s.today.editing.is_some() || s.today.worker.is_none())
                 }))
                 .child(
-                    chrome_button(
+                    toolbar_button(
                         "today-source-back",
                         if condensed { "Back" } else { "Back to triage" },
                         false,

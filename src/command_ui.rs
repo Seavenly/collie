@@ -2212,7 +2212,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
 }
 
 pub(crate) fn finder_button() -> El {
-    chrome_button("show-finder", "", false, finder::toggle)
+    crate::ui::controls::toolbar_button("show-finder", "", false, finder::toggle)
         .press_on_return()
         .label("Find tasks or terminals")
         .help("Find tasks or terminals")
@@ -2272,7 +2272,7 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
     let label = [title, server.unwrap_or_default(), state, space, notice.unwrap_or_default(), retry.unwrap_or_default(),
         shared.as_deref().unwrap_or_default(), "Switch tasks or terminals"]
         .into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". ");
-    chrome_button("show-finder", "", false, finder::toggle)
+    crate::ui::controls::toolbar_button("show-finder", "", false, finder::toggle)
         .label(label)
         .help("Find tasks or terminals")
         .press_on_return()

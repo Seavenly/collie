@@ -972,7 +972,7 @@ fn work_column(
         if s.snapshot.terminal_owned_elsewhere && !layout_in_menu {
             let take = target.clone();
             controls = controls.child(action(
-                chrome_button("take-control", "Resize here", false, move |s, tx| {
+                controls::toolbar_button("take-control", "Resize here", false, move |s, tx| {
                     crate::command_ui::terminal_tools::resize_here(s, &take, tx);
                 })
                 .press_on_return()
@@ -1064,7 +1064,7 @@ fn terminal_footer(s: &State, short_landscape: bool, touch: bool, touch_entry: b
                 .children(feedback),
         )
         .children(reading_history.then(|| {
-            chrome_button(
+            controls::toolbar_button(
                 "terminal-jump-live",
                 "Back to live",
                 false,
@@ -1614,7 +1614,7 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
         } else {
             None
         };
-        let mut control = motion::press(col())
+        let target = motion::press(col())
             .key(key)
             .role("tab")
             .label(pending.map_or_else(
@@ -1632,13 +1632,14 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             }))
             .h(height)
             .min_w(if touch { 44.0 } else { 0.0 })
-            .radius(4.0)
-            .fill(if current {
-                color(theme::PANEL)
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(color(theme::BORDER))
+            .radius(4.0);
+        let mut control = controls::toolbar_surface(
+            target,
+            key,
+            el().fill(if current { color(theme::PANEL) } else { Color::TRANSPARENT })
+                .group_fill(color(theme::BORDER)),
+            0.,
+        )
             .child(
                 row()
                     .grow(1.0)
@@ -2024,7 +2025,10 @@ fn workspace_page(
     // Keep the overlay mounted across compact page changes. Rune can then
     // slide the outgoing drawer tree away intact while the new page takes focus.
     let frame = inset_workspace(drawers.inset);
-    if drawers.mobile_navigation && drawers.width < LANDSCAPE_TOOLBAR_WIDTH {
+    // When the keyboard leaves room for only a few rows, let the drawer
+    // cover the app header so its own toolbar and content remain reachable.
+    let short_drawer = drawers.compact && drawers.keyboard_open && drawers.height < 200.;
+    if short_drawer || (drawers.mobile_navigation && drawers.width < LANDSCAPE_TOOLBAR_WIDTH) {
         let page = col().w_full().min_h(0.0).grow(1.0).children(header).child(frame.child(content));
         let host = col().key("mobile-navigation-workspace").w_full().grow(1.0).min_h(0.0);
         root.child(touch_workspace(s, host, page, DrawerLayout { inset: 0.0, ..drawers }))
@@ -2359,7 +2363,7 @@ fn drawer_button(
     icon_only: bool,
 ) -> El {
     let shown = s.compact_drawer == Some(drawer);
-    chrome_button(
+    controls::toolbar_button(
         key,
         if icon_only { "" } else { caption },
         shown,
@@ -2851,13 +2855,12 @@ pub(crate) fn compact_composer(
         let key_button = |id: &str| sheet_keys::grouped(review, inline_keys, id);
         let toggle = |id, mode, caption, name| {
             let open = s.compact_terminal_keys == mode;
-            let button = chrome_button(id, if open { "Basic" } else { caption }, open, move |s, _| {
+            let button = sheet_keys::keycap(id, if open { "Basic" } else { caption }, open, move |s, _| {
                 s.compact_terminal_keys = if open { TerminalKeys::Basic } else { mode };
             })
             .label(if open { "Show basic terminal keys" } else { name })
             .preserve_focus_on_press(true)
             .expanded(open)
-            .border(1., color(if open { theme::LINK } else { theme::BORDER }))
             .h(44.)
             .min_w(44.);
             if inline_keys { button } else { button.grow(1.) }

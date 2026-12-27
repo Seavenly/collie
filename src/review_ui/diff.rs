@@ -1282,35 +1282,24 @@ fn path_caption(file: &FileDiff, basename_only: bool) -> El {
 
 fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff, touch: bool) -> El {
     let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
-    let control = key.to_owned();
     let box_size = if touch { 17.0 } else { 13.0 };
     let width = crate::ui::controls::target_size(touch, 24.0);
     let height = crate::ui::controls::target_size(
         touch,
         if s.review.compact_patch { 21.0 } else { 23.0 },
     );
-    row()
-        .key(key)
+    crate::ui::controls::toolbar_button(key, "", false, move |s, _| { progress::toggle(s, index); })
         .role("checkbox")
         .label("Viewed")
         .checked(viewed)
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(1.0, 0.0, color(theme::LINK))
         .preserve_focus_on_press(true)
         .size(width, height)
-        .center()
-        .radius(4.0)
-        .hover(color(theme::SELECTED))
+        .px(0.)
         .shortcut_hint("v")
         .help(if viewed {
             "Mark this file unviewed (V)"
         } else {
             "Mark this file viewed (V)"
-        })
-        .on_press_tx(move |s: &mut State, tx| {
-            crate::journal::pressed(s, &control, tx);
-            progress::toggle(s, index);
         })
         .disable_action_if(s.review.pending)
         .child(
@@ -1628,7 +1617,7 @@ pub(super) fn touch_selection_actions(s: &State) -> Option<El> {
             .role("group")
             .label("Selected code")
             .w_full()
-            .h(44.0)
+            .py(crate::ui::controls::BAR_INSET)
             .px(8.0)
             .gap(6.0)
             .items_center()
@@ -2041,7 +2030,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, header: Header)
                     } else {
                         ("diff-current-path", "Choose a file")
                     };
-                    chrome_button(key, "", false, |s, tx| {
+                    crate::ui::controls::toolbar_button(key, "", false, |s, tx| {
                         super::files::toggle(s, tx);
                     })
                     .label(format!("{action}. Current file: {}", escaped_path(&file.path)))

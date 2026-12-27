@@ -510,6 +510,11 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for name in ["saved", "changes", "agents"] {
         tap(&mut rt, "chat-menu")?;
         screenshot(&mut rt, &dir.join("chat-menu.png"))?;
+        let [x, y, w, h] = rt.presented("chat-menu").context("Chat menu target")?.0;
+        let [left, top, width, height] = rt.presented("chat-menu/surface").context("Menu fill")?.0;
+        ensure!(w >= 44. && h >= 44. && left >= x + 4. && top >= y + 4.
+            && left + width <= x + w - 4. && top + height <= y + h - 4.,
+            "Keep the menu highlight inside its full touch target");
         tap(&mut rt, &format!("chat-{name}"))?;
         screenshot(&mut rt, &dir.join(format!("chat-{name}.png")))?;
         tap(&mut rt, "chat-panel-done")?;

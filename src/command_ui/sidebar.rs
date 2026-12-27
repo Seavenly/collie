@@ -89,13 +89,13 @@ pub(super) fn create_space(s: &mut State, tx: &mut Tx) {
 pub(super) fn new_control(s: &State, touch: bool) -> El {
     let key = creation_key(s);
     if key != NEW {
-        return chrome_button(key, "+ Space", false, create_space)
+        return crate::ui::controls::toolbar_button(key, "+ Space", false, create_space)
             .press_on_return()
             .h(touch_target(touch, 28.0))
             .help("Create a Rex space");
     }
     let open = s.command.sidebar_menu == Some(Menu::New);
-    chrome_button(key, "+ New", open, |s, tx| {
+    crate::ui::controls::toolbar_button(key, "+ New", open, |s, tx| {
         s.command.sidebar_menu = Some(Menu::New);
         if tx.by_keys() {
             tx.focus_when_shown("new-session", true);
@@ -552,7 +552,7 @@ pub(super) fn compact(
     };
     Some(sidebar.child(
                 row().w_full().h(touch_target(touch, 34.0)).center().child(
-                    chrome_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
+                    crate::ui::controls::toolbar_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
                         .press_on_return()
                         .h(header_height)
                         .label(if show_agents {

@@ -8,7 +8,7 @@ use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{browse_tabs, chrome_button, color, controls, divider, font, form_field, label},
+    ui::{browse_tabs, color, controls, divider, font, form_field, label},
 };
 
 const INPUT: &str = "diff-file-query";
@@ -169,7 +169,7 @@ fn scope_tab(scope: Scope, active: Scope, button_height: f32) -> El {
         Scope::Report => "Linked",
         Scope::Hunks => "Hunks",
     };
-    chrome_button(scope.tab_key(), name, scope == active, move |s, tx| {
+    controls::pane_tab(scope.tab_key(), name, scope == active, move |s, tx| {
         if s.review
             .file_picker
             .as_ref()
@@ -181,9 +181,6 @@ fn scope_tab(scope: Scope, active: Scope, button_height: f32) -> El {
     .h(button_height)
     .min_w(button_height)
     .preserve_focus_on_press(true)
-    .role("tab")
-    .focus_selected(scope == active)
-    .press_on_return()
 }
 
 fn close(s: &mut State, tx: &mut Tx) {

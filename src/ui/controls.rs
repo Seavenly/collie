@@ -218,16 +218,17 @@ fn count_badge_colors(appearance: crate::theme::Theme) -> (rune::Color, rune::Co
     )
 }
 
-/// Marks the selected tab: a short rounded bar centred under its label, clear
-/// of the tab's rounded corners.
-pub(crate) fn tab_indicator(key: impl Into<String>, active: bool) -> El {
-    rune::el()
-        .key(key)
-        .w(16.0)
-        .h(3.0)
+fn selection_line(line: El) -> El {
+    line.size(16., 3.)
         .radius(1.5)
         .a11y_hidden()
         .fill(super::color(crate::theme::ACCENT))
+}
+
+/// Marks the selected tab: a short rounded bar centred under its label, clear
+/// of the tab's rounded corners.
+pub(crate) fn tab_indicator(key: impl Into<String>, active: bool) -> El {
+    selection_line(rune::el().key(key))
         .animated_changes()
         .frame_motion(rune::Anim::INSTANT)
         .opacity(if active { 1.0 } else { 0.0 })
@@ -245,26 +246,102 @@ pub(crate) fn segmented_group(label: &str) -> El {
         .label(label)
 }
 
+/// Rune matches decorations across the window, so each independent group
+/// needs its own stable id, shared by all its choices.
 pub(crate) fn segment(
+    group: &str,
     key: &str,
     title: &str,
     selected: bool,
     touch: bool,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    chrome_button(key, title, selected, action)
+    let button = chrome_button(key, title, false, action)
         .role("radio")
         .checked(selected)
         .h(target_size(touch, 28.))
         .min_w(target_size(touch, 0.))
         .px(9.)
-        .gap(5.)
+        .gap(5.);
+    if !selected {
+        return button;
+    }
+
+    // Move the two decorations independently so the underline keeps its
+    // width even when the fill stretches across differently sized choices.
+    let moving = |part: &str| {
+        rune::el()
+            .key(format!("{key}/{part}"))
+            .a11y_hidden()
+            .inert()
+            .animated_changes()
+            .transition(rune::Transition::none())
+            .matched(format!("segment/{group}/{part}"))
+            .matched_in_place()
+            .matched_motion(super::motion::response())
+    };
+    // Paint behind the other choices while crossing their labels, and
+    // behind this button's own content once the selection lands.
+    button
+        .paint_order(-1)
+        .hover(rune::Color::TRANSPARENT)
+        .child(
+            moving("selection")
+                .paint_order(-1)
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .radius(4.)
+                .fill(super::color(crate::theme::SELECTED)),
+        )
         .child(
             rune::row()
                 .pin(Some(0.), None, Some(0.), Some(1.))
                 .justify_center()
-                .child(tab_indicator(format!("{key}/underline"), selected)),
+                .child(selection_line(moving("underline"))),
         )
+}
+
+pub(crate) const BAR_INSET: f32 = 4.;
+
+/// A toolbar target can occupy the entire row. Keep all its visible states
+/// on a smaller child, leaving the accessible and interactive bounds intact.
+pub(super) fn toolbar_surface(
+    target: El,
+    key: &str,
+    surface: El,
+    horizontal: f32,
+) -> El {
+    target
+        .fill(rune::Color::TRANSPARENT)
+        .hover(rune::Color::TRANSPARENT)
+        .press(rune::Color::TRANSPARENT)
+        .press_brightness(1.2)
+        .hover_group_pointer()
+        .child(
+            surface
+                .key(format!("{key}/surface"))
+                .a11y_hidden()
+                .paint_order(-1)
+                .pin(Some(horizontal), Some(BAR_INSET), Some(horizontal), Some(BAR_INSET))
+                .radius(4.)
+                .focus_ring(1., -1., super::color(crate::theme::LINK)),
+        )
+}
+
+pub(crate) fn toolbar_button(
+    key: &str,
+    title: &str,
+    selected: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let fill = super::color(crate::theme::SELECTED);
+    toolbar_surface(
+        super::button(key, title, action).press_on_return().h(28.).px(8.).radius(4.),
+        key,
+        rune::el()
+            .fill(if selected { fill } else { rune::Color::TRANSPARENT })
+            .group_fill(if selected { fill } else { super::color(crate::theme::BORDER) }),
+        if title.is_empty() { BAR_INSET } else { 0. },
+    )
 }
 
 pub(crate) fn pane_tab(
@@ -273,16 +350,14 @@ pub(crate) fn pane_tab(
     active: bool,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    chrome_button(key, title, active, action)
-        // A tab often fills its scroll viewport. Keep both horizontal edges visible.
-        .focus_ring(1., -1., super::color(crate::theme::LINK))
+    toolbar_button(key, title, active, action)
         .role("tab")
         .focus_selected(active)
         .h(44.0)
         .min_w(44.0)
         .child(
             rune::row()
-                .pin(Some(0.0), None, Some(0.0), Some(2.0))
+                .pin(Some(0.0), None, Some(0.0), Some(BAR_INSET + 1.))
                 .justify_center()
                 .child(tab_indicator(format!("{key}/underline"), active)),
         )
@@ -304,7 +379,7 @@ pub(crate) fn clear_search(
         rune::LineCap::Round,
         ink,
     );
-    chrome_button(key, "", false, move |s, tx| {
+    toolbar_button(key, "", false, move |s, tx| {
         reset(s, tx);
         tx.focus(input, tx.by_keys());
     })
@@ -699,7 +774,7 @@ pub(crate) fn more_button(
     let shape = [1., 6.5, 12.].into_iter().fold(rune::Shape::new(), |shape, x| {
         shape.rounded_rect([x, 6.5, 3., 3.], 1.5, ink)
     });
-    chrome_button(key, "", selected, action)
+    toolbar_button(key, "", selected, action)
         .px(4.)
         .child(rune::canvas(shape).size(16., 16.).a11y_hidden())
 }
@@ -818,29 +893,13 @@ pub(crate) fn icon_button(
 ) -> El {
     let glyph = action_icon(icon, super::color(crate::theme::MUTED));
     let size = target_size(touch, 28.);
-    let target = chrome_button(key, "", false, action)
+    toolbar_button(key, "", false, action)
         .size(size, size)
         .px(0.)
         .center()
         .label(name)
-        .help(name);
-    // Keep the full target beside the counter, but inset the hover paint on all sides.
-    if matches!(icon, ActionIcon::PreviousPage | ActionIcon::NextPage) {
-        let side = size - 8.;
-        target
-            .hover(rune::Color::TRANSPARENT)
-            .hover_group_pointer()
-            .child(
-                rune::row()
-                    .size(side, side)
-                    .center()
-                    .radius(4.)
-                    .group_fill(super::color(crate::theme::BORDER))
-                    .child(glyph),
-            )
-    } else {
-        target.child(glyph)
-    }
+        .help(name)
+        .child(glyph)
 }
 
 /// The Close action at the end of a dialog header.
@@ -860,7 +919,7 @@ pub(crate) fn finish_search(
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let button = if touch {
-        chrome_button(key, "Done", false, action).size(44., 44.).px(0.)
+        toolbar_button(key, "Done", false, action).size(44., 44.).px(0.)
     } else {
         close_button(key, false, action)
     };

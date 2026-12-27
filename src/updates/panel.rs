@@ -508,6 +508,7 @@ pub(crate) fn panel(s: &State, filter: Option<&str>, touch: bool, width: f32) ->
         let id = filter.map(str::to_owned);
         buttons = buttons.child(
             controls::segment(
+                "release-channel",
                 &format!("updates-{name}"),
                 name,
                 selected,

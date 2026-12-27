@@ -260,7 +260,7 @@ pub(crate) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         ("Rectangle", Tool::Box, "M2 3H14V13H2Z"),
     ] {
         bar = bar.child(
-            ui::chrome_button(
+            controls::toolbar_button(
                 &format!("markup-{name}"),
                 "",
                 e.tool == tool,
@@ -351,7 +351,7 @@ pub(crate) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     let mut foot = row().w_full().items_center().gap(2.);
     for (i, (name, hex, _)) in COLORS.iter().enumerate() {
         foot = foot.child(
-            ui::chrome_button(&format!("markup-color-{i}"), "", i == e.ink, move |s, _| {
+            controls::toolbar_button(&format!("markup-color-{i}"), "", i == e.ink, move |s, _| {
                 s.markup.as_mut().unwrap().ink = i
             })
             .label(*name)

@@ -6,7 +6,7 @@ use super::{CommandView, showing_shell_workspace, terminal_tools};
 use crate::{
     State,
     pane_resize::{self, DIVIDER_THICKNESS, Edge},
-    ui::{Drawer, chrome_button},
+    ui::{Drawer, controls::toolbar_button},
 };
 
 pub(crate) const DOCK_WIDTH: u16 = 720;
@@ -195,7 +195,7 @@ pub(crate) fn toggle_focus(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn restore_button() -> El {
-    chrome_button(RESTORE_PANELS, "Show panels", true, toggle_focus)
+    toolbar_button(RESTORE_PANELS, "Show panels", true, toggle_focus)
         .press_on_return()
         .help("Restore the Spaces and Agents sidebar and inspector layout")
 }

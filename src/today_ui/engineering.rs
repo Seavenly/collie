@@ -1,7 +1,7 @@
 //! A manual publication on the primary Today host. Only Generate requests research.
-use crate::ui::ActionAvailability;
+use crate::ui::{ActionAvailability, chrome_button};
 use super::{
-    ReadingPane, brief_prose, chrome_button, color, font, label, prefix_key, scroll, surface,
+    ReadingPane, brief_prose, color, font, label, prefix_key, scroll, surface,
     target_size, theme, warning,
 };
 use crate::{
@@ -345,7 +345,7 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
         card = card.child(label(&story.pick).key(key("pick")).wrap());
     }
     let toggle = |field: &'static str, name: &str, active: bool, value: i8| {
-        chrome_button(&key(name), name, active, move |s, _| {
+        crate::ui::controls::toolbar_button(&key(name), name, active, move |s, _| {
             request(s, field, id, if active { 0 } else { value });
         })
         .h(height)

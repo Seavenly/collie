@@ -565,7 +565,6 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
         row()
             .items_center()
             .gap(3.0)
-            .py(if touch { 0. } else { 5. })
             .child(input)
             .children(scope_button)
             .child(status.w(if touch { 84. } else { 68. }))
@@ -574,6 +573,7 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
     };
     panel
         .key("diff-find-panel")
+        .py(if touch { crate::ui::controls::BAR_INSET } else { 5. })
         .w_full()
         .px(4.0)
         .fill(color(theme::CHROME))

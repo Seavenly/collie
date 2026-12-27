@@ -109,7 +109,7 @@ fn appearance(style: servers::Style, touch: bool) -> El {
                     .fill(color(servers::Style { tint: value, ..style }.ink()))
             };
             let key = format!("server-style-{name}");
-            let choice = controls::segment(&key, "", selected, touch, move |s, _| {
+            let choice = controls::segment(caption, &key, "", selected, touch, move |s, _| {
                 if let Some(form) = &mut s.connection_details.form {
                     if icons { form.style.icon = value; } else { form.style.tint = value; }
                 }
@@ -180,7 +180,7 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
             ("server-local", "Local socket", false),
         ] {
             transport = transport.child(
-                controls::segment(key, title, embedded == ssh, touch, move |s, _| set_embedded(s, ssh))
+                controls::segment("server-transport", key, title, embedded == ssh, touch, move |s, _| set_embedded(s, ssh))
                     .grow(1.),
             );
         }
