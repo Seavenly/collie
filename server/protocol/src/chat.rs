@@ -1,6 +1,9 @@
 //! Provider-independent, visible transcript events. Offsets are stable within one generation.
 use serde::{Deserialize, Serialize};
 
+/// A live Claude session before its first transcript. Fits the normal cursor format.
+pub const PENDING_GENERATION: &str = "000000000000000000000000";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {

@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use collie_protocol::chat::Page;
+use collie_protocol::chat::{PENDING_GENERATION, Page};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
@@ -103,14 +103,30 @@ pub(super) fn verified(
     agent: &str,
     live: bool,
 ) -> Result<Verified> {
-    let (provider, id, cwd): (String, String, String) = db.query_row(
-        "SELECT provider,agent_id,cwd FROM agent_sessions
+    source(db, agent, live, false)?.context("No transcript")
+}
+
+fn source(
+    db: &rusqlite::Connection,
+    agent: &str,
+    live: bool,
+    allow_pending: bool,
+) -> Result<Option<Verified>> {
+    // The first UserPromptSubmit hook can precede the first transcript write.
+    let (provider, id, cwd, fresh): (String, String, String, bool) = db.query_row(
+        "SELECT provider,agent_id,cwd,archived_at IS NULL AND provider='claude'
+             AND NOT EXISTS (SELECT 1 FROM agent_activity WHERE agent=?1
+                             AND (revision != 1 OR phase != 'working'))
+         FROM agent_sessions
          WHERE id=?1 AND (?2=0 OR archived_at IS NULL) AND background_viewer=0 AND provider IN ('claude','codex')",
         (agent, live),
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
-    let source =
-        super::lookup::discover(&id, Some(&provider), None)?.context("No transcript")?;
+    let pending = allow_pending && fresh;
+    let Some(source) = super::lookup::discover_source(&id, Some(&provider), None, pending)? else {
+        ensure!(pending, "No transcript");
+        return Ok(None);
+    };
     ensure!(
         source.files.len() == 1 && source.cwd == Path::new(&cwd),
         "Unverified source"
@@ -123,7 +139,7 @@ pub(super) fn verified(
     let codex = provider == "codex";
     let original = super::lookup::opened_directory(file.try_clone()?, &id, codex, false)?;
     ensure!(original.as_ref() == Some(&source.cwd), "Source changed");
-    Ok(Verified { file, id, codex, cwd })
+    Ok(Some(Verified { file, id, codex, cwd }))
 }
 
 pub(crate) async fn get(
@@ -232,6 +248,9 @@ async fn read(service: &Service, headers: &HeaderMap, agent: &str, query: &str, 
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let allow_pending = query.is_empty()
+        || (cursor.generation == PENDING_GENERATION && cursor.after == Some(0)
+            && cursor.scan.is_none() && image.is_none() && detail.is_none());
     let permit = READS
         .try_acquire()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -239,7 +258,17 @@ async fn read(service: &Service, headers: &HeaderMap, agent: &str, query: &str, 
     let root = service.root.clone();
     database::with_connection(&service.root, move |db| {
         let _permit = permit;
-        let Verified { mut file, id, codex, .. } = verified(db, &agent, false)?;
+        let Some(Verified { mut file, id, codex, .. }) = source(db, &agent, false, allow_pending)? else {
+            return Ok(ChatRead::Response(Json(Page {
+                generation: PENDING_GENERATION.into(),
+                start: 0,
+                end: 0,
+                source_end: 0,
+                newer: false,
+                entries: Vec::new(),
+                usage: Default::default(),
+            }).into_response()));
+        };
         let meta = file.metadata()?;
         let version = Sha256::digest(format!("{id}:{}:{}", meta.dev(), meta.ino()));
         let generation = format!("{version:x}")[..24].to_string();

@@ -92,3 +92,22 @@ impl Chat {
         }
     }
 }
+
+#[test]
+fn first_claude_record_acknowledges_the_pending_send() {
+    let mut chat = Chat::default();
+    let mut empty = super::tests::page(0, 0);
+    empty.generation = PENDING_GENERATION.into();
+    chat.merge(empty);
+    chat.outbox.push(Outgoing {
+        text: "0".into(),
+        images: Vec::new(),
+        offset: 0,
+        delivered: true,
+        sent_at: Instant::now(),
+        reply_to: None,
+    });
+    chat.merge(super::tests::page(0, 1));
+    assert_eq!(chat.ack, Some((0, 0)));
+    assert!(chat.outbox.is_empty());
+}

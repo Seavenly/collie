@@ -47,6 +47,13 @@ fn transcript_directory(
     codex: bool,
     interactive: bool,
 ) -> Result<Option<PathBuf>> {
+    let Some(file) = open_transcript(path)? else {
+        return Ok(None);
+    };
+    opened_directory(file, id, codex, interactive)
+}
+
+fn open_transcript(path: &Path) -> Result<Option<fs::File>> {
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -58,7 +65,7 @@ fn transcript_directory(
         }
         Err(e) => return Err(e.into()),
     };
-    opened_directory(file, id, codex, interactive)
+    Ok(Some(file))
 }
 
 pub(super) fn opened_directory(
@@ -131,6 +138,17 @@ pub(crate) fn discover(
     provider: Option<&str>,
     base: Option<&Path>,
 ) -> Result<Option<Transcript>> {
+    discover_source(id, provider, base, false)
+}
+
+// For a new Chat, distinguish absent or zero-byte logs from a nonempty
+// file that failed identity checks. Only the former can mean "no turns yet".
+pub(super) fn discover_source(
+    id: &str,
+    provider: Option<&str>,
+    base: Option<&Path>,
+    require_matching_header: bool,
+) -> Result<Option<Transcript>> {
     ensure!(
         uuid::Uuid::parse_str(id)?.to_string() == id,
         "Invalid conversation ID"
@@ -138,7 +156,11 @@ pub(crate) fn discover(
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut origin: Option<Transcript> = None;
     let mut check = |path: PathBuf, codex: bool| -> Result<()> {
-        if let Some(cwd) = directory(&path, id, codex)? {
+        let Some(file) = open_transcript(&path)? else {
+            return Ok(());
+        };
+        let nonempty = require_matching_header && file.metadata()?.len() > 0;
+        if let Some(cwd) = opened_directory(file, id, codex, false)? {
             let provider = if codex { "codex" } else { "claude" };
             let source = origin.get_or_insert_with(|| Transcript {
                 provider,
@@ -154,6 +176,8 @@ pub(crate) fn discover(
                 "The transcript has conflicting original folders."
             );
             source.files.push(path);
+        } else {
+            ensure!(!nonempty, "Unverified transcript header");
         }
         Ok(())
     };
