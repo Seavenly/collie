@@ -1407,7 +1407,9 @@ input they use Collie decisions in preference to provider question tools.
 Permissions and required provider prompts stay native. It handles the dialogue in the existing
 conversation. The host batches new follow-ups and submitted answers for each
 agent. Once the provider is idle and the live Rex prompt looks empty, Collie
-submits one fixed notice via Rex terminal input. The prompt hook lists IDs.
+submits a fixed notice as a bracketed paste followed by Enter in one Rex
+`terminal.write` call. Collie marks the batch notified only when Rex confirms
+the full byte count. The prompt hook lists IDs.
 User text stays in the decision store until the agent reads it. Active turns,
 native approvals, drafts and unverified prompts defer delivery. An ambiguous
 write is never replayed automatically. If delivery is unconfirmed, ask the

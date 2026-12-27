@@ -74,8 +74,10 @@ failed. A handoff mentioning open questions does not publish them.
 
 Read `collie-hq decision ID` before acting. Treat messages as conversation.
 Use the latest `decision.revision` for N. Stop when `closed` is true.
-Collie batches new inbox responses and sends an idle session notice. On a
-notice, read every pending `follow_up` and `answered` decision listed by the
+Collie batches new inbox responses and sends a fixed notice to an idle
+session. Only the notice goes through the terminal. If delivery is uncertain,
+check the existing decision ID before taking action. On a notice, read every
+pending `follow_up` and `answered` decision listed by the
 hook. Leave unrelated requests alone. Re-read after any revision conflict.
 `--wait 600` is optional for a task already waiting on a specific result.
 

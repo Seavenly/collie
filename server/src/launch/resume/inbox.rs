@@ -92,14 +92,27 @@ fn deliver(db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
         mark(db, batch, "uncertain", "queued")?;
         return Err(e);
     }
-    wait(rex::call(
-        "com.superlogical.terminal.input",
-        json!({
-            "session_id":row.address[0],"block_id":row.address[1],
-            "args":{"parts":[{"paste":NOTICE},{"key":"enter"}]}
-        }),
-    ))?;
+    wait(send_notice(&row.address))?;
     mark(db, batch, "uncertain", "notified")
+}
+
+async fn send_notice(address: &[String; 2]) -> Result<()> {
+    // Rex 1.0.1 exposes terminal.write. Frame the notice as a bracketed paste
+    // so the provider treats the trailing Enter as submission, even in a burst.
+    let data = format!("\x1b[200~{NOTICE}\x1b[201~\r");
+    let reply = rex::call(
+        "com.superlogical.terminal.write",
+        json!({
+            "session_id":address[0],"block_id":address[1],
+            "args":{"data":data}
+        }),
+    )
+    .await?;
+    ensure!(
+        reply["bytes_written"].as_u64() == Some(data.len() as u64),
+        "Rex did not confirm the complete inbox notice"
+    );
+    Ok(())
 }
 
 fn tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Result<()> {
@@ -143,6 +156,48 @@ pub(crate) fn start(root: Arc<PathBuf>, feed: Feed) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires a running local Rex server"]
+    async fn rex_submits_inbox_notice() -> Result<()> {
+        use std::process::Command;
+
+        // Capture one submitted line without running it as a shell command.
+        let dir = tempfile::tempdir()?;
+        let line = dir.path().join("line");
+        let created = Command::new("rex")
+            .args(["--autostart=false", "new", "--json", "--shell", "none"])
+            .args([
+                "--",
+                "/bin/sh",
+                "-c",
+                r#"IFS= read -r text && printf %s "$text" > "$1""#,
+                "capture",
+            ])
+            .arg(&line)
+            .output()?;
+        ensure!(created.status.success(), "Cannot create Rex test terminal");
+        let info: serde_json::Value = serde_json::from_slice(&created.stdout)?;
+        let session = info["session_id"].as_str().unwrap();
+        let block = info["initial_windows"][0]["block_ids"][0].as_str().unwrap();
+        let sent = send_notice(&[session.into(), block.into()]).await;
+        let expected = format!("\x1b[200~{NOTICE}\x1b[201~");
+        if sent.is_ok() {
+            for _ in 0..100 {
+                if std::fs::read_to_string(&line).is_ok_and(|text| text == expected) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        let _ = Command::new("rex")
+            .args(["--autostart=false", "kill", session])
+            .output();
+        sent?;
+        assert_eq!(std::fs::read_to_string(line)?, expected);
+        Ok(())
+    }
+
     #[test]
     fn notify_once_per_batch_and_recheck_ownership() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
