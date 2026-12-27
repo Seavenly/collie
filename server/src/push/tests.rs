@@ -67,6 +67,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
         attention: Default::default(),
         archive: Default::default(),
         usage: Default::default(),
+        health: Default::default(),
         projects: Default::default(),
         contexts: Default::default(),
         runtime: Default::default(),
@@ -335,4 +336,36 @@ fn relay_retries_preserve_identity_without_exposing_task() {
     );
     assert_eq!(first["expires"], 42 + TTL);
     assert!(!first.to_string().contains("private"));
+}
+
+#[tokio::test]
+async fn health_alerts_only_reach_opted_in_devices() -> Result<()> {
+    let root = state()?;
+    database::initialize(root.path())?;
+    let fake = Fake::default();
+    let (push, mut watch) = Push::open(root.path(), "fixture".into(), fake.clone())?;
+    for enabled in [false, true, false] {
+        let mut body = registration();
+        body["health"] = enabled.into();
+        push.register(body).await?;
+        let before = fake.sent.lock().unwrap().len();
+        let at = now() + 1;
+        push.health_events(&[collie_protocol::health::Kind::Disk], at);
+        watch.health = std::mem::take(&mut *push.health.lock().unwrap());
+        let batch = watch.scan(at)?;
+        push.flush(&mut watch, batch).await;
+        assert_eq!(
+            fake.sent.lock().unwrap().len(),
+            before + usize::from(enabled)
+        );
+        assert!(watch.scan(at + 1)?.is_empty());
+        if enabled {
+            use collie_protocol::health::Kind;
+            watch.health.push((Kind::Disk, at + 2));
+            assert_eq!(watch.scan(at + 2)?.len(), 1);
+            watch.health.push((Kind::DiskRecovered, at + 3));
+            assert!(watch.scan(at + 3)?.is_empty());
+        }
+    }
+    Ok(())
 }

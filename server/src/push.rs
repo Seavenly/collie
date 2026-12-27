@@ -33,6 +33,7 @@ struct Device {
     token: String,
     secret: Zeroizing<[u8; 32]>,
     registered: i64,
+    health: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -60,6 +61,7 @@ pub struct Push {
     // Serialize changes to the same registry without holding SQLite locks
     // during Firebase validation.
     registrations: Mutex<()>,
+    health: std::sync::Mutex<Vec<(collie_protocol::health::Kind, i64)>>,
 }
 
 fn now() -> i64 {
@@ -95,9 +97,17 @@ impl Push {
                 project,
                 sender: Box::new(sender),
                 registrations: Mutex::new(()),
+                health: Default::default(),
             },
             watcher,
         ))
+    }
+
+    pub(crate) fn health_events(&self, changes: &[collie_protocol::health::Kind], at: i64) {
+        if let Ok(mut queue) = self.health.lock() {
+            let room = 32usize.saturating_sub(queue.len());
+            queue.extend(changes.iter().take(room).map(|kind| (kind.clone(), at)));
+        }
     }
 
     async fn deliver(&self, payload: Value) -> Result<Outcome> {
@@ -171,7 +181,8 @@ impl Push {
                     continue;
                 }
             };
-            if now().saturating_sub(at) >= TTL {
+            if now().saturating_sub(at) >= TTL || (pair.1.starts_with("health-") && !device.health)
+            {
                 watch.finish(&pair);
                 continue;
             }
@@ -268,7 +279,13 @@ pub fn start(root: &Path) -> Option<Arc<Push>> {
             let Some(push) = weak.upgrade() else {
                 break;
             };
+            let health = push
+                .health
+                .lock()
+                .map(|mut v| std::mem::take(&mut *v))
+                .unwrap_or_default();
             let Ok((observer, result)) = spawn_blocking(move || {
+                watch.health.extend(health);
                 let batch = watch.scan(now());
                 (watch, batch)
             })

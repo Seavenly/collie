@@ -11,6 +11,7 @@ mod engineering;
 mod epics;
 mod git;
 mod handoffs;
+mod health;
 mod host;
 mod launch;
 mod notes;
@@ -51,6 +52,7 @@ struct Service {
     attention: Arc<database::Reader>,
     archive: Arc<database::Reader>,
     usage: Arc<usage::Reader>,
+    health: Arc<health::Monitor>,
     push: Arc<std::sync::OnceLock<Arc<push::Push>>>,
     projects: Arc<projects::Index>,
     contexts: Arc<diff::Contexts>,
@@ -81,6 +83,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
         attention: Default::default(),
         archive: Default::default(),
         usage: Default::default(),
+        health: Default::default(),
         push: Arc::new(push::start(&root).map(Into::into).unwrap_or_default()),
         projects: Default::default(),
         contexts: Default::default(),
@@ -101,6 +104,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
     terminal::hooks::briefs::start(service.root.clone(), feed.clone());
     today::start(service.clone());
     usage::start(service.clone());
+    health::start(service.root.clone(), &service.health, service.push.clone());
     clipboard::start(service.root.clone());
     waits::start(service.root.clone(), feed.clone(), service.waits.clone());
     Ok(Router::new()
@@ -241,6 +245,14 @@ async fn dispatch(
             | "/v1/worktree"
             | "/v1/worktree/diff") => {
                 return diff::get(&service, path, query, request.headers()).await;
+            }
+            "/v1/health" => {
+                return health::get(
+                    &service,
+                    request.headers(),
+                    request.uri().query().unwrap_or_default(),
+                )
+                .await;
             }
             "/v1/usage" => {
                 return usage::get(&service, request.headers(), request.uri().query()).await;

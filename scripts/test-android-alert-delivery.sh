@@ -95,6 +95,11 @@ fun main() {
     check(state.isCurrent(3, "attention") && state.canPost(serviceRunning = true))
     val remote = "~rx.work-1~done-" + "a".repeat(32) + "-2"
     check(CollieAlertDeliveryState.idPattern.matches(remote))
+    val health = "~rx.work-1~health-disk-1790000000"
+    check(CollieAlertDeliveryState.idPattern.matches(health))
+    check(!CollieAlertDeliveryState.idPattern.matches("health-anything-12"))
+    check(!CollieAlertDeliveryState.isCompletion(health))
+    check(CollieAlertDeliveryState.notificationTag(health) == health)
     check(!CollieAlertDeliveryState.idPattern.matches("~rx.~" + remote))
     check(!CollieAlertDeliveryState.idPattern.matches("~rx.bad/server~" + "a".repeat(32)))
     val both = home(3, "second") + ("work-1" to CollieAlertDeliveryState.Feed(4, "remote", "Office"))

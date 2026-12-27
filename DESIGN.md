@@ -197,6 +197,24 @@ Notifications keeps its heading and Close control in place when filtering or dis
 
 On touch layouts, increase the bell, toast dismissal and notification controls to 44-point targets. In short panes, scroll the filters with the notifications so Close stays visible and each action can scroll fully into view.
 
+### Time-series charts
+
+Give related charts a single range selector and align their plotting areas.
+Use one shared time cursor. A tap or horizontal drag inspects the same instant
+on every plot. Leave vertical swipes to the surrounding scroll view. Support
+Left and Right for keyboard inspection and End to return to current readings.
+Keep the header and plots stationary during inspection. Show the selected
+time once and use the Latest icon to return to live data.
+
+Label the measure and its value together. Put subdued round ticks at the left
+and time endpoints on the first plot. Use theme colors and a readable text
+equivalent for each series. Preserve peaks with a quieter min-to-max stroke
+behind the average. A gap means no readings. Never fill a gap with zero or
+draw a continuous line across it. Reserve warning color for incidents, with
+an accessible dated list that can position the cursor. Keep secondary
+counters and live-only personal details in disclosures. Distinguish stale
+samples from live values without a persistent new workspace status bar.
+
 ## Command and terminals
 
 On wide layouts, keep shells in the sidebar and omit the top tab strip even when Terminals is expanded. Compact layouts may show tabs for a focused shell when space allows. Show the current task and status together in the terminal header. Preserve the active tab, shell ordering, and selection through resizing.

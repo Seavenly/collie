@@ -129,6 +129,7 @@ pub struct Watch {
     version: Option<i64>,
     prune_at: i64,
     pending: HashMap<Pair, Pending>,
+    pub(super) health: Vec<(collie_protocol::health::Kind, i64)>,
 }
 
 impl Watch {
@@ -146,6 +147,7 @@ impl Watch {
             version: None,
             prune_at: 0,
             pending: HashMap::new(),
+            health: Vec::new(),
         };
         watch.scan(now)?;
         Ok(watch)
@@ -160,7 +162,7 @@ impl Watch {
         let version = self
             .db
             .pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?;
-        if Some(version) == self.version && self.pending.is_empty() {
+        if Some(version) == self.version && self.pending.is_empty() && self.health.is_empty() {
             return Ok(vec![]);
         }
         let devices = devices::active(&self.registry, now)?;
@@ -192,15 +194,49 @@ impl Watch {
             self.previous = Some(latest.into_keys().collect());
             self.version = Some(version);
         }
+        for (kind, at) in self.health.drain(..) {
+            use collie_protocol::health::Kind;
+            let (code, recovered) = match kind {
+                Kind::Disk => ("disk", false),
+                Kind::DiskRecovered => ("disk", true),
+                Kind::Memory => ("memory", false),
+                Kind::MemoryRecovered => ("memory", true),
+                Kind::BuildPressure => ("build", false),
+                Kind::BuildRecovered => ("build", true),
+                Kind::Oom => ("oom", false),
+                _ => continue,
+            };
+            let prefix = format!("health-{code}-");
+            if recovered {
+                self.pending.retain(|(_, id), _| !id.starts_with(&prefix));
+                continue;
+            }
+            let id = format!("{prefix}{at}");
+            let title = kind.label();
+            for (binding, _) in devices.iter().filter(|(_, since)| **since <= at) {
+                self.pending.insert(
+                    (binding.clone(), id.clone()),
+                    Pending {
+                        event: Event {
+                            at,
+                            fields: json!({"title":title}),
+                        },
+                        due: now,
+                        attempts: 0,
+                    },
+                );
+            }
+        }
         let mut deliveries = vec![];
         self.pending.retain(|pair, item| {
             let Some(&registered) = devices.get(&pair.0) else {
                 return false;
             };
-            if !self
-                .previous
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&pair.1))
+            if !pair.1.starts_with("health-")
+                && !self
+                    .previous
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&pair.1))
                 || registered > item.event.at
                 || now.saturating_sub(item.event.at) >= TTL
             {

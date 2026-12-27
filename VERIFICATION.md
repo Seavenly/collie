@@ -66,6 +66,45 @@ destination and `artifacts/remove-space/remove-mixed.png` for removal. A stale c
 leave the shell running. Successful removal should archive the conversation,
 stop the shell and allow resume into the same server’s default Space.
 
+## Server health
+
+Use a disposable server and the demo registry. Run the following through
+the build guard after building both binaries.
+
+```sh
+python3 scripts/test-health.py server/target/debug/collie-server
+cargo test --locked --manifest-path server/Cargo.toml --lib health::tests:: -- --ignored --nocapture
+HOME="$captures/home" COLLIE_DEMO=1 COLLIE_SERVER_UI_PROOF=1 target/debug/collie --proof "$captures/servers"
+bash scripts/test-android-alert-delivery.sh
+bash scripts/test-android-push.sh
+```
+
+Check health-desktop.png and health-270, health-390 and health-760 with
+and without selection. All plots share one time axis. A missing interval
+must remain blank, a spike must survive aggregation, and vertical scroll
+must still reach the bottom. Check keyboard selection, a server switch
+while a request is pending, a legacy 404, a dropped connection, app
+backgrounding and manual refresh in Data Saver. With the panel closed
+there should be no periodic health requests. Expand processes, wait for
+two samples and check that other users, arguments and paths stay private.
+
+The ignored replay inserts 31 days of synthetic five-second samples into
+the production SQLite store. It tests expiration and the 721-point bound.
+On the development Linux VM a debug run used 4,739,072 bytes including
+the WAL and returned 721 monthly points in about 33 ms. The compact
+monthly JSON was 97,891 bytes and 26,464 bytes with fast gzip. These are
+fixture measurements, excluding transport overhead. The separate sampler
+benchmark ran 1,000 back-to-back native Linux probes with recording enabled
+and averaged 105 microseconds of elapsed time per tick on the same VM.
+This excludes process listing, queries, scheduling delays and push delivery.
+
+Validate native counters on Apple Silicon and Linux. For device testing use
+two servers, one with direct push and one with personal relay. Opt in on
+one device only, check one notification per sustained incident, expiry,
+recovery, restart and opt-out. Verify the tap opens the matching host and
+leaves completion notifications alone. Use simulated counters to exercise
+thresholds without exhausting a real machine.
+
 ## Native Chat
 
 Run the server workspace suite and the client library tests. With Rex on

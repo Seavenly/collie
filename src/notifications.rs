@@ -63,6 +63,21 @@ fn valid_event_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
+fn health_event(id: &str) -> bool {
+    let Some((kind, at)) = crate::server_id::local(id).rsplit_once('-') else {
+        return false;
+    };
+    matches!(
+        kind,
+        "health-disk" | "health-memory" | "health-oom" | "health-build"
+    ) && !at.is_empty()
+        && at.len() <= 20
+        && at.bytes().all(|b| b.is_ascii_digit())
+        && crate::server_id::server_of(id)
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 pub(crate) fn queue_activation(s: &mut State, tx: &mut Tx, id: String) {
     crate::command_ui::navigation::cancel_workspace_restore(s);
     let timeout = std::time::Duration::from_secs(15);
@@ -106,6 +121,10 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
     if blocked {
         s.notification_activation = Some((id, expires));
         return false;
+    }
+    if health_event(&id) {
+        crate::connection_ui::open_health(s, owner, tx);
+        return true;
     }
     if center::open_activation(s, tx, &id) {
         return true;
@@ -424,6 +443,9 @@ mod tests {
 
     #[test]
     fn event_activation_preserves_valid_server_ids_only() {
+        assert!(super::health_event("~rx.work-1~health-memory-1790000000"));
+        assert!(!super::health_event("health-disk-"));
+        assert!(!super::health_event("health-unknown-1790000000"));
         let id = "a".repeat(32);
         assert!(super::valid_event_id(&id));
         assert!(super::valid_event_id(&crate::server_id::qualify(

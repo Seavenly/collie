@@ -26,6 +26,7 @@ pub(super) enum Page {
     List,
     Updates(Option<String>),
     Details(String),
+    Health(String),
     Server(String),
     Edit(Option<String>),
     Remove(String),
@@ -35,6 +36,7 @@ impl Page {
     pub(super) fn scroll_key(&self) -> &'static str {
         match self {
             Self::Updates(_) => "updates-scroll",
+            Self::Health(_) => "health-scroll",
             Self::Details(_) => "connection-details-scroll",
             Self::List => "server-directory-scroll",
             Self::Server(_) => "server-settings-scroll",
@@ -49,11 +51,17 @@ fn navigate(s: &mut State, page: Page, focus: &str, tx: &mut Tx) {
     if matches!(page, Page::List) {
         view.server_origin = ServerOrigin::Directory;
     }
+    view.health = Default::default();
     view.page = page;
     view.form = None;
     view.error = None;
     view.copy = Default::default();
     tx.focus_when_shown(focus, tx.by_keys());
+}
+
+pub(super) fn health(s: &mut State, id: &str, tx: &mut Tx) {
+    navigate(s, Page::Health(id.into()), "server-back", tx);
+    super::health::refresh(s, tx);
 }
 
 pub(super) fn details(s: &mut State, id: &str, tx: &mut Tx) {
@@ -111,7 +119,7 @@ fn back(s: &mut State, tx: &mut Tx) {
         },
         Page::Edit(Some(id)) | Page::Remove(id) => settings(s, &id.clone(), tx),
         Page::Edit(None) => navigate(s, Page::List, "server-add", tx),
-        Page::Details(id) => settings(s, &id.clone(), tx),
+        Page::Health(id) | Page::Details(id) => settings(s, &id.clone(), tx),
         Page::List if !s.connection_details.from_settings => close(s),
         Page::List => home(s, tx),
     }
@@ -445,6 +453,9 @@ fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
             }
         }));
     }
+    if server.hq {
+        body = body.child(link("server-health", "Health", health));
+    }
     body = body.child(link("server-diagnostics", "Connection details", details));
     if server.enabled && servers::multiple(s) {
         body = body.child(action(
@@ -526,7 +537,9 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let narrow = width < 285.;
     let short = height < 270.;
     let control = if touch { 44. } else { 34. };
-    let dialog_width = (width - if narrow { 8. } else { 24. }).clamp(0., 470.);
+    let health = matches!(view.page, Page::Health(_));
+    let dialog_width =
+        (width - if narrow { 8. } else { 24. }).clamp(0., if health { 820. } else { 470. });
     let pad = if narrow || short { 6. } else { 14. };
     let servers = servers::list(s);
     let find = |id: &str| servers.iter().find(|item| item.id == id);
@@ -634,6 +647,11 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             crate::updates::panel(s, id.as_deref(), touch, dialog_width - 2. * pad),
             None,
         ),
+        Page::Health(id) => (
+            "Server health",
+            super::health::panel(s, id, touch, dialog_width - 2. * pad),
+            None,
+        ),
         Page::Details(id) => {
             let target = id.clone();
             let enabled = servers::is_enabled(s, id);
@@ -684,7 +702,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     };
     let back_page = matches!(
         view.page,
-        Page::Server(_) | Page::Details(_) | Page::Updates(_)
+        Page::Server(_) | Page::Details(_) | Page::Health(_) | Page::Updates(_)
     );
     let header = controls::header_row(narrow || short, touch, back_page)
         .key("server-header")
@@ -696,7 +714,22 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             .key("server-heading")
             .help(heading),
         )
-        .child(controls::close_button("connection-close", touch, |s, _| close(s)));
+        .children(health.then(|| {
+            controls::icon_button(
+                "health-refresh",
+                "Refresh health",
+                if view.health.busy() {
+                    controls::ActionIcon::Refreshing
+                } else {
+                    controls::ActionIcon::Refresh
+                },
+                touch,
+                super::health::refresh,
+            )
+        }))
+        .child(controls::close_button("connection-close", touch, |s, _| {
+            close(s)
+        }));
     let mut overlay = form_overlay("connection-overlay", bounds);
     let margin = if short { 4. } else { 12. };
     let mut limit = (height - margin * 2.).clamp(0., if touch { 830. } else { 660. });

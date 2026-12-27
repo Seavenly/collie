@@ -150,7 +150,7 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
                 CollieNotificationDelivery.clearViewed(manager, (0 until ids.length()).map { ids.getString(it) }.toSet())
             }
             "pushResult" -> push.result(command)
-            "relayChoice" -> {
+            "relayChoice", "healthChoice" -> {
                 push.toggle(feeds, command)
                 syncBackgroundConnection()
             }

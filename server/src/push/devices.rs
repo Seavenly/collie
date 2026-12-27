@@ -36,6 +36,7 @@ impl Device {
             token: token.to_owned(),
             secret,
             registered: now,
+            health: data["health"] == true,
         })
     }
 }
@@ -53,7 +54,8 @@ pub fn init(path: &Path) -> Result<()> {
     open(path)?.execute_batch(
         "CREATE TABLE IF NOT EXISTS devices(
         binding TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, secret BLOB NOT NULL,
-        registered INTEGER NOT NULL, expires INTEGER NOT NULL)",
+        registered INTEGER NOT NULL, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS health_opt_in(binding TEXT PRIMARY KEY)",
     )?;
     Ok(())
 }
@@ -75,6 +77,13 @@ pub fn save(path: &Path, device: &Device) -> Result<()> {
     tx.execute("INSERT INTO devices(binding,token,secret,registered,expires) VALUES(?,?,?,?,?)
         ON CONFLICT(binding) DO UPDATE SET token=excluded.token,secret=excluded.secret,expires=excluded.expires",
         params![device.binding,device.token,&device.secret[..],device.registered,device.registered+LEASE])?;
+    tx.execute(
+        "DELETE FROM health_opt_in WHERE binding NOT IN (SELECT binding FROM devices) OR binding=?",
+        [&device.binding],
+    )?;
+    if device.health {
+        tx.execute("INSERT INTO health_opt_in VALUES(?)", [&device.binding])?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -97,12 +106,13 @@ pub fn active(path: &Path, now: i64) -> Result<HashMap<String, i64>> {
 
 pub fn destination(path: &Path, binding: &str, now: i64) -> Result<Option<Device>> {
     Ok(open(path)?.query_row(
-        "SELECT token,secret,registered FROM devices WHERE binding=? AND expires>? AND length(secret)=32",
+        "SELECT token,secret,registered,binding IN (SELECT binding FROM health_opt_in) FROM devices WHERE binding=? AND expires>? AND length(secret)=32",
         params![binding,now], |row| Ok(Device {
             binding: binding.to_owned(),
             token: row.get(0)?,
             secret: zeroize::Zeroizing::new(row.get(1)?),
             registered: row.get(2)?,
+            health: row.get(3)?,
         })
     ).optional()?)
 }

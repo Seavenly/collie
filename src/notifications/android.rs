@@ -269,7 +269,7 @@ fn register_devices(
                 &item["scope"],
                 json!({"op":"activate","origin":grant["origin"],
                 "epoch":grant["epoch"],"key":key,"binding":binding,"secret":reg["secret"],
-                "project":reg["project"],"token":binding}),
+                "project":reg["project"],"token":binding,"health":reg["health"]==true}),
             )?;
             (activated["registered"] == true && activated["mode"] == "relay").then_some(())
         };
@@ -501,6 +501,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
     let wake = inbox(|inbox| {
         if let Some(id) = event["id"].as_str().filter(|id| {
             super::valid_event_id(id)
+                || super::health_event(id)
                 || super::completion::agent_id(id).is_some()
                 || super::rex_completion::block_id(id).is_some()
         }) {
@@ -534,6 +535,44 @@ pub(crate) fn setup(wake: Waker) {
 
 pub(super) fn channel_settings() {
     dispatch(json!({"op":"channelSettings"}));
+}
+
+pub(crate) fn health_control(s: &State, server: &str) -> Option<El> {
+    if !s.command.desktop_alerts() || !s.desktop_alerts.permission {
+        return None;
+    }
+    let report = serde_json::from_str::<Value>(&s.desktop_alerts.delivery.0).ok()?;
+    let row = report["rows"]
+        .as_array()?
+        .iter()
+        .find(|r| r["id"] == server)?;
+    let enabled = row["health"] == true;
+    if !enabled && row["pushActive"] != true {
+        return None;
+    }
+    let scope = row["scope"].clone();
+    let id = server.to_string();
+    let mut control = rune::col().w_full().child(
+        crate::ui::controls::setting_switch(
+            "health-alerts",
+            "Resource alerts",
+            enabled,
+            move |_, _| dispatch(json!({"op":"healthChoice","id":id,"scope":scope})),
+        )
+        .w_full()
+        .px(5.)
+        .justify_between()
+        .h(44.),
+    );
+    if enabled {
+        let msg = if row["pushActive"] == true {
+            "Low disk space, memory pressure and build throttling."
+        } else {
+            "Waiting for push registration. Check Notifications."
+        };
+        control = control.child(crate::ui::label(msg).w_full().wrap_anywhere());
+    }
+    Some(control)
 }
 
 pub(crate) fn delivery_status(s: &State) -> Option<El> {

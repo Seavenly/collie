@@ -26,6 +26,55 @@ their Collie paths and leaves links at the old ones. Rerunning
 `~/.local/bin/rune-hq` at `collie-hq`. Reports with `rune-review` links still
 open, and `--from-app` repackages a Rune Rex bundle with its settings.
 
+## Server health
+
+Open **Servers → a connected server → Health** to see CPU, memory, disk
+space and build memory when available. Choose 1h, 6h, 24h, 7d or 30d.
+Tap or drag horizontally to compare readings at the same time, or focus a
+plot and use Left and Right. Choose Latest or press End to resume live
+readings. The line shows the average and the lighter vertical strokes show
+the spread. Open Events for restarts, server version changes, pressure and
+recovery. Select an event to inspect its time. Times use the device clock zone.
+
+The server samples every five seconds even when the phone is disconnected.
+The private health.sqlite3 file in the Collie state directory retains five-second
+samples for one hour, 30-second summaries for one day, one-minute summaries
+for seven days and five-minute summaries for 30 days. Each summary preserves
+the lowest, highest and weighted mean reading. The newest half-minute can
+be lost on shutdown. Gaps include downtime. An older server needs an update
+for this view. Data Saver uses manual refresh after the first read.
+
+Open **Top processes** for the five busiest processes belonging to the
+server user. The first reading ranks by resident memory until CPU deltas
+are available. A fully busy core is 100% for a process. Names stay out of
+stored history, alerts and copied diagnostics. **Host details** shows live
+connection state and additional counters. Linux reports available memory.
+On macOS the graph shows free plus inactive memory, which has different
+semantics. Host memory and a Linux build group's limits can differ.
+
+The disk graph uses the filesystem containing Collie Server state. A separate
+local build volume appears when the build cache is on another device. The
+default cache is ~/.cache/collie-build. Set COLLIE_HEALTH_BUILD_DIR in the
+server environment to use another local directory. COLLIE_HEALTH_RESERVE_MIB
+overrides the default 10 GiB reserve detected with ~/.local/bin/collie-build-safe.
+The reserve is advisory. The build guard still checks every build path.
+Linux also checks the user's colliebuild.slice on cgroup v2. Set
+COLLIE_HEALTH_BUILD_GROUP to the local group directory for a different setup.
+
+On Android with active push, enable **Resource alerts** separately for each
+server in Health. The setting starts off. The server reports sustained low
+disk space, Linux memory stalls with low available memory, persistent build
+throttling and observed build group memory kills. Normal high CPU use does
+not trigger alerts. Open a warning to return to the corresponding server.
+
+Disk warnings start below the smaller of 5% free or 2 GiB, or when build
+space falls below 120% of its reserve. Linux memory warnings require both
+less than 5% available memory and at least 5% memory stall time. These
+conditions and repeated build throttling must persist for one minute.
+Two minutes of recovery rearm the warning and cancel pending retries.
+Build group memory kills are reported immediately. Delivery is best effort.
+A stopped server cannot send an outage alert.
+
 ## Check for updates
 
 Open **Settings → Updates** or search Commands for **Check for updates**.

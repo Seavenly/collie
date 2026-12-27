@@ -1,8 +1,9 @@
 mod form;
+mod health;
 mod manager;
 pub(crate) mod setup;
 pub(crate) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
-    if crate::updates::poll(s, tx) {
+    if health::poll(s, tx) || crate::updates::poll(s, tx) {
         return true;
     }
     if s.connection_details.open
@@ -42,6 +43,7 @@ pub(super) struct View {
     server_origin: manager::ServerOrigin,
     device: Option<DeviceActions>,
     page: manager::Page,
+    health: health::View,
     form: Option<Box<form::Form>>,
     error: Option<String>,
 }
@@ -151,6 +153,11 @@ pub(super) fn from_usage(s: &mut State, id: &str, return_focus: Option<String>, 
         s.connection_details.server_origin = manager::ServerOrigin::Usage(return_focus);
         manager::settings(s, id, tx);
     }
+}
+
+pub(crate) fn open_health(s: &mut State, id: &str, tx: &mut Tx) {
+    open(s, tx);
+    manager::health(s, id, tx);
 }
 
 pub(crate) fn from_settings(s: &mut State, tx: &mut Tx) {

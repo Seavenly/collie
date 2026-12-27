@@ -225,6 +225,27 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     )?;
     return_on(rt, "server-settings/mac")?;
     screenshot(rt, &dir.join("servers-settings.png"))?;
+    tap(rt, "server-health")?;
+    screenshot(rt, &dir.join("health-desktop.png"))?;
+    for (w, h) in [(390., 820.), (270., 660.), (760., 840.)] {
+        rt.set_viewport((w, h), 1.);
+        for _ in 0..5 {
+            step(rt);
+        }
+        tap(rt, "health-range-4")?;
+        visible_controls(rt, &["health-range-0", "health-range-4", "health-chart-0"])?;
+        screenshot(rt, &dir.join(format!("health-{w}.png")))?;
+        tap(rt, "health-chart-0")?;
+        visible_controls(rt, &["health-live"])?;
+        screenshot(rt, &dir.join(format!("health-selected-{w}.png")))?;
+        tap(rt, "health-live")?;
+        tap(rt, "health-range-0")?;
+    }
+    rt.set_viewport((1240., 780.), 1.);
+    for _ in 0..5 {
+        step(rt);
+    }
+    tap(rt, "server-back")?;
     let selected = rt.state.snapshot.selected.clone();
     tap(rt, "server-diagnostics")?;
     ensure!(rt.find("connection-field/Terminal").is_none());

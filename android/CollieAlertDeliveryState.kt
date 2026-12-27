@@ -26,7 +26,7 @@ internal class CollieAlertDeliveryState {
             listOf(COMPLETIONS, ACTIVITY).firstOrNull(blocked)
 
         const val LATEST_COMPLETION = "latest-completion"
-        val idPattern = Regex("(?:~rx[.][A-Za-z0-9-]+~)?(?:[0-9a-fA-F]{32}|done-[0-9a-fA-F]{32}-[0-9]{1,20}|rex-done-[0-9a-fA-F-]{36}-[0-9a-fA-F]{16})")
+        val idPattern = Regex("(?:~rx[.][A-Za-z0-9-]+~)?(?:health-(?:disk|memory|oom|build)-[0-9]{1,20}|[0-9a-fA-F]{32}|done-[0-9a-fA-F]{32}-[0-9]{1,20}|rex-done-[0-9a-fA-F-]{36}-[0-9a-fA-F]{16})")
         private fun server(id: String) = if (id.startsWith("~rx.")) id.drop(4).substringBefore('~') else ""
         fun isCompletion(id: String): Boolean {
             val local = id.substringAfterLast('~')

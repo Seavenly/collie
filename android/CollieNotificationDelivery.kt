@@ -21,6 +21,7 @@ import org.json.JSONObject
 internal object CollieNotificationDelivery {
     private const val CHANNEL = CollieAlertDeliveryState.ACTIVITY
     private const val COMPLETIONS = CollieAlertDeliveryState.COMPLETIONS
+    private const val HEALTH = "collie-server-health"
     private const val SCOPE = "dev.collie.alert.scope"
     private const val EVENT = "dev.collie.alert.event"
     internal val idPattern = CollieAlertDeliveryState.idPattern
@@ -46,7 +47,7 @@ internal object CollieNotificationDelivery {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.activeNotifications.filter { item ->
             val scope = item.notification.extras.getString(SCOPE)
-            item.notification.channelId in listOf(CHANNEL, COMPLETIONS) &&
+            item.notification.channelId in listOf(CHANNEL, COMPLETIONS, HEALTH) &&
                 (!enabled || scope == null || scope != state.scope(item.tag.orEmpty()))
         }.forEach { manager.cancel(it.tag, it.id) }
         return true
@@ -94,14 +95,16 @@ internal object CollieNotificationDelivery {
         val completion = CollieAlertDeliveryState.isCompletion(id)
         val manager = app.getSystemService(NotificationManager::class.java)
         if (!permission(manager)) return
-        val channel = if (completion) COMPLETIONS else CHANNEL
+        val health = id.substringAfterLast('~').startsWith("health-")
+        val channel = if (health) HEALTH else if (completion) COMPLETIONS else CHANNEL
         val intent = Intent(app, CollieActivity::class.java)
             .setData(Uri.parse("collie-alert://attention/$id?scope=$scope"))
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pending = PendingIntent.getActivity(app, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.createNotificationChannel(
-            if (completion) NotificationChannel(COMPLETIONS, "Agent completions", NotificationManager.IMPORTANCE_HIGH)
+            if (health) NotificationChannel(HEALTH, "Server health", NotificationManager.IMPORTANCE_DEFAULT)
+            else if (completion) NotificationChannel(COMPLETIONS, "Agent completions", NotificationManager.IMPORTANCE_HIGH)
             else NotificationChannel(CHANNEL, "Agent activity", NotificationManager.IMPORTANCE_DEFAULT)
         )
         val title = if (completion) fullTitle.substringBefore(" · ") else fullTitle
@@ -117,6 +120,9 @@ internal object CollieNotificationDelivery {
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (health) notification.setTimeoutAfter(600_000L)
+            .setPublicVersion(Notification.Builder(app, channel)
+                .setSmallIcon(smallIcon(app)).setContentTitle("Server health").build())
         if (serverLabel.isNotBlank()) notification.setSubText(serverLabel)
         val reply = preview?.optString("reply").orEmpty()
         if (completion && reply.isNotBlank()) {
@@ -175,7 +181,7 @@ internal object CollieNotificationDelivery {
 
     private fun clear(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.activeNotifications.filter { it.notification.channelId in listOf(CHANNEL, COMPLETIONS) }
+        manager.activeNotifications.filter { it.notification.channelId in listOf(CHANNEL, COMPLETIONS, HEALTH) }
             .forEach { manager.cancel(it.tag, it.id) }
     }
 }

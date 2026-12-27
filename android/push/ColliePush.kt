@@ -40,6 +40,7 @@ internal class ColliePush(
     private fun deliveryMode(device: JSONObject) =
         if (device.optBoolean("relayed") || device.optString("homeScope").isNotEmpty()) "relay" else "direct"
 
+    private fun health(feed: JSONObject) = app.store().getBoolean("health." + scope(feed), false)
     private fun choice(feed: JSONObject) = "relay." + scope(feed)
     private fun opted(feed: JSONObject) = app.store().getString(choice(feed), "").orEmpty()
 
@@ -59,6 +60,7 @@ internal class ColliePush(
             rows.put(JSONObject().put("id", id).put("scope", scope(feed))
                 .put("name", feed.optString("label").ifBlank { if (id.isEmpty()) "Home" else "Server" })
                 .put("mode", mode).put("selected", selected)
+                .put("health", health(feed)).put("pushActive", statuses.has(id))
                 .put("choice", CollieAlertDeliveryState.offerRelay(id.isEmpty(), selected, home,
                     feed.optBoolean("hq"), request.isNotEmpty(), statuses.has(id))))
         }
@@ -88,7 +90,15 @@ internal class ColliePush(
     fun toggle(feeds: JSONObject, command: JSONObject) {
         val id = command.getString("id")
         val feed = feeds.optJSONObject(id) ?: return
-        if (id.isEmpty() || scope(feed) != command.getString("scope")) return
+        if (scope(feed) != command.getString("scope")) return
+        if (command.optString("op") == "healthChoice") {
+            if (!statuses.has(id) && !health(feed)) return
+            app.store().edit().putBoolean("health." + scope(feed), !health(feed))
+                .putBoolean("refresh", true).apply()
+            current = ""
+            return
+        }
+        if (id.isEmpty()) return
         val edit = app.store().edit()
         if (opted(feed).isNotEmpty()) edit.remove(choice(feed))
         else {
@@ -200,6 +210,7 @@ internal class ColliePush(
                     val device = stored.getJSONObject(server)
                     val registrar = device.optString("homeScope")
                     val registration = JSONObject(pushRegistration(device::getString, task.result, project))
+                        .put("health", health(device))
                     registrations.put(server, JSONObject().put("scope", scope(device))
                         .put("relay", registrar.isNotEmpty()).put("homeScope", registrar).put("registration", registration))
                 }
@@ -262,6 +273,8 @@ class CollieMessaging : FirebaseMessagingService() {
             val payload = JSONObject(decryptPush(binding, device.getString("secret").decode(), sealed))
             require(System.currentTimeMillis() / 1000 - payload.getLong("at") in -60L..600L)
             val local = payload.getString("id")
+            if (local.startsWith("health-") &&
+                !store().getBoolean("health." + device.getString("scope"), false)) return
             val id = if (server.isEmpty()) local else "~rx.$server~$local"
             require('~' !in local && CollieNotificationDelivery.idPattern.matches(id))
             val active = devices().optJSONObject(server) ?: return
