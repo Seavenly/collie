@@ -825,9 +825,11 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             );
         }
     }
-    if count == 0 && c.error.is_none() {
+    if count == 0 && c.error.is_none() && c.outbox.is_empty() {
         list = list.child(
-            ui::label(if c.pending.is_some() {
+            ui::label(if c.generation == PENDING_GENERATION {
+                "No messages yet"
+            } else if c.pending.is_some() {
                 "Reading conversation…"
             } else {
                 "No messages in this part of the conversation"

@@ -160,12 +160,40 @@ for provider in ("claude", "codex"):
             "message": {"content": [{"type": "text", "text": "Hello"}]},
         }
     source.parent.mkdir(parents=True)
+    if provider == "claude":
+        empty = read(task, compact=True)
+        assert not empty["entries"] and empty["end"] == empty["source_end"] == 0
+        assert len(empty["generation"]) == 24
+        poll = f"?generation={empty['generation']}&after=0"
+        source.touch()
+        assert read(task, poll, wait=True) == empty
+        read(task, "?index=prompts", status=404)
+        read(task, "?generation=" + "1" * 24 + "&after=0", status=404)
+        source.write_text(json.dumps(dict(header, sessionId=str(uuid.uuid4()))) + "\n")
+        read(task, status=404)
+        source.unlink()
+        db.execute("UPDATE agent_sessions SET archived_at=unixepoch() WHERE id=?", (task,))
+        db.commit()
+        read(task, status=404)
+        db.execute("UPDATE agent_sessions SET archived_at=NULL WHERE id=?", (task,))
+        # UserPromptSubmit can arrive before Claude flushes the first record.
+        db.execute("INSERT INTO agent_activity VALUES(?, 'working', NULL, 1, unixepoch())", (task,))
+        db.commit()
+        assert read(task, poll) == empty
+        db.execute("UPDATE agent_activity SET phase='done', revision=2 WHERE agent=?", (task,))
+        db.commit()
+        read(task, status=404)
+    else:
+        read(task, status=404)
     source.write_text(
         "".join(json.dumps(row) + "\n" for row in (header, hidden, message))
     )
     read(task, auth="wrong", status=404)
     read(task, "?path=/tmp/test", status=400)
     first = read(task)
+    if provider == "claude":
+        assert first["generation"] != empty["generation"]
+        assert read(task, poll) == first
     assert first["entries"][-1]["text"] == "Hello"
     query = f"?generation={first['generation']}&after={first['end']}"
     with source.open("a") as stream:

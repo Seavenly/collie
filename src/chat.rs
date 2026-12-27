@@ -28,7 +28,7 @@ use collie::{
     backend::Target,
     hq::{self, AgentPhase},
 };
-use collie_protocol::chat::{Entry, Page};
+use collie_protocol::chat::{Entry, PENDING_GENERATION, Page};
 use rune::{TextEdit, Tx};
 use std::{
     collections::HashSet,
@@ -378,7 +378,8 @@ impl Chat {
             self.ack = None;
             self.reply_to = None;
             self.confirmed_replies.clear();
-            if !self.generation.is_empty() {
+            // The first real transcript can acknowledge a send made on the empty page.
+            if !self.generation.is_empty() && self.generation != PENDING_GENERATION {
                 self.outbox.clear();
             }
             self.attached.clear();
