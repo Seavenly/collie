@@ -103,12 +103,21 @@ Use a clean main checkout synced with origin. Run the coordinator through
 Use GitHub Actions unless the user explicitly asks for a local build.
 
 ```sh
-./scripts/release.sh all --dry-run
+./scripts/release.sh --dry-run
+./scripts/release.sh
 ./scripts/release.sh android --preview
 ./scripts/release.sh desktop --patch
 ./scripts/release.sh server --minor
 ./scripts/release.sh all --patch
 ```
+
+With no component (or with `auto`), the coordinator checks committed changes
+since each component’s latest published stable release. Preview mode also
+considers published previews. Shared client changes select desktop and Android.
+Protocol changes select all three. Unknown inputs conservatively select all
+three, and documentation or test changes alone do not trigger a release.
+Use `--dry-run` to see the reasons and `--help` for overrides. If a newer tag
+is unpublished, check the existing run before retrying.
 
 The coordinator atomically pushes the version commit and independent tags.
 A competing cut fails the push and must start from the updated main.

@@ -2,7 +2,7 @@
 
 See [GitHub releases](docs/releases.md) for prebuilt downloads, local Mac
 signing, updates and rollback. [Cut a release](docs/releases.md#cut-a-release)
-with `./scripts/release.sh COMPONENT --patch`. Add `--dry-run` to see the tags first.
+with `./scripts/release.sh`. Add `--dry-run` to see affected components or `--help` for overrides.
 
 A native workspace for managing Rex terminals, responding to agents, and
 reading task reports. The interface and terminal grid run on the client. Rex keeps the

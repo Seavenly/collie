@@ -45,6 +45,90 @@ class CutRelease(unittest.TestCase):
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
             os.environ.pop(key, None)
 
+    def test_auto_release_inputs(self):
+        for path, expected in {
+            "src/main.rs": {"desktop"}, "src/updates/desktop.rs": {"desktop"},
+            "android/CollieUpdates.kt": {"android"}, "src/ssh/android.rs": {"android"},
+            "src/chat/view.rs": {"android", "desktop"}, "scripts/client-update.py": {"android", "desktop"},
+            "server/src/lib.rs": {"server"}, "skills/collie/SKILL.md": {"server"},
+            "scripts/install-server.py": {"server"}, "server/protocol/src/lib.rs": set(cut.release_plan.COMPONENTS),
+            "unknown/input": set(cut.release_plan.COMPONENTS), "docs/releases.md": set(),
+            "scripts/test-release.py": set(), "src/proof/gallery.rs": set(),
+        }.items():
+            with self.subTest(path=path):
+                self.assertEqual(set(cut.release_plan.affected(path)), expected)
+
+    def test_auto_compares_committed_changes_against_each_publication(self):
+        def git(*args):
+            return cut.read("git", *args)
+
+        def commit(path, text):
+            file = Path(path)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+            git("add", str(file))
+            git("commit", "-m", path)
+
+        git("init", "-q", "-b", "main")
+        Path("android").mkdir()
+        cut.ANDROID.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                               'android:versionName="1.0.0" android:versionCode="12"/>')
+        git("add", str(cut.ANDROID))
+        commit("Cargo.toml", '[package]\nname="collie"\nversion="1.0.0"')
+        commit("Cargo.lock", '[[package]]\nname="collie"\nversion="1.0.0"')
+        commit("server/Cargo.toml", '[package]\nname="collie-server"\nversion="1.0.0"')
+        tags = []
+
+        def publish(tag):
+            git("tag", tag)
+            tags.append(cut.json.dumps(dict(tag_name=tag, prerelease="-preview." in tag)))
+
+        def plan(*args):
+            real = cut.read
+
+            def read(*cmd):
+                if cmd[:2] == ("gh", "api"):
+                    return "\n".join(tags)
+                return real(*cmd)
+            with patch.object(sys, "argv", ["release.sh", "--dry-run", *args]), \
+                    patch.object(cut, "read", side_effect=read), redirect_stdout(io.StringIO()) as output:
+                cut.main()
+            return output.getvalue()
+
+        for name in cut.release_plan.COMPONENTS:
+            publish(name + "-v1.0.0")
+        commit("README.md", "Documentation")
+        self.assertIn("No release needed", plan())
+        with patch.object(sys, "argv", ["release.sh"]), patch.object(cut, "check_checkout"), \
+                patch.object(cut.release_plan, "select", return_value=[]) as select, patch.object(cut, "run") as run:
+            cut.main()
+            select.assert_called_once_with(cut.REPO, False, cut.read)
+            run.assert_not_called()
+        commit("src/client.rs", "shared")
+        commit("server/src/lib.rs", "server")
+        self.assertIn("desktop-v1.0.1, server-v1.0.1, android-v1.0.1", plan())
+        publish("desktop-v1.0.1")
+        self.assertIn("CI Planned server-v1.0.1, android-v1.0.1", plan())
+        publish("server-v1.0.1")
+        commit(str(cut.ANDROID), cut.ANDROID.read_text().replace("1.0.0", "1.0.1"))
+        publish("android-v1.0.1-preview.1")
+        self.assertIn("No release needed", plan("--preview"))
+        self.assertIn("CI Planned android-v1.0.2", plan())
+        commit(str(cut.ANDROID), cut.ANDROID.read_text().replace("1.0.1", "1.0.2"))
+        publish("android-v1.0.2")
+        commit("Cargo.toml", '[package]\nname="collie"\nversion="1.0.2"')
+        commit("Cargo.lock", '[[package]]\nname="collie"\nversion="1.0.2"')
+        publish("desktop-v1.0.2")
+        cut.ANDROID.write_text("uncommitted")
+        self.assertIn("No release needed", plan())
+        commit("Cargo.toml", '[package]\nname="collie"\nversion="1.0.2"\nedition="2024"')
+        self.assertIn("CI Planned desktop-v1.0.3, android-v1.0.3", plan())
+        self.assertIn("CI Planned server-v1.0.1", plan("server"))
+        self.assertIn("CI Planned desktop-v1.0.3, android-v1.0.3", plan("auto"))
+        git("tag", "desktop-v1.0.3")
+        with self.assertRaisesRegex(SystemExit, "tagged but unpublished"):
+            plan()
+
     def test_android_publishes_both_transports(self):
         apk = Path("collie-android-1.0.0-arm64-v8a.apk")
         apk.write_bytes(b"signed APK" * 1000)

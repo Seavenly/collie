@@ -14,6 +14,8 @@ import tempfile
 import tomllib
 from xml.etree import ElementTree
 
+import release_plan
+
 REPO = "Seavenly/collie"
 CARGO = {"desktop": Path("Cargo.toml"), "server": Path("server/Cargo.toml")}
 ANDROID = Path("android/AndroidManifest.xml")
@@ -29,10 +31,12 @@ def read(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def version(component):
+def version(component, *, committed=False):
+    path = ANDROID if component == "android" else CARGO[component]
+    text = read("git", "show", f"HEAD:{path}") if committed else path.read_text()
     if component == "android":
-        return ElementTree.parse(ANDROID).getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"]
-    return tomllib.loads(CARGO[component].read_text())["package"]["version"]
+        return ElementTree.fromstring(text).attrib["{http://schemas.android.com/apk/res/android}versionName"]
+    return tomllib.loads(text)["package"]["version"]
 
 
 def bump(current, part):
@@ -201,13 +205,30 @@ def check_checkout():
 
 
 def release(args):
-    names = [*CARGO, "android"] if args.component == "all" else [args.component]
-    versions = {name: version(name) if args.resume else bump(version(name), args.part) for name in names}
+    if not args.dry_run:
+        check_checkout()
+    auto = args.component == "auto"
+    if auto and args.resume:
+        here = read("git", "tag", "--points-at", "HEAD").splitlines()
+        names = [name for name in release_plan.COMPONENTS if any(
+            tag.startswith(name + "-v") and release_plan.TAG.fullmatch(tag)
+            and ("-preview." in tag) == args.preview for tag in here)]
+        if not names:
+            raise ValueError("No release tags at HEAD for the selected channel")
+    elif auto:
+        names = release_plan.select(REPO, args.preview, read)
+        if not names:
+            print("No release needed.")
+            return
+    else:
+        names = release_plan.COMPONENTS if args.component == "all" else [args.component]
+    versions = {name: version(name, committed=auto and args.dry_run) for name in names}
+    if not args.resume:
+        versions = {name: bump(v, args.part) for name, v in versions.items()}
     tags = {name: f"{name}-v{v}" + ("-preview.1" if args.preview else "") for name, v in versions.items()}
     print("Local" if args.local else "CI", "Planned" if args.dry_run else "Resume" if args.resume else "Cut", ", ".join(tags.values()), flush=True)
     if args.dry_run:
         return
-    check_checkout()
     if args.resume:
         here = read("git", "tag", "--points-at", "HEAD").splitlines()
         if not all(tag in here for tag in tags.values()):
@@ -255,18 +276,24 @@ def release(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("component", choices=[*CARGO, "android", "all"])
+    parser = argparse.ArgumentParser(prog="./scripts/release.sh", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples:\n  ./scripts/release.sh --dry-run\n  ./scripts/release.sh\n  ./scripts/release.sh android")
+    parser.add_argument("component", nargs="?", default="auto", choices=["auto", *release_plan.COMPONENTS, "all"],
+        help="auto (default) compares committed HEAD with each component’s latest published GitHub release. "
+             "Shared client changes select desktop and Android, protocol changes select all three. "
+             "Docs and tests alone need no release. Unpublished newer tags stop auto selection. Name a component or all to force selection.")
     group = parser.add_mutually_exclusive_group()
     for part in ("patch", "minor", "major"):
-        group.add_argument("--" + part, action="store_const", const=part, dest="part")
+        group.add_argument("--" + part, action="store_const", const=part, dest="part",
+                           help=f"bump {part} version" + (" (default)" if part == "patch" else ""))
     group.add_argument("--resume", action="store_true", help="retry unpublished tags at HEAD")
     builder = parser.add_mutually_exclusive_group()
     builder.add_argument("--local", action="store_true", help="Build on this host and publish only its targets")
     builder.add_argument("--ci", action="store_false", dest="local", help="Dispatch hosted releases (default)")
     parser.set_defaults(part="patch", local=False)
-    parser.add_argument("--preview", action="store_true", help="prerelease only, no Android feed update")
-    parser.add_argument("--dry-run", action="store_true", help="print planned tags without changing anything")
+    parser.add_argument("--preview", action="store_true", help="include previews in auto comparisons and publish prereleases")
+    parser.add_argument("--dry-run", action="store_true", help="show selection and planned tags without building or publishing")
     try:
         release(parser.parse_args())
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError) as error:
