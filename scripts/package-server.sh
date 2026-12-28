@@ -20,7 +20,7 @@ mkdir "$tmp/source" "$tmp/$name"
 
 # Snapshot both sides of the launcher contract. Never copy a live install,
 # untracked helper modules, credentials or workspace files into the archive.
-git archive "$commit" -- server skills/collie scripts/install-server.py scripts/collie_service.py \
+git archive "$commit" -- server workflows skills/workflow skills/collie scripts/install-server.py scripts/collie_service.py \
   scripts/collie-hq.service scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
   scripts/test-install-server.py | tar -xf - -C "$tmp/source"
 
