@@ -3015,6 +3015,8 @@ def attention(root, db, background, *, live=False):
                        default_note=hq_wait.is_default_note(row["note"], row["pr"], row["condition"]),
                        link_title=row["link_title"] or (hq_task_links.default_label(row["link"])
                                                         if row["link"] else None),
+                       # When the agent set it, so a wait set during its current turn reads as waiting.
+                       set_at=hq_wait.set_at(row["id"]),
                        **hq_wait.presentation(row))
                   for row in db.execute("""
             SELECT w.id, w.session, w.block, w.note, w.until, w.pr, w.condition, w.result, w.watch_error,

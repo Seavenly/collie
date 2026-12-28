@@ -18,7 +18,7 @@ jiff = "0.2"
 libc = "0.2"
 sha2 = "0.10"
 url = "2"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v7"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json"] }
 collie-protocol = { path = "protocol" }
 hyper = { version = "1", features = ["client", "http1"] }

@@ -847,6 +847,42 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         rt.find("chat-tool/10/0").is_some()
             && rt.state.chat.as_ref().unwrap().expanded.contains(&(10, 0))
     );
+    // A Codex task that set its wait in this turn and keeps polling inside the turn waits, as a
+    // Claude task that ends its turn does. A newer turn, such as a new message, is work again.
+    rt.set_viewport((1380., 760.), 1.);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let poll: collie::hq::Wait = serde_json::from_value(serde_json::json!({
+        "id":"poll","session":target.session,"block":target.block,"note":"Activity on #7",
+        "until":0,"ready":false,"pr":null,"condition":null,"result":null,"watch_error":null,
+        "set_at":now}))?;
+    let saved_agent = rt.state.attention.agents.iter().find(|a| a.id == "chat-demo").cloned()
+        .context("Demo agent")?;
+    ensure!(saved_agent.provider == collie::hq::Provider::Codex, "The demo task should be Codex");
+    let shown = |rt: &rune::Runtime<State>, text: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(text));
+    for (turn, waiting) in [(now - 60, true), (now + 60, false)] {
+        let poll = poll.clone();
+        rt.update(move |s, _| {
+            let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+            agent.phase = collie::hq::AgentPhase::Working;
+            agent.phase_changed_at = Some(turn);
+            s.attention.waits.retain(|w| w.id != "poll");
+            s.attention.waits.push(poll);
+        });
+        for _ in 0..4 { step(&mut rt); }
+        ensure!(shown(&rt, "Waiting on") == waiting && (!waiting || shown(&rt, "Activity on #7"))
+            && shown(&rt, "Working") != waiting,
+            "A wait set in the current turn should show the task as waiting, and a newer turn as working");
+        if waiting {
+            screenshot(&mut rt, &dir.join("chat-polling-wait.png"))?;
+        }
+    }
+    rt.update(move |s, _| {
+        s.attention.waits.retain(|w| w.id != "poll");
+        if let Some(agent) = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo") {
+            *agent = saved_agent;
+        }
+    });
+    for _ in 0..4 { step(&mut rt); }
     rt.set_viewport((390., 760.), 1.);
     let structured = serde_json::from_value(serde_json::json!({
         "id":"chat-choice","agent":"chat-demo","session":target.session,"block":target.block,
