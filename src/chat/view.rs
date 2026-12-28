@@ -495,6 +495,33 @@ fn outgoing(mut list: El, c: &Chat) -> El {
     list
 }
 
+thread_local! {
+    static ROW_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Transcript rows built so far, for the proof that typing reuses them.
+pub(super) fn row_builds() -> u64 {
+    ROW_BUILDS.get()
+}
+
+fn building() {
+    ROW_BUILDS.set(ROW_BUILDS.get() + 1);
+}
+
+/// Transcript records never change once written, so a cached row is named by
+/// its records' positions. Lengths and flags still catch a record replaced
+/// in place.
+fn stamp<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    for e in entries {
+        (e.offset, e.index, e.kind as u8, e.title.len(), e.text.len(), e.time.len(), e.call.len())
+            .hash(&mut hash);
+        (e.failed, e.images, e.recorded, e.preview).hash(&mut hash);
+    }
+    hash.finish()
+}
+
 pub(crate) fn body(s: &State, touch: bool) -> El {
     let c = s.chat.as_ref().unwrap();
     if c.launching {
@@ -593,6 +620,13 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             }),
         );
     }
+    // Typing, hovering and the composer rebuild the view without touching the
+    // transcript. Reuse each row until its records or what it shows changes.
+    let scope = rune::memo::digest(&(
+        (&c.owner, &c.generation, c.archive, &c.target),
+        (touch, c.column_width.to_bits(), crate::theme::active(), crate::polling::current().saver),
+        (a.provider.name(), &a.cwd),
+    ));
     let results = tools(c);
     let calls: HashSet<_> = c
         .entries
@@ -634,7 +668,14 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                     c.groups.contains(&key) || c.expanded.contains(&key)
                 });
                 collapsed = !open;
-                list = list.child(activity::group(batch, open, touch));
+                list = list.child(rune::memo(
+                    format!("chat-group/{}/{}", batch[0].offset, batch[0].index),
+                    (scope, open, stamp(batch.iter().copied())),
+                    || {
+                        building();
+                        activity::group(batch, open, touch)
+                    },
+                ));
                 count += 1;
             }
         }
@@ -646,7 +687,21 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .copied()
             .filter(|_| e.kind != Kind::Result);
         let item = match e.kind {
-            Kind::User | Kind::Assistant | Kind::Progress => jumps::track(message(c, e, a, touch, &view), c, e),
+            Kind::User | Kind::Assistant | Kind::Progress => {
+                let key = Some((e.offset, e.index));
+                let attached = c.attached.iter().find(|(k, _)| Some(*k) == key).map(|(_, images)| {
+                    images.iter().map(|i| (i.path.as_str(), i.pixels.is_some())).collect::<Vec<_>>()
+                });
+                let marks = (c.ack == key, jumps::marks(c, e));
+                rune::memo(
+                    format!("chat-message/{}/{}", e.offset, e.index),
+                    (scope, stamp([e]), marks, images::stamp(c, e.offset), attached),
+                    || {
+                        building();
+                        jumps::track(message(c, e, a, touch, &view), c, e)
+                    },
+                )
+            }
             Kind::Notice if e.title == "Conversation compacted" => {
                 compaction().key(format!("chat-notice/{}/{}", e.offset, e.index))
             }
@@ -662,13 +717,19 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 {
                     continue;
                 }
-                activity::card(
-                    c,
-                    e,
-                    output,
-                    c.expanded.contains(&(e.offset, e.index)),
-                    touch,
-                )
+                if c.expanded.contains(&(e.offset, e.index)) {
+                    // An open card follows its paged detail, so build it each time.
+                    activity::card(c, e, output, true, touch)
+                } else {
+                    rune::memo(
+                        format!("chat-activity/{}/{}", e.offset, e.index),
+                        (scope, stamp(std::iter::once(e).chain(output))),
+                        || {
+                            building();
+                            activity::card(c, e, output, false, touch)
+                        },
+                    )
+                }
             }
         };
         count += 1;
@@ -733,10 +794,15 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .chain(output)
             .filter(|entry| entry.images > 0 && entry.kind != Kind::User)
         {
-            list = list.child(
-                images::view(c, source, touch)
-                    .key(format!("chat-images/{}/{}", source.offset, source.index)),
-            );
+            list = list.child(rune::memo(
+                format!("chat-images/{}/{}", source.offset, source.index),
+                (scope, stamp([source]), images::stamp(c, source.offset)),
+                || {
+                    building();
+                    images::view(c, source, touch)
+                        .key(format!("chat-images/{}/{}", source.offset, source.index))
+                },
+            ));
         }
     }
     if count == 0 && c.error.is_none() && c.outbox.is_empty() {

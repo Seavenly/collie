@@ -50,6 +50,12 @@ impl Jumps {
     }
 }
 
+/// Which jump destinations `track` observes on this row.
+pub(super) fn marks(c: &Chat, e: &Entry) -> (bool, bool) {
+    let key = Some((e.offset, e.index));
+    (key == c.jumps.prompt.key, key == c.jumps.answer.key)
+}
+
 pub(super) fn track(item: El, c: &Chat, e: &Entry) -> El {
     let key = Some((e.offset, e.index));
     let prompt = e.kind == Kind::User;

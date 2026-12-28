@@ -202,8 +202,24 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         tx.scroll_to_bottom_instant(LOG);
     });
     for _ in 0..8 { step(&mut rt); }
+    // Typing in the composer must reuse every transcript row.
+    tap(&mut rt, "compact-terminal-input")?;
+    step(&mut rt);
+    let draft = rt.state.compact_drafts[&target].clone();
+    let built = view::row_builds();
+    for _ in 0..5 {
+        rt.key(rune::Key::Text("a".into()).into());
+        step(&mut rt);
+    }
+    ensure!(rt.state.compact_drafts[&target].text.ends_with("aaaaa"), "Typing reached the draft");
+    ensure!(view::row_builds() == built, "Typing rebuilt {} transcript rows", view::row_builds() - built);
+    rt.update(|s, _| {
+        s.compact_drafts.insert(target.clone(), draft);
+    });
+    step(&mut rt);
     let original_theme = rt.state.command.interface_theme();
     let original_entries = rt.state.chat.as_ref().unwrap().entries.clone();
+    let mut natural = None;
     for (width, count) in [(412., 1u8), (412., 3), (412., 5), (256., 8), (1380., 3)] {
         rt.set_viewport((width, 820.), 1.);
         rt.update(|s, tx| {

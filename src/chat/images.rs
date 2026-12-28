@@ -330,6 +330,15 @@ pub(super) fn thumbnail(
     button.min_w(48.).shrink_by(0.)
 }
 
+/// Which of a record's thumbnails a build would show or request: loaded,
+/// or already settled in the cache. A cached transcript row rebuilds when
+/// either changes.
+pub(super) fn stamp(c: &Chat, offset: u64) -> u64 {
+    c.thumbnails.cache.iter().filter(|((at, i), _)| *at == offset && *i < 32).fold(0, |bits, ((_, i), pixels)| {
+        bits | (u64::from(pixels.is_some()) << (2 * i)) | (1 << (2 * i + 1))
+    })
+}
+
 pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
     let mut strip = attachments::preview_row();
     let offset = e.offset;
