@@ -293,8 +293,8 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     if s.hq_worker.as_ref().is_some_and(|w| w.supports_workflows(w.primary_server())) {
         commands.push(command(
             "workflows",
-            "Workflows",
-            "review run profiles Claude Codex",
+            if s.hq_worker.as_ref().is_some_and(|w|w.supports_flock(w.primary_server())){"Flock"}else{"Workflows"},
+            "workflows review run profiles Claude Codex feature epic",
             crate::workflows_ui::open,
         ));
     }

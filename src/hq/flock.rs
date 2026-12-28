@@ -1,0 +1,273 @@
+//! Local Chat commands. Parse into an editable preview, never shell text.
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value as V, json};
+
+pub const COMMANDS: [(&str, &str); 4] = [
+    ("flock", "Open Flock in Collie"),
+    ("flock-review", "Review a pull request"),
+    ("flock-feature", "Build a feature in a new worktree"),
+    ("flock-epic", "Plan and run an epic"),
+];
+
+fn words(s: &str) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    let mut started = false;
+    for ch in s.chars() {
+        if escaped {
+            word.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            started = true;
+            continue;
+        }
+        if let Some(mark) = quote {
+            if ch == mark {
+                quote = None;
+            } else {
+                word.push(ch)
+            }
+        } else if matches!(ch, '\'' | '"') && word.is_empty() {
+            quote = Some(ch);
+            started = true
+        } else if ch.is_whitespace() {
+            if started {
+                args.push(std::mem::take(&mut word));
+                started = false
+            }
+        } else {
+            word.push(ch);
+            started = true;
+        }
+    }
+    ensure!(
+        quote.is_none() && !escaped,
+        "Finish the quoted text or escape."
+    );
+    if started {
+        args.push(word)
+    }
+    Ok(args)
+}
+pub fn command(text: &str) -> Option<&'static str> {
+    let head = text.split_whitespace().next()?.strip_prefix('/')?;
+    if head == "collie-workflows" {
+        return Some("flock");
+    }
+    COMMANDS.iter().find(|v| v.0 == head).map(|v| v.0)
+}
+
+pub fn parse(text: &str, cwd: &str) -> Result<V> {
+    let name = command(text).context("Unknown Flock command")?;
+    let mut tokens = words(text)?.into_iter().skip(1).peekable();
+    let mut kind = name.strip_prefix("flock-").unwrap_or("");
+    if kind.is_empty() {
+        if let Some(next) = tokens.peek() {
+            kind = match next.as_str() {
+                "review" => "review",
+                "feature" => "feature",
+                "epic" => "epic",
+                "help" | "--help" => return Ok(json!({"help":true})),
+                _ => bail!("Choose review, feature or epic."),
+            };
+            tokens.next();
+        } else {
+            return Ok(json!({}));
+        }
+    }
+    let mut q = json!({"kind":kind});
+    if kind != "review" {
+        q["repo"] = json!(cwd)
+    }
+    if kind == "review" {
+        q["program"] = json!("full");
+        q["review"] = json!({})
+    }
+    let mut args = vec![];
+    while let Some(token) = tokens.next() {
+        if token == "--" {
+            args.extend(tokens);
+            break;
+        }
+        if token == "--help" || token == "help" && args.is_empty() {
+            q["help"] = json!(true);
+            continue;
+        }
+        let Some(option) = token.strip_prefix("--") else {
+            args.push(token);
+            continue;
+        };
+        let (flag, inline) = option
+            .split_once('=')
+            .map_or((option, None), |(a, b)| (a, Some(b)));
+        let mut take = || -> Result<String> {
+            let value = inline
+                .map(str::to_owned)
+                .or_else(|| tokens.next())
+                .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                .with_context(|| format!("Supply a value for --{flag}"))?;
+            Ok(value)
+        };
+        let key = flag.replace('-', "_");
+        let key = key.as_str();
+        let checked = || -> Result<V> {
+            ensure!(inline.is_none(), "Use --{flag} without a value");
+            Ok(json!(true))
+        };
+        match (kind, flag) {
+            (_, "profile" | "repo") => q[key] = json!(take()?),
+            ("review", "depth") => {
+                let v = take()?;
+                ensure!(
+                    matches!(v.as_str(), "quick" | "full"),
+                    "Depth must be quick or full"
+                );
+                q["program"] = json!(v);
+            }
+            ("review", "focus") => q[key] = json!(take()?),
+            ("review", "since-last-review") => q["delta"] = checked()?,
+            ("review", "urgency" | "page" | "at-base" | "at-head") => {
+                q["review"][key] = json!(take()?)
+            }
+            ("review", "max-comments") => q["review"][key] = json!(take()?.parse::<u32>()?),
+            (
+                "review",
+                "prepare-draft" | "no-ledger" | "no-page-check" | "no-audit" | "no-codex"
+                | "allow-closed",
+            ) => q["review"][key] = checked()?,
+            ("review", "lenses") => {
+                q["review"][key] = json!(take()?.split(',').collect::<Vec<_>>())
+            }
+            ("feature", "story" | "base" | "review-only") | ("epic", "done" | "codex-effort") => {
+                q[key] = json!(take()?)
+            }
+            ("feature", "grill" | "gated" | "jira")
+            | (
+                "epic",
+                "stack" | "unattended" | "dry-run" | "integrate" | "refresh" | "finish"
+                | "jira-updates",
+            )
+            | ("feature" | "epic", "codex") => q[key] = checked()?,
+            ("epic", "only" | "skip") => q[key] = json!(take()?.split(',').collect::<Vec<_>>()),
+            ("feature", "max-retries" | "max-fix-rounds") | ("epic", "concurrency") => {
+                q[key] = json!(take()?.parse::<u32>()?)
+            }
+            ("feature", "context" | "acceptance" | "constraints" | "exclusions")
+            | ("feature" | "epic", "verify") => {
+                if q[key].is_null() {
+                    q[key] = json!([])
+                }
+                q[key].as_array_mut().unwrap().push(json!(take()?));
+            }
+            _ => bail!("Unsupported {kind} option --{flag}"),
+        }
+    }
+    let joined = args.join(" ");
+    match kind {
+        "review" => {
+            ensure!(args.len() <= 1, "Put review instructions after --focus");
+            let target = if !joined.is_empty() && !joined.contains('#') && q["repo"].is_string() {
+                format!("{}#{}", q["repo"].as_str().unwrap(), joined)
+            } else {
+                joined
+            };
+            q["target"] = json!(target);
+        }
+        "feature" => {
+            if let Some(id) = q["review_only"].as_str() {
+                ensure!(
+                    id.starts_with("feature-") && id.len() > 8,
+                    "Use the Feature run ID from Flock history"
+                );
+                ensure!(
+                    [
+                        "base",
+                        "story",
+                        "verify",
+                        "context",
+                        "grill",
+                        "gated",
+                        "jira",
+                        "codex",
+                        "profile",
+                        "max_retries",
+                        "max_fix_rounds",
+                        "exclusions",
+                        "acceptance"
+                    ]
+                    .iter()
+                    .all(|key| q[*key].is_null()),
+                    "Review-only reuses the original brief, routes and checks. Supply only reviewer instructions."
+                );
+            }
+            q["goal"] = json!(joined)
+        }
+        _ => {
+            ensure!(args.len() <= 1, "Enter one epic key");
+            ensure!(
+                ["integrate", "refresh", "finish", "done", "dry_run"]
+                    .iter()
+                    .filter(|k| !q[**k].is_null())
+                    .count()
+                    <= 1,
+                "Choose one epic operation"
+            );
+            if ["integrate", "refresh", "finish", "done"]
+                .iter()
+                .any(|key| !q[*key].is_null())
+            {
+                ensure!(
+                    !joined.is_empty(),
+                    "Supply the epic key before the operation"
+                );
+            }
+            q["epic"] = json!(joined.to_ascii_uppercase());
+        }
+    }
+    Ok(q)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_requests_keep_the_scope_and_quoted_flags() {
+        let q=parse("/flock-review 42 --repo acme/web --focus \"what's missing?\" --depth quick --since-last-review","").unwrap();
+        assert_eq!(q["target"], "acme/web#42");
+        assert_eq!(q["focus"], "what's missing?");
+        assert_eq!(q["delta"], true);
+        let q=parse("/flock-feature Don't drop filters --verify 'cargo test' --verify 'cargo fmt --check' --gated","/work").unwrap();
+        assert_eq!(q["goal"], "Don't drop filters");
+        assert_eq!(q["verify"], json!(["cargo test", "cargo fmt --check"]));
+        assert_eq!(q["repo"], "/work");
+        let q = parse("/flock epic DEV-5 --only DEV-1,DEV-2 --dry-run", "/work").unwrap();
+        assert_eq!(q["only"], json!(["DEV-1", "DEV-2"]));
+        assert_eq!(q["dry_run"], true);
+    }
+    #[test]
+    fn invalid_drafts_are_never_reinterpreted() {
+        for text in [
+            "/flock-epic DEV-1 --integrate --dry-run",
+            "/flock-feature --story",
+            "/flock-review 1 --typo",
+            "/flock-feature 'broken",
+            "/flock-epic DEV-8 --stack=false",
+        ] {
+            assert!(parse(text, "/repo").is_err(), "{text}");
+        }
+        for text in [
+            "/review-flow 42",
+            "/feature-flow thing",
+            "/epic-flow D-1",
+            "please use /flock",
+            "/flock-extra",
+        ] {
+            assert_eq!(command(text), None)
+        }
+    }
+}

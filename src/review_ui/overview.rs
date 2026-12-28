@@ -21,7 +21,7 @@ pub(super) struct Exposure {
     conversation: bool,
 }
 
-pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool, workflows: bool, touch: bool) -> El {
+pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool, workflows: Option<&'static str>, touch: bool) -> El {
     let mut content = col()
         .w_full()
         .min_w(0.0)
@@ -101,7 +101,7 @@ fn retry(key: &str, touch: bool) -> El {
         .h(target_size(touch, 28.0))
 }
 
-fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, workflows: bool, touch: bool) -> Option<El> {
+fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, workflows: Option<&'static str>, touch: bool) -> Option<El> {
     let launch = launch_available.then(|| {
         let (key, caption, depth) = if r.has_new_feedback(key) {
             (
@@ -137,10 +137,10 @@ fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, workflow
     (launch.is_some() || status.is_some()).then(|| {
         action_row()
             .children(launch)
-            .children((launch_available && workflows).then(|| {
+            .children(workflows.filter(|_|launch_available).map(|name| {
                 chrome_button(
                     "review-workflows",
-                    "Workflows",
+                    name,
                     false,
                     crate::workflows_ui::open,
                 )

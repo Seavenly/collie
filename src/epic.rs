@@ -79,6 +79,7 @@ impl Status {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Model {
+    pub flock: Option<String>,
     #[serde(flatten)]
     pub entry: Entry,
     pub repo: Option<String>,
@@ -236,6 +237,7 @@ impl Entry {
 }
 
 impl Worker {
+    pub fn server(&self)->&str { &self.client.server }
     pub(crate) fn start(client: Client, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let (list, list_reads) = mpsc::sync_channel(1);
         let (detail, detail_reads) = mpsc::channel::<Read>();

@@ -142,7 +142,8 @@ pub(super) fn usage(mut body: El, v: &V, end: u64) -> El {
         } else {
             String::new()
         };
-        body = body.child(heading(format!("Execution · {elapsed_time}{state}")));
+        body =
+            body.child(heading(format!("Execution · {elapsed_time}{state}")).key("flow-execution"));
         if busy(v) && v["fixture"] != true {
             let started: usize = totals.values().map(|g| g.0).sum();
             body = body.child(
@@ -170,6 +171,7 @@ pub(super) fn usage(mut body: El, v: &V, end: u64) -> El {
                     "{} / {model} · {calls} {unit} · {usage}",
                     provider_name(provider)
                 ))
+                .key(format!("flow-usage-{provider}-{model}"))
                 .wrap(),
             )
         }

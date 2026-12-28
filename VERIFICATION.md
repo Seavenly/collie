@@ -830,7 +830,7 @@ It drives visible window coordinates through Rune's touch mapping at
 start at 110%, reset to 100%, and check scrolling and selection near the
 bottom edge. The proof uses the runtime without a physical touch panel.
 
-## Built-in workflows
+## Flock and built-in workflows
 
 Build server and client sequentially using the repository toolchains.
 Run the following from the repository root on a development host with the
@@ -846,6 +846,14 @@ client=target/debug/collie
 cases="$HOME/.cache/collie-build/wf-cases.json"
 "$server" skill | diff -u skills/collie/SKILL.md -
 "$server" workflow skill | diff -u skills/workflow/SKILL.md -
+for skill in flock-review flock-feature flock-epic; do
+  "$server" workflow "$skill" | diff -u "skills/$skill/SKILL.md" -
+done
+collie-build-safe python3 scripts/test-flock-review.py "$server" artifacts/flock/report
+collie-build-safe python3 scripts/test-flock-proposals.py "$server"
+collie-build-safe python3 scripts/test-flock-feature.py "$server"
+collie-build-safe python3 scripts/test-flock-epic.py "$server"
+collie-build-safe python3 scripts/test-flock-ui.py "$server" "$client" artifacts/flock
 collie-build-safe python3 scripts/test-workflows.py "$server" "$cases" "$client"
 collie-build-safe python3 scripts/test-chat.py "$client" "$server" artifacts/workflows/chat
 collie-build-safe env COLLIE_DEMO=1 COLLIE_WORKFLOW_PROOF="$cases" HOME="$(mktemp -d "$HOME/.cache/collie-build/wf-home-XXXXXX")" "$client" --proof artifacts/workflows
@@ -904,3 +912,19 @@ use a public PR and an explicitly selected profile, inspect the base and
 head, and confirm missing CI or evidence prevents a complete verdict.
 Never use a private diff to test an unapproved provider. See
 [the implementation record](docs/workflows-goal.md) for remaining checks.
+
+### Flock approval retention
+
+Keep a private disposable directory through the entire check. Run the
+first two commands now. The process exits between steps. Reuse the
+directory for `check` after rebuilding or reconnecting. Run `finish`
+after the 15-minute preview deadline. The script checks actual timestamps,
+duplicate notifications, cumulative usage, expired Feature and Epic
+receipts, and exactly one continuation of the original Feature plan.
+
+```sh
+trial=$(mktemp -d "$HOME/.cache/collie-build/flock-check.XXXXXXXX")
+collie-build-safe python3 scripts/test-flock-retention.py "$server" "$trial" prepare
+collie-build-safe python3 scripts/test-flock-retention.py "$server" "$trial" check
+collie-build-safe python3 scripts/test-flock-retention.py "$server" "$trial" finish
+```

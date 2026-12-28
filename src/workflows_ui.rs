@@ -2,12 +2,14 @@
 mod activity;
 pub(crate) use activity::{Watch, notice, watch};
 mod catalog;
+mod flock;
 use catalog::profile_choices;
+pub(crate) use flock::launch;
 #[cfg(feature = "desktop")]
 mod checks;
 use catalog::{Page, Target};
 #[cfg(feature = "desktop")]
-pub(crate) use checks::{attached, author_proof, live_proof, proof};
+pub(crate) use checks::{attached, author_proof, flock_proof, live_proof, proof};
 mod editor;
 mod plan;
 mod report;
@@ -28,6 +30,7 @@ use std::{
 };
 
 pub(super) struct Dialog {
+    native: flock::Panel,
     origin: Option<String>,
     host: String,
     owner: Option<String>,
@@ -88,6 +91,7 @@ fn busy(x: &V) -> bool {
 impl Dialog {
     fn new(target: &str, epoch: u64) -> Self {
         Self {
+            native: flock::Panel::new(),
             origin: None,
             host: String::new(),
             owner: None,
@@ -148,6 +152,14 @@ impl Dialog {
     fn receive(&mut self, v: V) {
         self.next = Instant::now() + Duration::from_millis(700);
         self.retries = 0;
+        if v["flock"].is_string() {
+            self.deadline = v["valid_for"]
+                .as_u64()
+                .and_then(|secs| Instant::now().checked_add(Duration::from_secs(secs)));
+            self.expired = v["valid_for"] == 0;
+            self.native.receive(v);
+            return;
+        }
         if v["capacity"].is_object() {
             self.catalog["quota"] = v["capacity"].clone();
             return;
@@ -206,6 +218,17 @@ impl Dialog {
             self.preview_origin = None;
             self.comparison_origin = None;
             self.comparison = V::Null;
+            if self.native.take_epic_request() {
+                if let Some(row) = v["epics"].as_array().into_iter().flatten().find(|e| {
+                    e["state"] != "complete"
+                        && value(&e["epic"]).eq_ignore_ascii_case(self.native.epic_key())
+                }) {
+                    self.open_id = row["id"].as_str().map(str::to_owned);
+                } else {
+                    self.error =
+                        Some("No active Flock run for this epic. Check the key and host.".into());
+                }
+            }
             self.catalog = v;
             self.detail = V::Null;
             self.editor = None;
@@ -247,7 +270,7 @@ fn send(s: &mut State, tx: &mut Tx, q: V) {
         d.error = Some("Connection changed. Reopen Workflows.".into());
         return;
     }
-    d.reading = q["action"] == "inspect" && q["since"].is_number();
+    d.reading = value(&q["action"]).ends_with("inspect") && q["since"].is_number();
     match s.hq_worker.as_ref().unwrap().workflow(&d.host, q) {
         Ok(rx) => {
             d.pending = Some(rx);
@@ -258,6 +281,10 @@ fn send(s: &mut State, tx: &mut Tx, q: V) {
 }
 fn list(s: &mut State, tx: &mut Tx) {
     send(s, tx, json!({"action":"list"}))
+}
+pub(super) fn open_epic(s: &mut State, tx: &mut Tx, host: &str, id: &str) {
+    show(s, tx, None, Some(host));
+    s.workflows.as_mut().unwrap().open_id = Some(id.to_owned());
 }
 pub(super) fn open(s: &mut State, tx: &mut Tx) {
     show(s, tx, None, None)
@@ -278,6 +305,19 @@ fn back(s: &mut State, tx: &mut Tx) {
     }
     d.pending = None;
     d.error = None;
+    if d.native.active() {
+        d.native.back();
+        if !d.native.active() && d.detail.is_null() && !d.history.is_object() {
+            list(s, tx)
+        } else if d.native.data["id"].is_string()
+            && !d.native.approval()
+            && d.native.data["flock"] != "review"
+        {
+            let q = d.native.inspect();
+            send(s, tx, q);
+        }
+        return;
+    }
     if d.comparison.is_object() {
         d.comparison = V::Null;
     } else if d.editor.is_some() && d.detail["id"].is_string() {
@@ -312,6 +352,14 @@ fn show(s: &mut State, tx: &mut Tx, agent: Option<&str>, host: Option<&str>) {
         .or_else(|| s.hq_worker.as_ref().map(|w| w.primary_server()))
         .unwrap_or("")
         .to_owned();
+    d.native.enabled = s
+        .hq_worker
+        .as_ref()
+        .is_some_and(|w| w.supports_flock(&d.host));
+    d.native.parity = d.native.enabled;
+    if let Some(a) = agent.and_then(|id| s.attention.agents.iter().find(|a| a.id == id)) {
+        d.native.repo = TextEdit::new(&a.cwd);
+    }
     d.owner = agent.map(|id| collie::server_id::local(id).to_owned());
     s.workflows = Some(d);
     list(s, tx);
@@ -346,7 +394,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.flow_watch.baseline(&d.host, &v["feed"]);
                 }
                 if v["id"].is_string() && v["state"].is_string() && !busy(&v) {
-                    s.flow_watch.seen(&d.host, value(&v["id"]));
+                    s.flow_watch.seen(&d.host, &v);
                 }
                 d.receive(v)
             }
@@ -364,7 +412,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if d.catalog.is_object()
             && let Some(id) = d.open_id.take()
         {
-            let action = if id.starts_with("proposal-") {
+            let action = if id.starts_with("flock-plan-") {
+                "flock_plan"
+            } else if id.starts_with("feature-") {
+                "feature_inspect"
+            } else if id.starts_with("epic-") {
+                "epic_inspect"
+            } else if id.starts_with("proposal-") {
                 "proposal"
             } else {
                 "inspect"
@@ -372,17 +426,23 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             send(s, tx, json!({"action":action,"id":id}));
             return true;
         }
-        if plan::active(d)
+        if d.error.is_none()
+            && let Some(q) = d.native.requested_operation()
+        {
+            send(s, tx, q);
+            return true;
+        }
+        if (plan::active(d) || d.native.approval())
             && let Some(deadline) = d.deadline
         {
             tx.wake_after(deadline.saturating_duration_since(Instant::now()));
         }
-        if busy(&d.detail) {
+        if busy(&d.detail) || d.native.busy() {
             tx.wake_after(Duration::from_millis(710))
         }
         return true;
     }
-    if plan::active(d)
+    if (plan::active(d) || d.native.approval())
         && !d.expired
         && let Some(deadline) = d.deadline
     {
@@ -391,6 +451,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
         tx.wake_after(deadline.saturating_duration_since(Instant::now()));
+    }
+    if d.native.busy() && (d.error.is_none() || d.reading && d.retries < 4) {
+        if Instant::now() >= d.next {
+            let q = d.native.inspect();
+            send(s, tx, q)
+        } else {
+            tx.wake_after(d.next.saturating_duration_since(Instant::now()))
+        }
+        return false;
     }
     if busy(&d.detail) && (d.error.is_none() || d.reading && d.retries < 4) {
         if Instant::now() >= d.next {
@@ -435,7 +504,12 @@ fn run_rows(mut body: El, d: &Dialog, h: f32, runs: &V, limit: usize) -> El {
             .unwrap_or_default();
         let here = d.owner.is_some() && run["owner"] == d.owner.as_deref().unwrap_or("");
         let title = format!("{} · {}", plan::program(run), plan::target(run));
-        let id_label = format!("{:.8}", value(&id));
+        let full = value(&id);
+        let suffix = full
+            .strip_prefix("feature-")
+            .or_else(|| full.strip_prefix("epic-"))
+            .unwrap_or(full);
+        let id_label = format!("{suffix:.8}");
         let details = format!(
             "{}{} · {}{}",
             if here { "This task · " } else { "" },
@@ -471,9 +545,16 @@ fn run_rows(mut body: El, d: &Dialog, h: f32, runs: &V, limit: usize) -> El {
                 })),
             )
             .child(label(&id_label).help(format!("Run {}", value(&id))));
+        let action = if value(&id).starts_with("feature-") {
+            "feature_inspect"
+        } else if value(&id).starts_with("epic-") {
+            "epic_inspect"
+        } else {
+            "inspect"
+        };
         body = body.child(
             chrome_button(&format!("flow-{id}"), "", false, move |s, tx| {
-                send(s, tx, json!({"action":"inspect","id":id}))
+                send(s, tx, json!({"action":action,"id":id}))
             })
             .w_full()
             .min_w(0.)
@@ -615,6 +696,20 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         && v["fixture"] != true
         && matches!(value(&v["program"]), "quick" | "full")
     {
+        if v["input"]["review"].is_object() {
+            let id = v["id"].clone();
+            body = body.child(
+                buttons().child(
+                    chrome_button(
+                        "flock-report",
+                        "Review findings and draft",
+                        false,
+                        move |s, tx| send(s, tx, json!({"action":"review_report","id":id})),
+                    )
+                    .h(h),
+                ),
+            );
+        }
         body = activity::evaluation(body, d, h);
     }
     let steps = v["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -624,6 +719,7 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     if parallel {
         body = body.child(
             buttons()
+                .key("flow-step-view")
                 .child(
                     chrome_button("flow-graph", "Branches", d.graph, |s, _| {
                         s.workflows.as_mut().unwrap().graph = true
@@ -656,7 +752,7 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             } else {
                 format!("Phase {batch} → {group} · {width} branches")
             };
-            body = body.child(heading(title));
+            body = body.child(heading(title).key(format!("flow-phase-{group}")));
             batch = group;
         }
         let selected = d.expanded == Some(i);
@@ -752,8 +848,13 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
 pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> Option<El> {
     let d = s.workflows.as_ref()?;
     let size = if touch { 44. } else { 32. };
-    let mut header = controls::dialog_header("Workflows", false, touch);
-    if d.detail.is_object() || d.editor.is_some() || d.comparison.is_object() {
+    let title = if d.native.enabled {
+        "Flock"
+    } else {
+        "Workflows"
+    };
+    let mut header = controls::dialog_header(title, false, touch);
+    if d.native.active() || d.detail.is_object() || d.editor.is_some() || d.comparison.is_object() {
         header = header.child(controls::icon_button(
             "flow-back",
             "Back",
@@ -799,7 +900,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
         }
     }
     header = header.child(controls::close_button("flow-close", touch, close));
-    let mut content = if d.comparison.is_object() {
+    let mut content = if d.native.active() {
+        col().w_full().child(flock::detail(d, size, touch))
+    } else if d.comparison.is_object() {
         activity::comparison(&d.comparison, size)
     } else if let Some(e) = &d.editor {
         editor::view(e, size, d)
@@ -812,6 +915,10 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
     } else {
         catalog::view(d, size, touch)
     };
+    if d.native.active() && d.pending.is_some() && !d.reading {
+        content = content.disabled(true);
+        header = header.child(controls::activity_ring(14., color(theme::ACCENT), None));
+    }
     if let Some(e) = &d.error
         && !plan::active(d)
         && d.editor.is_none()
@@ -820,7 +927,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
     }
     Some(
         form_overlay("flow-overlay", bounds).child(
-            controls::dialog("flow-dialog", "Workflows", theme::PANEL)
+            controls::dialog("flow-dialog", title, theme::PANEL)
                 .modal_tx(true, close)
                 .w((w - 24.).clamp(0., 650.))
                 .max_h((h - 24.).clamp(0., 740.))
@@ -837,7 +944,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                         })
                         .child(
                             content
-                                .key(if d.comparison.is_object() {
+                                .key(if d.native.active() {
+                                    d.native.key()
+                                } else if d.comparison.is_object() {
                                     "wf-comparison"
                                 } else if d.editor.is_some() {
                                     "wf-edit"
@@ -861,6 +970,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                     (plan::active(d) || d.editor.is_some())
                         .then(|| divider().key("wf-footer-rule")),
                 )
+                .children(flock::footer(d, size))
                 .children(plan::active(d).then(|| plan::footer(d, size).key("wf-approval")))
                 .children(
                     d.editor

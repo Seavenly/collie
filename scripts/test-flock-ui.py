@@ -1,0 +1,116 @@
+"""Drive Flock in the desktop client against an isolated Git repository and real HQ."""
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+server, client, artifacts = (Path(arg).resolve() for arg in sys.argv[1:4])
+adapters = runpy.run_path(str(Path(__file__).with_name("test-flock-feature.py")))["ADAPTER"]
+artifacts.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
+    root = Path(temp)
+    state, repo, remote = root / "hq", root / "demo", root / "origin.git"
+    repo.mkdir()
+    env = dict(HOME=temp, PATH=temp + ":/usr/bin:/bin", COLLIE_HQ_STATE=str(state),
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    for cmd in ("codex", "claude", "tuicr-reviews"):
+        path = root / cmd
+        path.write_text(adapters)
+        path.chmod(0o700)
+    (root / "mode").write_text("ok")
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+    git("init", "-b", "main")
+    git("init", "--bare", "-b", "main", str(remote))
+    (repo / "answer.txt").write_text("1\n")
+    (repo / "test_answer.py").write_text("from pathlib import Path\nassert Path('answer.txt').read_text().strip() == '1'\n")
+    git("add", ".")
+    git("commit", "-m", "Initial answer")
+    git("remote", "add", "origin", str(remote))
+    git("push", "-u", "origin", "main")
+    process = subprocess.Popen([server, "serve", "--port", "0"], stdout=-1, text=True, env=env)
+    try:
+        url = "http://" + process.stdout.readline().split()[-1]
+        for _ in range(100):
+            if (state / "workflows.sqlite3").exists():
+                break
+            time.sleep(.05)
+        def api(action, **kwargs):
+            req = urllib.request.Request(url + "/v1/workflows", data=json.dumps(dict(action=action, **kwargs)).encode(),
+                                         headers={"Authorization": "Bearer " + (state / "token").read_text().strip()})
+            with urllib.request.urlopen(req, timeout=8) as response:
+                result = json.load(response)
+                assert "error" not in result, result
+                return result
+        route = dict(provider="codex", model="fixture-codex", effort="high")
+        profile = dict(roles=dict(reviewer=route, auditor=route), allowed=["codex"],
+                       calls=12, feature_calls=24, epic_calls=80, parallel=2, seconds=60)
+        api("configure", name="Work", profile=profile)
+        proof = dict(repo=str(repo), goal="Return 42", acceptance=["Return 42"], constraints=["Keep the public API"],
+                     context=["answer.txt"], gated=True, profile="Work",
+                     gate=dict(suiteCmd="python3 test_answer.py", focusedTestCmd="python3 {files}"))
+        epic = dict(epic="DEMO-10", repo=str(repo), dry_run=True, profile="Work", stories=[
+            dict(key="DEMO-11", label="agent-auto", summary="Update the answer"),
+            dict(key="DEMO-12", label="human-gate", summary="Check the deployed value", blockedBy=["DEMO-11"])])
+        ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
+                  COLLIE_FLOCK_PROOF=json.dumps([proof, epic]))
+        subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=100, check=True)
+        rows = api("feature_list")["runs"]
+        assert len(rows) == 1 and rows[0]["state"] == "complete", rows
+        assert not api("epic_list")["runs"]
+        assert (repo / "answer.txt").read_text() == "1\n"
+        assert (Path(rows[0]["worktree"]) / "answer.txt").read_text() == "42\n"
+        print("PASS native Feature approval, independent review registration, reopen and Epic dry run")
+        for tool in ("codex", "claude", "acli", "gh", "tuicr-reviews"):
+            shutil.copyfile(Path(__file__).with_name("test-flock-epic.py"), root / tool)
+            (root / tool).chmod(0o700)
+        epic.update(dry_run=False, verify=["test -f answer.txt"])
+        ui.update(COLLIE_FLOCK_PROOF=json.dumps(dict(wave=epic)))
+        subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)
+        epics = api("epic_list")["runs"]
+        assert len(epics) == 1, epics
+        children = api("feature_list", parent=epics[0]["id"])["runs"]
+        assert len(children) == 1 and children[0]["state"] == "complete", children
+        assert not (repo / "DEMO-11.txt").exists()
+        assert (Path(children[0]["worktree"]) / "DEMO-11.txt").read_text() == "DEMO-11"
+        print("PASS native Epic wave approval, Feature child and dependency hold")
+    finally:
+        process.terminate()
+        process.wait(timeout=8)
+
+# Use a separate host so the synthetic GitHub and reviewer tools cannot see
+# the feature checkout, and no action can reach an authenticated account.
+with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    env = dict(HOME=temp, PATH=f"{root}:/usr/bin:/bin", COLLIE_HQ_STATE=str(state), GIT_CONFIG_NOSYSTEM="1")
+    fixture = Path(__file__).with_name("test-flock-review.py")
+    runpy.run_path(str(fixture))["snapshot"](root, env)
+    for tool in ("git", "gh", "codex", "claude"):
+        shutil.copyfile(fixture, root / tool)
+        (root / tool).chmod(0o700)
+    process = subprocess.Popen([server, "serve", "--port", "0"], cwd=root, stdout=-1, text=True, env=env)
+    try:
+        url = "http://" + process.stdout.readline().split()[-1]
+        for _ in range(100):
+            if (state / "workflows.sqlite3").exists():
+                break
+            time.sleep(.05)
+        roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
+                 for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
+        api("configure", name="Work", profile=dict(roles=roles, allowed=["claude", "codex"], calls=12, seconds=90, parallel=4))
+        ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
+                  COLLIE_FLOCK_PROOF=json.dumps(dict(review="demo/engine#7")))
+        subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)
+        assert (root / "pending").exists()
+        print("PASS native Full review, contested finding resolution and pending draft confirmation")
+    finally:
+        process.terminate()
+        process.wait(timeout=8)

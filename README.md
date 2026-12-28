@@ -3055,10 +3055,68 @@ since. The Epic list names each epic by its Jira summary, unless its run names i
 python3 scripts/test-epic.py ./target/debug/collie artifacts/epic
 ```
 
-## Workflows
+## Flock
 
-Open **Workflows** in the Command palette or Review, or choose
-`/collie-workflows` in Collie Chat. Under **Run**, select **Practice** and
+Open **Flock** from the Command palette or Review. In Collie Chat on an
+updated task host, type a command and press Send. It opens an editable
+form in Collie. Check the repository, profile, scope and limits before
+approving. The client handles these shortcuts locally in both Claude Code
+and Codex conversations. Leave attachments out of the command.
+
+| Try this in Chat | What to check |
+| --- | --- |
+| `/flock` | Run, Library, History and pending plans |
+| `/flock-review owner/repo#42 --depth full --focus "Upgrade path"` | Pinned revisions, changed lines, reviewer routes and draft policy |
+| `/flock-feature "Keep the selected row after refresh" --gated --acceptance "The selected row stays visible"` | Base, checks and proposed slices before building |
+| `/flock-epic DEV-10 --dry-run` | Jira graph, proposed wave, blockers and deferred stories |
+
+Use `--profile Work` or `--profile Personal` to override the default on
+that host. Configure these in **Library** before live use. For a trial,
+choose a small repository you trust and use a disposable remote. A review
+sends PR evidence to the selected providers. Feature and Epic can share
+repository files, story details and verification output with those
+providers. Check the execution profile and provider limits for each
+environment.
+
+**Review** defaults to Full from the slash command. Add `--depth quick`
+for a smaller review or `--since-last-review` to inspect changes since
+your last review. `--at-base SHA --at-head SHA` pins a historical
+comparison. Draft preparation stays local until you explicitly confirm
+creating a pending GitHub review. Check the report for skipped evidence
+and disputed claims. Submission stays with you.
+
+**Feature** accepts a brief or `--story DEV-42`. Add `--grill` for
+questions, `--gated` to approve the plan before building, and repeat
+`--verify "command"` to specify checks. Read every proposed command.
+Installation and verification run on the task host with your account's
+access. A worktree isolates files, and does not sandbox repository code.
+Rust owns worktree creation, commits, verification and review registration.
+Builders edit a staging copy. Inspect failures and unverified work in the
+result. Use `/flock-feature --review-only feature-ID` to reopen a run
+and confirm a fresh review. Keep the worktree until review is complete.
+Jira updates require explicit opt-in. Feature leaves publishing to you.
+
+**Epic** reuses the Epic workspace. Start with a dry run, then remove
+`--dry-run` and preview the launch. Check `--only DEV-11,DEV-12`,
+`--skip DEV-13`, `--stack` and `--concurrency 2` before approving.
+A wave groups eligible stories for approval. Each build runs as a child
+Feature. Human gates, integration and refresh require separate decisions
+even with `--unattended`. Check branch tips and obligations again before
+confirming a delivery. Reopen an active run after a disconnect to check
+the latest state before deciding whether to resume it.
+
+The original Claude commands remain available. `/collie-workflows` still
+opens the dialog. Managed sessions can read the built-in
+[Review](skills/flock-review/SKILL.md), [Feature](skills/flock-feature/SKILL.md)
+and [Epic](skills/flock-epic/SKILL.md) instructions through
+`collie-hq workflow flock-review`, `collie-hq workflow flock-feature` and
+`collie-hq workflow flock-epic`. No dotfile installation is required.
+Terminal discovery differs by provider. Use Collie Chat for the local
+shortcuts. Existing JavaScript programs retain their read-only worker API.
+
+### Practice and custom workflows
+
+Under **Run**, select **Practice** and
 **With a bug** for an offline Quick review. The simulated reviewer and auditor check a
 deliberately broken access check. Try **Repaired** or **Clean** as controls.
 The dialog can close while the server continues. Reopen a recent run to
@@ -3081,12 +3139,15 @@ and limits. Preview shows the planned split by provider. A delta review
 requires a prior head in the current history and pins it before launch.
 
 In **Run**, select **Pull request** and enter `owner/repo#42` with GitHub CLI access on that host. Review the
-resolved routes and limits before starting. Quick uses two calls. Full
+resolved routes and limits before starting. With checked overview and
+draft controls enabled, standard Quick reserves six calls and Full
+reserves twelve, including a possible correction. The lightweight
+Quick program uses two calls. The lightweight Full program
 uses eleven, including five parallel review lenses, a behavior ledger,
 critique, verification, audit and a checked explanation. Limits cap total calls, calls by provider,
 parallelism and time. Expand a step for reported input and output tokens. They do not guarantee a spending or token budget.
 The providers receive PR evidence including comments and rules. Reports
-remain on the host. No workflow submits a GitHub review or pending draft.
+remain on the host. Custom programs cannot create or submit GitHub reviews.
 
 For assistant-driven work, use the embedded instructions and command API.
 
@@ -3161,7 +3222,12 @@ for a fresh baseline before comparing quality.
 
 The server stores profiles, source, bounded evidence and results in
 `workflows.sqlite3` beside its attention database. Treat that directory
-as private. Terminal runs expire after 30 days on subsequent admission.
+as private. Read-only program history expires after 30 days on subsequent
+admission. Unresolved draft deliveries remain available for reconciliation.
+Feature and Epic keep their checkpoints, reviews, usage and worktrees
+across restarts. Back up server state and local Git worktrees together.
+A new preview expires after 15 minutes for Feature and Epic. An approved
+run waiting for a decision survives that deadline.
 Creating `workflows.disabled` in the server state directory blocks new
 previews and starts. Inspect and cancel existing runs before downgrading.
 A restart marks interrupted work for explicit retry. Existing Review

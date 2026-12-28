@@ -1271,7 +1271,7 @@ impl<'a> Catalog<'a> {
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
                 } else if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.awaiting_approval()) {
-                    (Some(Group::NeedsYou), "Review workflow plan")
+                    (Some(Group::NeedsYou), if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.waiting) { "Flock needs you" } else { "Review workflow plan" })
                 } else if agent.is_some_and(|a| a.workflow.is_some()) {
                     (Some(Group::Working), "")
                 } else if background == Some(hq::BackgroundPhase::Working) {

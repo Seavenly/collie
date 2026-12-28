@@ -531,6 +531,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     rt.set_font_smoothing(rune::FontSmoothing::Off);
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
+    if demo && let Ok(input) = std::env::var("COLLIE_FLOCK_PROOF") {
+        return crate::workflows_ui::flock_proof(&mut rt,dir,&input);
+    }
     if demo && std::env::var_os("COLLIE_WORKFLOW_LIVE_PROOF").is_some() {
         return crate::workflows_ui::live_proof(&mut rt, dir);
     }

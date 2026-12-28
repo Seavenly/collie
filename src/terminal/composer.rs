@@ -89,7 +89,13 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
         return;
     }
     let drafts = if review { &s.compact_review_drafts } else { &s.compact_drafts };
-    let text = payload(s, review, target, drafts.get(target).map_or("", |d| d.text.as_str()));
+    let draft=drafts.get(target).map_or("",|d|d.text.as_str());
+    if collie::hq::flock::command(draft).is_some(){
+        let line=draft.to_owned();
+        completion::intercept(s,tx,review,target,&line);
+        return;
+    }
+    let text = payload(s, review, target, draft);
     if text.is_empty() {
         super::compact_key(s, review, Key::Enter.into(), tx);
         return;

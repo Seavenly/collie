@@ -312,3 +312,200 @@ pub(crate) fn author_proof(
     screenshot(rt, &dir.join("workflow-saved-preview.png"))?;
     Ok(())
 }
+
+pub(crate) fn flock_proof(
+    rt: &mut rune::Runtime<State>,
+    dir: &std::path::Path,
+    input: &str,
+) -> anyhow::Result<()> {
+    use crate::proof::{screenshot, step, wait};
+    let tap = |rt: &mut rune::Runtime<State>, key: &str| -> anyhow::Result<()> {
+        step(rt);
+        rt.update(|_, tx| tx.scroll_into_view_in("flow-scroll", key));
+        for _ in 0..16 {
+            step(rt)
+        }
+        eprintln!("Flock proof · {key}");
+        crate::proof::tap(rt, key)
+    };
+    use anyhow::{Context, ensure};
+    let plans: V = serde_json::from_str(input)?;
+    activity::verify_notices();
+    let worker = collie::hq::Worker::from_environment(|| {})?.context("Missing test HQ")?;
+    rt.update(move |s, _| {
+        s.hq_worker = Some(worker);
+    });
+    wait(rt, |s| {
+        s.hq_worker
+            .as_ref()
+            .is_some_and(|w| w.supports_flock(w.primary_server()))
+    })
+    .context("Task host did not advertise Flock")?;
+    rt.update(open);
+    let ready = |s: &State| {
+        s.workflows
+            .as_ref()
+            .is_some_and(|d| d.pending.is_none() && d.catalog.is_object())
+    };
+    wait(rt, ready)?;
+    let capture = |rt: &mut rune::Runtime<State>, name: &str| -> anyhow::Result<()> {
+        for width in [390, 1100] {
+            rt.set_viewport((width as f32, 780.), 1.);
+            rt.update(|_, tx| tx.scroll_to_instant("flow-scroll", 0., 0.));
+            for _ in 0..5 {
+                step(rt)
+            }
+            screenshot(rt, &dir.join(format!("{name}-{width}.png")))?;
+        }
+        Ok(())
+    };
+    let response = |rt: &mut rune::Runtime<State>, state: &str| -> anyhow::Result<()> {
+        wait(rt, |s| {
+            s.workflows.as_ref().is_some_and(|d| {
+                d.error.is_some()
+                    || d.pending.is_none()
+                        && if state == "approval" {
+                            d.native.approval()
+                        } else {
+                            d.native.data["state"] == state || d.native.data["state"] == "failed"
+                        }
+            })
+        })?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            d.error.is_none() && d.native.data["state"] != "failed",
+            "Flock {state} failed {:?} {}",
+            d.error,
+            d.native.data["error"]
+        );
+        Ok(())
+    };
+    if plans["wave"].is_object() {
+        tap(rt, "flock-epic")?;
+        let wave = plans["wave"].clone();
+        rt.update(move |s, _| s.workflows.as_mut().unwrap().native.fixture(wave));
+        tap(rt, "flow-profile-Work")?;
+        tap(rt, "flock-preview")?;
+        response(rt, "approval")?;
+        capture(rt, "epic-approval")?;
+        tap(rt, "flock-approve")?;
+        response(rt, "waiting")?;
+        capture(rt, "wave-approval")?;
+        tap(rt, "flock-wave-start")?;
+        response(rt, "waiting")?;
+        capture(rt, "wave-result")?;
+        tap(rt, "flock-child-DEMO-11")?;
+        response(rt, "complete")?;
+        capture(rt, "wave-child")?;
+        tap(rt, "flow-close")?;
+        let reader = rt.state.hq_worker.as_ref().unwrap().epic(|| {})?;
+        rt.update(move |s, tx| {
+            s.epic.replace_reader(Some(reader));
+            s.show_epic_at("DEMO-10", tx);
+        });
+        for _ in 0..250 {
+            step(rt);
+            if rt.find("epic-flock").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        screenshot(rt, &dir.join("epic-workspace.png"))?;
+        crate::proof::tap(rt, "epic-flock")?;
+        response(rt, "waiting")?;
+        ensure!(rt.state.workflows.as_ref().unwrap().native.data["epic"] == "DEMO-10");
+        return Ok(());
+    }
+    if let Some(target) = plans["review"].as_str() {
+        rt.update(|s, _| {
+            let d = s.workflows.as_mut().unwrap();
+            d.repo = TextEdit::new(target);
+        });
+        tap(rt, "wf-pr")?;
+        tap(rt, "flow-program-full")?;
+        tap(rt, "flock-review-more")?;
+        tap(rt, "flock-option-prepare_draft")?;
+        tap(rt, "flow-profile-Work")?;
+        capture(rt, "review")?;
+        tap(rt, "flow-preview")?;
+        wait(rt, ready)?;
+        capture(rt, "review-plan")?;
+        tap(rt, "flow-start")?;
+        wait(rt, |s| {
+            s.workflows.as_ref().is_some_and(|d| {
+                d.error.is_some()
+                    || d.detail["state"] == "complete"
+                    || d.detail["state"] == "incomplete"
+            })
+        })?;
+        capture(rt, "review-result")?;
+        tap(rt, "flock-report")?;
+        wait(rt, ready)?;
+        capture(rt, "findings")?;
+        let report = &rt.state.workflows.as_ref().unwrap().native.data;
+        let i = report["findings"]
+            .as_array()
+            .context("Missing findings")?
+            .iter()
+            .position(|f| f["id"] == "access")
+            .context("Missing contested finding")?;
+        tap(rt, &format!("flock-restore-{i}"))?;
+        wait(rt, ready)?;
+        tap(rt, "flock-draft")?;
+        response(rt, "approval")?;
+        capture(rt, "pending")?;
+        tap(rt, "flock-approve")?;
+        response(rt, "pending")?;
+        return capture(rt, "posted");
+    }
+    tap(rt, "flock-feature")?;
+    let feature = plans[0].clone();
+    rt.update(move |s, _| s.workflows.as_mut().unwrap().native.fixture(feature));
+    step(rt);
+    tap(rt, "flow-profile-Work")?;
+    capture(rt, "feature")?;
+    tap(rt, "flock-preview")?;
+    response(rt, "approval")?;
+    capture(rt, "approval")?;
+    rt.update(|s, _| s.workflows.as_mut().unwrap().deadline = Some(Instant::now()));
+    wait(rt, |s| s.workflows.as_ref().is_some_and(|d| d.expired))?;
+    capture(rt, "expired")?;
+    ensure!(
+        rt.find("flock-approve").is_none(),
+        "Expired approval remained available"
+    );
+    tap(rt, "flock-expired-back")?;
+    wait(rt, ready)?;
+    tap(rt, "flock-preview")?;
+    response(rt, "approval")?;
+    tap(rt, "flock-approve")?;
+    response(rt, "waiting")?;
+    capture(rt, "plan")?;
+    tap(rt, "flock-approve")?;
+    response(rt, "complete")?;
+    capture(rt, "result")?;
+    tap(rt, "flock-details")?;
+    tap(rt, "flock-copy-id")?;
+    capture(rt, "details")?;
+    let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
+    tap(rt, "flow-close")?;
+    rt.update(|s, tx| open(s, tx));
+    wait(rt, ready)?;
+    step(rt);
+    tap(rt, &format!("flock-run-{}", value(&id)))?;
+    response(rt, "complete")?;
+    tap(rt, "flow-back")?;
+    tap(rt, "flock-epic")?;
+    let epic = plans[1].clone();
+    rt.update(move |s, _| s.workflows.as_mut().unwrap().native.fixture(epic));
+    step(rt);
+    capture(rt, "epic")?;
+    tap(rt, "flock-preview")?;
+    response(rt, "dry-run")?;
+    capture(rt, "wave")?;
+    ensure!(
+        rt.find("flock-approve").is_none(),
+        "Dry run should have no launch"
+    );
+    Ok(())
+}

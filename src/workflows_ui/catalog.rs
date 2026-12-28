@@ -74,13 +74,14 @@ pub(super) fn view(d: &Dialog, size: f32, touch: bool) -> El {
                 .children((!d.host.is_empty()).then(|| label(&d.host).wrap())),
         )
         .child(body.key(match (d.page, d.mode) {
+            (Page::Run, _) if d.native.building() => "wf-flock-form",
             (Page::Run, Target::Practice) => "wf-practice-form",
             (Page::Run, Target::Pull) => "wf-pull-form",
             (Page::Run, Target::Input) => "wf-text-form",
             _ => "wf-page",
         }))
 }
-fn new_profile(s: &mut State, _: &mut Tx) {
+pub(super) fn new_profile(s: &mut State, _: &mut Tx) {
     let route = json!({"provider":"codex","model":"","effort":"high"});
     edit(
         s,
@@ -308,7 +309,7 @@ fn run(d: &Dialog, h: f32, touch: bool) -> El {
             let title = format!("{} · {} · {target}", plan::program(p), value(&p["profile"]));
             body = body.child(
                 chrome_button(&format!("wf-{id}"), &title, false, move |s, tx| {
-                    send(s, tx, json!({"action":"proposal","id":id}))
+                    send(s, tx, json!({"action":if value(&id).starts_with("flock-plan-"){"flock_plan"}else{"proposal"},"id":id}))
                 })
                 .h(h)
                 .help(&title),
@@ -333,6 +334,12 @@ fn run(d: &Dialog, h: f32, touch: bool) -> El {
             );
         }
         body = body.child(divider())
+    }
+    if d.native.enabled {
+        body = flock::chooser(body, d, h, touch);
+        if d.native.building() {
+            return flock::form(body, d, h);
+        }
     }
     let mut modes = controls::segmented_group("Workflow input");
     for (mode, key, title) in [
@@ -476,6 +483,10 @@ fn run(d: &Dialog, h: f32, touch: bool) -> El {
             )
         }
     }
+    if d.native.enabled && d.mode == Target::Pull && matches!(d.program.as_str(), "quick" | "full")
+    {
+        body = flock::review_options(body, d, h);
+    }
     body = body.child(heading("Execution profile"));
     if !demo && !cfg["profiles"].as_object().is_some_and(|p| !p.is_empty()) {
         return body
@@ -516,6 +527,9 @@ fn run(d: &Dialog, h: f32, touch: bool) -> El {
             )
             .children(waiting.then(|| controls::activity_ring(14., color(theme::ACCENT), None))),
     );
+    if d.native.enabled {
+        body = flock::recent(body, d, h);
+    }
     if d.catalog["runs"].as_array().is_some_and(|a| !a.is_empty()) {
         body = body.child(divider()).child(heading("Recent runs"));
         body = run_rows(body, d, h, &d.catalog["runs"], 3)
@@ -526,7 +540,10 @@ fn preview(s: &mut State, tx: &mut Tx) {
     let d = s.workflows.as_mut().unwrap();
     let supplied = d.mode == Target::Input;
     let pull = d.mode == Target::Pull;
-    if pull && (!d.target().contains('#') || !d.target().contains('/')) {
+    let relative = d.native.enabled
+        && !d.native.repo.text.is_empty()
+        && d.target().trim_start_matches('#').parse::<u64>().is_ok();
+    if pull && !relative && (!d.target().contains('#') || !d.target().contains('/')) {
         d.error = Some("Enter a pull request like owner/repo#42.".into());
         return;
     }
@@ -543,6 +560,12 @@ fn preview(s: &mut State, tx: &mut Tx) {
     } else {
         &d.profile
     };
-    let q = json!({"action":"preview","target":d.target(),"program":program,"profile":profile,"focus":if pull{&d.focus.text}else{""},"input":supplied.then_some(&d.input.text),"delta":d.delta && pull,"owner":d.owner});
+    let mut q = json!({"action":"preview","target":d.target(),"program":program,"profile":profile,"focus":if pull{&d.focus.text}else{""},"input":supplied.then_some(&d.input.text),"delta":d.delta && pull,"owner":d.owner});
+    if pull && relative {
+        q["cwd"] = json!(d.native.repo.text);
+    }
+    if pull && d.native.parity && matches!(program, "quick" | "full") {
+        q["input"] = json!({"review":d.native.review});
+    }
     send(s, tx, q)
 }

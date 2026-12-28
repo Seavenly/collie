@@ -6,12 +6,32 @@ struct Feed {
     cursor: Option<i64>,
     pending: Option<Pending<V>>,
     next: u64,
+    seen: VecDeque<(String, u64)>,
+}
+impl Feed {
+    fn viewed(&self, event: &V) -> bool {
+        self.seen.iter().any(|(id, revision)| {
+            event["id"] == *id && event["revision"].as_u64().unwrap_or(0) <= *revision
+        })
+    }
+
+    fn mark(&mut self, id: &str, revision: u64) {
+        if let Some(index) = self.seen.iter().position(|(old, _)| old == id) {
+            if self.seen[index].1 >= revision {
+                return;
+            }
+            self.seen.remove(index);
+        }
+        self.seen.push_back((id.into(), revision));
+        if self.seen.len() > 64 {
+            self.seen.pop_front();
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct Watch {
     feeds: BTreeMap<String, Feed>,
     notices: VecDeque<(String, V)>,
-    seen: VecDeque<(String, String)>,
     epoch: u64,
 }
 impl Watch {
@@ -45,13 +65,11 @@ impl Watch {
         self.notices.iter().any(|(_, event)| event["id"] == *id)
     }
 
-    pub(super) fn seen(&mut self, host: &str, id: &str) {
+    pub(super) fn seen(&mut self, host: &str, run: &V) {
+        let feed = self.feeds.entry(host.into()).or_default();
+        feed.mark(value(&run["id"]), run["revision"].as_u64().unwrap_or(0));
         self.notices
-            .retain(|(h, event)| h != host || event["id"] != id);
-        self.seen.push_back((host.into(), id.into()));
-        if self.seen.len() > 64 {
-            self.seen.pop_front();
-        }
+            .retain(|(h, event)| h != host || !feed.viewed(event));
     }
 }
 pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
@@ -99,6 +117,7 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
                     feed.stream = stream;
                     feed.cursor = v["cursor"].as_i64();
                     if replaced {
+                        feed.seen.clear();
                         watch.notices.retain(|(h, _)| h != &host);
                         changed = true;
                         feed.pending = None;
@@ -111,16 +130,20 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
                         feed.next = now
                     }
                     for event in v["events"].as_array().into_iter().flatten() {
-                        if watch
-                            .seen
-                            .iter()
-                            .any(|(h, id)| h == &host && event["id"] == *id)
-                            || s.workflows
-                                .as_ref()
-                                .is_some_and(|d| d.host == host && d.detail["id"] == event["id"])
+                        if feed.viewed(event)
+                            || s.workflows.as_ref().is_some_and(|d| {
+                                d.host == host
+                                    && (d.detail["id"] == event["id"]
+                                        || (d.native.data["id"] == event["id"]
+                                            && d.native.data["revision"].as_u64()
+                                                >= event["revision"].as_u64()))
+                            })
                         {
                             continue;
                         }
+                        watch
+                            .notices
+                            .retain(|(h, old)| h != &host || old["id"] != event["id"]);
                         watch.notices.push_back((host.clone(), event.clone()));
                         if watch.notices.len() > 8 {
                             watch.notices.pop_front();
@@ -253,9 +276,13 @@ pub(super) fn history(mut body: El, d: &Dialog, h: f32) -> El {
         ("interrupted", "Interrupted"),
         ("cancelled", "Cancelled"),
         ("running", "Running"),
+        ("waiting", "Waiting"),
         ("queued", "Queued"),
         ("cancelling", "Cancelling"),
     ] {
+        if state == "waiting" && !d.native.enabled {
+            continue;
+        }
         filters = filters.child(
             chrome_button(
                 &format!("wf-filter-{state}"),
@@ -375,7 +402,7 @@ fn page(s: &mut State, tx: &mut Tx, request: PageRequest) {
         PageRequest::Older(cursor) => (&p.query, &p.filter, Some(*cursor)),
         PageRequest::Newer => (&p.query, &p.filter, p.cursors.iter().rev().nth(1).copied()),
     };
-    let q = json!({"action":"search","filter":filter,"query":query,"before":before});
+    let q = json!({"action":"search","flock":d.native.enabled,"filter":filter,"query":query,"before":before});
     p.pending = Some(request);
     send(s, tx, q)
 }
@@ -505,7 +532,7 @@ pub(super) fn evaluation(mut body: El, d: &Dialog, h: f32) -> El {
         .into_iter()
         .flat_map(|m| m.keys())
     {
-        let q = json!({"action":"preview","program":v["program"],"evaluate":v["id"],"target":v["target"],"focus":v["focus"],"delta":v["delta"],"owner":v["owner"],"profile":name});
+        let q = json!({"action":"preview","program":v["program"],"evaluate":v["id"],"input":v["input"],"target":v["target"],"focus":v["focus"],"delta":v["delta"],"owner":v["owner"],"profile":name});
         bar = bar.child(
             chrome_button(&format!("wf-eval-{name}"), name, false, move |s, tx| {
                 send(s, tx, q.clone())
@@ -606,4 +633,25 @@ pub(super) fn capacity(mut body: El, d: &Dialog, v: &V, h: f32) -> El {
         .disabled(d.pending.is_some())
         .h(h),
     )
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn verify_notices() {
+    let mut watch = Watch::default();
+    watch.baseline("work", &json!({"stream":"before","cursor":1}));
+    let first = json!({"id":"feature-a","revision":2});
+    let next = json!({"id":"feature-a","revision":4});
+    watch.notices.push_back(("work".into(), first.clone()));
+    watch.notices.push_back(("home".into(), first.clone()));
+    watch.notices.push_back(("work".into(), next.clone()));
+    watch.seen("work", &first);
+    assert_eq!(watch.notices.len(), 2);
+    assert!(watch.feeds["work"].viewed(&first));
+    assert!(!watch.feeds["work"].viewed(&next));
+    watch.seen("work", &next);
+    watch.seen("work", &first);
+    assert!(watch.feeds["work"].viewed(&next));
+    assert_eq!(watch.notices.len(), 1);
+    watch.baseline("work", &json!({"stream":"replacement","cursor":0}));
+    assert!(!watch.feeds["work"].viewed(&first));
 }

@@ -130,7 +130,45 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     if let Some(focus) = v["focus"].as_str().filter(|s| !s.is_empty()) {
         body = body.child(label(format!("Focus · {focus}")).wrap());
     }
-    if !v["input"].is_null() {
+    let plan = &v["input"]["review_plan"];
+    if builtin && plan.is_object() {
+        let options = &v["input"]["review"];
+        let urgency = options["urgency"].as_str().unwrap_or("standard");
+        let cap = options["max_comments"].as_u64().unwrap_or(20);
+        body = body.child(heading("Review scope"));
+        if plan["full"] == true {
+            let lenses = plan["lenses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(V::as_str)
+                .collect::<Vec<_>>();
+            body = body.child(label(lenses.join(" · ")).wrap());
+        }
+        let mut included = vec![];
+        for (key, title) in [
+            ("audit", "Independent audit"),
+            ("overview", "Overview"),
+            ("ledger", "Behavior ledger"),
+            ("check", "Page check"),
+        ] {
+            if plan[key] == true {
+                included.push(title);
+            }
+        }
+        if !included.is_empty() {
+            body = body.child(label(included.join(" · ")).wrap());
+        }
+        if plan["audit"] != true {
+            body = body.child(heading("Independent audit disabled"));
+        }
+        body = body.child(
+            label(format!(
+                "{urgency} · up to {cap} comments · separate confirmation for GitHub"
+            ))
+            .wrap(),
+        );
+    } else if !v["input"].is_null() {
         body = body.child(code(
             &serde_json::to_string_pretty(&v["input"]).unwrap_or_default(),
         ));

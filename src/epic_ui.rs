@@ -1278,6 +1278,14 @@ fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: boo
                         .min_w(0.0)
                         .grow(1.0),
                 )
+                .children(model.flock.as_ref().and_then(|run| {
+                    let host=s.epic.worker.as_ref()?.server().to_owned();
+                    if !s.hq_worker.as_ref()?.supports_flock(&host){return None;}
+                    let run=run.clone();
+                    Some(controls::icon_button("epic-flock","Open in Flock",ActionIcon::Layers,touch,move |s,tx|{
+                        crate::workflows_ui::open_epic(s,tx,&host,&run);
+                    }).help("Open this run in Flock"))
+                }))
                 .children(graph_feedback(s, model, compact))
                 .children(graph_driver(s, model, compact, touch)),
         )
@@ -1397,7 +1405,7 @@ fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El 
         let explanation = if let Some(error) = error {
             Feedback::Error.row(error)
         } else if s.epic.index.is_some() && s.epic.entries().is_empty() {
-            Feedback::Empty.row("Epic looks for recent epic-flow runs on the Rex host.")
+            Feedback::Empty.row("Epic looks for recent Flock and epic-flow runs on this host.")
         } else if s.epic.worker.is_none() {
             crate::connection_ui::hq_unavailable("epic-graph-servers", "Connect to Collie Server to view the epic graph.")
                 .key("epic-graph-offline")

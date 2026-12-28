@@ -8,6 +8,7 @@ use crate::server_id::{local, server_of};
 mod attention_tests;
 pub mod task_cleanup;
 mod workflows;
+pub mod flock;
 pub mod usage;
 pub mod health;
 pub mod wait_clock;

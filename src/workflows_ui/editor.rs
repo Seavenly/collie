@@ -1,5 +1,14 @@
 use super::*;
-const ROLES: [&str; 5] = ["reviewer", "auditor", "critic", "verifier", "explainer"];
+const ROLES: [&str; 8] = [
+    "reviewer",
+    "auditor",
+    "critic",
+    "verifier",
+    "explainer",
+    "planner",
+    "builder",
+    "researcher",
+];
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
     Routes,
@@ -209,7 +218,7 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
         }
         body = body.child(heading("Permitted roles"));
         let mut roles = buttons();
-        for role in ROLES {
+        for role in ROLES.into_iter().take(5) {
             let active = e.data["roles"].as_array().unwrap().contains(&json!(role));
             roles = roles.child(toggle(role, role, active, h, move |e| {
                 let values = e.data["roles"].as_array_mut().unwrap();
@@ -259,8 +268,8 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
             .w_full()
             .gap(8.);
         match e.section {
-            Section::Routes => body = routes(body, e, cfg, h),
-            Section::Limits => body = limits(body, p, h),
+            Section::Routes => body = routes(body, e, cfg, h, d.native.enabled),
+            Section::Limits => body = limits(body, p, h, d.native.enabled),
             Section::Rules => body = execution_rules(body, e, cfg, h),
             Section::Defaults => body = defaults(body, e, cfg, h),
         }
@@ -390,7 +399,7 @@ fn execution_rules(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
         }
     }
     let mut bar = buttons();
-    for role in ROLES {
+    for role in ROLES.into_iter().take(5) {
         bar = bar.child(
             chrome_button(
                 &format!("wf-override-{role}"),
@@ -452,7 +461,7 @@ fn execution_rules(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
         .h(h),
     )
 }
-fn routes(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
+fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
     let p = &e.data["profile"];
 
     body = body.child(heading("Allowed providers"));
@@ -487,10 +496,11 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
         body = body.child(bar);
     }
     body = body.child(
-        label("Quick review uses the reviewer and auditor. Full review uses all five roles.")
+        label(if native {"Quick uses reviewer and auditor. Feature and Epic use planner, builder and researcher too. Unset build roles follow the reviewer."}else{"Quick uses reviewer and auditor. Full uses all five roles."})
             .wrap(),
     );
-    for (i, role) in ROLES.iter().copied().enumerate() {
+    let count = if native { ROLES.len() } else { 5 };
+    for (i, role) in ROLES.iter().copied().take(count).enumerate() {
         let route = &p["roles"][role];
         let mut providers = buttons();
         if p["extends"].is_string() {
@@ -577,10 +587,10 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
                         "wf-copy-route",
                         "Use reviewer settings for every role",
                         false,
-                        |s, _| {
+                        move |s, _| {
                             let e = current(s);
                             let route = e.data["profile"]["roles"]["reviewer"].clone();
-                            for (i, role) in ROLES.iter().enumerate().skip(1) {
+                            for (i, role) in ROLES.iter().take(count).enumerate().skip(1) {
                                 e.data["profile"]["roles"][*role] = route.clone();
                                 e.models[i] = TextEdit::new(&e.models[0].text)
                             }
@@ -649,16 +659,37 @@ fn defaults(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
     body
 }
 
-fn limits(mut body: El, p: &V, h: f32) -> El {
-    body=body.child(heading("Per-run limits")).child(label("Quick review needs 2 calls. Full review needs 11. Provider limits also apply to fallback routes.").wrap());
-    let total = p["calls"].as_i64().unwrap_or(1);
+fn limits(mut body: El, p: &V, h: f32, native: bool) -> El {
+    body=body.child(heading("Per-run limits")).child(label(if native {
+        "Checked reviews reserve up to 6 calls for Quick and 12 for Full at standard urgency. A Feature needs at least 6 calls. Epic shares its cap across research and children. Time limits apply per worker in Feature and Epic."
+    }else{"Quick review needs 2 calls. Full review needs 11. Provider limits also apply to fallback routes."}).wrap());
+    let total = ["calls", "feature_calls", "epic_calls"]
+        .iter()
+        .filter_map(|k| p[*k].as_i64())
+        .max()
+        .unwrap_or(1);
     for (field, title, step, max) in [
-        ("calls", "Total calls", 1, 32),
+        ("calls", "Review or script calls", 1, 32),
+        ("feature_calls", "Feature calls", 4, 256),
+        ("epic_calls", "Epic + child calls", 16, 2048),
         ("parallel", "Parallel workers", 1, 6),
         ("seconds", "Time limit", 60, 3600),
-        ("claude", "Claude Code calls", 1, total),
-        ("codex", "Codex calls", 1, total),
+        (
+            "claude",
+            "Claude Code calls",
+            if total > 64 { 4 } else { 1 },
+            total,
+        ),
+        (
+            "codex",
+            "Codex calls",
+            if total > 64 { 4 } else { 1 },
+            total,
+        ),
     ] {
+        if !native && matches!(field, "feature_calls" | "epic_calls") {
+            continue;
+        }
         let provider = matches!(field, "claude" | "codex");
         let min = if provider { 0 } else { 1 };
         let n = if provider {
@@ -667,7 +698,15 @@ fn limits(mut body: El, p: &V, h: f32) -> El {
                 .unwrap_or(total)
                 .min(total)
         } else {
-            p[field].as_i64().unwrap_or(1)
+            p[field]
+                .as_i64()
+                .or_else(|| {
+                    (field == "epic_calls")
+                        .then(|| p["feature_calls"].as_i64())
+                        .flatten()
+                })
+                .or_else(|| p["calls"].as_i64())
+                .unwrap_or(1)
         };
         let amount = match field {
             "seconds" if n % 60 == 0 => format!("{} min", n / 60),

@@ -6,6 +6,10 @@ use serde_json::Value;
 use std::time::Duration;
 
 impl Worker {
+    pub fn supports_flock(&self, host: &str) -> bool {
+        self.client_for(host)
+            .is_ok_and(|c| c.topics.flock.load(std::sync::atomic::Ordering::Relaxed))
+    }
     pub fn supports_workflows(&self, host: &str) -> bool {
         self.client_for(host).is_ok_and(|client| {
             client
@@ -31,12 +35,14 @@ impl Worker {
 pub struct Progress {
     #[serde(default)]
     pub id: String,
+    #[serde(default)]
+    pub waiting: bool,
     pub count: usize,
     pub title: String,
 }
 
 impl Progress {
     pub fn awaiting_approval(&self) -> bool {
-        self.id.starts_with("proposal-")
+        self.waiting || self.id.starts_with("proposal-") || self.id.starts_with("flock-plan-")
     }
 }

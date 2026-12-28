@@ -184,6 +184,14 @@ fn ranked(provider: Provider, t: &Token, catalog: &[Completion]) -> Vec<Completi
             }
         }
     }
+    if t.prefix=='/' {
+        for (name,description) in collie::hq::flock::COMMANDS {
+            // The slash namespace belongs to the local command on both
+            // providers. Never offer a lookalike that cannot be submitted.
+            items.retain(|c| c.name!=name);
+            items.push(Completion{name:name.into(),description:description.into()});
+        }
+    }
     let query = t.query.to_ascii_lowercase();
     items.retain(|c| completion_name(&c.name) && c.name.to_ascii_lowercase().contains(&query));
     items.sort_by_cached_key(|c| {
@@ -255,6 +263,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }) {
             matches.retain(|item| item.name != WORKFLOWS.0 || item.description != WORKFLOWS.1);
         }
+        if !s.hq_worker.as_ref().is_some_and(|w| w.supports_flock(collie::server_id::server_of(&owner.id))) {
+            matches.retain(|item| !collie::hq::flock::COMMANDS.contains(&(item.name.as_str(),item.description.as_str())));
+        }
         m.selected = if edited || m.selected == 0 {
             0
         } else {
@@ -295,14 +306,11 @@ fn choose(s: &mut State, tx: &mut Tx, index: usize) -> bool {
     } else {
         &mut s.compact_drafts
     };
-    if t.prefix == '/' && item.name == WORKFLOWS.0 && item.description == WORKFLOWS.1 {
-        let input = draft.get_mut(&owner.target).unwrap();
-        input.set_selection(t.start, t.end);
-        input.insert("");
-        m.dismissed = true;
-        super::draft_changed(s, owner.review, &owner.target);
-        crate::workflows_ui::open_task(s, tx, &owner.id);
-        return true;
+    if t.prefix=='/' && (collie::hq::flock::COMMANDS.contains(&(item.name.as_str(),item.description.as_str())) || (item.name==WORKFLOWS.0 && item.description==WORKFLOWS.1)) {
+        let input=draft.get_mut(&owner.target).unwrap();
+        let line=format!("/{}{}",item.name,&input.text[t.end..]);
+        m.dismissed=true;
+        return intercept(s,tx,owner.review,&owner.target,&line);
     }
     apply(draft.get_mut(&owner.target).unwrap(), &t, &item.name);
     m.dismissed = true;
@@ -310,6 +318,40 @@ fn choose(s: &mut State, tx: &mut Tx, index: usize) -> bool {
     tx.instant();
     true
 }
+
+pub(super) fn intercept(s:&mut State,tx:&mut Tx,review:bool,target:&Target,line:&str)->bool{
+    let Some(command)=collie::hq::flock::command(line) else{return false};
+    if !crate::chat::draft_images(s,review,target).is_empty() || super::attaching(s,target){
+        s.notice="Remove attachments before opening Flock. Your draft is unchanged.".into();
+        return true;
+    }
+    let mut agents=s.attention.agents.iter().filter(|a|a.target==*target && !a.background_viewer && a.archived_at.is_none());
+    let Some(agent)=agents.next() else{
+        s.notice="Open Flock from a connected Collie task.".into();return true;
+    };
+    let id=agent.id.clone();
+    let host=collie::server_id::server_of(&id);
+    if agent.starting || agents.next().is_some() || crate::chat::input_owner(s,target).is_some_and(|other|other!=id)
+        || !s.hq_worker.as_ref().is_some_and(|w|if command=="flock" && line.trim()=="/collie-workflows"{w.supports_workflows(host)}else{w.supports_flock(host)}){
+        s.notice="Flock is unavailable for this task. Check its Collie Server version.".into();
+        return true;
+    }
+    let cwd=agent.cwd.clone();
+    let q=match collie::hq::flock::parse(line,&cwd){
+        Ok(q)=>q,
+        Err(e)=>{s.notice=format!("Flock · {e}");return true;}
+    };
+    if let Some(input)=super::drafts_mut(s,review).get_mut(target) {
+        input.set_selection(0,input.text.len());
+        input.insert("");
+    }
+    s.completion.dismissed=true;
+    super::draft_changed(s,review,target);
+    crate::workflows_ui::launch(s,tx,&id,&cwd,q);
+    true
+}
+
+
 
 pub(crate) fn accept(s: &mut State, tx: &mut Tx) -> bool {
     poll(s, tx);
