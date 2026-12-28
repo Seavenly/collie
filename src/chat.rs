@@ -42,6 +42,11 @@ pub(crate) use view::{body, button, context_handle, menu_button, search_button};
 const LOG: &str = "chat-history";
 /// The transcript's reading width, which the desktop composer shares.
 pub(crate) const COLUMN_WIDTH: f32 = 780.;
+/// How much transcript stays loaded around the reader. Every row is laid out
+/// on each rebuild, so a keystroke costs about 7 ms at 1000 entries on an
+/// Apple silicon Mac and 18 ms at 2000. Phones keep the smaller window.
+const WINDOW_ENTRIES: usize = if cfg!(feature = "desktop") { 1000 } else { 300 };
+const WINDOW_BYTES: usize = if cfg!(feature = "desktop") { 4 } else { 1 } * 1024 * 1024;
 const QUERY: &str = "chat-query";
 #[derive(Default)]
 pub(crate) struct Chat {
@@ -304,6 +309,17 @@ impl ReadPage {
     }
 }
 
+/// Whether the Load earlier row at `rect` lies within a screen above the
+/// visible transcript, so the previous page arrives before the reader does.
+/// A failed read waits for the button rather than retrying as it scrolls.
+fn near_top(c: &Chat, [_, y, _, h]: [f32; 4]) -> bool {
+    c.start > 0
+        && c.error.is_none()
+        && c.viewport_height > 0.
+        && !(c.request == ReadPage::Earlier && c.pending.is_some())
+        && y + h >= c.viewport_top - c.viewport_height
+}
+
 fn read_page(s: &mut State, request: ReadPage, tx: &mut Tx) {
     let Some(c) = s.chat.as_mut() else { return };
     if s.demo || c.launching {
@@ -488,7 +504,7 @@ impl Chat {
             let i = if older { n } else { len - 1 - n };
             let e = &self.entries[i];
             bytes += e.text.len() + e.call.len() + e.title.len();
-            if n == 0 || (bytes <= 1024 * 1024 && n < 300) {
+            if n == 0 || (bytes <= WINDOW_BYTES && n < WINDOW_ENTRIES) {
                 continue;
             }
             // Exclude the entire record that crossed the budget, including
@@ -860,6 +876,31 @@ mod tests {
     use super::*;
     use collie_protocol::chat::Kind;
 
+    #[test]
+    fn earlier_pages_load_within_a_screen_of_the_top() {
+        let make = |start, error: Option<&str>, viewport_height| Chat {
+            start, error: error.map(Into::into), viewport_top: 100., viewport_height, ..Default::default()
+        };
+        let c = make(5, None, 600.);
+        // The Load earlier row's rect, in window points.
+        assert!(!near_top(&c, [0., -1000., 300., 30.]), "Two screens above stays idle");
+        assert!(near_top(&c, [0., -480., 300., 30.]), "Within a screen of the top loads");
+        assert!(near_top(&c, [0., 120., 300., 30.]), "A visible row loads");
+        let visible = [0., 120., 300., 30.];
+        assert!(!near_top(&make(0, None, 600.), visible), "Nothing earlier");
+        assert!(!near_top(&make(5, Some("offline"), 600.), visible),
+            "A failed read waits for the button instead of retrying on every frame");
+        assert!(!near_top(&make(5, None, 0.), visible), "Before layout");
+    }
+
+    #[test]
+    fn desktop_keeps_a_longer_window_than_phones() {
+        let mut c = Chat::default();
+        c.merge(page(0, 1500));
+        assert_eq!(c.entries.len(), if cfg!(feature = "desktop") { 1000 } else { 300 });
+        assert_eq!(c.entries.last().unwrap().offset, 1499, "The newest entries stay");
+    }
+
     pub(super) fn page(start: u64, end: u64) -> Page {
         Page {
             generation: "original".into(),
@@ -924,8 +965,9 @@ mod tests {
 
     #[test]
     fn history_window_can_be_read_both_ways_without_splitting_records() {
+        let n = WINDOW_ENTRIES as u64;
         let mut c = Chat::default();
-        c.merge(page(100, 400));
+        c.merge(page(100, 100 + n));
         c.request = ReadPage::Earlier;
         let mut earlier = page(0, 100);
         let mut second = earlier.entries[99].clone();
@@ -933,11 +975,11 @@ mod tests {
         earlier.entries.push(second);
         c.merge(earlier);
         assert!(c.history);
-        assert_eq!((c.start, c.end, c.entries.len()), (0, 299, 300));
+        assert_eq!((c.start, c.end, c.entries.len()), (0, n - 1, WINDOW_ENTRIES));
         c.request = ReadPage::Next;
-        c.merge(page(299, 399));
-        assert_eq!((c.start, c.end), (100, 399));
-        assert!(c.entries.iter().map(|e| e.offset).eq(100..399));
+        c.merge(page(n - 1, n + 99));
+        assert_eq!((c.start, c.end), (100, n + 99));
+        assert!(c.entries.iter().map(|e| e.offset).eq(100..n + 99));
     }
 
     #[test]

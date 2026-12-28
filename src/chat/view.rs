@@ -676,7 +676,14 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 false,
                 |s, tx| read_page(s, ReadPage::Earlier, tx),
             )
-            .h(if touch { 44. } else { 30. }),
+            .h(if touch { 44. } else { 30. })
+            .on_layout_tx(|s: &mut State, rect, tx| {
+                if s.chat.as_ref().is_some_and(|c| near_top(c, rect)) {
+                    read_page(s, ReadPage::Earlier, tx);
+                } else {
+                    tx.live_only();
+                }
+            }),
         );
     }
     let results = tools(c);
