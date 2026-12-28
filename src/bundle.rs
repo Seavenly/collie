@@ -65,7 +65,8 @@ struct Forward {
     hq: (String, PathBuf),
     exit: mpsc::Receiver<()>,
     // Closing this pipe ends the helper and cleans up its Rex session.
-    _lifetime: ChildStdin,
+    // A direct connection has no helper and keeps the exit channel open instead.
+    _lifetime: Result<ChildStdin, mpsc::SyncSender<()>>,
 }
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -212,6 +213,10 @@ impl Bundle {
             let (origin, token) = &forward.hq;
             let attention =
                 hq::check_attention(origin, token).context("Collie Server connection check failed")?;
+            println!(
+                "Collie Server reached {}.",
+                if forward._lifetime.is_err() { "directly on this machine" } else { "through a Rex forward" }
+            );
             Self::print_attention(&attention);
         }
         Ok(())
@@ -338,6 +343,17 @@ impl Bundle {
             .client
             .as_ref()
             .context("The Collie app has no Rex CLI path.")?;
+        // Collie Server listens on the Rex host's loopback. When that host is
+        // this machine, connect to it directly: a Rex forward would need a
+        // session of its own to hold it. Older Rex servers keep the forward.
+        if same_machine(socket) {
+            let (keep, exit) = mpsc::sync_channel(1);
+            return Ok(Forward {
+                hq: (format!("http://127.0.0.1:{}", hq.port), hq.token.clone()),
+                exit,
+                _lifetime: Err(keep),
+            });
+        }
         let mut command = Command::new(self.resources.join("scripts/run-with-rex.sh"));
         command
             .arg("--forward-only")
@@ -377,9 +393,53 @@ impl Bundle {
         Ok(Forward {
             hq: (origin.to_owned(), hq.token.clone()),
             exit,
-            _lifetime: lifetime,
+            _lifetime: Ok(lifetime),
         })
     }
+}
+
+/// Whether the Rex server behind this socket runs on this machine. Rex reports
+/// the peer process it read from the Unix socket, which for a socket forwarded
+/// from another host is that host's relay. Rex also keeps its host ID beside
+/// its own socket, which a forwarded socket elsewhere does not have.
+fn same_machine(socket: &str) -> bool {
+    let Some(local) = Path::new(socket)
+        .parent()
+        .and_then(|dir| std::fs::read_to_string(dir.join("host-id")).ok())
+    else {
+        return false;
+    };
+    let replies = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()
+        .and_then(|runtime| {
+            runtime
+                .block_on(async {
+                    let mut control = Control::connect(socket).await?;
+                    let whoami = control.call("server.whoami", serde_json::json!({})).await?;
+                    let status = control.call("server.status", serde_json::json!({})).await?;
+                    anyhow::Ok((whoami, status))
+                })
+                .ok()
+        });
+    replies.is_some_and(|(whoami, status)| {
+        is_this_machine(&whoami, &status, std::process::id(), local.trim())
+    })
+}
+
+fn is_this_machine(
+    whoami: &serde_json::Value,
+    status: &serde_json::Value,
+    pid: u32,
+    host_id: &str,
+) -> bool {
+    let peer = &whoami["principal"];
+    peer["kind"] == "peer"
+        && peer["transport"] == "unix"
+        && peer["pid"].as_u64() == Some(pid.into())
+        && !host_id.is_empty()
+        && status["host_id"].as_str() == Some(host_id)
 }
 
 fn resources_for(executable: &Path) -> Option<PathBuf> {
@@ -390,4 +450,27 @@ fn resources_for(executable: &Path) -> Option<PathBuf> {
         && contents.file_name()? == "Contents"
         && app.extension() == Some(OsStr::new("app")))
     .then(|| contents.join("Resources"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_this_machine;
+    use serde_json::json;
+
+    #[test]
+    fn only_this_process_on_this_host_is_the_same_machine() {
+        let me = json!({"principal":{"kind":"peer","transport":"unix","uid":502,"pid":42}});
+        let status = json!({"host_id":"host-a","pid":7});
+        assert!(is_this_machine(&me, &status, 42, "host-a"));
+        // A socket forwarded from another host reports that host's relay and ID.
+        assert!(!is_this_machine(&me, &status, 43, "host-a"));
+        assert!(!is_this_machine(&me, &status, 42, "host-b"));
+        assert!(!is_this_machine(&me, &status, 42, ""));
+        let tcp = json!({"principal":{"kind":"peer","transport":"tcp","pid":42}});
+        assert!(!is_this_machine(&tcp, &status, 42, "host-a"));
+        let paired = json!({"principal":{"kind":"device","transport":"unix","pid":42}});
+        assert!(!is_this_machine(&paired, &status, 42, "host-a"));
+        // Older Rex servers without these methods keep the forward.
+        assert!(!is_this_machine(&json!({}), &json!({}), 42, "host-a"));
+    }
 }

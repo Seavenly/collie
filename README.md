@@ -398,8 +398,14 @@ To build a new version with the same connection settings as an existing
 packaged app, use `./scripts/package-mac.sh --from-app "/path/to/old.app"`.
 The new bundle uses the version in the new source. The original stays in
 place, and the HQ token file stays at its configured path.
-If the bundle's HQ port forward ends, Collie tries to reopen it through the
-configured Rex socket and keeps displaying the last loaded workspace data.
+When the socket belongs to a Rex server on this Mac, Collie connects to
+Collie Server on `127.0.0.1` directly. It checks that Rex reports Collie's own
+process as the socket peer and that Rex's host ID sits beside the socket, as
+it does in Rex's state directory. Any other socket, such as one forwarded from
+another machine, uses a Rex port forward held in a temporary
+"Collie HQ connection" session. If that forward ends, Collie tries to reopen
+it through the configured Rex socket and keeps displaying the last loaded
+workspace data. `--check-connection` reports which path it used.
 
 To open a pinned **Collie SSH** connection from Finder or the Dock, first
 authorize the desktop public key from **Servers → Add server → Copy SSH

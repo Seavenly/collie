@@ -251,6 +251,7 @@ time.sleep(.4)
     print("PASS two Collie launches use independent loopback HQ forwards and clean up their own Rex sessions")
     if binary:
         prove_bundle(root, binary, rex, socket, token, endpoint.server_port, sessions)
+        prove_direct(root, binary, rex, socket, token, endpoint.server_port, sessions)
         deadline = time.monotonic() + 5
         while sessions() != before:
             if time.monotonic() > deadline:
@@ -281,6 +282,29 @@ def package_environment(root):
     env.pop("ZDOTDIR", None)
     fixture_login.keep_path(env, root / "login-profile")
     return env
+
+
+def prove_direct(root, binary, rex, socket, token, port, sessions):
+    # Rex keeps its host ID beside a socket in its state directory. A bundle
+    # pointed there talks to Collie Server on loopback without a Rex forward.
+    state = root / "state"
+    assert (state / "host-id").is_file(), "Fixture Rex has no host ID in its state directory"
+    link = state / "l.sock"
+    link.symlink_to(socket)
+    app = root / "Collie direct fixture.app"
+    package = Path(__file__).with_name("package-mac.sh").resolve()
+    env = package_environment(root)
+    subprocess.run([str(package), "--binary", str(binary), "--socket", str(link), "--hq-token", str(token),
+                    "--rex-cli", rex, "--hq-port", str(port), "--output", str(app)],
+                   env=env, check=True, timeout=30, stdout=subprocess.DEVNULL)
+    before = sessions()
+    check = subprocess.run([app / "Contents/MacOS/collie", "--check-connection"], env=env,
+                           capture_output=True, text=True, timeout=30)
+    assert check.returncode == 0 and "reached directly on this machine" in check.stdout, check.stdout + check.stderr
+    assert sessions() == before, "A direct connection must not create a Rex session"
+    shutil.rmtree(app)
+    link.unlink()
+    print("PASS a bundle whose Rex runs on this machine reaches Collie Server directly without a Rex session")
 
 
 def prove_bundle(root, binary, rex, socket, token, port, sessions):
