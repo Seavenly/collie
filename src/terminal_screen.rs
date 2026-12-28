@@ -276,7 +276,7 @@ fn wrapped_text_links(
     lines: &[Arc<FrameRow>],
     width: usize,
 ) -> impl Iterator<Item = (Range<usize>, WebLink)> + '_ {
-    let cell = move |index: usize| &lines[index / width].cells[index % width];
+    let cell = move |index: usize| lines[index / width].cells[index % width].text.as_str();
     text_links(
         lines.len() * width,
         lines.last().is_some_and(|row| row.wraps),
@@ -1035,7 +1035,7 @@ fn painted_cell(
 
 fn record_text_links(cells: &mut [Cell], links: &mut Vec<LinkSpan>, wraps: bool) {
     let added = links.len();
-    for (span, value) in text_links(cells.len(), wraps, |index| &cells[index]) {
+    for (span, value) in text_links(cells.len(), wraps, |index| cells[index].text.as_str()) {
         let columns = span.start as u16..span.end as u16;
         if !links[..added]
             .iter()
@@ -1055,22 +1055,34 @@ fn record_text_links(cells: &mut [Cell], links: &mut Vec<LinkSpan>, wraps: bool)
     }
 }
 
+/// Links written as plain text, such as an agent's prose in Chat: the same addresses and
+/// bare paths a terminal finds. Ranges are UTF-8 byte ranges of `text`.
+pub fn prose_links(text: &str) -> Vec<(Range<usize>, WebLink)> {
+    let chars: Vec<(usize, &str)> = text
+        .char_indices()
+        .map(|(at, ch)| (at, &text[at..at + ch.len_utf8()]))
+        .collect();
+    let byte = |index: usize| chars.get(index).map_or(text.len(), |(at, _)| *at);
+    text_links(chars.len(), false, |index| chars[index].1)
+        .map(|(span, link)| (byte(span.start)..byte(span.end), link))
+        .collect()
+}
+
 fn text_links<'a>(
     length: usize,
     wraps: bool,
-    cell: impl Fn(usize) -> &'a Cell,
+    cell: impl Fn(usize) -> &'a str,
 ) -> impl Iterator<Item = (Range<usize>, WebLink)> {
     let mut offset = 0;
     std::iter::from_fn(move || {
         while offset < length {
             let start = offset;
             offset += 1;
-            let prefixes: &[&[u8]] = match cell(start).text.as_str() {
+            let prefixes: &[&[u8]] = match cell(start) {
                 "h" => &[b"http://", b"https://"],
                 "f" => &[b"file:///"],
                 "/" if start == 0
                     || cell(start - 1)
-                        .text
                         .ends_with(|c: char| c.is_whitespace() || matches!(c, '(' | '[')) =>
                 {
                     &[b"/"]
@@ -1081,7 +1093,6 @@ fn text_links<'a>(
             };
             let boundary = start == 0
                 || !cell(start - 1)
-                    .text
                     .ends_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/'));
             if !boundary
                 || !prefixes.iter().any(|prefix| {
@@ -1089,14 +1100,14 @@ fn text_links<'a>(
                         && prefix
                             .iter()
                             .enumerate()
-                            .all(|(index, byte)| cell(start + index).text.as_bytes() == [*byte])
+                            .all(|(index, byte)| cell(start + index).as_bytes() == [*byte])
                 })
             {
                 continue;
             }
             let mut url = String::new();
             for index in start..length {
-                match cell(index).text.as_bytes() {
+                match cell(index).as_bytes() {
                     [byte]
                         if byte.is_ascii_graphic()
                             && !matches!(byte, b'<' | b'>' | b'"' | b'\'' | b'`' | b'\\') =>
@@ -1420,6 +1431,24 @@ mod tests {
             assert!(WebLink::parse(&format!("{path}/extra")).is_none());
         }
         assert!(WebLink::parse("collie://session/../bad").is_none());
+    }
+
+    #[test]
+    fn prose_links_match_terminal_links_in_byte_ranges() {
+        let report = format!("collie://report/{}", "a".repeat(48));
+        let text = format!(
+            "Mocks: {report}. See file:///tmp/a%20b.html, or /Users/x/notes.md! é https://example.com/x, not v1/2."
+        );
+        let found: Vec<_> = prose_links(&text)
+            .into_iter()
+            .map(|(range, link)| (text[range].to_owned(), link.url))
+            .collect();
+        assert_eq!(found, [
+            (report.clone(), report.clone()),
+            ("file:///tmp/a%20b.html".into(), "file:///tmp/a%20b.html".into()),
+            ("/Users/x/notes.md".into(), "file:///Users/x/notes.md".into()),
+            ("https://example.com/x".into(), "https://example.com/x".into()),
+        ]);
     }
 
     #[test]

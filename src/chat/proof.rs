@@ -256,13 +256,19 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     let chat = rt.state.chat.as_ref().unwrap();
     let prior_read = (chat.error.clone(), chat.due);
     rt.update(|s, _| s.demo = false);
-    for url in [
-        "file:///workspace/artifacts/navigation/workspace-390-command.png",
-        "artifacts/navigation/workspace-390-command.png",
+    const IMAGE: &str = "file:///workspace/artifacts/navigation/workspace-390-command.png";
+    // Written links, then addresses and paths an agent leaves as plain text, which Chat
+    // links the way a terminal does.
+    for (body, url) in [
+        (format!("[Preview the updated drawer]({IMAGE})"), IMAGE),
+        ("[Preview the updated drawer](artifacts/navigation/workspace-390-command.png)".into(),
+            "artifacts/navigation/workspace-390-command.png"),
+        (format!("The drawer is at {IMAGE}."), IMAGE),
+        ("Saved to /workspace/artifacts/navigation/workspace-390-command.png, as before.".into(), IMAGE),
     ] {
-        rt.update(|s, tx| {
+        rt.update(move |s, tx| {
             let message = s.chat.as_mut().unwrap().entries.last_mut().unwrap();
-            message.text = format!("[Preview the updated drawer]({url})");
+            message.text = body;
             tx.scroll_to_bottom_instant(LOG);
         });
         for _ in 0..5 {
@@ -285,7 +291,22 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         let chat = s.chat.as_mut().unwrap();
         (chat.error, chat.due) = prior_read;
     });
-    println!("PASS tapping absolute and relative Markdown links selects the same Rex file");
+    // A bare report address and code spans: the address links, code stays text.
+    let report = format!("collie://report/{}", "c".repeat(48));
+    rt.update({
+        let report = report.clone();
+        move |s, tx| {
+            let message = s.chat.as_mut().unwrap().entries.last_mut().unwrap();
+            message.text = format!("Mocks are in the report: {report}. Not `{report}/code`.");
+            tx.scroll_to_bottom_instant(LOG);
+        }
+    });
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    ensure!(rt.find(&report).is_some() && rt.find(&format!("{report}/code")).is_none(),
+        "A bare report address should link in Chat, and code spans should not");
+    println!("PASS tapping written links, bare file URLs and bare paths selects the same Rex file; report addresses link");
     rt.update(|s,tx| {
         let c = s.chat.as_mut().unwrap();
         c.entries.retain(|e| matches!(e.kind,Kind::User|Kind::Assistant));

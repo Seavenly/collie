@@ -113,6 +113,15 @@ pub(crate) fn chat_file(cwd: &str, value: &str) -> Option<WebLink> {
     WebLink::file(&absolute)
 }
 
+/// Addresses and bare paths in an agent's prose, found the way a terminal finds them, so a
+/// `collie://report/…` or `file:///…` written as plain text opens like one in the terminal.
+pub(crate) fn chat_text(run: &str) -> Vec<rune_kit::TextLink> {
+    collie::terminal_screen::prose_links(run)
+        .into_iter()
+        .map(|(range, link)| rune_kit::TextLink::new(range, link.url))
+        .collect()
+}
+
 /// Chat renders the same links as a terminal. Carry the selected visit through
 /// the normal report, localhost, session and remote-file checks.
 pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {

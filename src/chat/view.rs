@@ -313,8 +313,9 @@ fn message(
         let mut markdown = ui::markdown::document(prompt.as_ref());
         if !c.archive {
             let cwd = agent.cwd.clone();
-            markdown =
-                markdown.code_link(color(theme::INFO), move |value| file_reference(&cwd, value));
+            markdown = markdown
+                .code_link(color(theme::INFO), move |value| file_reference(&cwd, value))
+                .text_links((), terminal::links::chat_text);
         }
         view.message(card, Message::Reply {
             markdown: markdown.on_link_tx(terminal::links::open_chat),
