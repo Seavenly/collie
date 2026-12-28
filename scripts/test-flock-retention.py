@@ -53,12 +53,16 @@ try:
         start = f.api("events")
         feature = f.launch(gated=True)
         waiting = f.wait(feature, "waiting")
+        other = f.launch(goal="Clarify the expected answer", grill=True, gated=True)
+        interview = f.wait(other, "waiting")
+        assert interview["stage"] == "interview"
         unused = f.preview()
         epic = f.api("epic_preview", repo=str(f.repo), profile="Work", epic="DEMO-10", verify=["python3 test_answer.py"],
                      stories=[dict(key="DEMO-11", label="agent-auto", summary="Return 42")])
         assert "receipt" in epic, epic
         saved = dict(home=str(home), created=time.time(), id=feature, revision=waiting["revision"],
                      usage=waiting["usage"], stage=waiting["stage"], plan=waiting["plan"],
+                     interview={key: interview[key] for key in ("id", "stage", "revision", "usage", "question")},
                      feature=unused["receipt"], epic=epic["receipt"], expires=max(unused["expires"], epic["expires"]),
                      stream=start["stream"], cursor=start["cursor"])
         record.write_text(json.dumps(saved))
@@ -67,15 +71,33 @@ try:
         assert waiting[key] == saved[key], (key, waiting[key], saved[key])
     assert not any(item["active"] for item in waiting["usage"]["items"])
     events = f.api("events", stream=saved["stream"], after=saved["cursor"])
-    assert len(events["events"]) == 1 and events["events"][0]["id"] == saved["id"], events
+    expected = [(saved["id"], saved["revision"])]
+    # Older checkpoints contain just the plan. They should also survive an upgrade.
+    interview = saved.get("interview")
+    if interview:
+        paused = f.wait(interview["id"], "waiting")
+        assert all(paused[key] == value for key, value in interview.items())
+        expected.append((interview["id"], interview["revision"]))
+    assert [(item["id"], item["revision"]) for item in events["events"]] == expected, events
+    catalog = f.api("list")["features"]
+    assert {row["id"]: row["stage"] for row in catalog} == {
+        run["id"]: run["stage"] for run in (saved, interview) if run
+    }
+    history = f.api("search", flock=True, filter="waiting")["matches"]
+    assert {row["id"] for row in history} == {key for key, _ in expected}
     if time.time() > saved["expires"]:
         for kind in ("feature", "epic"):
             rejected = f.api(kind + "_start", receipt=saved[kind], key=str(uuid.uuid4()))
             assert rejected.get("error") and "id" not in rejected, rejected
         assert not f.api("epic_list")["runs"]
-        assert len(f.api("feature_list")["runs"]) == 1
+        assert len(f.api("feature_list")["runs"]) == len(expected)
     if phase == "finish":
         assert time.time() > saved["expires"]
+        if interview:
+            stale = dict(id=interview["id"], revision=interview["revision"])
+            cancelled = f.api("feature_cancel", **stale)
+            assert cancelled["state"] == "cancelled"
+            assert f.api("feature_decide", **stale, decision="approve").get("error")
         request = dict(id=saved["id"], revision=saved["revision"], decision="approve")
         approval = f.api("feature_decide", **request)
         assert not approval.get("error"), approval
@@ -84,7 +106,11 @@ try:
         assert duplicate.get("error") and "id" not in duplicate, duplicate
         assert (Path(result["worktree"]) / "answer.txt").read_text().strip() == "42"
         assert (f.repo / "answer.txt").read_text().strip() == "1"
-        assert len(f.api("events", stream=saved["stream"], after=events["cursor"])["events"]) == 1
+        latest = f.api("events", stream=saved["stream"], after=events["cursor"])["events"]
+        states = [(saved["id"], "complete")]
+        if interview:
+            states.insert(0, (interview["id"], "cancelled"))
+        assert [(row["id"], row["state"]) for row in latest] == states, latest
     print("PASS", phase, "after", round(time.time() - saved["created"]), "seconds",
           "expired previews checked" if time.time() > saved["expires"] else "approvals pending")
 finally:

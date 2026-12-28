@@ -919,8 +919,9 @@ Keep a private disposable directory through the entire check. Run the
 first two commands now. The process exits between steps. Reuse the
 directory for `check` after rebuilding or reconnecting. Run `finish`
 after the 15-minute preview deadline. The script checks actual timestamps,
-duplicate notifications, cumulative usage, expired Feature and Epic
-receipts, and exactly one continuation of the original Feature plan.
+catalog and history visibility, duplicate notifications, cumulative usage,
+and expired Feature and Epic receipts. It cancels an interview, rejects
+its stale answer, and continues the independent Feature plan exactly once.
 
 ```sh
 trial=$(mktemp -d "$HOME/.cache/collie-build/flock-check.XXXXXXXX")
