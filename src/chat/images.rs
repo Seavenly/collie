@@ -249,6 +249,26 @@ fn open(s: &mut State, offset: u64, index: u8, count: u8, tx: &mut Tx) {
 
 /// All conversation images share one preview size and visibility policy.
 /// Prefer the draft pixels while they are still available.
+/// A sent image's thumbnail height. The cell keeps the same inset on every
+/// side, so its width follows the picture instead of filling the row.
+const THUMB_HEIGHT: f32 = 88.;
+const THUMB_INSET: f32 = 8.;
+const THUMB_CELL: f32 = THUMB_HEIGHT + 2. * THUMB_INSET;
+
+/// The thumbnail's width at full height. Panoramas and slivers stay within
+/// three heights and half a height.
+fn thumbnail_width(pixels: &rune::Pixels) -> f32 {
+    let (w, h) = pixels.size();
+    if w == 0 || h == 0 {
+        return THUMB_HEIGHT;
+    }
+    (THUMB_HEIGHT * w as f32 / h as f32).clamp(THUMB_HEIGHT / 2., THUMB_HEIGHT * 3.)
+}
+
+/// Size a conversation image button around its picture. A scrolling row
+/// never shrinks its children, so each cell grows from the minimum hit area
+/// up to its picture's width. A short row shares its space evenly, then
+/// scrolls once every cell is at the minimum.
 pub(super) fn thumbnail(
     mut button: El,
     icon: El,
@@ -256,46 +276,58 @@ pub(super) fn thumbnail(
     source: Option<(&Chat, Key)>,
 ) -> El {
     if let Some(pixels) = local.or_else(|| source.and_then(|(c, key)| c.thumbnails.loaded(key))) {
-        button = button.h(92.).child(
-            col()
-                .w_full()
-                .h(88.)
-                .pixels_fit(pixels, rune::SurfaceFit::Fit),
-        );
-    } else {
-        button = button.child(icon);
-        if let Some((c, key)) = source
-            && !crate::polling::current().saver
-            && !c.thumbnails.cache.iter().any(|(k, _)| *k == key)
-        {
-            let identity = (c.owner.clone(), c.generation.clone());
-            button =
-                button
-                    .h(92.)
-                    .on_drawn_layout_tx(move |s: &mut State, [_, y, _, height], tx| {
-                        tx.live_only();
-                        let Some(c) = s.chat.as_mut() else { return };
-                        if c.owner != identity.0
-                            || c.generation != identity.1
-                            || c.image.is_some()
-                            || c.thumbnails
-                                .pending
-                                .as_ref()
-                                .is_some_and(|(k, _)| *k == key)
-                            || c.thumbnails.cache.iter().any(|(k, _)| *k == key)
-                            || y + height <= c.viewport_top
-                            || y >= c.viewport_top + c.viewport_height
-                        {
-                            return;
-                        }
-                        if c.thumbnails.wanted.len() < 48 && c.thumbnails.wanted.insert(key) {
-                            tx.wake_after(Duration::ZERO);
-                        }
-                    });
-        }
+        let width = thumbnail_width(pixels) + 2. * THUMB_INSET;
+        return button
+            .w(48.)
+            .min_w(48.)
+            .max_w(width)
+            .grow(1.)
+            .shrink_by(0.)
+            .h(THUMB_CELL)
+            .padding(THUMB_INSET)
+            .child(
+                col()
+                    .w_full()
+                    .h(THUMB_HEIGHT)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
+            );
     }
-
-    button
+    button = button.child(icon);
+    if let Some((c, key)) = source
+        && !crate::polling::current().saver
+        && !c.thumbnails.cache.iter().any(|(k, _)| *k == key)
+    {
+        let identity = (c.owner.clone(), c.generation.clone());
+        // Hold a square slot of the loaded height so the row barely moves.
+        button = button
+            .w(48.)
+            .max_w(THUMB_CELL)
+            .grow(1.)
+            .h(THUMB_CELL)
+            .on_drawn_layout_tx(move |s: &mut State, [_, y, _, height], tx| {
+                tx.live_only();
+                let Some(c) = s.chat.as_mut() else { return };
+                if c.owner != identity.0
+                    || c.generation != identity.1
+                    || c.image.is_some()
+                    || c.thumbnails
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(k, _)| *k == key)
+                    || c.thumbnails.cache.iter().any(|(k, _)| *k == key)
+                    || y + height <= c.viewport_top
+                    || y >= c.viewport_top + c.viewport_height
+                {
+                    return;
+                }
+                if c.thumbnails.wanted.len() < 48 && c.thumbnails.wanted.insert(key) {
+                    tx.wake_after(Duration::ZERO);
+                }
+            });
+    } else {
+        button = button.w(48.);
+    }
+    button.min_w(48.).shrink_by(0.)
 }
 
 pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
@@ -332,8 +364,7 @@ pub(super) fn view(c: &Chat, e: &Entry, _touch: bool) -> El {
         if count > 1 {
             icon = icon.child(crate::ui::label((index + 1).to_string()));
         }
-        let button = thumbnail(button, icon, None, Some((c, (offset, index))));
-        strip = strip.child(attachments::preview_cell(button));
+        strip = strip.child(thumbnail(button, icon, None, Some((c, (offset, index)))));
     }
     strip
 }

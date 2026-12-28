@@ -160,8 +160,9 @@ pub(super) fn display<'a>(
     )
 }
 
-// Equal bases divide spare space evenly. Once the row can no longer
-// accommodate all the buttons, preserve their hit areas and scroll.
+// Draft tiles grow from equal bases to share the row. Conversation
+// thumbnails keep their own width (images::thumbnail). Once the buttons
+// reach their minimum hit areas, the row scrolls.
 pub(super) fn preview_row() -> El {
     row().w_full().min_w(0.).gap(4.).scroll_x()
 }
@@ -217,12 +218,7 @@ fn tile(key: &str, image: &Attachment, target: &Target, i: usize, surface: Surfa
     .preserve_focus_on_press(true);
     if !file && let Surface::Conversation(source) = surface {
         let source = source.and_then(|(c, offset)| Some((c, (offset, u8::try_from(i).ok()?))));
-        return preview_cell(images::thumbnail(
-            button,
-            ui::image_glyph(),
-            image.pixels.as_ref(),
-            source,
-        ));
+        return images::thumbnail(button, ui::image_glyph(), image.pixels.as_ref(), source);
     }
     preview_cell(match &image.pixels {
         Some(p) => button.child(col().w_full().h(40.).pixels_fit(p, rune::SurfaceFit::Fit)),
@@ -268,11 +264,19 @@ pub(crate) fn view(s: &State, target: &Target, sending: bool) -> El {
         } else {
             format!("chat-remove-attachment/{i}")
         };
+        // Grow to share a short row, but no wider than the picture and its
+        // Remove button, so a few images don't stretch across the composer.
+        let widest = a.pixels.as_ref().map_or(140., |p| {
+            let (w, h) = p.size();
+            let picture = if h == 0 { 40. } else { (40. * w as f32 / h as f32).clamp(20., 120.) };
+            picture + 4. + controls::target_size(true, 28.)
+        });
         strip = strip.child(
             row()
                 .key(format!("draft-image/{i}"))
                 .w(92.)
                 .min_w(92.)
+                .max_w(widest.max(92.))
                 .grow(1.)
                 .items_center()
                 .shrink_by(0.)

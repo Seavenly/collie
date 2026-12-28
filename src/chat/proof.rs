@@ -223,9 +223,13 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         let last = rect(&format!("chat-image/0/{}", count - 1))?;
         ensure!(first[2] >= 44. && first[3] >= 44. && (first[2] - last[2]).abs() <= 1.,
             "Equal, usable image buttons: {first:?}, {last:?}");
-        let expected = strip[2].max(52. * f32::from(count) - 4.);
-        ensure!((last[0] + last[2] - first[0] - expected).abs() <= 2.,
-            "Image buttons should fill {strip:?}: {first:?} to {last:?}");
+        // Buttons keep the single image's width, never stretch to fill the
+        // row, and give way evenly down to their hit area before scrolling.
+        let cell = *natural.get_or_insert(first[2]);
+        let n = f32::from(count);
+        let expected = (cell * n + 4. * (n - 1.)).min(strip[2]).max(52. * n - 4.);
+        ensure!(first[2] <= cell + 1. && (last[0] + last[2] - first[0] - expected).abs() <= 2.,
+            "Image buttons should keep their size in {strip:?}: {first:?} to {last:?}");
     }
     rt.set_viewport((412., 820.), 1.);
     // A demo visit deliberately disables link activation. Use the fixture's online
@@ -1048,7 +1052,17 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
             .is_some_and(|c| c.thumbnails.loaded((offset, 4)).is_some())
     })
     .context("Inline thumbnails")?;
+    step(rt);
     screenshot(rt, &dir.join("thumbnails.png"))?;
+    let strip = rt.elements().iter().find(|e| e.key.as_deref() == Some(&*format!("chat-images/{offset}/0")))
+        .map(|e| e.rect).context("Thumbnail strip")?;
+    for index in 0..5 {
+        let key = format!("chat-image/{offset}/{index}");
+        let cell = rt.elements().iter().find(|e| e.key.as_deref() == Some(&*key)).map(|e| e.rect)
+            .context("Thumbnail")?;
+        ensure!((cell[3] - 104.).abs() <= 1. && cell[2] >= 47. && cell[2] <= 3. * 88. + 17.,
+            "Thumbnails fit their pictures with an even inset: {cell:?} in {strip:?}");
+    }
     tap(rt, &key)?;
     wait(rt, |s| {
         s.chat

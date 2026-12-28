@@ -2982,11 +2982,16 @@ pub(crate) fn compact_composer(
         .w_full()
         .fill(color(theme::CHROME))
         .children((retry && !tight).then(|| terminal_retry_status(false)))
-        .children((has_images && !ready).then(|| crate::chat::image_strip(s, target, sending)))
+        .children((has_images && !ready && !desk_chat).then(|| crate::chat::image_strip(s, target, sending)))
         .child(if desk_chat {
             // Match the transcript column so long drafts wrap where messages do.
-            row().w_full().justify_center()
-                .child(deck.key("compact-composer-controls").w_full().max_w(crate::chat::COLUMN_WIDTH))
+            row().w_full().justify_center().child(
+                col()
+                    .w_full()
+                    .max_w(crate::chat::COLUMN_WIDTH)
+                    .children((has_images && !ready).then(|| crate::chat::image_strip(s, target, sending)))
+                    .child(deck.key("compact-composer-controls").w_full()),
+            )
         } else {
             deck.key("compact-composer-controls").w_full()
         })
