@@ -245,8 +245,15 @@ fn delivery_icon(icon: ActionIcon, label: &str) -> El {
         .child(controls::action_icon(icon, ui::readable_ink(color(theme::LINK), conversation::prompt_fill(), 3.)))
 }
 
-// Inline code needs a directory component to distinguish it from ordinary text.
+// Inline code that is a whole local address links as written: agents often put a
+// `file:///…` or report URL in backticks. A web address in code stays code. Other code
+// needs a directory component to read as a path.
 fn file_reference(cwd: &str, value: &str) -> Option<String> {
+    if let Some(link) = collie::terminal_screen::WebLink::parse(value)
+        && (link.is_file() || link.is_session() || collie::report_link::ReportLink::parse(value).is_some())
+    {
+        return Some(link.url);
+    }
     if !value.contains('/') {
         return None;
     }
@@ -1049,6 +1056,10 @@ mod tests {
             "foo/bar.rs/",
         ] {
             assert!(file_reference("/project", value).is_none(), "{value}");
+        }
+        let report = format!("collie://report/{}/notes.html", "a".repeat(48));
+        for value in ["file:///Users/x/2026%20notes.html", report.as_str()] {
+            assert_eq!(file_reference("/project", value).as_deref(), Some(value));
         }
     }
 }

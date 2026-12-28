@@ -51,6 +51,12 @@ impl fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
+/// A server's refusal of `method`, as a request would return it, for tests.
+#[cfg(test)]
+pub(crate) fn rejected(method: &str, detail: Value) -> anyhow::Error {
+    Rejected { method: method.into(), detail }.into()
+}
+
 pub(crate) fn target_missing(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<Rejected>()

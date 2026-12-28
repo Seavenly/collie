@@ -167,6 +167,21 @@ fn preview(req: &Request, version: Option<String>, bytes: &[u8]) -> Result<Respo
     })
 }
 
+/// Names why Rex refused to open a file when it says, such as a draft an agent never wrote.
+/// Anything else, including a server without the method, keeps the general advice.
+fn open_error(error: &anyhow::Error) -> anyhow::Error {
+    let message = crate::protocol::request_message(error).unwrap_or_default();
+    anyhow::anyhow!(if crate::protocol::target_missing(error) && message.contains("does not exist") {
+        "This file doesn't exist. It may have been moved or deleted."
+    } else if message.contains("is a directory") {
+        "This is a folder, not a file."
+    } else if message.contains("permission denied") {
+        "Rex doesn't have permission to read this file."
+    } else {
+        "Rex couldn't open this file. Check the path and server version."
+    })
+}
+
 pub(super) async fn read(endpoint: &Endpoint, target: &Target, mut req: Request) -> Result<Response> {
     ensure!(
         req.path.starts_with('/')
@@ -197,9 +212,7 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, mut req: Request)
     let answer = backend
         .terminal_call(target, "download_begin", args)
         .await
-        .map_err(|_| {
-            anyhow::anyhow!("Rex couldn't open this file. Check the path and server version.")
-        })?;
+        .map_err(|error| open_error(&error))?;
     if answer["not_modified"] == true && validator.is_some() {
         if let Some((tag, bytes)) = cached {
             return tokio::task::spawn_blocking(move || {
@@ -288,6 +301,32 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, mut req: Request)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_errors_name_the_cause_rex_gives() {
+        let refusal = |status: u64, code: &str, message: &str| {
+            crate::protocol::rejected(
+                "com.superlogical.terminal.download_begin",
+                json!({"status": status, "code": code, "message": message}),
+            )
+        };
+        for (error, shown) in [
+            (refusal(404, "not_found", "/tmp/s/draft.md does not exist"),
+                "This file doesn't exist. It may have been moved or deleted."),
+            (refusal(400, "bad_request", "not a regular file: /tmp/s is a directory"),
+                "This is a folder, not a file."),
+            (refusal(400, "bad_request", "opening /etc/sudoers: open /etc/sudoers: permission denied"),
+                "Rex doesn't have permission to read this file."),
+            (refusal(404, "not_found", "block block:x not found"),
+                "Rex couldn't open this file. Check the path and server version."),
+            (refusal(404, "not_found", "method not found"),
+                "Rex couldn't open this file. Check the path and server version."),
+            (anyhow::anyhow!("connection reset"),
+                "Rex couldn't open this file. Check the path and server version."),
+        ] {
+            assert_eq!(open_error(&error).to_string(), shown);
+        }
+    }
+
     #[test]
     fn files_that_need_saving_skip_decoding() {
         assert!(previewable("gallery.HTML", LIMIT, true));

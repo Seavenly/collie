@@ -264,6 +264,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         ("[Preview the updated drawer](artifacts/navigation/workspace-390-command.png)".into(),
             "artifacts/navigation/workspace-390-command.png"),
         (format!("The drawer is at {IMAGE}."), IMAGE),
+        (format!("Saved at `{IMAGE}`."), IMAGE),
         ("Saved to /workspace/artifacts/navigation/workspace-390-command.png, as before.".into(), IMAGE),
     ] {
         rt.update(move |s, tx| {
@@ -291,21 +292,22 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         let chat = s.chat.as_mut().unwrap();
         (chat.error, chat.due) = prior_read;
     });
-    // A bare report address and code spans: the address links, code stays text.
+    // A bare report address and one in backticks link; code that only mentions one stays text.
     let report = format!("collie://report/{}", "c".repeat(48));
     rt.update({
         let report = report.clone();
         move |s, tx| {
             let message = s.chat.as_mut().unwrap().entries.last_mut().unwrap();
-            message.text = format!("Mocks are in the report: {report}. Not `{report}/code`.");
+            message.text = format!("Mocks are in the report: {report}. Page: `{report}/notes.html`. Run `open {report}/run.html`.");
             tx.scroll_to_bottom_instant(LOG);
         }
     });
     for _ in 0..5 {
         step(&mut rt);
     }
-    ensure!(rt.find(&report).is_some() && rt.find(&format!("{report}/code")).is_none(),
-        "A bare report address should link in Chat, and code spans should not");
+    ensure!(rt.find(&report).is_some() && rt.find(&format!("{report}/notes.html")).is_some()
+        && rt.find(&format!("{report}/run.html")).is_none(),
+        "Report addresses should link, bare or in backticks, but not inside a command");
     println!("PASS tapping written links, bare file URLs and bare paths selects the same Rex file; report addresses link");
     rt.update(|s,tx| {
         let c = s.chat.as_mut().unwrap();
@@ -1767,6 +1769,16 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(std::fs::read(&destination)? == std::fs::read(path)?);
         std::fs::remove_file(&destination)?;
     }
+    // A path an agent names but never wrote: Rex says the file is missing, and so does Chat.
+    let missing = dir.join("never-written.md");
+    let url = missing.to_str().context("Missing path")?.to_owned();
+    rt.update(move |s, tx| terminal::links::open_chat(s, &url, tx));
+    wait(rt, |s| crate::rex_ui::preview_error(s).is_some()).context("Missing file preview")?;
+    let shown = crate::rex_ui::preview_error(&rt.state).unwrap_or_default().to_owned();
+    ensure!(shown == "This file doesn't exist. It may have been moved or deleted.",
+        "A missing file should say so: {shown}");
+    screenshot(rt, &dir.join("chat-preview-missing.png"))?;
+    tap(rt, "rex-close")?;
     Ok(())
 }
 
