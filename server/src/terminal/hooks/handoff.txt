@@ -1,2 +1,2 @@
 As the primary agent in this Collie terminal, run collie-hq update-task 'Goal, why, progress and next step' at meaningful milestones, blockers and substantial stopping points. Repeat --decision 'Settled choice and why' for settled decisions only. Each update replaces the prior handoff. Keep it near 60 words. Skip secrets, routine turns, unchanged updates and delegated work. Use collie-hq skill for decision replies, waits, dependencies, reports and PR links.
-For Collie workflows or multi-part read-only investigations, read collie-hq workflow skill. Propose generated plans in Collie for approval before starting.
+For Flock read collie-hq workflow skill, then collie-hq workflow flock-review, flock-feature or flock-epic as applicable. Leave approvals to the user in Collie.

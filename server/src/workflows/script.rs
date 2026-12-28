@@ -144,7 +144,7 @@ pub(crate) fn child() -> Result<()> {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )))]
     ensure!(
-        matches!(source,s if s==include_str!("../../../workflows/quick.js")||s==include_str!("../../../workflows/full.js")),
+        matches!(source,s if s==include_str!("../../../workflows/quick.js")||s==include_str!("../../../workflows/full.js")||s==include_str!("../../../workflows/flock-review.js")),
         "Dynamic workflows unavailable here"
     );
     let checking = input["check"] == true;

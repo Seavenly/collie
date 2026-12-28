@@ -105,7 +105,7 @@ pub(super) fn list(c: &Connection) -> Result<Vec<V>> {
          json_extract(body,'$.target'),expires,json_extract(body,'$.plan')
          FROM workflow_proposals WHERE run IS NULL AND expires>? ORDER BY rowid DESC LIMIT 32",
     )?;
-    Ok(stmt
+    let mut plans = stmt
         .query_map([now()], |row| {
             Ok(json!({
                 "id":row.get::<_,String>(0)?, "owner":row.get::<_,String>(1)?,
@@ -114,7 +114,9 @@ pub(super) fn list(c: &Connection) -> Result<Vec<V>> {
                 "plan":row.get::<_,Option<String>>(6)?
             }))
         })?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    plans.extend(flock::plans(c)?);
+    Ok(plans)
 }
 
 pub(super) fn pending(c: &Connection, snapshot: &mut V) -> Result<()> {

@@ -1,0 +1,436 @@
+//! Rich Review evidence. Checkout files, comments, CI and explanation
+//! candidates are supplementary. Never truncate an approved patch in silence.
+use super::*;
+use std::collections::BTreeSet;
+mod checkout;
+
+async fn discussion(repo: &str, n: u64) -> Result<V> {
+    let (owner, name) = repo.split_once('/').context("Expected owner/repo")?;
+    const QUERY: &str = r#"query($owner:String!, $name:String!, $number:Int!) {
+      repository(owner:$owner,name:$name) { pullRequest(number:$number) {
+        reviewThreads(last:50) { pageInfo { hasPreviousPage } nodes {
+          isResolved isOutdated path line comments(last:5) {
+            pageInfo { hasPreviousPage } nodes { author { login } body }
+          }
+        } }
+        reviews(last:30) { pageInfo { hasPreviousPage } nodes { author {login} state body } }
+        comments(last:30) { pageInfo { hasPreviousPage } nodes { author {login} body } }
+        closingIssuesReferences(first:16) { nodes { number title } }
+      } }
+    }"#;
+    let bytes = provider::read(
+        "gh",
+        &[
+            "api",
+            "--hostname",
+            "github.com",
+            "graphql",
+            "-f",
+            &format!("query={QUERY}"),
+            "-f",
+            &format!("owner={owner}"),
+            "-f",
+            &format!("name={name}"),
+            "-F",
+            &format!("number={n}"),
+        ],
+        None,
+        2 << 20,
+        25,
+        false,
+    )
+    .await?;
+    let mut v: V = serde_json::from_slice(&bytes)?;
+    ensure!(v["errors"].is_null(), "Partial response from GitHub");
+    let prior = v["data"]["repository"]["pullRequest"].take();
+    for key in ["reviewThreads", "reviews", "comments"] {
+        ensure!(
+            prior[key]["nodes"].is_array(),
+            "Prior discussion unavailable"
+        );
+    }
+    Ok(prior)
+}
+
+async fn checks(repo: &str, head: &str) -> (V, V, bool) {
+    let data = get(&format!(
+        "repos/{repo}/commits/{head}/check-runs?per_page=100"
+    ))
+    .await
+    .unwrap_or_default();
+    let runs = data["check_runs"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut partial = runs.is_empty() || data["total_count"] != runs.len() as u64;
+    let mut annotations = vec![];
+    let mut ci = vec![];
+    let mut requests = 0;
+    for run in runs {
+        partial |= !run["conclusion"].is_string();
+        ci.push(json!({"check":run["name"],"conclusion":run["conclusion"],"summary":run["output"]["summary"]}));
+        let count = run["output"]["annotations_count"]
+            .as_u64()
+            .unwrap_or_default();
+        if count == 0 {
+            continue;
+        }
+        let Some(id) = run["id"].as_u64().filter(|_| requests < 10) else {
+            partial = true;
+            continue;
+        };
+        requests += 1;
+        let results = get(&format!(
+            "repos/{repo}/check-runs/{id}/annotations?per_page=100"
+        ))
+        .await
+        .unwrap_or_default();
+        let rows = results.as_array().map(Vec::as_slice).unwrap_or_default();
+        partial |= rows.len() as u64 != count;
+        for a in rows {
+            annotations.push(json!({"check":run["name"],"path":a["path"],"line":a["start_line"],
+                "end_line":a["end_line"],"level":a["annotation_level"],"title":a["title"],
+                "message":a["message"].as_str().unwrap_or_default().chars().take(800).collect::<String>()}));
+        }
+    }
+    (V::Array(ci), V::Array(annotations), partial)
+}
+
+fn removed(patches: &[V]) -> V {
+    let mut rows = vec![];
+    for file in patches {
+        let Some(diff) = file["patch"].as_str() else {
+            continue;
+        };
+        let added: BTreeSet<_> = diff
+            .lines()
+            .filter_map(|s| s.strip_prefix('+'))
+            .map(str::trim)
+            .collect();
+        let mut old = 0u64;
+        for row in diff.lines() {
+            if row.starts_with("@@ ") {
+                old = row
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|s| s.strip_prefix('-'))
+                    .and_then(|s| s.split(',').next()?.parse().ok())
+                    .unwrap_or(0);
+                continue;
+            }
+            if row.starts_with(' ') {
+                old = old.saturating_add(1);
+                continue;
+            }
+            let Some(text) = row.strip_prefix('-').map(str::trim) else {
+                continue;
+            };
+            let line = old;
+            old = old.saturating_add(1);
+            if text.len() < 4 || added.contains(text) {
+                continue;
+            }
+            let kind = if ["//", "/*", "* ", "# ", "<!--"]
+                .iter()
+                .any(|s| text.starts_with(s))
+            {
+                "comment"
+            } else if ["assert", "test(", "it(", "expect(", "def test", "fn test"]
+                .iter()
+                .any(|s| text.contains(s))
+            {
+                "test"
+            } else if [
+                "if ",
+                "if(",
+                "require",
+                "guard ",
+                "throw ",
+                "ensure!",
+                "return Err",
+                "match ",
+                "raise ",
+            ]
+            .iter()
+            .any(|s| text.contains(s))
+            {
+                "guard"
+            } else if ["const ", "static ", "final "]
+                .iter()
+                .any(|s| text.contains(s))
+            {
+                "constant"
+            } else {
+                continue;
+            };
+            rows.push(json!({"path":file.get("old_path").filter(|v|v.is_string()).unwrap_or(&file["path"]),"old_line":line,"kind":kind,"text":text.chars().take(300).collect::<String>()}));
+        }
+    }
+    let count = rows.len();
+    rows.truncate(48);
+    json!({"total":count,"items":rows})
+}
+
+async fn github_diff(repo: &str, from: &str, head: &str, delta: bool) -> Result<Vec<V>> {
+    let full = get(&format!("repos/{repo}/compare/{from}...{head}")).await?;
+    ensure!(
+        !delta || full["status"] == "ahead",
+        "Prior review is no longer an ancestor"
+    );
+    let files = full["files"].as_array().context("Missing comparison")?;
+    ensure!(!files.is_empty(), "No changed files in this comparison");
+    Ok(files
+        .iter()
+        .map(|file| {
+            json!({"path":file["filename"],"old_path":file["previous_filename"],
+        "status":file["status"],"patch":file["patch"]})
+        })
+        .collect())
+}
+
+pub(super) async fn collect(run: &V) -> Result<V> {
+    let (repo, n) = coordinate(run["target"].as_str().context("Missing PR")?)?;
+    let pin = &run["pin"];
+    let base = sha(&pin["base"])?;
+    let head = sha(&pin["head"])?;
+    let comparison = sha(&pin["comparison"])?;
+    let replay = pin["replay"] == true;
+    let pr = get(&format!("repos/{repo}/pulls/{n}")).await?;
+    check_repo(&pr, repo)?;
+    if !replay {
+        ensure!(
+            pr["state"] == "open" || pin["closed"] == true,
+            "Pull request closed"
+        );
+        ensure!(
+            pr["head"]["sha"] == head && pr["base"]["sha"] == base,
+            "PR changed after preview. Preview again."
+        );
+    }
+    let (checkout, prior, (ci, mut annotations, partial), remote) = tokio::join!(
+        checkout::Checkout::fetch(repo, &base, &head, replay),
+        async {
+            if replay {
+                Ok(V::Null)
+            } else {
+                discussion(repo, n).await
+            }
+        },
+        checks(repo, &head),
+        async {
+            if replay {
+                Ok(Vec::new())
+            } else {
+                github_diff(repo, &base, &head, false).await
+            }
+        }
+    );
+    let mut gaps = vec![];
+    let checkout = checkout.ok();
+    if checkout.is_none() {
+        gaps.push("Pinned checkout unavailable. Absence and replacement claims are based only on the diff.");
+    }
+    let patch = if replay {
+        checkout
+            .as_ref()
+            .context("Replay requires a checkout of both approved revisions")?
+            .local_diff(true)
+            .await?
+    } else {
+        match remote {
+            Ok(files) => files,
+            Err(error) => checkout.as_ref().context(error)?.local_diff(false).await?,
+        }
+    };
+    let paths = patch
+        .iter()
+        .map(|f| {
+            f["path"]
+                .as_str()
+                .filter(|path| valid_path(path))
+                .context("Unsupported changed path")
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    ensure!(paths.len() == patch.len(), "Duplicate changed files");
+    if !replay && Some(patch.len() as u64) != pr["changed_files"].as_u64() {
+        gaps.push("File list incomplete")
+    }
+    let missing = patch
+        .iter()
+        .filter(|f| !f["patch"].is_string())
+        .map(|f| &f["path"])
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        gaps.push("Binary or omitted patches")
+    }
+    let census = json!({"reported":if replay {json!(patch.len())}else{pr["changed_files"].clone()},
+        "observed":patch.len(),"unreviewable":missing});
+    let delta = if run["delta"] == true {
+        let mut files = github_diff(repo, &comparison, &head, true).await?;
+        if files.len() >= 300 || files.iter().any(|f| !f["patch"].is_string()) {
+            gaps.push("Delta incomplete")
+        }
+        // A merge from the base branch can add unrelated changes since
+        // the last review. Keep the delta inside the full PR's file set.
+        let mut names = paths.clone();
+        names.extend(patch.iter().filter_map(|file| file["old_path"].as_str()));
+        files.retain(|file| {
+            ["path", "old_path"]
+                .iter()
+                .any(|key| file[*key].as_str().is_some_and(|name| names.contains(name)))
+        });
+        ensure!(!files.is_empty(), "No PR files changed since your review");
+        V::Array(files)
+    } else {
+        V::Null
+    };
+    let prior = match prior {
+        Ok(mut p) => {
+            if !replay {
+                if ["comments", "reviews", "reviewThreads"]
+                    .iter()
+                    .any(|k| p[*k]["pageInfo"]["hasPreviousPage"] == true)
+                    || p["reviewThreads"]["nodes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|r| r["comments"]["pageInfo"]["hasPreviousPage"] == true)
+                {
+                    gaps.push("Prior discussion truncated")
+                }
+                // Keep the evidence consistently sized before it reaches every worker.
+                if p.to_string().len() > 48000 {
+                    for key in ["reviews", "comments", "reviewThreads"] {
+                        if let Some(rows) = p[key]["nodes"].as_array_mut() {
+                            for item in rows {
+                                trim_body(item);
+                                for comment in item["comments"]["nodes"]
+                                    .as_array_mut()
+                                    .into_iter()
+                                    .flatten()
+                                {
+                                    trim_body(comment);
+                                }
+                            }
+                        }
+                    }
+                    gaps.push("Prior discussion abridged");
+                }
+            }
+            p
+        }
+        Err(_) => {
+            gaps.push("Prior discussion unavailable");
+            V::Null
+        }
+    };
+    if partial {
+        gaps.push("CI incomplete")
+    }
+    if let Some(rows) = annotations.as_array_mut() {
+        rows.retain(|v| v["path"].as_str().is_some_and(|s| paths.contains(s)));
+        if rows.len() > 40 {
+            rows.truncate(40);
+            gaps.push("CI annotations truncated");
+        }
+    }
+    let (rules, context) = if let Some(tree) = &checkout {
+        let (rules, context) = tokio::join!(tree.rules(&paths), tree.context(&paths));
+        (rules.unwrap_or_default(), context)
+    } else {
+        let rules = provider::read(
+            "gh",
+            &[
+                "api",
+                "--hostname",
+                "github.com",
+                "-H",
+                "Accept: application/vnd.github.raw+json",
+                &format!("repos/{repo}/contents/AGENTS.md?ref={base}"),
+            ],
+            None,
+            32768,
+            20,
+            false,
+        )
+        .await
+        .ok()
+        .and_then(|s| String::from_utf8(s).ok());
+        (
+            rules.map(|s| json!({"AGENTS.md":s})).unwrap_or_default(),
+            V::Null,
+        )
+    };
+    if rules.is_null() {
+        gaps.push("Base revision guidance unavailable");
+    }
+    let candidates = if run["input"]["review_plan"]["ledger"] == true {
+        removed(&patch)
+    } else {
+        V::Null
+    };
+    let mut evidence = json!({
+        "base":base,"head":head,"comparison":comparison,"replay":replay,"title":pr["title"],"intent":pr["body"],
+        "prior":prior,"ci":ci,"ci_annotations":annotations,"rules":rules,"patch":patch,"delta":delta,
+        "checkout":checkout.as_ref().map(|c|&c.head),"changed_file_context":context,"census":census,"removed_candidates":candidates
+    });
+    // A few verbose check summaries can crowd out the entire discussion
+    // and checkout. Keep check names, conclusions and annotations ahead
+    // of free-form logs when evidence is near the worker limit.
+    if evidence.to_string().len() > 160000 {
+        let mut omitted = false;
+        for check in evidence["ci"].as_array_mut().into_iter().flatten() {
+            omitted |= check["summary"].take().is_string();
+        }
+        if omitted {
+            gaps.push("CI summaries omitted for size");
+        }
+    }
+    for field in [
+        "changed_file_context",
+        "prior",
+        "ci",
+        "ci_annotations",
+        "removed_candidates",
+    ] {
+        if evidence.to_string().len() <= 160000 {
+            break;
+        }
+        if !evidence[field].is_null() {
+            evidence[field] = V::Null;
+            gaps.push(match field {
+                "changed_file_context" => "Context files omitted for size",
+                "prior" => "Prior discussion omitted for size",
+                "ci" => "CI details omitted for size",
+                "ci_annotations" => "CI annotations omitted for size",
+                _ => "Removed candidates omitted for size",
+            });
+        }
+    }
+    ensure!(
+        evidence.to_string().len() <= 160000,
+        "Diff exceeds bounded review size. No partial verdict."
+    );
+    evidence["gaps"] = json!(gaps);
+    Ok(evidence)
+}
+
+fn trim_body(item: &mut V) {
+    if let Some(body) = item["body"].as_str() {
+        item["body"] = json!(body.chars().take(600).collect::<String>());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn removal_candidates_use_old_side_and_ignore_readded_guards() {
+        let patch = json!({"path":"src/lib.rs","old_path":"lib.rs","patch":"@@ -10,4 +10,2 @@\n unchanged\n-if allowed() {\n-// signed in only\n-assert!(denied);\n+if allowed() {"});
+        let result = removed(&[patch]);
+        assert_eq!(result["total"], 2);
+        assert_eq!(result["items"][0]["path"], "lib.rs");
+        assert_eq!(result["items"][0]["old_line"], 12);
+        assert_eq!(result["items"][1]["kind"], "test");
+    }
+}

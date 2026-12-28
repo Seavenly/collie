@@ -5,6 +5,12 @@ description: Preview, launch and follow a Collie workflow on this host.
 
 # Collie workflows
 
+Flock bundles three native skills. For a native PR review read
+`collie-hq workflow flock-review`. For an implementation task read
+`collie-hq workflow flock-feature`. For a Jira epic read
+`collie-hq workflow flock-epic`. These commands print the installed
+instructions. A custom script cannot invoke writable controllers.
+
 Read `collie-hq workflow list` for the host's current revision, profiles,
 programs and recent runs. The user's selected workflow profile controls
 provider, model and effort, independently of this conversation. Preserve

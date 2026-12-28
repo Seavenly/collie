@@ -1,7 +1,7 @@
-//! Local evidence for epic ownership. Stale runs count only with a unique live holder.
+//! Local evidence for epic ownership. Stale legacy runs count only with a unique live holder.
 mod cache;
 mod github;
-mod jira;
+pub(crate) mod jira;
 mod model;
 mod runs;
 use crate::host;
@@ -64,19 +64,46 @@ fn holder<'a>(data: &Value, agents: &'a [Value]) -> Option<&'a str> {
     matching.next().is_none().then_some(id)
 }
 
-fn root() -> Result<std::path::PathBuf> {
+pub(crate) fn root() -> Result<std::path::PathBuf> {
     let home = host::home()?;
     let path = host::variable("COLLIE_EPIC_ROOT").unwrap_or_else(|| home.join(".agent-teams/runs"));
     let path = path.strip_prefix("~").map(|s| home.join(s)).unwrap_or(path);
     Ok(path.canonicalize().unwrap_or(path))
 }
 
-fn issue(key: &str) -> Option<String> {
+pub(crate) fn issue(key: &str) -> Option<String> {
     static ISSUE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(r"^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,11}$").unwrap()
     });
     let key = key.trim().to_uppercase();
     ISSUE.is_match(&key).then_some(key)
+}
+
+/// Project the controller's normalized story evidence through the same
+/// dependency model that drives the Epic workspace.
+pub(crate) fn flock_graph(run: &Value) -> Result<Value> {
+    let raw = model::recorded(run);
+    let ranked: Rows = raw
+        .iter()
+        .map(|(key, story)| {
+            (
+                key.clone(),
+                json!({
+                    "rank":story["rank"], "blocks":story["blocks"],
+                }),
+            )
+        })
+        .collect();
+    Model {
+        epic: run["epic"].as_str().context("Missing epic")?.to_owned(),
+        repo: None,
+        raw,
+        pulls: Rows::new(),
+        runs: Rows::new(),
+        reviews: Rows::new(),
+        jira: json!({"stories":ranked,"outside":run["outside"]}),
+    }
+    .derive()
 }
 
 fn natural(key: &str) -> (&str, u64) {
@@ -215,6 +242,10 @@ impl Workspace {
         let mut result = record.summary;
         let key = result["key"].as_str().context("Missing epic")?.to_owned();
         let raw = model::recorded(&record.data);
+        let flock = record.data["flock"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("epic-"));
+        if flock { result["flock"]=record.data["flock"].clone(); }
         ensure!(raw.len() <= 500, "An epic can show up to 500 stories.");
         let directory = label(&record.data["repo"], 4096);
         let path = Path::new(&directory);
@@ -280,7 +311,22 @@ impl Workspace {
         tokio::task::spawn_blocking(move || {
             let mut runs = Rows::new();
             for (id, story) in &raw {
-                if let Some(value) = runs::progress(&root, story) {
+                let progress = &story["flockProgress"];
+                if flock
+                    && let Some(child) = runs::run_id(story)
+                    && progress["id"] == child
+                {
+                    runs.insert(
+                        id.to_owned(),
+                        json!({
+                            "id":child,
+                            "slices":progress["slices"].as_u64().unwrap_or_default(),
+                            "done":progress["done"].as_u64().unwrap_or_default(),
+                            "finished":progress["finished"]==true,
+                            "failing":progress["failing"]==true
+                        }),
+                    );
+                } else if let Some(value) = runs::progress(&root, story) {
                     if value["unavailable"] == true {
                         issues.push(format!("{id} run evidence is unavailable"));
                     }

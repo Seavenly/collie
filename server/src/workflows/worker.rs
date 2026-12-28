@@ -27,6 +27,10 @@ fn check(v: &V, s: &V) -> Result<()> {
             v.as_u64().is_some_and(|n| n > 0 && n <= 10000000),
             "Invalid line"
         ),
+        Some("number") => ensure!(
+            v.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)),
+            "Confidence must be between zero and one"
+        ),
         Some("boolean") => ensure!(v.is_boolean(), "Expected flag"),
         _ => ensure!(
             v.is_string() && s["enum"].as_array().is_none_or(|a| a.contains(v)),
@@ -35,8 +39,8 @@ fn check(v: &V, s: &V) -> Result<()> {
     }
     Ok(())
 }
-fn normalize(mut out: V, job: &V, program: &V) -> Result<V> {
-    check(&out, &schema())?;
+fn normalize(mut out: V, job: &V, program: &V, shape: &V) -> Result<V> {
+    check(&out, shape)?;
     let mut ids = std::collections::HashSet::new();
     for f in out["findings"].as_array().unwrap() {
         let id = f["id"].as_str().unwrap();
@@ -194,7 +198,13 @@ pub(super) async fn call(
             cmd.env(key, v);
         }
     }
-    let schema = schema().to_string();
+    let structured = matches!(run["program"].as_str(), Some("quick" | "full"))
+        && run["input"]["review_plan"]["format"] == 2;
+    let mut shape = schema();
+    if structured {
+        review::structure::schema(&mut shape, job);
+    }
+    let schema = shape.to_string();
     if demo {
         ensure!(
             provider == "codex" && model.starts_with("fixture-"),
@@ -295,7 +305,11 @@ pub(super) async fn call(
         }
     };
     ensure!(data.len() <= LIMIT as usize, "Result too large");
-    normalize(serde_json::from_slice(&data)?, job, &run["program"])
+    let mut out = normalize(serde_json::from_slice(&data)?, job, &run["program"], &shape)?;
+    if structured {
+        review::structure::validate(&mut out, job, evidence)?;
+    }
+    Ok(out)
 }
 
 /// This process is the group leader. The server waits for it through the same
@@ -348,10 +362,10 @@ mod tests {
             json!([vote,{"id":"c","action":"keep","evidence":"Unknown"}]),
         ] {
             out["verdicts"] = votes;
-            assert!(normalize(out.clone(), &job, &json!("quick")).is_err());
+            assert!(normalize(out.clone(), &job, &json!("quick"), &schema()).is_err());
         }
         out["verdicts"] = json!([vote,{"id":"b","action":"strike","evidence":"Intentional"}]);
-        let v = normalize(out, &job, &json!("quick")).unwrap();
+        let v = normalize(out, &job, &json!("quick"), &schema()).unwrap();
         assert_eq!(v["findings"][0]["tier"], "critical");
         assert_eq!(v["findings"][0]["original_tier"], "important");
         assert_eq!(v["contested"][0]["id"], "b");
@@ -362,11 +376,11 @@ mod tests {
         let job = json!({"role":"auditor","data":{"findings":[]}});
         let mut out = audit();
         out["findings"] = json!([finding("new")]);
-        let report = normalize(out.clone(), &job, &json!("quick")).unwrap();
+        let report = normalize(out.clone(), &job, &json!("quick"), &schema()).unwrap();
         assert_eq!(report["missed"][0]["id"], "new");
         assert_eq!(report["findings"], json!([]));
         assert_eq!(report["posture"], "Needs adjudication");
         out["findings"][0]["path"] = json!("../secret");
-        assert!(normalize(out, &job, &json!("quick")).is_err());
+        assert!(normalize(out, &job, &json!("quick"), &schema()).is_err());
     }
 }

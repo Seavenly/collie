@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn directory(root: &Path, db: &mut Connection, address: [String; 2]) -> Result<PathBuf> {
+pub(crate) fn directory(root: &Path, db: &mut Connection, address: [String; 2]) -> Result<PathBuf> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     database::check(&tx)?;
     tx.execute(

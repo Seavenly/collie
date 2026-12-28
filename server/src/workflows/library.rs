@@ -39,11 +39,19 @@ pub(super) fn recent(c: &Connection) -> Result<V> {
     while let Some(row) = rows.next()? {
         items.push(item(row)?)
     }
-    Ok(json!({
+    // Return the same catalog after edits and dismissals as on initial load.
+    // A freshly initialized store can precede native engine setup.
+    let native = c.table_exists(None, "feature_runs")? && c.table_exists(None, "flock_epics")?;
+    let mut catalog = json!({
         "runs":items,"feed":events(c,&V::Null)?,"templates":templates(),"proposals":proposals::list(c)?,
         "quota":routing::quota(c)?,"config":settings(c)?,"version":1,
         "dynamic":cfg!(all(target_os="linux",any(target_arch="x86_64",target_arch="aarch64")))
-    }))
+    });
+    if native {
+        catalog["features"] = feature::list(c, &V::Null)?["runs"].take();
+        catalog["epics"] = V::Array(epic::store::list(c, false)?);
+    }
+    Ok(catalog)
 }
 
 /// A cursor is local to a single store. After a host replacement or a
@@ -74,6 +82,9 @@ pub(super) fn browse(c: &Connection, q: &V) -> Result<V> {
     if q["action"] == "events" {
         return events(c, q);
     }
+    if q["flock"] == true {
+        return flock::activity::history(c, q);
+    }
     let query = q["query"].as_str().unwrap_or("");
     let state = q["filter"].as_str().unwrap_or("");
     let before = q["before"].as_i64().unwrap_or(i64::MAX);
@@ -101,7 +112,7 @@ pub(super) fn browse(c: &Connection, q: &V) -> Result<V> {
         items.push(item(row)?);
     }
     let mut totals = vec![];
-    let mut agg=c.prepare("SELECT json_extract(body,'$.profile'),count(*),total(json_extract(body,'$.input')),total(json_extract(body,'$.output')),total(json_extract(body,'$.unknown')),total(json_extract(body,'$.calls')) FROM workflow_events WHERE json_extract(body,'$.created')>=? GROUP BY 1 ORDER BY 2 DESC LIMIT 100")?;
+    let mut agg=c.prepare("SELECT json_extract(body,'$.profile'),count(*),total(json_extract(body,'$.input')),total(json_extract(body,'$.output')),total(json_extract(body,'$.unknown')),total(json_extract(body,'$.calls')) FROM workflow_events WHERE id NOT LIKE 'native:%' AND json_extract(body,'$.created')>=? GROUP BY 1 ORDER BY 2 DESC LIMIT 100")?;
     let mut rows = agg.query([now() - 30 * 86400])?;
     while let Some(r) = rows.next()? {
         totals.push(json!({"profile":r.get::<_,String>(0)?,"runs":r.get::<_,i64>(1)?,"input":r.get::<_,f64>(2)? as u64,"output":r.get::<_,f64>(3)? as u64,"unknown":r.get::<_,f64>(4)? as u64,"calls":r.get::<_,f64>(5)? as u64}));

@@ -1,7 +1,10 @@
-//! Host-owned, read-only workflow runs. Admission and cancellation are serialized
+//! Host-owned workflow runs. Admission and cancellation are serialized
 //! by SQLite across the server and local CLI. A client never owns a worker.
 mod catalog;
 mod engine;
+mod epic;
+mod feature;
+mod flock;
 mod routing;
 pub(crate) use routing::record_quota;
 mod evaluation;
@@ -44,6 +47,11 @@ fn initialize(root: &Path) -> Result<()> {
     let version: i32 = c.query_row("pragma user_version", [], |r| r.get(0))?;
     ensure!(version <= 1, "Unsupported workflow store");
     c.execute_batch("BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS flock_calls(seq INTEGER PRIMARY KEY,run TEXT NOT NULL,parent TEXT,role TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,effort TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER,state TEXT NOT NULL,usage TEXT);
+    CREATE INDEX IF NOT EXISTS flock_by_run ON flock_calls(run);
+    CREATE INDEX IF NOT EXISTS flock_by_parent ON flock_calls(parent);
+    CREATE TABLE IF NOT EXISTS flock_cancelled(id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS flock_plans(id TEXT PRIMARY KEY,owner TEXT,expires INTEGER NOT NULL,body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, request TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS run_queue ON runs(state,updated);
     CREATE INDEX IF NOT EXISTS run_recent ON runs(state IN ('running','queued','cancelling'),updated)
@@ -85,7 +93,11 @@ fn validate_profile(p: &V) -> Result<()> {
         "Invalid provider policy"
     );
     for (role, route) in p["roles"].as_object().context("Missing roles")? {
-        ensure!(ROLES.contains(&role.as_str()), "Unknown role");
+        ensure!(
+            ROLES.contains(&role.as_str())
+                || matches!(role.as_str(), "planner" | "researcher" | "builder"),
+            "Unknown role"
+        );
         let provider = route["provider"].as_str().context("Missing provider")?;
         ensure!(
             matches!(provider, "codex" | "claude")
@@ -106,6 +118,12 @@ fn validate_profile(p: &V) -> Result<()> {
             "Invalid effort"
         );
     }
+    for (field, max) in [("feature_calls", 256), ("epic_calls", 2048)] {
+        ensure!(
+            p[field].is_null() || p[field].as_u64().is_some_and(|n| (1..=max).contains(&n)),
+            "Invalid {field}"
+        );
+    }
     if !p["provider_calls"].is_null() {
         let caps = p["provider_calls"]
             .as_object()
@@ -113,7 +131,7 @@ fn validate_profile(p: &V) -> Result<()> {
         ensure!(
             caps.iter()
                 .all(|(k, v)| matches!(k.as_str(), "claude" | "codex")
-                    && v.as_u64().is_some_and(|n| n <= 32)),
+                    && v.as_u64().is_some_and(|n| n <= 2048)),
             "Invalid provider limit"
         );
     }
@@ -211,10 +229,16 @@ fn plan(config: &V, q: &V) -> Result<V> {
         catalog::resolve(config, selected).context("Choose a configured workflow profile")?
     };
     validate_profile(&p).context("Choose a configured workflow profile")?;
-    let roles = match name {
-        "quick" => json!(["reviewer", "auditor"]),
-        "full" => json!(ROLES),
-        _ => custom["roles"].clone(),
+    let parity = q["input"]["review"].is_object() && matches!(name, "quick" | "full");
+    let roles = if parity {
+        ensure!(!demo, "Choose a pull request for Flock Review");
+        review::roles(q)?
+    } else {
+        match name {
+            "quick" => json!(["reviewer", "auditor"]),
+            "full" => json!(ROLES),
+            _ => custom["roles"].clone(),
+        }
     };
     let roles = roles.as_array().context("Missing roles")?;
     ensure!(!roles.is_empty() && roles.len() <= 5, "Declare 1-5 roles");
@@ -222,6 +246,10 @@ fn plan(config: &V, q: &V) -> Result<V> {
     let mut switched = json!({});
     for r in roles {
         let key = r.as_str().context("Expected role name")?;
+        ensure!(
+            ROLES.contains(&key),
+            "Native roles are unavailable to programs"
+        );
         let route = &p["roles"][key];
         ensure!(!route.is_null(), "No route for {key}");
         let alternate;
@@ -261,12 +289,13 @@ fn plan(config: &V, q: &V) -> Result<V> {
         "A different audit provider is required"
     );
     ensure!(
-        p["calls"].as_u64().unwrap()
-            >= match name {
-                "quick" => 2,
-                "full" => 11,
-                _ => 1,
-            },
+        parity
+            || p["calls"].as_u64().unwrap()
+                >= match name {
+                    "quick" => 2,
+                    "full" => 11,
+                    _ => 1,
+                },
         "Insufficient call allowance"
     );
     ensure!(
@@ -296,6 +325,9 @@ fn plan(config: &V, q: &V) -> Result<V> {
     run["provider_calls"] = json!({});
     let mut planned = std::collections::BTreeMap::<&str, u64>::new();
     for (role, route) in routes.as_object().unwrap() {
+        if parity {
+            break;
+        }
         let count = match (name, role.as_str()) {
             ("quick", _) => 1,
             ("full", "reviewer") => 5,
@@ -361,6 +393,13 @@ fn plan(config: &V, q: &V) -> Result<V> {
         run["input"].to_string().len() <= 8192,
         "Program input too large"
     );
+    if parity {
+        ensure!(
+            p["require_diversity"] != true || distinct,
+            "A different audit provider is required"
+        );
+        review::configure(&mut run, &p)?;
+    }
     let mut approval = run.clone();
     // Native clients echo the resolved profile even when using a default.
     approval.as_object_mut().unwrap().remove("selection");
@@ -434,18 +473,27 @@ pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
             }
         }
     }
+    flock::activity::progress(&c, snapshot)?;
     proposals::pending(&c, snapshot)?;
     Ok(())
 }
-fn owner_live(root: &Path, owner: &str) -> Result<()> {
+fn owner_current(root: &Path, owner: &str) -> Result<bool> {
     let c = crate::database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let (session, block): (String, String) = c.query_row(
-        "SELECT session,block FROM agent_sessions WHERE id=? AND archived_at IS NULL",
-        [owner],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let Some((session, block)): Option<(String, String)> = c
+        .query_row(
+            "SELECT session,block FROM agent_sessions WHERE id=? AND archived_at IS NULL",
+            [owner],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(false);
+    };
+    Ok(crate::terminal::active_agent(&c, &session, &block)?.as_deref() == Some(owner))
+}
+fn owner_live(root: &Path, owner: &str) -> Result<()> {
     ensure!(
-        crate::terminal::active_agent(&c, &session, &block)?.as_deref() == Some(owner),
+        owner_current(root, owner)?,
         "Conversation changed. Reopen Workflows."
     );
     Ok(())
@@ -488,6 +536,19 @@ fn seal(c: &Connection, draft: &mut V, pin: &V, expires: i64) -> Result<()> {
 fn command(root: &Path, mut q: V) -> Result<V> {
     let mut c = db(root)?;
     ensure!(within_depth(&q, 32), "Request exceeds nesting limit");
+    if matches!(q["action"].as_str(), Some("preview" | "propose"))
+        && let Some(number) = q["target"]
+            .as_str()
+            .and_then(|s| s.trim_start_matches('#').parse::<u64>().ok())
+        && let Some(cwd) = q["cwd"].as_str()
+    {
+        let repo = flock::repository(cwd)?;
+        ensure!(
+            repo.split('/').count() == 2 && !repo.starts_with('/'),
+            "Enter the repository explicitly as owner/repo#number"
+        );
+        q["target"] = json!(format!("{repo}#{number}"));
+    }
     if q["action"] == "proposal" {
         return proposals::open(&c, q["id"].as_str().context("Missing proposal")?);
     }
@@ -500,6 +561,17 @@ fn command(root: &Path, mut q: V) -> Result<V> {
     }
     let action = q["action"].as_str().context("Missing action")?;
     let id = q["id"].as_str().unwrap_or("");
+    if action.starts_with("feature_")
+        || action.starts_with("epic_")
+        || action.starts_with("review_")
+        || action.starts_with("flock_")
+    {
+        let mut out = flock::dispatch(root, &q)?;
+        if let Some(expires) = out["expires"].as_i64() {
+            out["valid_for"] = json!((expires - now()).max(0));
+        }
+        return Ok(out);
+    }
     if matches!(action, "preview" | "propose" | "reroute" | "start") {
         ensure!(
             !root.join("workflows.disabled").exists(),
@@ -568,7 +640,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                 pin = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()?
-                    .block_on(review::pin(target, draft["delta"] == true))?;
+                    .block_on(review::pin_for(&draft))?;
             }
         }
     }
@@ -697,11 +769,13 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                     "INSERT INTO runs VALUES(?,?,?,'queued',?,?)",
                     params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
                 )?;
-                tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')",[now()-30*86400])?;
+                tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')
+                    AND CASE WHEN json_valid(body) THEN coalesce(json_extract(body,'$.review_delivery.state'),'') NOT IN ('sending','unknown') ELSE 1 END",[now()-30*86400])?;
                 tx.execute("DELETE FROM workflow_proposals WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=workflow_proposals.run)",[])?;
+                tx.execute("DELETE FROM workflow_events WHERE id LIKE 'native:%' AND json_extract(body,'$.created')<?",[now()-30*86400])?;
                 for table in ["workflow_evidence", "workflow_events"] {
                     tx.execute(
-                        &format!("DELETE FROM {table} WHERE id NOT IN (SELECT id FROM runs)"),
+                        &format!("DELETE FROM {table} WHERE id NOT LIKE 'native:%' AND id NOT IN (SELECT id FROM runs)"),
                         [],
                     )?;
                 }
@@ -726,6 +800,11 @@ fn command(root: &Path, mut q: V) -> Result<V> {
         _ => bail!("Unknown workflow action"),
     };
     tx.commit()?;
+    if action == "start"
+        && let Err(e) = review::prune(root, &c)
+    {
+        eprintln!("Could not prune expired Flock reports: {e}");
+    }
     Ok(out)
 }
 
@@ -742,29 +821,29 @@ pub(crate) fn attach(command: &mut std::process::Command, provider: &str, root: 
 /// Materialize only the version embedded in this server. A fresh directory
 /// avoids adopting unrelated plugin files or executing user-editable hooks.
 pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
-    let manifest =
-        r#"{"name":"collie","version":"1.0.0","description":"Read-only Collie workflows"}"#;
+    let manifest = r#"{"name":"collie","version":"1.1.0","description":"Flock reviews, features and epics on Collie"}"#;
     let skill = include_str!("../../skills/workflow/SKILL.md");
-    let version = format!("{:x}", Sha256::digest(skill));
+    let mut skills = flock::SKILLS.to_vec();
+    skills.push(("workflow", skill));
+    let version = hash(&json!([manifest, skills]));
     let dir = root.join(format!("workflow-plugin-{version}"));
     if !dir.exists() {
         let tmp = tempfile::tempdir_in(root)?;
-        host::create(&tmp.path().join("skills/workflow"))?;
+        for (name, body) in &skills {
+            let d = tmp.path().join("skills").join(name);
+            host::create(&d)?;
+            fs::write(d.join("SKILL.md"), body)?;
+        }
         host::create(&tmp.path().join(".claude-plugin"))?;
         fs::write(tmp.path().join(".claude-plugin/plugin.json"), manifest)?;
-        fs::write(tmp.path().join("skills/workflow/SKILL.md"), skill)?;
+
         if let Err(e) = fs::rename(tmp.path(), &dir)
             && !dir.is_dir()
         {
             return Err(e.into());
         }
     }
-    for (sub, n) in [
-        ("", 2),
-        ("skills", 1),
-        ("skills/workflow", 1),
-        (".claude-plugin", 1),
-    ] {
+    for (sub, n) in [("", 2), ("skills", skills.len()), (".claude-plugin", 1)] {
         let path = if sub.is_empty() {
             dir.clone()
         } else {
@@ -775,10 +854,16 @@ pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
             "Unexpected plugin tree"
         );
     }
-    for (name, expected) in [
-        (".claude-plugin/plugin.json", manifest),
-        ("skills/workflow/SKILL.md", skill),
-    ] {
+    let mut files = vec![(".claude-plugin/plugin.json".to_owned(), manifest)];
+    for (name, expected) in skills {
+        let d = dir.join("skills").join(name);
+        ensure!(
+            d.symlink_metadata()?.is_dir() && fs::read_dir(d)?.count() == 1,
+            "Unexpected plugin directory"
+        );
+        files.push((format!("skills/{name}/SKILL.md"), expected));
+    }
+    for (name, expected) in files {
         let path = dir.join(name);
         let m = path.symlink_metadata()?;
         ensure!(
@@ -837,6 +922,10 @@ pub(crate) struct Cli {
 }
 impl Cli {
     pub(crate) fn run(self) -> Result<()> {
+        if let Some(skill) = flock::skill(&self.action) {
+            print!("{skill}");
+            return Ok(());
+        }
         if self.action == "skill" {
             print!("{}", include_str!("../../skills/workflow/SKILL.md"));
             return Ok(());
@@ -851,7 +940,10 @@ impl Cli {
             q.is_object() && q.to_string().len() <= 65536,
             "Expected a small JSON object"
         );
-        if matches!(self.action.as_str(), "preview" | "propose" | "start") {
+        if matches!(
+            self.action.as_str(),
+            "preview" | "propose" | "start" | "feature_preview" | "epic_preview"
+        ) {
             q.as_object_mut().unwrap().remove("owner");
             if let (Some(session), Some(block)) =
                 (host::setting("REX_SESSION"), host::setting("REX_BLOCK"))
@@ -865,6 +957,37 @@ impl Cli {
             self.action != "reroute" && (self.action != "start" || q["proposal"].is_null()),
             "Approve a proposed workflow in Collie"
         );
+        if self.action.starts_with("feature_")
+            || self.action.starts_with("epic_")
+            || self.action.starts_with("review_")
+            || self.action.starts_with("flock_")
+        {
+            ensure!(
+                matches!(
+                    self.action.as_str(),
+                    "feature_preview"
+                        | "epic_preview"
+                        | "feature_list"
+                        | "epic_list"
+                        | "feature_inspect"
+                        | "epic_inspect"
+                        | "review_report"
+                        | "flock_usage"
+                ),
+                "Approve Flock actions in Collie"
+            );
+            q["action"] = json!(self.action);
+            let mut response = command(&root, q.clone())?;
+            if self.action.ends_with("_preview")
+                && response["receipt"].is_string()
+                && !(self.action == "epic_preview" && q["dry_run"] == true)
+                && response["existing"] != true
+            {
+                response = flock::propose(&root, &q, response)?;
+            }
+            println!("{response}");
+            return Ok(());
+        }
         let wait = self.action == "wait";
         q["action"] = json!(if wait { "inspect" } else { &self.action });
         for i in 0..=600 {
@@ -939,6 +1062,20 @@ mod tests {
             assert_eq!(command(root, preview.clone())?["state"], "cancelled");
             Ok(())
         })
+    }
+
+    #[test]
+    fn native_routes_are_never_available_to_custom_programs() {
+        let mut p = profile("Practice");
+        for role in ["builder", "planner", "researcher"] {
+            p["roles"][role] = p["roles"]["reviewer"].clone();
+            assert!(validate_profile(&p).is_ok());
+            let request = json!({"source":"return true","roles":[role]});
+            assert!(validate_program(&request).is_err());
+            let cfg = json!({"profiles":{"Work":p},"programs":{"saved":request}});
+            let q = json!({"profile":"Work","program":"saved","input":"text","target":"input"});
+            assert!(plan(&cfg, &q).is_err());
+        }
     }
 
     #[test]

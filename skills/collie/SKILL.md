@@ -111,6 +111,19 @@ repeating the flag. Keep it around 60 words and skip unchanged updates.
 - For a real dependency use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` and remove it with `collie-hq depends-on SESSION_ID --remove` when unblocked.
 - When intentionally parking a task, use `collie-hq wait-pr 'owner/repo#42' --for merge` or `collie-hq wait --until-cleared 'Waiting for staging'`. Check `show-wait` before changing a wait and use `clear-wait` when it ends.
 
+## Flock
+
+Use the task host's bundled instructions for a native Flock command.
+Read `collie-hq workflow flock-review`, `collie-hq workflow flock-feature`
+or `collie-hq workflow flock-epic` for the matching request. In Collie
+Chat the local commands are `/flock-review`, `/flock-feature` and
+`/flock-epic`. Preserve the user's existing Claude flow commands. Verify
+the repository, host, provider permissions, verification commands and
+budget before proposing. Report the proposal ID and wait for the user
+to approve it in Flock. Do not start or approve generated work, publish
+a review, move a remote branch, update Jira or waive a condition on the
+user's behalf.
+
 ## Run a Collie workflow
 
 For a Collie workflow or an investigation with independent branches and

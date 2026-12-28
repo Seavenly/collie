@@ -1,0 +1,287 @@
+//! Common contracts for trusted, multi-stage controllers. The JavaScript host
+//! deliberately has no entry point to these operations.
+use super::*;
+pub(super) mod activity;
+mod budget;
+mod provider;
+pub(super) use budget::{cancel, recover, resume};
+pub(super) use provider::agent;
+
+pub(super) const SKILLS: [(&str, &str); 3] = [
+    (
+        "flock-review",
+        include_str!("../../../skills/flock-review/SKILL.md"),
+    ),
+    (
+        "flock-feature",
+        include_str!("../../../skills/flock-feature/SKILL.md"),
+    ),
+    (
+        "flock-epic",
+        include_str!("../../../skills/flock-epic/SKILL.md"),
+    ),
+];
+pub(super) fn skill(name: &str) -> Option<&'static str> {
+    SKILLS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+}
+
+pub(super) fn repository(path: &str) -> Result<String> {
+    ensure!(
+        Path::new(path).is_absolute(),
+        "Choose an absolute repository path on the task host"
+    );
+    let out = std::process::Command::new("git")
+        .args(["-C", path, "config", "--get", "remote.origin.url"])
+        .output()?;
+    if !out.status.success() {
+        ensure!(
+            out.status.code() == Some(1),
+            "Cannot read repository settings"
+        );
+        return Ok(String::new());
+    }
+    let raw = std::str::from_utf8(&out.stdout)?.trim();
+    let name = if let Ok(url) = url::Url::parse(raw) {
+        url.path().trim_matches('/').to_string()
+    } else {
+        raw.split_once(':')
+            .map_or(raw, |(_, v)| v)
+            .trim_matches('/')
+            .to_owned()
+    };
+    Ok(name.trim_end_matches(".git").to_lowercase())
+}
+
+pub(super) fn profile(root: &Path, q: &V) -> Result<V> {
+    let c = db(root)?;
+    let mut cfg = settings(&c)?;
+    let pinned =
+        q["execution"].is_object() && (q["created"].is_number() || q["parent"].is_string());
+    if !pinned {
+        cfg["quota"] = routing::quota(&c)?;
+    }
+    let repo = repository(q["repo"].as_str().context("Missing repo")?)?;
+    let project = &cfg["projects"][&repo];
+    let name = q["profile"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| project["default"].as_str())
+        .or_else(|| cfg["default"].as_str())
+        .context("Choose a live execution profile")?;
+    let mut p = catalog::resolve(&cfg, name)?;
+    p["name"] = json!(name);
+    p["project"] = json!(repo);
+    let default = p["roles"]["reviewer"].clone();
+    ensure!(default.is_object(), "Configure the reviewer role");
+    for role in [
+        "planner",
+        "builder",
+        "researcher",
+        "reviewer",
+        "critic",
+        "verifier",
+        "auditor",
+        "explainer",
+    ] {
+        if p["roles"][role].is_null() {
+            p["roles"][role] = default.clone();
+        }
+        let route = &p["roles"][role];
+        // Quota readings expire. After preview, replay exactly the approved
+        // fallback decisions using current route definitions and project policy.
+        let switched = if pinned {
+            q["execution"]["switched"][role].is_object()
+        } else {
+            routing::exhausted(&cfg, route)
+        };
+        if switched && let Some(alt) = p["fallback"].as_str() {
+            let other = catalog::resolve(&cfg, alt)?;
+            let replacement = other["roles"]
+                .get(role)
+                .unwrap_or(&other["roles"]["reviewer"]);
+            ensure!(
+                replacement.is_object()
+                    && replacement["provider"] != route["provider"]
+                    && p["allowed"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&replacement["provider"])
+                    && !routing::exhausted(&cfg, replacement),
+                "No permitted fallback for {role}"
+            );
+            let switch = json!({"from":route["provider"],"profile":alt});
+            p["switched"][role] = switch;
+            p["roles"][role] = replacement.clone();
+        }
+        if let Some(allow) = project["allowed"].as_array() {
+            ensure!(
+                allow.contains(&p["roles"][role]["provider"]),
+                "Project denies {role} provider"
+            );
+        }
+    }
+    ensure!(
+        p["require_diversity"] != true
+            || p["roles"]["auditor"]["provider"] != p["roles"]["reviewer"]["provider"],
+        "A different audit provider is required"
+    );
+    let calls = p["calls"].clone();
+    if p["feature_calls"].is_null() {
+        p["feature_calls"] = calls
+    }
+    if p["epic_calls"].is_null() {
+        p["epic_calls"] = p["feature_calls"].clone()
+    }
+    p["calls"] = if q["epic"].is_string() && !q["parent"].is_string() {
+        p["epic_calls"].clone()
+    } else {
+        p["feature_calls"].clone()
+    };
+    if q["dry_run"] != true {
+        let mut routes = json!({});
+        for role in [
+            "planner",
+            "builder",
+            "reviewer",
+            "critic",
+            "auditor",
+            "explainer",
+            "researcher",
+            "verifier",
+        ] {
+            if role == "researcher" && !q["epic"].is_string() && q["grill"] != true {
+                continue;
+            }
+            routes[role] = p["roles"][role].clone();
+        }
+        verify_providers(&json!({"routes":routes}))?;
+    }
+    Ok(p)
+}
+
+pub(super) fn dispatch(root: &Path, q: &V) -> Result<V> {
+    let action = q["action"].as_str().context("Expected action")?;
+    let id = q["id"].as_str().unwrap_or_default();
+    if action == "flock_usage" {
+        return budget::usage(root, id);
+    }
+    if action == "flock_plan" || action == "flock_dismiss" {
+        let mut c = db(root)?;
+        if action == "flock_dismiss" {
+            let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            for table in ["feature_previews", "flock_epic_plans"] {
+                tx.execute(&format!("DELETE FROM {table} WHERE receipt IN (SELECT json_extract(body,'$.receipt') FROM flock_plans WHERE id=?)"), [id])?;
+            }
+            tx.execute("DELETE FROM flock_plans WHERE id=?", [id])?;
+            tx.commit()?;
+            return library::recent(&c);
+        }
+        let raw: String = c
+            .query_row(
+                "SELECT body FROM flock_plans WHERE id=? AND expires>?",
+                params![id, now()],
+                |r| r.get(0),
+            )
+            .context("Plan expired or dismissed")?;
+        return Ok(serde_json::from_str(&raw)?);
+    }
+    if root.join("workflows.disabled").exists() {
+        ensure!(
+            action.ends_with("_list")
+                || action.ends_with("_inspect")
+                || action.ends_with("_cancel")
+                || action == "review_report",
+            "New Flock work disabled on this host"
+        );
+    }
+    if action.starts_with("review_") {
+        let mut out = review::handle(root, q)?;
+        if action == "review_reconcile" && out["state"] != "pending" {
+            out = review::handle(root, &json!({"action":"review_report","id":id}))?;
+        }
+        out["flock"] = json!("review");
+        out["operation"] = json!(action);
+        out["id"] = q["id"].clone();
+        return Ok(out);
+    }
+    let kind = if action.starts_with("feature_") {
+        "feature"
+    } else if action.starts_with("epic_") {
+        "epic"
+    } else {
+        bail!("Unknown Flock action")
+    };
+    if action.ends_with("_preview") {
+        ensure!(
+            q["parent"].is_null()
+                && q["execution"].is_null()
+                && q["stackedOn"].is_null()
+                && q["story_evidence"].is_null(),
+            "Only an approved Epic may supply a parent, execution snapshot or child evidence"
+        );
+    }
+    if action.ends_with("_preview")
+        && let Some(owner) = q["owner"].as_str()
+    {
+        owner_live(root, owner)?;
+    }
+    let mut out = if kind == "feature" {
+        feature::handle(root, q)?
+    } else {
+        epic::handle(root, q)?
+    };
+    if let Some(id) = out["id"].as_str() {
+        out["usage"] = budget::usage(root, id)?;
+    }
+    out["flock"] = json!(kind);
+    out["operation"] = json!(if q["receipt"].is_string() && action.starts_with("epic_") {
+        "epic_inspect"
+    } else {
+        action
+    });
+    Ok(out)
+}
+
+pub(super) fn propose(root: &Path, q: &V, mut response: V) -> Result<V> {
+    let owner = q["owner"]
+        .as_str()
+        .context("Propose from a tracked Collie task")?;
+    owner_live(root, owner)?;
+    let id = format!("flock-plan-{}", uuid::Uuid::new_v4());
+    let expires = response["expires"]
+        .as_i64()
+        .unwrap_or(now() + 900)
+        .min(now() + 900);
+    response["invitation"] = json!(id);
+    let mut c = db(root)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM flock_plans WHERE expires<=?", [now()])?;
+    ensure!(
+        tx.query_row("SELECT count(*) FROM flock_plans", [], |r| r
+            .get::<_, usize>(0))?
+            < 32,
+        "Dismiss old Flock proposals first"
+    );
+    tx.execute(
+        "INSERT INTO flock_plans VALUES(?,?,?,?)",
+        params![id, owner, expires, response.to_string()],
+    )?;
+    tx.commit()?;
+    Ok(
+        json!({"proposal":id,"run":response["id"],"expires":expires,"state":"awaiting approval","profile":response["profile"],"execution":response["execution"]}),
+    )
+}
+
+pub(super) fn plans(c: &Connection) -> Result<Vec<V>> {
+    let mut s=c.prepare("SELECT id,owner,expires,json_extract(body,'$.flock'),json_extract(body,'$.profile'),coalesce(json_extract(body,'$.epic'),json_extract(body,'$.goal')) FROM flock_plans WHERE expires>? ORDER BY rowid DESC")?;
+    Ok(s.query_map([now()],|r|Ok(json!({"id":r.get::<_,String>(0)?,"owner":r.get::<_,String>(1)?,"expires":r.get::<_,i64>(2)?,"program":r.get::<_,String>(3)?,"profile":r.get::<_,Option<String>>(4)?,"target":r.get::<_,Option<String>>(5)?})))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Consume the task invitation in the same transaction as the launch receipt.
+pub(super) fn admitted(c: &Connection, receipt: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM flock_plans WHERE json_extract(body,'$.receipt')=?",
+        [receipt],
+    )?;
+    Ok(())
+}

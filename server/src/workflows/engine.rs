@@ -1,7 +1,11 @@
 use super::*;
 use futures_util::{StreamExt, stream};
-use std::{process::Stdio, sync::Arc};
+use std::process::Stdio;
 use tokio::sync::Semaphore;
+
+// All controllers in this server share one worker pool. Holds and previews
+// never borrow a permit, even while an Epic has several paused children.
+pub(super) static WORKERS: Semaphore = Semaphore::const_new(6);
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -50,6 +54,14 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
         sleep(Duration::from_secs(1)).await
     }
     let c = db(root)?;
+    flock::recover(&c)?;
+    if let Err(e) = feature::recover(root) {
+        eprintln!("Flock Feature recovery: {e:#}");
+    }
+    if let Err(e) = epic::recover(root) {
+        eprintln!("Flock Epic recovery: {e:#}");
+    }
+    flock::activity::install(&c)?;
     let interrupted = c
         .prepare("SELECT id FROM runs WHERE state IN ('running','cancelling')")?
         .query_map([], |r| r.get::<_, String>(0))?
@@ -66,7 +78,6 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
     }
     // A run waiting for an inbox decision consumes no worker permit. Admission
     // bounds the number of resident VMs independently from provider concurrency.
-    let permits = Arc::new(Semaphore::new(6));
     let mut running = tokio::task::JoinSet::new();
     loop {
         if running.len() < 8 {
@@ -93,10 +104,9 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
                     }
                 };
                 let path = root.to_owned();
-                let slots = permits.clone();
                 running.spawn(async move {
                     let outcome = futures_util::FutureExt::catch_unwind(
-                        std::panic::AssertUnwindSafe(execute(&path, &id, run, &slots)),
+                        std::panic::AssertUnwindSafe(execute(&path, &id, run, &WORKERS)),
                     )
                     .await;
                     if !matches!(outcome, Ok(Ok(()))) {
@@ -181,7 +191,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
             )?;
         }
         active(root, id, |v| {
-            v["snapshot"] = json!({"base":evidence["base"],"head":evidence["head"],"digest":hash(&evidence),"gaps":evidence["gaps"]});
+            v["snapshot"] = json!({"base":evidence["base"],"head":evidence["head"],"digest":hash(&evidence),"gaps":evidence["gaps"],"census":evidence["census"],"ci_annotations":evidence["ci_annotations"],"title":evidence["title"]});
 
             Ok(())
         })?;
@@ -200,16 +210,6 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                         f["path"].as_str().unwrap_or(""),
                         f["line"].as_u64().unwrap_or(0)
                     ));
-                    if run["delta"] == true
-                        && review::anchor(
-                            &evidence["delta"],
-                            f["path"].as_str().unwrap_or(""),
-                            f["line"].as_u64().unwrap_or_default(),
-                        )
-                        .is_none()
-                    {
-                        f["context"] = V::Null;
-                    }
                     missing |= f["context"].is_null();
                 }
             }
@@ -299,6 +299,12 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         }
         Ok(())
     })?;
+    if matches!(run["program"].as_str(), Some("quick" | "full"))
+        && run["input"]["review"].is_object()
+        && let Err(error) = review::publish(root, id)
+    {
+        eprintln!("Flock review output: {error:#}");
+    }
     Ok(())
 }
 

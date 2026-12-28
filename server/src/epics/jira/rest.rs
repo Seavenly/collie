@@ -89,14 +89,37 @@ impl Cloud {
         .await?
     }
 
+    pub(super) async fn post(&self, path: &str, payload: &Value) -> Result<()> {
+        let mut request = self.request(path, &[])?;
+        *request.method_mut() = axum::http::Method::POST;
+        request.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        *request.body_mut() = Body::from(serde_json::to_vec(payload)?);
+        let response =
+            tokio::time::timeout(Duration::from_secs(15), self.client.request(request)).await??;
+        if !response.status().is_success() {
+            return Err(HttpError(response.status().as_u16()).into());
+        }
+        Ok(())
+    }
+
     pub async fn search(&self, jql: &str, summary: bool) -> Result<Rows> {
-        let mut pages = Pages::default();
-        loop {
-            let fields = if summary {
+        self.search_fields(
+            jql,
+            if summary {
                 "summary"
             } else {
                 "summary,status,labels,issuelinks"
-            };
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn search_fields(&self, jql: &str, fields: &str) -> Result<Rows> {
+        let mut pages = Pages::default();
+        loop {
             let mut params = vec![("fields", fields), ("jql", jql), ("maxResults", "100")];
             if !pages.cursor.is_empty() {
                 params.push(("nextPageToken", &pages.cursor));

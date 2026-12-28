@@ -1,5 +1,58 @@
 use super::*;
 use crate::provider;
+mod draft;
+mod evidence;
+mod options;
+mod render;
+mod report;
+pub(super) mod structure;
+
+pub(super) use options::{configure, roles};
+pub(super) use report::{handle, publish};
+
+/// Only the two exported files belong to this store. Task reports have
+/// their own lifetime, and unrelated files in a run folder are never swept.
+pub(super) fn prune(root: &Path, c: &Connection) -> Result<()> {
+    let base = root.canonicalize()?.join("flock-reviews");
+    if !base.try_exists()? {
+        return Ok(());
+    }
+    ensure!(base.canonicalize()? == base, "Invalid review folder");
+    let mut live = c.prepare("SELECT 1 FROM runs WHERE id=?")?;
+    for entry in fs::read_dir(&base)? {
+        let entry = entry?;
+        let id = entry.file_name();
+        let Some(id) = id.to_str() else { continue };
+        if uuid::Uuid::parse_str(id).is_err()
+            || !entry.file_type()?.is_dir()
+            || live.exists([id])?
+        {
+            continue;
+        }
+        let path = entry.path();
+        let folder = fs::File::open(&path)?;
+        if rustix::fs::flock(
+            &folder,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .is_err()
+        {
+            continue;
+        }
+        ensure!(path.canonicalize()? == path, "Invalid review directory");
+        for artifact in ["overview.html", "review.md"] {
+            let file = path.join(artifact);
+            if file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                fs::remove_file(file)?;
+            }
+        }
+        if fs::read_dir(&path)?.next().is_none() {
+            fs::remove_dir(path)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn coordinate(key: &str) -> Result<(&str, u64)> {
     let (repo, n) = key.split_once('#').context("Expected owner/repo#number")?;
     let (owner, name) = repo.split_once('/').context("Expected owner/repo")?;
@@ -8,6 +61,10 @@ pub(super) fn coordinate(key: &str) -> Result<(&str, u64)> {
             .iter()
             .all(|s| valid(s) && *s != "." && *s != ".."),
         "Invalid repository"
+    );
+    ensure!(
+        !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()),
+        "Use the pull request number without leading zeros or signs"
     );
     let n = n.parse::<u64>()?;
     ensure!(n > 0, "Invalid pull request");
@@ -27,6 +84,11 @@ async fn get(url: &str) -> Result<V> {
     )?)
 }
 pub(super) async fn prepare(run: &V) -> Result<V> {
+    if run["input"]["review"].is_object()
+        && matches!(run["program"].as_str(), Some("quick" | "full"))
+    {
+        return evidence::collect(run).await;
+    }
     if run["target"] == "input" {
         return Ok(json!({"input":run["input"],"gaps":[]}));
     }
@@ -144,6 +206,9 @@ pub(super) async fn prepare(run: &V) -> Result<V> {
     Ok(evidence)
 }
 pub(super) async fn fresh(run: &V, evidence: &V) -> Result<bool> {
+    if run["pin"]["replay"] == true {
+        return Ok(true);
+    }
     if run["fixture"] == true || run["target"] == "input" {
         return Ok(true);
     }
@@ -171,6 +236,33 @@ fn sha(v: &V) -> Result<String> {
         .to_owned())
 }
 
+pub(super) async fn pin_for(draft: &V) -> Result<V> {
+    let target = draft["target"].as_str().context("Expected a PR")?;
+    let delta = draft["delta"] == true;
+    let options = &draft["input"]["review"];
+    if matches!(draft["program"].as_str(), Some("quick" | "full"))
+        && options.is_object()
+        && (options["at_head"].is_string() || options["allow_closed"] == true)
+    {
+        let (repo, n) = coordinate(target)?;
+        let pr = get(&format!("repos/{repo}/pulls/{n}")).await?;
+        check_repo(&pr, repo)?;
+        if options["at_head"].is_string() {
+            let base = sha(&options["at_base"])?;
+            let head = sha(&options["at_head"])?;
+            return Ok(json!({"base":base,"head":head,"comparison":base,"replay":true}));
+        }
+        if pr["state"] != "open" {
+            ensure!(!delta, "Closed PRs require full comparison");
+            let base = sha(&pr["base"]["sha"])?;
+            return Ok(
+                json!({"base":base,"head":sha(&pr["head"]["sha"])?,"comparison":base,"closed":true}),
+            );
+        }
+    }
+    pin(target, delta).await
+}
+
 pub(super) async fn pin(target: &str, delta: bool) -> Result<V> {
     let (repo, n) = coordinate(target)?;
     let path = format!("repos/{repo}/pulls/{n}");
@@ -180,25 +272,34 @@ pub(super) async fn pin(target: &str, delta: bool) -> Result<V> {
     let head = sha(&pr["head"]["sha"])?;
     let base = sha(&pr["base"]["sha"])?;
     let comparison = if delta {
-        let (user, reviews) = tokio::try_join!(get("user"), async {
-            get(&format!("{path}/reviews?per_page=100")).await
-        })?;
-        let rows = reviews.as_array().context("Review history unavailable")?;
-        ensure!(
-            rows.len() < 100 && user["id"].is_number(),
-            "Review history incomplete. Choose full scope explicitly."
-        );
-        let last = rows
-            .iter()
-            .rev()
-            .find(|r| {
+        let user = get("user").await?;
+        ensure!(user["id"].is_number(), "GitHub login unavailable");
+        let mut latest = None;
+        for page in 1..=20 {
+            let entries = get(&format!("{path}/reviews?per_page=100&page={page}")).await?;
+            let rows = entries.as_array().context("Review history unavailable")?;
+            for r in rows.iter().filter(|r| {
                 r["user"]["id"] == user["id"]
                     && (r["state"] == "APPROVED"
                         || r["state"] == "CHANGES_REQUESTED"
                         || r["state"] == "COMMENTED"
                             && !r["body"].as_str().unwrap_or("").trim().is_empty())
-            })
-            .context("No qualifying prior review. Choose full scope explicitly.")?;
+            }) {
+                if latest.as_ref().is_none_or(|previous: &V| {
+                    previous["submitted_at"].as_str() <= r["submitted_at"].as_str()
+                }) {
+                    latest = Some(r.clone());
+                }
+            }
+            if rows.len() < 100 {
+                break;
+            }
+            ensure!(
+                page < 20,
+                "Review history incomplete. Choose full scope explicitly."
+            );
+        }
+        let last = latest.context("No qualifying prior review. Choose full scope explicitly.")?;
         let old = sha(&last["commit_id"])?;
         ensure!(old != head, "No changes since your review");
         let info = get(&format!("repos/{repo}/compare/{old}...{head}")).await?;
@@ -303,6 +404,12 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delivery_uses_one_spelling_of_the_pr_number() {
+        assert!(coordinate("user/repo#07").is_err());
+        assert!(coordinate("user/repo#+7").is_err());
+        assert_eq!(coordinate("user/repo#7").unwrap().1, 7);
+    }
     #[test]
     fn anchors_require_new_lines_in_the_right_file() {
         let patch =

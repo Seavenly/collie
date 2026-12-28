@@ -240,6 +240,7 @@ def handoffs(home):
         response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
         assert response["hookEventName"] == "SessionStart"
         assert "collie-hq workflow skill" in response["additionalContext"]
+        assert all(name in response["additionalContext"] for name in ("flock-review", "flock-feature", "flock-epic"))
         assert "collie-hq update-task" in response["additionalContext"]
         assert "ask --decision" not in response["additionalContext"]
         assert json.loads(run(provider + "-hook", payload=dict(event, source="compact")))["hookSpecificOutput"] == response

@@ -112,7 +112,11 @@ pub(super) fn records(root: &Path, agents: &[Value]) -> BTreeMap<String, Record>
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        if updated < cutoff && owner.is_none() {
+        let active = data["flockActive"] == true
+            && suffix
+                .strip_prefix("flock-")
+                .is_some_and(|id| data["flock"] == id);
+        if updated < cutoff && owner.is_none() && !active {
             continue;
         }
         let order = (modified, name == format!("epic-{key}"), name);

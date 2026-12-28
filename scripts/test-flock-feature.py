@@ -1,0 +1,494 @@
+"""Exercise Flock Feature via authenticated HTTP, real Git and disposable adapters."""
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import uuid
+
+ADAPTER = r'''#!/usr/bin/python3
+import json
+from pathlib import Path
+import sys
+import time
+
+home = Path.home()
+args = sys.argv[1:]
+name = Path(sys.argv[0]).name
+mode = (home / 'mode').read_text()
+
+if name == 'tuicr-reviews':
+    path = home / 'reviews'
+    rows = json.loads(path.read_text()) if path.exists() else {}
+    if args[0] == 'list':
+        print(json.dumps(list(rows.values())))
+    elif args[0] == 'toggle-approved':
+        fields = {k[2:]: v for k, v in zip(args[1::2], args[2::2])}
+        assert set(fields) == {'worktree', 'base', 'branch'}
+        row, = [r for r in rows.values() if all(r[k] == v for k, v in fields.items())]
+        row['approved'] = not row.get('approved')
+        row['lifecycle'] = 'approved' if row['approved'] else 'review_ready'
+        path.write_text(json.dumps(rows))
+    else:
+        assert args[0] == 'add'
+        fields = {k[2:]: v for k, v in zip(args[1::2], args[2::2])}
+        rows[fields['slug']] = dict(fields, kind='legacy', lifecycle='review_ready', health='current')
+        path.write_text(json.dumps(rows))
+        with (home / "registered").open("a") as f:
+            print(fields["slug"], file=f)
+        if mode == 'crash-registration':
+            (home / 'registration-sent').touch()
+            time.sleep(3)
+    sys.exit()
+
+if '-o' not in args and '--output-format' not in args:
+    sys.exit(1)
+request = json.load(sys.stdin)
+role = request['role']
+prompt = request['task']
+with (home / 'calls').open('a') as f:
+    print(name, role, file=f)
+if name == 'codex':
+    assert args[args.index('--sandbox')+1] == ('workspace-write' if role == 'builder' else 'read-only')
+else:
+    assert ('Write' in args[args.index('--tools')+1]) == (role == 'builder')
+assert args[args.index('--model')+1] == 'fixture-' + name
+if role == 'researcher':
+    result = dict(questions=['What must remain compatible?'])
+elif role == 'planner':
+    result = dict(slices=[dict(title='Return 42', behavior='Update the answer', criteria=['A1'], verificationMode='test')])
+    if mode == 'multi-stuck':
+        result['slices'].append(dict(title='Add documentation', behavior='Write notes', verificationMode='verify'))
+elif role == 'builder':
+    assert not Path('.git').exists()
+    if mode == 'blocked':
+        (home / 'worker-started').touch()
+        time.sleep(45)
+        (home / 'worker-leak').touch()
+    if mode == 'bad-git':
+        Path('.git').mkdir()
+    if mode == 'bad-link':
+        Path('leak').symlink_to(home / 'mode')
+    if 'repair evidence' in prompt or 'Implement feature slice s2 ' in prompt:
+        Path('notes.md').write_text('Explained the answer.\n')
+        result = dict(completed='Documented',testPaths=[])
+    else:
+        Path('test_answer.py').write_text("from pathlib import Path\nassert Path('answer.txt').read_text().strip() == '42'\n")
+        fail = mode in ('stuck', 'multi-stuck') or (mode == 'retry' and 'Attempt 1.' in prompt)
+        Path('answer.txt').write_text('41\n' if fail else '42\n')
+        result = dict(completed='Updated',testPaths=['test_answer.py'])
+        if mode == 'partial-focus':
+            Path('tests').mkdir(exist_ok=True)
+            Path('tests/test_extra.py').write_text(Path('test_answer.py').read_text())
+elif role == 'reviewer':
+    assert 'Acceptance' in prompt or 'acceptance' in prompt
+    if mode == 'missing-coverage':
+        sys.exit(1)
+    result = dict(coverage=[dict(criterion='A1',status='covered',evidence='test_answer.py')],gaps=[])
+elif role == 'critic':
+    result = dict(findings=[])
+    if mode == 'repair':
+        result['findings'].append(dict(title='Explain the answer',severity='important',evidence='No notes'))
+elif role == 'auditor':
+    assert 'Fresh final review' in prompt
+    if mode == 'review-outage':
+        sys.exit(1)
+    result = dict(findings=[])
+    if mode == 'final-repair' and not Path('notes.md').exists():
+        result['findings'].append(dict(title='Explain the answer',severity='important',evidence='No notes'))
+elif role == 'verifier':
+    finding = 'final-1' if mode == 'final-repair' else 'review-1'
+    result = dict(decisions=[dict(id=finding,verdict='fix',reason='Document the answer')],
+                  fixSlices=[dict(title='Document',behavior='repair evidence',verificationMode='verify')])
+elif role == 'explainer':
+    result = dict(reportContent='Review the answer')
+else:
+    raise ValueError(role)
+usage = dict(input_tokens=20,output_tokens=8)
+if name == 'codex':
+    Path(args[args.index('-o')+1]).write_text(json.dumps(result))
+    print(json.dumps(dict(type='turn.completed',usage=usage)))
+else:
+    print(json.dumps(dict(result=json.dumps(result),usage=usage)))
+'''
+
+
+def git(*args, cwd=None):
+    return subprocess.check_output(["git", *args], cwd=cwd or repo, env=env, text=True).strip()
+
+
+def start():
+    global process, url
+    process = subprocess.Popen([SERVER, "serve", "--port", "0"], cwd=home, env=env,
+                               stdout=subprocess.PIPE, text=True)
+    url = "http://" + process.stdout.readline().split()[-1] + "/v1/workflows"
+    for _ in range(200):
+        db = state / "workflows.sqlite3"
+        if db.is_file():
+            with sqlite3.connect(db) as conn:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='feature_runs'").fetchone():
+                    return
+        time.sleep(.025)
+    raise TimeoutError("Flock startup")
+
+
+def api(action, **data):
+    headers = {"Authorization": "Bearer " + (state / "token").read_text().strip()}
+    request = urllib.request.Request(url, json.dumps(dict(action=action, **data)).encode(), headers)
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
+def preview(**changes):
+    params = dict(repo=str(repo), goal="Return 42", profile="Work", acceptance=["Return 42"],
+                  context=["answer.txt"], constraints=["Keep the public API"], gate=gate)
+    params.update(changes)
+    return api("feature_preview", **params)
+
+
+def local_review(result):
+    slug = result["localReviewId"]
+    assert slug.startswith("local:")
+    headers = {"Authorization": "Bearer " + (state / "token").read_text().strip()}
+
+    def row(path="", payload=None):
+        endpoint = url.removesuffix("/workflows") + "/review" + path
+        body = json.dumps(payload).encode() if payload is not None else None
+        with urllib.request.urlopen(urllib.request.Request(endpoint, body, headers), timeout=10) as response:
+            rows = json.load(response)["agent_reviews"]
+        return next((r for r in rows if r["slug"] == slug), None)
+
+    row("/refresh", {})
+    review = until(row)
+    assert review["token"] == result["reviewSlug"] and review["kind"] == "legacy"
+    assert review["worktree"] == result["worktree"] and review["status"] == "review_ready"
+    for operation, status in (("approve", "approved"), ("unapprove", "review_ready")):
+        review = row("/agent-review", dict(slug=slug, revision=review["revision"], operation=operation))
+        assert review["status"] == status and review["health"] == "current"
+    print("PASS native Review feed, human approval and reopening")
+
+
+def launch(mode="ok", **changes):
+    (home / "mode").write_text(mode)
+    plan = preview(**changes)
+    assert "receipt" in plan, plan
+    args = dict(receipt=plan["receipt"], key=str(uuid.uuid4()))
+    run = api("feature_start", **args, goal="Changed after approval", gate={"suiteCmd": "false"})
+    assert run.get("goal") == plan["goal"] and run.get("gate") == plan["gate"], run
+    assert api("feature_start", **args)["id"] == run["id"]
+    assert "error" in api("feature_start", receipt=plan["receipt"], key=str(uuid.uuid4()))
+    return run["id"]
+
+
+def until(predicate, timeout=50):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.06)
+    raise TimeoutError(predicate)
+
+
+def wait(key, state="complete"):
+    def poll():
+        current = api("feature_inspect", id=key)
+        if current.get("state") not in ("running", "queued"):
+            assert current.get("state") == state, (current.get("stage"), current.get("error"), current.get("outcome"))
+            return current
+    return until(poll)
+
+
+def exercise():
+    revision = None
+    for name, primary, auditor in [("Work", "codex", "codex"), ("Personal", "claude", "claude"),
+                                    ("Mixed", "claude", "codex")]:
+        def route(provider):
+            return dict(provider=provider, model="fixture-" + provider, effort="high")
+        profile = dict(roles=dict(reviewer=route(primary), auditor=route(auditor)),
+                       allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
+        configured = api("configure", name=name, revision=revision, profile=profile)
+        revision = configured["config"]["revision"]
+    assert "error" in preview(gate={})
+    assert "error" in preview(gate=dict(gate, normalizeCmds=["format-all"]))
+    assert "error" in preview(context=["../mode"])
+    assert "error" in preview(max_retries=-1)
+    assert preview(profile="Mixed")["minimumByProvider"] == {"claude": 5, "codex": 1}
+    stale = preview()
+    git("commit", "-q", "--allow-empty", "-m", "Advance base")
+    assert "error" in api("feature_start", receipt=stale["receipt"])
+    original = git("rev-parse", "HEAD")
+    (repo / "answer.txt").write_text("local changes\n")
+    assert preview()["dirty"]
+    failed = wait(launch(gate=dict(suiteCmd="false")), "failed")
+    assert "Baseline" in failed["error"] and not (home / "calls").exists()
+    changed = wait(launch(gate=dict(gate, install="echo unexpected > answer.txt")), "failed")
+    assert "Install changed" in changed["error"] and not (home / "calls").exists()
+    timeout = wait(launch(gate=dict(suiteCmd="sleep 3 && touch $HOME/late-task", timeoutSec=1)), "failed")
+    assert "timed out" in timeout["error"] and not (home / "calls").exists()
+    print("PASS preview, stale base, invalid configuration and red baseline")
+
+    key = launch(gated=True)
+    pending = wait(key, "waiting")
+    cancelled = api("feature_cancel", id=key, revision=pending["revision"])
+    refused = api("feature_review", id=key, revision=cancelled["revision"])
+    assert "error" in refused, "Cancelled plan entered review without approval"
+    repaired = wait(launch("final-repair", verify=["python3 test_answer.py"]))
+    assert repaired["final"]["head"] != repaired["head"] and len(repaired["commits"]) == 2
+    assert not repaired["agentApproved"], "Final reviewer approved a different commit"
+    assert repaired["summary"].startswith("NEEDS HUMAN")
+    api("feature_review", id=repaired["id"], revision=repaired["revision"])
+    reviewed = wait(repaired["id"])
+    assert reviewed["agentApproved"] and reviewed["final"]["head"] == repaired["head"]
+    print("PASS cancelled plan cannot start review and post-audit repairs require fresh review")
+
+    for profile in ("Work", "Personal", "Mixed"):
+        gate_plan = profile == "Work"
+        key = launch(profile=profile, gated=gate_plan, grill=gate_plan)
+        if gate_plan:
+            paused = wait(key, "waiting")
+            assert paused["stage"] == "interview"
+            api("feature_decide", id=key, revision=paused["revision"], decision="approve", text="Keep the interface")
+            pending = wait(key, "waiting")
+            assert pending["stage"] == "plan" and pending["plan"]["slices"][0]["id"] == "s1"
+            api("feature_decide", id=key, revision=pending["revision"], decision="revise", text="Keep implementation simple")
+            revised = wait(key, "waiting")
+            assert revised["revision"] > pending["revision"]
+            assert "error" in api("feature_decide", id=key, revision=pending["revision"], decision="approve")
+            api("feature_decide", id=key, revision=revised["revision"], decision="approve")
+        result = wait(key)
+        assert result["agentApproved"] and result["audit"]["clean"], result
+        assert api("feature_inspect", id=key, since=result["revision"])["unchanged"]
+        assert result["red"]["s1"]["outcome"] == "failed"
+        assert [e["exit"] for e in result["ledger"] if e["label"] in ("red", "green")] == [1, 0]
+        tree = Path(result["worktree"])
+        assert (tree / "answer.txt").read_text() == "42\n"
+        assert git("rev-list", "--count", original + "..HEAD", cwd=tree) == "1"
+        assert not git("status", "--porcelain", cwd=tree)
+        assert Path(result["reportPath"]).is_file() and Path(result["notesPath"]).is_file()
+        assert result["reviewedHead"] == git("rev-parse", "HEAD", cwd=tree)
+        if profile == "Mixed":
+            assert "codex auditor" in (home / "calls").read_text().splitlines()[-6:]
+        assert git("rev-parse", "HEAD") == original
+        assert (repo / "answer.txt").read_text() == "local changes\n"
+        print("PASS", profile, "verified local commit, review and registration")
+
+    local_review(result)
+    (tree / "notes.md").write_text("reviewer comments\n")
+    api("feature_review", id=key, text="Preserve reviewer comments")
+    revised = wait(key)
+    assert revised["outcome"]["unverifiedCommits"] and not revised["agentApproved"]
+    assert revised["brief"]["constraints"][-1]["source"] == "reviewer"
+    assert len(json.loads((home / "reviews").read_text())) == 4
+    print("PASS reviewer constraints and unverified human edits")
+
+    retry = wait(launch("retry"))
+    assert retry["agentApproved"] and retry["runStats"]["retries"] == 1
+    assert len([x for x in retry["ledger"] if x["label"] == "red"]) == 1
+    repair = wait(launch("repair", verify=["python3 test_answer.py"]))
+    assert repair["agentApproved"] and len(repair["commits"]) == 2
+    assert (Path(repair["worktree"]) / "notes.md").is_file()
+    stuck = wait(launch("multi-stuck", verify=["python3 test_answer.py"], max_retries=0))
+    assert not stuck["agentApproved"] and stuck["outcome"]["stuck"]
+    assert (Path(stuck["worktree"]) / "notes.md").exists()
+    (home / "mode").write_text("ok")
+    api("feature_resume", id=stuck["id"])
+    continued = wait(stuck["id"])
+    assert continued["continued"] and not continued["outcome"]["stuck"]
+    assert (Path(continued["worktree"]) / "notes.md").exists(), "Continuation overwrote a later verified slice"
+    print("PASS failing-test retention, repair and continuation")
+
+    outage = wait(launch("review-outage"))
+    assert outage["failureKind"] == "review" and not outage["agentApproved"]
+    (home / "mode").write_text("ok")
+    api("feature_review", id=outage["id"])
+    recovered = wait(outage["id"])
+    assert recovered["agentApproved"] and recovered["reviewedHead"] == outage["reviewedHead"]
+    for mode in ("bad-link", "bad-git"):
+        bad = wait(launch(mode, max_retries=0))
+        assert not bad["agentApproved"] and bad["outcome"]["stuck"]
+        assert bad["reviewedHead"] == original
+    print("PASS review-only recovery and invalid staging tree rejection")
+
+    broken = wait(launch(gate=dict(gate, focusedTestCmd="missing-test-runner {files}"), max_retries=0))
+    assert not broken["agentApproved"] and broken["reviewedHead"] == original
+    assert "Focused runner failed" in broken["stuck"]["s1"]["reason"]
+    assert [e["exit"] for e in broken["ledger"] if e["label"] == "red"] == [127]
+    print("PASS broken runner cannot establish failing-test evidence")
+
+    key = launch(gated=True)
+    pending = wait(key, "waiting")
+    tree = Path(pending["worktree"])
+    (tree / "answer.txt").write_text("work in progress\n")
+    git("add", "answer.txt", cwd=tree)
+    api("feature_decide", id=key, revision=pending["revision"], decision="approve")
+    blocked = wait(key, "failed")
+    assert "index changed" in blocked["error"] and git("show", ":answer.txt", cwd=tree) == "work in progress"
+    assert (tree / "answer.txt").read_text() == "work in progress\n"
+    print("PASS staged edits during plan approval stop the build without losing work")
+
+    key = launch("blocked")
+    until((home / "worker-started").exists)
+    cancelled = api("feature_cancel", id=key)
+    assert cancelled["state"] == "cancelled"
+    assert wait(key, "cancelled")["agentApproved"] is False
+    assert "error" in api("feature_review", id=key, revision=cancelled["revision"])
+    # Kill the server with a staged candidate before Git advances the ref.
+    # The hook aborts the original commit even if Git outlives its parent.
+    hook = repo / ".git/hooks/pre-commit"
+    hook.write_text('#!/bin/sh\nif [ "$(cat "$HOME/mode")" = before-commit ]; then\n'
+                    'touch "$HOME/commit-ready"\nsleep 1\nexit 1\nfi\n')
+    hook.chmod(0o700)
+    key = launch("before-commit")
+    until((home / "commit-ready").exists)
+    process.kill()
+    process.wait(timeout=10)
+    (home / "mode").write_text("ok")
+    start()
+    interrupted = wait(key, "interrupted")
+    assert interrupted["pendingCommit"]["slice"] == "s1"
+    tree = Path(interrupted["worktree"])
+    assert git("rev-parse", "HEAD", cwd=tree) == original
+    until(lambda: not Path(git("rev-parse", "--absolute-git-dir", cwd=tree), "index.lock").exists())
+    api("feature_resume", id=key, revision=interrupted["revision"])
+    restored = wait(key)
+    assert restored["agentApproved"] and len(restored["commits"]) == 1
+    assert restored["runStats"]["builderAttempts"] == 1
+    print("PASS restart before commit with verified candidate")
+
+    # The post-commit hook blocks after Git advanced the ref but before the
+    # controller can record it. Recovery must recognize that exact tree.
+    hook = repo / ".git/hooks/post-commit"
+    hook.write_text('#!/bin/sh\nif [ "$(cat "$HOME/mode")" = crash-commit ]; then\n'
+                    'touch "$HOME/commit-sent"\nsleep 2\nfi\n')
+    hook.chmod(0o700)
+    key = launch("crash-commit")
+    until((home / "commit-sent").exists)
+    process.kill()
+    process.wait(timeout=10)
+    (home / "mode").write_text("ok")
+    start()
+    interrupted = wait(key, "interrupted")
+    assert interrupted["pendingCommit"]["slice"] == "s1"
+    api("feature_resume", id=key, revision=interrupted["revision"])
+    restored = wait(key)
+    assert restored["audit"]["clean"] and len(restored["commits"]) == 1
+    assert git("rev-list", "--count", original + "..HEAD", cwd=restored["worktree"]) == "1"
+    print("PASS restart between commit and checkpoint")
+
+    key = launch("crash-registration")
+    until((home / "registration-sent").exists)
+    process.kill()
+    process.wait(timeout=10)
+    (home / "mode").write_text("ok")
+    start()
+    interrupted = wait(key, "interrupted")
+    api("feature_resume", id=key, revision=interrupted["revision"])
+    final = wait(key)
+    assert final["agentApproved"]
+    assert (home / "registered").read_text().splitlines().count(final["reviewSlug"]) == 1
+    assert key in [r["id"] for r in api("feature_list")["runs"]]
+    assert not (home / "worker-leak").exists()
+    assert not (home / "late-task").exists()
+    assert all(row["base"] == original for row in json.loads((home / "reviews").read_text()).values())
+    print("PASS cancel, restart and idempotent registration")
+
+    # A closed conversation can no longer act as the approver. Simulate
+    # the expired owner of a saved plan without depending on a live editor.
+    key = launch(gated=True)
+    pending = wait(key, "waiting")
+    with sqlite3.connect(state / "workflows.sqlite3") as conn:
+        conn.execute("UPDATE feature_runs SET body=json_set(body,'$.owner','expired') WHERE id=?", (key,))
+    stale = api("feature_inspect", id=key, since=pending["revision"])
+    assert stale["ownerExpired"]
+    assert "error" in api("feature_decide", id=key, revision=pending["revision"], decision="approve")
+    assert "error" in api("feature_decide", id=key, reauthorize=True, revision=0, decision="approve")
+    api("feature_decide", id=key, reauthorize=True, revision=pending["revision"], decision="approve")
+    accepted = wait(key)
+    assert accepted["owner"] is None and accepted["priorOwners"][-1]["owner"] == "expired"
+    assert accepted["agentApproved"] and accepted["execution"] == pending["execution"]
+    print("PASS expired conversation and revision-bound reauthorization")
+
+    # Share the disposable acli implementation with Epic. A story may
+    # suggest commands, but it never authorizes them.
+    shutil.copy(Path(__file__).with_name("test-flock-epic.py"), home / "acli")
+    (home / "acli").chmod(0o700)
+    config = home / ".config/collie"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "epic.json").write_text('{"jira":"acli"}')
+    description = ("Acceptance criteria:\n- [test] Return 42\nConstraints:\n- Keep API\n"
+                   "Out of scope:\n- Public release\nVerify: touch $HOME/unapproved")
+    status = dict(name="In Progress", statusCategory=dict(key="indeterminate"))
+    story = dict(key="J-2", fields=dict(summary="Return 42", description=description, status=status))
+    (home / "jira.json").write_text(json.dumps({"J-2": story}))
+    request = dict(story="J-2", goal="", acceptance=[])
+    plan = preview(**request)
+    assert not plan["jira"] and plan["goal"] == "Return 42", plan
+    assert plan["brief"]["acceptance"][0]["text"] == "Return 42"
+    assert plan["brief"]["constraints"] == [
+        dict(source="user", text="Keep the public API"), dict(source="story", text="Keep API")
+    ]
+    assert plan["brief"]["exclusions"] == ["Public release"]
+    assert plan["brief"]["suggestedChecks"] == ["touch $HOME/unapproved"]
+    assert not (home / "J-2.json").exists()
+    (home / "lost-reply").touch()
+    key = launch(jira=True, **request)
+    interrupted = wait(key, "failed")
+    assert interrupted["failureKind"] == "handoff" and interrupted["registered"]
+    (home / "lost-reply").unlink()
+    api("feature_resume", id=key, revision=interrupted["revision"])
+    posted = wait(key)
+    assert posted["posted"] and posted["agentApproved"]
+    assert len(json.loads((home / "J-2.json").read_text())) == 1
+    assert not (home / "unapproved").exists()
+    assert (home / "registered").read_text().splitlines().count(posted["reviewSlug"]) == 1
+    print("PASS Jira brief, suggested checks and idempotent comment on in-progress story")
+
+    scoped_gate = dict(suiteCmd="python3 test_answer.py && (! test -f tests/test_extra.py || python3 tests/test_extra.py)",
+                       focusedTestCmds=[dict(paths="test_answer.py", cwd=".", cmd="python3 {files}")])
+    partial = wait(launch("partial-focus", gate=scoped_gate))
+    assert partial["agentApproved"]
+    assert partial["red"]["s1"]["outcome"] == "unchecked", "Missing package runner counted as evidence"
+    assert partial["red"]["s1"]["unrunnable"] == ["tests/test_extra.py"]
+    assert [r["label"] for r in partial["ledger"] if r["label"] in ("red", "green")] == ["red", "green"]
+    print("PASS partial focused-test coverage recorded separately from successful checks")
+
+    unavailable = wait(launch("missing-coverage", verify=["python3 test_answer.py"]))
+    assert unavailable["failureKind"] == "review" and not unavailable["agentApproved"]
+    assert unavailable["outcome"]["uncoveredAcceptance"]
+    assert len(unavailable["commits"]) == 1, "Unavailable review produced a speculative repair commit"
+    print("PASS missing coverage never creates speculative changes")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="flock-feature-") as directory:
+        home = Path(directory)
+        SERVER = home / "collie-server"
+        shutil.copy(Path(sys.argv[1]).resolve(), SERVER)
+        state = home / "state"
+        repo = home / "project with spaces"
+        repo.mkdir()
+        env = dict(HOME=directory, PATH=directory + ":/usr/bin:/bin", COLLIE_HQ_STATE=str(state))
+        for name in ("claude", "codex", "tuicr-reviews"):
+            tool = home / name
+            tool.write_text(ADAPTER)
+            tool.chmod(0o700)
+        (home / "mode").write_text("ok")
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.invalid")
+        (repo / "answer.txt").write_text("1\n")
+        (repo / "test_answer.py").write_text("from pathlib import Path\nassert Path('answer.txt').read_text().strip() == '1'\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "Baseline")
+        gate = dict(suiteCmd="python3 test_answer.py", focusedTestCmd="python3 {files}", timeoutSec=10)
+        start()
+        try:
+            exercise()
+        finally:
+            process.terminate()
+            process.wait(timeout=10)

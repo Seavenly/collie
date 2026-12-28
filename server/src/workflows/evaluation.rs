@@ -16,9 +16,17 @@ pub(super) fn original(c: &Connection, run: &V) -> Result<Option<V>> {
     ensure!(
         matches!(run["program"].as_str(), Some("quick" | "full"))
             && run["reuse"] != true
-            && ["definition", "owner", "target", "focus", "delta", "program"]
-                .iter()
-                .all(|k| old[*k] == run[*k]),
+            && [
+                "definition",
+                "input",
+                "owner",
+                "target",
+                "focus",
+                "delta",
+                "program"
+            ]
+            .iter()
+            .all(|k| old[*k] == run[*k]),
         "Comparison needs the same review, task, focus and scope"
     );
     let raw: String = c
@@ -107,9 +115,17 @@ pub(super) fn compare(c: &Connection, id: &str, other: &str) -> Result<V> {
             && a["report"].is_object()
             && b["report"].is_object()
             && matches!(a["program"].as_str(), Some("quick" | "full"))
-            && ["program", "definition", "target", "focus", "owner", "delta"]
-                .iter()
-                .all(|k| a[*k] == b[*k])
+            && [
+                "program",
+                "definition",
+                "input",
+                "target",
+                "focus",
+                "owner",
+                "delta"
+            ]
+            .iter()
+            .all(|k| a[*k] == b[*k])
             && a["snapshot"]["digest"] == b["snapshot"]["digest"],
         "Reviews need identical evidence and scope"
     );
