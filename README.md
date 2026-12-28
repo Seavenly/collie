@@ -3070,6 +3070,10 @@ and Codex conversations. Leave attachments out of the command.
 | `/flock-feature "Keep the selected row after refresh" --gated --acceptance "The selected row stays visible"` | Base, checks and proposed slices before building |
 | `/flock-epic DEV-10 --dry-run` | Jira graph, proposed wave, blockers and deferred stories |
 
+Use `/flock help` to copy an example for the selected tab. The
+[first trial guide](docs/flock-port-plan.md#first-trial) covers profiles,
+approval and how to compare the native commands with your usual runs.
+
 Use `--profile Work` or `--profile Personal` to override the default on
 that host. Configure these in **Library** before live use. For a trial,
 choose a small repository you trust and use a disposable remote. A review

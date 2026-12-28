@@ -6,6 +6,35 @@ in dotfiles at `524de26a`, including their workflow bodies, scripts and
 agent instructions. Use those files as behavior references and test oracles.
 Keep installed dotfiles, provider defaults and personal data out of the distribution.
 
+## First trial
+
+Use a Flock-capable client and task host together. Open a tracked Claude
+Code or Codex task in Collie Chat. Type `/flock help` and switch between
+Review, Feature and Epic to see examples. Commands open locally. A
+terminal's provider-specific slash menu can differ. Older hosts retain
+the original Workflows view.
+
+1. Open **Library → New profile**. Name it Work, choose the allowed
+   providers and enter a model ID and effort for the reviewer. **Use
+   reviewer settings for every role** fills in the rest. Adjust individual
+   roles as needed. If your profile requires an independent provider,
+   assign the auditor to the other allowed provider.
+2. Under **Limits**, check the review, feature and epic budgets, provider
+   caps and parallelism. An Epic spends from the parent budget for
+   research and child builds. Pick a server or repository default under
+   **Defaults**, or specify `--profile Work` on each new run.
+3. Edit Work and change the name to Personal to save a copy. Check
+   the providers, models, effort, and limits before saving. A profile
+   selects routes. The host's existing CLI logins determine the accounts.
+4. Try the commands below on a small trusted project. A review can
+   share PR evidence with the selected providers. A Feature can run
+   repository commands with your account's access. Start Epic with a
+   dry run. Check Jira write options and each remote operation separately.
+5. Reopen waiting work in **History**. Copy the run ID under **Execution
+   details** for `/flock-feature --review-only feature-ID`. A preview
+   expires. An approved plan waiting for a decision persists across
+   disconnects and restarts.
+
 ## User experience
 
 | Collie Chat command | First screen |
@@ -32,7 +61,7 @@ contracts, with no global install. Verify fresh and resumed launches.
 
 ## Command compatibility
 
-All three commands accept `--profile NAME`. Choose provider, model and
+All three launch commands accept `--profile NAME`. Choose provider, model and
 effort in the execution profile. Feature and Epic use the reviewer route
 for an unset worker role. Phase overrides address numbered JavaScript
 batches. Each native worker uses its named role across retries. A host
@@ -53,13 +82,13 @@ restores. Set dedicated Feature and Epic limits for larger plans.
 | Feature or Epic `--codex`, Epic `--codex-effort` | Require the corresponding final reviewer route in the selected profile. A mismatch stops preview. |
 | Epic key, `--repo`, `--only`, `--skip`, `--concurrency`, `--stack`, `--dry-run` | Calculate graph eligibility and preview the wave. Dry runs cannot launch work. |
 | `--unattended` | Refill eligible slots without a wave approval. Human gates and remote delivery remain explicit. Use `--jira-updates` to opt in to Jira writes. |
-| `--integrate`, `--refresh`, `--done KEY`, `--finish` | Reopen an active native epic and review the corresponding operation. Confirm each write. |
+| `--integrate`, `--refresh`, `--done KEY`, `--finish` | Reopen the active epic by key. An explicit `--repo` must match. The existing run keeps its approved profile and settings. Confirm each write. |
 
-## Delivery order and acceptance
+## Implementation and acceptance criteria
 
-Ship independently testable slices. Review can progress alongside the
-writable runtime. Make a single Feature trustworthy before Epic can
-launch it repeatedly. Epic dry-run can be built earlier against fixtures.
+The sections below describe the behavior each port targets. The
+[verification guide](../VERIFICATION.md#flock-and-built-in-workflows)
+contains the runnable checks and their prerequisites.
 
 ### 1. Freeze behavior and extend the host
 
@@ -192,11 +221,16 @@ comparison and local report. Both depths have gaps against the original.
   moving integration tip. Restart mid-wave and mid-integration. Verify
   no double launch, premature unblock, duplicate update or lost approval.
 
-## First implementation goal
+## Verification boundaries
 
-Prove the path from a local slash command to a gated one-slice Feature
-in a disposable repo, a verified commit and an openable local review.
-Show that cancellation, restart and review-only work with each provider.
-In parallel, establish the Review parity fixtures and finish the report
-and draft controls. Enable Epic dispatch after Feature passes its exit test.
-Keep existing commands available throughout rollout.
+The disposable checks use real Git worktrees, local remotes, server
+processes and a rendered Collie client. Scripted provider, GitHub and
+Jira responses exercise previews, usage accounting, decisions and
+interrupted delivery. They do not measure provider quality, live
+entitlements, organization-specific policies or actual remote latency.
+
+For a work-machine comparison, use the same pinned PR revisions,
+Feature base, or Epic filters on each side. Compare review evidence and
+draft comments, acceptance coverage and verification results, or wave
+order and deferrals. Record the active profile and provider usage with
+the result. Avoid approving the same external operation twice.

@@ -475,6 +475,20 @@ pub(crate) fn flock_proof(
         response(rt, "pending")?;
         return capture(rt, "posted");
     }
+    tap(rt, "flow-close")?;
+    let help = collie::hq::flock::parse("/flock help", "")?;
+    rt.update(move |s, tx| launch(s, tx, "task", "", help));
+    wait(rt, ready)?;
+    capture(rt, "help-review")?;
+    tap(rt, "flock-epic")?;
+    capture(rt, "help-epic")?;
+    tap(rt, "flock-feature")?;
+    capture(rt, "help-feature")?;
+    tap(rt, "flock-copy-example")?;
+    tap(rt, "flock-hide-help")?;
+    tap(rt, "flow-close")?;
+    rt.update(open);
+    wait(rt, ready)?;
     tap(rt, "wf-library")?;
     tap(rt, "flow-profile-new")?;
     tap(rt, "wf-name")?;

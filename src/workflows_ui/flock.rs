@@ -94,6 +94,13 @@ impl Panel {
     pub(super) fn active(&self) -> bool {
         self.data.is_object()
     }
+    pub(super) fn form_key(&self) -> &'static str {
+        if self.kind == "feature" {
+            "wf-feature-form"
+        } else {
+            "wf-epic-form"
+        }
+    }
     pub(super) fn building(&self) -> bool {
         self.kind != "review"
     }
@@ -288,10 +295,28 @@ pub(super) fn chooser(mut body: El, d: &Dialog, h: f32, touch: bool) -> El {
     }
     body = body.child(buttons().child(bar).h(h).key("flock-chooser"));
     if d.native.help {
-        for (command, description) in collie::hq::flock::COMMANDS {
-            body = body.child(label(format!("/{command} · {description}")).wrap());
-        }
-        body=body.child(label("Use --profile NAME to choose routes. Quote multi-word values. Preview the scope before approving.").wrap());
+        let (example, guidance) = match d.native.kind {
+            "feature" => (
+                r#"/flock-feature "Keep tabs" --gated"#,
+                "Use --story DEV-42 for Jira. Check the base, files and test commands. With --gated you approve the plan before building. Jira updates require --jira.",
+            ),
+            "epic" => (
+                "/flock-epic DEV-10 --dry-run",
+                "Inspect dependencies and open slots first. Use --only or --skip to narrow the wave. Turn off Dry run to preview a launch. Integration and refresh require separate approval.",
+            ),
+            _ => (
+                "/flock-review acme/ui#7 --depth quick",
+                "Full is the default. A bare number uses the task checkout. Use --focus for specific concerns. Creating a pending GitHub review requires a separate confirmation.",
+            ),
+        };
+        body = body.child(col().key("flock-guide").gap(8.).w_full()
+            .child(buttons().child(heading("Try in Collie Chat").grow(1.))
+                .child(controls::icon_button("flock-copy-example","Copy example",ActionIcon::Copy,touch,move|_,tx|crate::command_ui::navigation::copy_and_announce(tx,example,"Command copied")))
+                .child(controls::icon_button("flock-hide-help","Hide command help",ActionIcon::Close,touch,|s,_|current(s).help=false)))
+            .child(code(example))
+            .child(label(guidance).wrap())
+            .child(label("Set up models and effort in Library. Add --profile Work to use a saved profile. Check the provider and call limits before starting.").wrap())
+            .child(divider()));
     }
     body
 }

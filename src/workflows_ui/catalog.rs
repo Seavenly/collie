@@ -80,7 +80,7 @@ pub(super) fn view(d: &Dialog, size: f32, touch: bool) -> El {
                 .children((!d.host.is_empty()).then(|| label(&d.host).wrap())),
         )
         .child(body.key(match (d.page, d.mode) {
-            (Page::Run, _) if d.native.building() => "wf-flock-form",
+            (Page::Run, _) if d.native.building() => d.native.form_key(),
             (Page::Run, Target::Practice) => "wf-practice-form",
             (Page::Run, Target::Pull) => "wf-pull-form",
             (Page::Run, Target::Input) => "wf-text-form",
