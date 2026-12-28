@@ -249,6 +249,11 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         return summary::gate(body, &v["gate"]);
     }
     if p.approval() {
+        let execution = &v["execution"];
+        if let Some(name) = execution["name"].as_str() {
+            body =
+                body.child(heading(format!("{name} · up to {} calls", execution["calls"])).wrap());
+        }
         body=body.child(label(if feature{
             "Build in a separate worktree and register a local review. Check all host commands before approving."
         }else{"Run eligible stories through Feature. Review the wave, checks and external updates before approving."}).wrap());

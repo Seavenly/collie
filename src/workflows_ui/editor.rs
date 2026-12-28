@@ -496,18 +496,23 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
         body = body.child(bar);
     }
     body = body.child(
-        label(if native {"Quick uses reviewer and auditor. Feature and Epic use planner, builder and researcher too. Unset build roles follow the reviewer."}else{"Quick uses reviewer and auditor. Full uses all five roles."})
+        label(if native {"Review uses the first five roles. Feature and Epic can also use planner, builder and researcher. Check the exact assignments in the preview."}else{"Quick uses reviewer and auditor. Full uses all five roles."})
             .wrap(),
     );
     let count = if native { ROLES.len() } else { 5 };
     for (i, role) in ROLES.iter().copied().take(count).enumerate() {
         let route = &p["roles"][role];
         let mut providers = buttons();
-        if p["extends"].is_string() {
+        let inherited = p["extends"].is_string();
+        if inherited || matches!(role, "planner" | "builder" | "researcher") {
             providers = providers.child(
                 chrome_button(
                     &format!("wf-inherit-{role}"),
-                    "Inherit",
+                    if inherited {
+                        "Inherit"
+                    } else {
+                        "Follow reviewer"
+                    },
                     route.is_null(),
                     move |s, _| {
                         if let Some(roles) = current(s).data["profile"]["roles"].as_object_mut() {
@@ -540,8 +545,15 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                 .h(h),
             );
         }
+        let card = col()
+            .w_full()
+            .key(format!("wf-role-{role}"))
+            .gap(6.)
+            .child(divider())
+            .child(heading(role))
+            .child(providers);
         if route.is_null() {
-            body = body.child(divider()).child(heading(role)).child(providers);
+            body = body.child(card);
             continue;
         }
         let permitted = p["allowed"]
@@ -562,10 +574,7 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                 .h(h),
             );
         }
-        body = body
-            .child(divider())
-            .child(heading(role))
-            .child(providers)
+        let card = card
             .children((!permitted).then(|| {
                 label("This provider is disabled above. Allow it or change the assignment.")
                     .color(color(theme::ERROR_TEXT))
@@ -580,6 +589,7 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                     .on_edit(move |s: &mut State| &mut current(s).models[i]),
             )
             .child(efforts);
+        body = body.child(card);
         if i == 0 {
             if !e.models[0].text.trim().is_empty() {
                 body = body.child(

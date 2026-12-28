@@ -164,7 +164,16 @@ fn library(d: &Dialog, h: f32) -> El {
                     .collect::<Vec<_>>()
                     .join(" + ");
                 details.push(format!("Allows {allowed}"));
-                details.push(format!("{} call cap", v["calls"]));
+                let calls = v["calls"].as_u64().unwrap_or_default();
+                let feature = v["feature_calls"].as_u64().unwrap_or(calls);
+                let epic = v["epic_calls"].as_u64().unwrap_or(feature);
+                if d.native.enabled && (calls != feature || calls != epic) {
+                    details.push(format!(
+                        "Call caps · Review {calls} · Feature {feature} · Epic {epic}"
+                    ));
+                } else {
+                    details.push(format!("{calls} call cap"));
+                }
                 if let Some(fallback) = v["fallback"].as_str() {
                     details.push(format!("Fallback to {fallback}"))
                 }

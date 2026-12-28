@@ -463,10 +463,45 @@ pub(crate) fn flock_proof(
         response(rt, "pending")?;
         return capture(rt, "posted");
     }
+    tap(rt, "wf-library")?;
+    tap(rt, "flow-profile-new")?;
+    tap(rt, "wf-name")?;
+    rt.ime(rune::Ime::Commit("Personal".into()));
+    step(rt);
+    tap(rt, "wf-allowed-claude")?;
+    tap(rt, "wf-allowed-codex")?;
+    tap(rt, "wf-reviewer-claude")?;
+    tap(rt, "wf-model-0")?;
+    rt.ime(rune::Ime::Commit("fixture-personal".into()));
+    step(rt);
+    tap(rt, "wf-reviewer-medium")?;
+    tap(rt, "wf-copy-route")?;
+    tap(rt, "wf-inherit-builder")?;
+    tap(rt, "flow-save")?;
+    wait(rt, ready)?;
+    let profiles = &rt.state.workflows.as_ref().unwrap().catalog["config"]["profiles"];
+    ensure!(profiles["Work"]["roles"]["reviewer"]["provider"] == "codex");
+    ensure!(profiles["Personal"]["roles"]["builder"].is_null());
+    ensure!(
+        profiles["Personal"]["roles"]["planner"]
+            == json!({"provider":"claude","model":"fixture-personal","effort":"medium"})
+    );
+    capture(rt, "profiles")?;
+    tap(rt, "wf-run")?;
     tap(rt, "flock-feature")?;
     let feature = plans[0].clone();
     rt.update(move |s, _| s.workflows.as_mut().unwrap().native.fixture(feature));
     step(rt);
+    tap(rt, "flow-profile-Personal")?;
+    tap(rt, "flock-preview")?;
+    response(rt, "approval")?;
+    let personal = &rt.state.workflows.as_ref().unwrap().native.data;
+    ensure!(
+        personal["execution"]["roles"]["builder"]["model"] == "fixture-personal",
+        "Builder should follow reviewer"
+    );
+    capture(rt, "personal")?;
+    tap(rt, "flow-back")?;
     tap(rt, "flow-profile-Work")?;
     capture(rt, "feature")?;
     tap(rt, "flock-preview")?;
