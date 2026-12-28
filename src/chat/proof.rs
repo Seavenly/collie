@@ -1767,6 +1767,16 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(std::fs::read(&destination)? == std::fs::read(path)?);
         std::fs::remove_file(&destination)?;
     }
+    // A path an agent names but never wrote: Rex says the file is missing, and so does Chat.
+    let missing = dir.join("never-written.md");
+    let url = missing.to_str().context("Missing path")?.to_owned();
+    rt.update(move |s, tx| terminal::links::open_chat(s, &url, tx));
+    wait(rt, |s| crate::rex_ui::preview_error(s).is_some()).context("Missing file preview")?;
+    let shown = crate::rex_ui::preview_error(&rt.state).unwrap_or_default().to_owned();
+    ensure!(shown == "This file doesn't exist. It may have been moved or deleted.",
+        "A missing file should say so: {shown}");
+    screenshot(rt, &dir.join("chat-preview-missing.png"))?;
+    tap(rt, "rex-close")?;
     Ok(())
 }
 

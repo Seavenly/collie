@@ -1125,6 +1125,11 @@ pub(super) fn image_transform(s: &State) -> Option<(f32, [f32; 2])> {
 }
 
 #[cfg(feature = "desktop")]
+/// The message the open preview shows in place of its contents, if any.
+pub(super) fn preview_error(s: &State) -> Option<&str> {
+    s.rex_details.as_ref()?.error.as_deref()
+}
+
 pub(super) fn file_loaded(s: &State) -> bool {
     s.rex_details
         .as_ref()
