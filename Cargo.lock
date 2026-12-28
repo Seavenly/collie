@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "collie"
-version = "0.508.13"
+version = "0.508.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
