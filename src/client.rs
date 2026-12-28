@@ -261,6 +261,7 @@ impl PendingTerminal {
 }
 
 struct LaunchDraft {
+    keyboard_open: bool,
     server: String,
     open: bool,
     discard_focus: Option<String>,
@@ -329,6 +330,7 @@ impl PendingWait {
 impl Default for LaunchDraft {
     fn default() -> Self {
         Self {
+            keyboard_open: false,
             server: String::new(),
             open: false,
             discard_focus: None,
@@ -1230,6 +1232,17 @@ impl State {
     }
 
     fn focus_launch_input(&self, tx: &mut Tx) {
+        // Touch starts with configuration. Keep the software keyboard closed
+        // until the user explicitly chooses an editor.
+        if tx.touch_tap() || cfg!(target_os = "android") {
+            let choice = match (self.launch.shell, self.launch.provider) {
+                (true, _) => "choose-shell",
+                (_, hq::Provider::Claude) => "choose-claude",
+                (_, hq::Provider::Codex) => "choose-codex",
+            };
+            tx.focus(choice, false);
+            return;
+        }
         tx.focus(
             if self.launch.shell {
                 "launch-cwd"

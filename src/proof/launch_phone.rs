@@ -53,7 +53,7 @@ pub(super) fn run(
     screenshot(rt, &dir.join("new-menu.png"))?;
     reachable(rt, &["new-session", "new-agent", "new-shell"])?;
     touch(rt, "new-shell", 2.1)?;
-    ensure!(rt.state.launch.shell && focused(rt, "launch-cwd"));
+    ensure!(rt.state.launch.shell && focused(rt, "choose-shell"));
     android_back(rt);
     ensure!(
         !rt.state.launch.open,
@@ -131,7 +131,7 @@ pub(super) fn run(
     keyboard(rt, true);
     touch(rt, "repo-picker-result//projects/alpha", 5.6)?;
     ensure!(
-        focused(rt, "launch-name")
+        !focused(rt, "launch-name")
             && rt.state.launch.cwd.text == "/projects/alpha"
             && rt.state.launch.prompt.text == prompt,
         "Choosing a directory should preserve the draft and return to the launcher"
@@ -163,6 +163,9 @@ pub(super) fn run(
     }
     touch(rt, "sidebar-new", 8.1)?;
     touch(rt, "new-agent", 8.2)?;
+    ensure!(focused(rt, "choose-claude") || focused(rt, "choose-codex"),
+        "New task should leave the software keyboard closed");
+    touch(rt, "launch-name", 8.3)?;
     rt.ime(rune::Ime::Commit("Title only".into()));
     step(rt);
     android_back(rt);

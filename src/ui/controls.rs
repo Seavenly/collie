@@ -813,6 +813,7 @@ pub(crate) fn secondary_button(
 
 #[derive(Clone, Copy)]
 pub(crate) enum ActionIcon {
+    Folder,
     Document,
     Edit,
     Terminal,
@@ -856,6 +857,9 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
                 .size(16., 16.)
                 .a11y_hidden()
         }
+        ActionIcon::Folder => stroke(
+            "M1.5 4Q1.5 3 2.5 3H6L8 5H13.5Q14.5 5 14.5 6V12Q14.5 13 13.5 13H2.5Q1.5 13 1.5 12Z",
+        ),
         ActionIcon::Document => stroke("M3 1.5H9L13 5.5V14.5H3Z M9 1.5V5.5H13 M6 9H10 M6 11.5H9"),
         ActionIcon::Edit => stroke("M2 14L3 10L11.5 1.5L14.5 4.5L6 13Z M9.5 3.5L12.5 6.5"),
         ActionIcon::Quote => rune::canvas(

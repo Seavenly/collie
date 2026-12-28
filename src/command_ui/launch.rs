@@ -48,8 +48,6 @@ fn provider_icon(provider: Option<Provider>, selected: bool) -> El {
         .a11y_hidden()
 }
 
-const FOLDER: &str =
-    "M1.5 4Q1.5 3 2.5 3H6L8 5H13.5Q14.5 5 14.5 6V12Q14.5 13 13.5 13H2.5Q1.5 13 1.5 12Z";
 const SWITCH: &str = "M2 5H14L11 2 M14 11H2L5 14";
 
 const FIELDS: &str = "launch-fields";
@@ -152,7 +150,7 @@ fn directory_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.submit_launch(tx);
             }
         } else {
-            s.focus_launch_input(tx);
+            tx.focus("launch-name", false);
         }
         return true;
     }
@@ -404,6 +402,7 @@ pub(crate) fn view(
     s: &State,
     bounds @ [_, _, width, window_height]: [f32; 4],
     touch: bool,
+    keyboard_open: bool,
 ) -> Option<El> {
     let draft = &s.launch;
     if !draft.open {
@@ -476,21 +475,23 @@ pub(crate) fn view(
             choice
         });
     }
-    let mut choices = row()
-        .w_full()
-        .items_center()
-        .flex_wrap()
-        .gap(6.0)
-        .child(providers);
-    let space_width = (width - 2.0 * (inset + content_pad)).clamp(0.0, 225.0);
-    // A server with no existing spaces replaces the picker with a label.
-    // Give both the same slot so wrapping cannot recenter the dialog mid-slide.
+    let content_width = ((width - 2. * inset).min(610.) - 2. * content_pad).max(0.);
+    let multiple = crate::servers::multiple(s);
+    let (first, provider_row) = if multiple {
+        (destination(s, touch, content_width), Some(providers.self_start()))
+    } else {
+        (providers, None)
+    };
+    let mut choices = row().w_full().items_center().flex_wrap().gap(6.).child(first);
+    // Reserve the same space for the picker and the empty-host label so
+    // switching hosts never changes the number of rows mid-animation.
+    let space_width = if narrow {
+        content_width.min(225.)
+    } else {
+        (content_width * 0.42).clamp(110., 225.)
+    };
     let space_slot = |item: El| {
-        if crate::servers::multiple(s) && draft.review.is_none() && !draft.from_triage {
-            row().min_w(space_width).grow(1.).h(choice_height).items_center().justify_end().child(item)
-        } else {
-            item
-        }
+        row().min_w(space_width).grow(1.).h(choice_height).items_center().justify_end().child(item)
     };
     let new_destination = if draft.reuse_review {
         "Project space"
@@ -499,8 +500,7 @@ pub(crate) fn view(
     };
     if draft.split.is_some() {
         choices = choices
-            .child(el().grow(1.0))
-            .child(label("Right split").key("launch-split-destination"));
+            .child(space_slot(label("Right split").key("launch-split-destination")));
     } else if draft.session.is_some() || launch_spaces(s).next().is_some() {
         let new_space = draft.new_session || draft.session.is_none();
         let destination = if new_space {
@@ -511,7 +511,7 @@ pub(crate) fn view(
                 .filter(|space| !space.label.is_empty())
                 .map_or("Existing space", |space| space.label.as_str())
         };
-        choices = choices.child(el().grow(1.0)).child(space_slot(
+        choices = choices.child(space_slot(
             chrome_button("launch-destination", "", new_space, choose_space)
             .h(choice_height)
             .gap(6.)
@@ -532,7 +532,7 @@ pub(crate) fn view(
             .help("Choose an existing space on this server or create a new one"),
         ));
     } else {
-        choices = choices.child(el().grow(1.0)).child(space_slot(label(new_destination)));
+        choices = choices.child(space_slot(label(new_destination)));
     }
 
     let cwd = form_field(&draft.cwd)
@@ -559,54 +559,47 @@ pub(crate) fn view(
             })
             .on_input_key(directory_key)
     };
-    let choose =
-        controls::secondary_button("launch-choose-repo", "", touch, repositories::for_launch)
-            .h(field_height)
-            .label("Choose repo…")
-            .gap(6.)
-            .child(glyph(FOLDER, theme::MUTED))
-            .child(
-                text("Choose repo…")
-                    .font(type_scale::control())
-                    .color(color(theme::TEXT)),
-            )
-            .disable_action_if(draft.pending);
+    let choose = controls::icon_button(
+        "launch-choose-repo",
+        "Choose repo…",
+        controls::ActionIcon::Folder,
+        touch,
+        repositories::for_launch,
+    )
+    .size(field_height, field_height)
+    .disable_action_if(draft.pending);
     let directory = col()
         .gap(5.0)
-        .child(label("Working directory on Rex"))
-        .child(if narrow {
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(cwd.w_full())
-                .child(choose.w_full())
-        } else {
-            row()
-                .gap(6.0)
-                .items_center()
-                .child(cwd.grow(1.0))
-                .child(choose)
-        });
+        .child(label("Working directory"))
+        .child(row().gap(6.).items_center().child(cwd.grow(1.)).child(choose));
     let name = form_field(&draft.title)
         .key("launch-name")
         .h(field_height)
         .w_full()
         .label("Task name")
-        .placeholder("Optional", color(theme::MUTED));
+        .placeholder("Task name (optional)", color(theme::MUTED));
     let name = if draft.pending {
         name.disabled(true)
     } else {
         name.on_edit(|s: &mut State| &mut s.launch.title)
             .on_input_key(name_key)
     };
-    let name = col().gap(5.0).child(label("Task name")).child(name);
+    let name = col()
+        .gap(5.)
+        .children((!draft.title.text.is_empty()).then(|| label("Task name")))
+        .child(name);
+    let (prompt_title, placeholder) = if draft.review.is_some() {
+        ("Additional instructions", "Additional instructions (optional)")
+    } else {
+        ("First message", "First message (optional)")
+    };
     let prompt = text_input(&draft.prompt, font(13.0, 450.0))
         .key(PROMPT)
         .w_full()
         .padding(8.0)
         .label("First message for the agent")
         .color(color(theme::TEXT))
-        .placeholder("Optional", color(theme::MUTED));
+        .placeholder(placeholder, color(theme::MUTED));
     let prompt = if draft.pending {
         prompt.disabled(true)
     } else {
@@ -620,7 +613,8 @@ pub(crate) fn view(
     // Keep the inner text scroller entirely inside the outer form. Otherwise
     // its caret can move behind the fixed action bar when the keyboard opens.
     let prompt_error = draft.prompt_error();
-    let show_label = !touch || field_space >= 68.0 || prompt_error.is_some();
+    let show_label = prompt_error.is_some()
+        || (!draft.prompt.text.is_empty() && (!touch || field_space >= 68.0));
     // Leave room for the form insets on a short laptop at 125% scale.
     let editor = auto_grow(prompt, 4, if field_space < 420.0 { 10 } else { 12 });
     let editor = if field_space < 240.0 {
@@ -640,17 +634,13 @@ pub(crate) fn view(
                     .color(color(theme::WORKING))
                     .wrap();
             }
-            label(if draft.review.is_some() {
-                "Additional instructions"
-            } else {
-                "First message"
-            })
+            label(prompt_title)
         }))
         .child(
             editor
                 .key(PROMPT_SCROLL)
-                .on_layout_tx(|s: &mut State, _, tx| {
-                    if tx.focused() == Some(PROMPT)
+                .on_layout_tx(move |s: &mut State, _, tx| {
+                    if (!touch || keyboard_open) && tx.focused() == Some(PROMPT)
                         && s.launch.prompt.focus == s.launch.prompt.text.len()
                     {
                         tx.scroll_to_bottom_instant(PROMPT_SCROLL);
@@ -665,11 +655,7 @@ pub(crate) fn view(
         .w_full()
         .padding(content_pad)
         .gap(12.0);
-    if crate::servers::multiple(s) {
-        fields = fields.child(destination(s, touch, (width - 2. * inset).min(610.) - 2. * content_pad));
-    }
-    fields = fields.child(choices)
-        .child(directory);
+    fields = fields.child(choices).children(provider_row).child(directory);
     if !draft.shell {
         fields = fields.child(name);
     }
@@ -869,8 +855,12 @@ pub(crate) fn view(
                         .scroll(ScrollSpec {
                             stick_bottom: false,
                         })
-                        .on_layout_tx(move |_: &mut State, _, tx| {
-                            if touch {
+                        .on_layout_tx(move |s: &mut State, _, tx| {
+                            if touch && s.launch.keyboard_open && !keyboard_open {
+                                tx.scroll_to_instant(FIELDS, 0., 0.);
+                            }
+                            s.launch.keyboard_open = keyboard_open;
+                            if touch && keyboard_open {
                                 let focus = match tx.focused() {
                                     Some("launch-name") => Some("launch-name"),
                                     Some("launch-cwd") => Some("launch-cwd"),

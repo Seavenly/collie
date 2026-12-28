@@ -717,7 +717,7 @@ fn backdrop(key: &str, bounds: [f32; 4], alpha: f32, reduced: bool) -> El {
     if reduced { scrim } else { motion::feedback(scrim) }
 }
 
-fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec<El> {
+fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool, keyboard_open: bool) -> Vec<El> {
     const DIM: f32 = 0.54;
     let mut layers = Vec::new();
     let mut push = |dialog: Option<El>, alpha| {
@@ -729,7 +729,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     };
     push(crate::command_ui::finder_view(s, bounds, touch), DIM);
     push(crate::command_ui::palette::view(s, bounds, touch), DIM);
-    push(crate::command_ui::launch::view(s, bounds, touch), DIM);
+    push(crate::command_ui::launch::view(s, bounds, touch, keyboard_open), DIM);
     push(crate::command_ui::repositories::view(s, bounds, touch), DIM);
     push(crate::review_ui::files::view(s, bounds, touch), DIM);
     if let Some((draft, dim)) = crate::review_ui::drafts::view(s, bounds, touch) {
@@ -1412,7 +1412,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s, touch_controls, height))
         .children(crate::command_ui::leader::hint(s, width))
-        .children(dialog_layers(s, content_bounds, touch_controls, cx.is_reduced_motion()));
+        .children(dialog_layers(s, content_bounds, touch_controls, cx.is_reduced_motion(), keyboard_open));
     let view = view.children(popup_menu(s, appearance, touch_controls, content_bounds));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));

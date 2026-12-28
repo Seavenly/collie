@@ -243,10 +243,41 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
         failures.is_empty(),
         "Unexpected opening motion: {failures:?}"
     );
-    rt.update(|s, tx| {
-        crate::servers::demo(s);
-        s.begin_launch(tx);
-    });
+    rt.update(|s, _| crate::servers::demo(s));
+    // Demo mode has no agent service. Open the shared launcher through
+    // New shell, then switch to an agent without touching a text field.
+    for key in ["mobile-sessions", "sidebar-new", "new-shell", "choose-claude"] {
+        touch(&mut rt, key, &mut time)?;
+        settle(&mut rt);
+    }
+    screenshot(&mut rt, &dir.join("new-task.png"))?;
+    ensure!(focused(&rt, "choose-claude"), "Touch launch must leave the keyboard closed");
+    visible_controls(&rt, &["launch-server/mac", "launch-destination", "choose-shell", "launch-prompt"])?;
+    let host = rt.presented("launch-server/mac").unwrap().0;
+    let space = rt.presented("launch-destination").unwrap().0;
+    ensure!((host[1] - space[1]).abs() < 4., "Host and space should share a row");
+    rt.set_viewport((256., 640.), 1.);
+    settle(&mut rt);
+    screenshot(&mut rt, &dir.join("new-task-narrow.png"))?;
+    visible_controls(&rt, &["launch-server/mac", "launch-destination", "choose-shell", "launch-choose-repo"])?;
+    rt.set_viewport(size, 1.);
+    settle(&mut rt);
+    for key in ["choose-shell", "choose-claude"] {
+        touch(&mut rt, key, &mut time)?;
+        settle(&mut rt);
+        ensure!(focused(&rt, key), "Switching to {key} should keep focus off editors");
+    }
+    touch(&mut rt, "launch-name", &mut time)?;
+    rt.set_keyboard_inset(485.);
+    settle(&mut rt);
+    ensure!(focused(&rt, "launch-name"));
+    rt.ime(rune::Ime::Commit("Resume rendering work".into()));
+    settle(&mut rt);
+    visible_controls(&rt, &["launch-name", "launch-cancel", "launch-start"])?;
+    screenshot(&mut rt, &dir.join("new-task-keyboard.png"))?;
+    rt.set_keyboard_inset(0.);
+    settle(&mut rt);
+    visible_controls(&rt, &["launch-server/mac", "launch-destination"])?;
     for reduced in [false, true] {
         rt.set_system_reduced_motion(reduced);
         settle(&mut rt);
