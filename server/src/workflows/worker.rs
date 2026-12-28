@@ -184,16 +184,7 @@ pub(super) async fn call(
         .arg(std::process::id().to_string())
         .arg(program);
     cmd.current_dir(dir).env_clear();
-    for key in [
-        "HOME",
-        "PATH",
-        "LANG",
-        "CODEX_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "XDG_CONFIG_HOME",
-        "MISE_DATA_DIR",
-        "TMPDIR",
-    ] {
+    for key in PROVIDER_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
         }

@@ -84,16 +84,7 @@ pub(in crate::workflows) fn agent(
         .arg(exe)
         .current_dir(cwd)
         .env_clear();
-    for key in [
-        "HOME",
-        "PATH",
-        "LANG",
-        "CODEX_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "XDG_CONFIG_HOME",
-        "MISE_DATA_DIR",
-        "TMPDIR",
-    ] {
+    for key in PROVIDER_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
         }

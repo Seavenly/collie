@@ -88,14 +88,7 @@ pub(super) fn codex_catalog() -> Result<V> {
     let exe = host::executable("codex").context("codex is unavailable on this host")?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["debug", "models"]).env_clear();
-    for key in [
-        "HOME",
-        "PATH",
-        "LANG",
-        "CODEX_HOME",
-        "XDG_CONFIG_HOME",
-        "TMPDIR",
-    ] {
+    for key in PROVIDER_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
         }
@@ -300,7 +293,10 @@ mod tests {
     #[ignore]
     fn installed_codex_lists_a_newest_astra() -> Result<()> {
         let slug = newest(&codex_catalog()?, "astra", "high")?;
-        assert!(slug.starts_with("gpt-") && slug.ends_with("-astra"), "{slug}");
+        assert!(
+            slug.starts_with("gpt-") && slug.ends_with("-astra"),
+            "{slug}"
+        );
         println!("astra-latest resolves to {slug}");
         Ok(())
     }

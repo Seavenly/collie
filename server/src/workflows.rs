@@ -81,6 +81,20 @@ fn settings(c: &Connection) -> Result<V> {
         r#"{"profiles":{},"projects":{},"programs":{}}"#,
     ))?)
 }
+/// The only variables a provider CLI inherits. Claude Code finds its macOS
+/// Keychain login by `USER`, so without it every worker reports no login.
+const PROVIDER_ENV: [&str; 10] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "LANG",
+    "CODEX_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "MISE_DATA_DIR",
+    "TMPDIR",
+];
 const ROLES: [&str; 5] = ["reviewer", "auditor", "critic", "verifier", "explainer"];
 fn validate_profile(p: &V) -> Result<()> {
     ensure!(
@@ -1112,6 +1126,14 @@ mod tests {
         q["source"] = json!("return false");
         assert_ne!(original["receipt"], plan(&cfg, &q)?["receipt"]);
         Ok(())
+    }
+
+    #[test]
+    fn provider_workers_keep_the_login_identity() {
+        // Without USER, Claude Code cannot read its Keychain login on macOS.
+        for key in ["HOME", "USER", "PATH"] {
+            assert!(PROVIDER_ENV.contains(&key), "{key}");
+        }
     }
 
     #[test]
