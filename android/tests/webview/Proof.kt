@@ -9,6 +9,7 @@ import org.json.JSONObject
 private fun readyStartup() = WebViewStartup { complete -> complete(true) }
 
 fun main() {
+    verifyRexPage()
     verifyReadingCache()
     verifyPendingRenderer()
     verifyStartupTimeout()
@@ -855,6 +856,28 @@ private fun verifyReadingCache() {
         println("PASS gzip, conditional reads after restart, server isolation, refresh, removal, eviction and offline reading")
     } finally {
         server.stop(0)
+        root.deleteRecursively()
+    }
+}
+
+private fun verifyRexPage() {
+    val root = java.nio.file.Files.createTempDirectory("rex-page-test").toFile()
+    try {
+        val directory = "rex-page-T3st01"
+        val page = root.resolve(directory).apply { mkdir() }.resolve("index.html")
+        val gallery = "<title>Design gallery</title>" + "x".repeat(6_869_000)
+        page.writeText(gallery)
+        check(readRexPage(root, directory) == gallery)
+        check(embeddedImage("data:image/png;base64,AAAA"))
+        check(!embeddedImage("data:text/html;base64,AAAA"))
+        check(!embeddedImage("https://example.org/image.png"))
+        check(readRexPage(root, "../$directory") == null)
+        check(readRexPage(root, "files") == null)
+        java.io.RandomAccessFile(page, "rw").use { it.setLength(8L * 1024 * 1024 + 1) }
+        check(readRexPage(root, directory) == null)
+        page.delete()
+        check(readRexPage(root, directory) == null)
+    } finally {
         root.deleteRecursively()
     }
 }

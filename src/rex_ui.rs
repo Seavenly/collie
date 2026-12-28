@@ -55,6 +55,18 @@ pub(crate) fn preview(
     else {
         return;
     };
+    #[cfg(target_os = "macos")]
+    if collie::worker::download::is_html(&path) && crate::reports::local_files(s, &target.session) {
+        s.rex_details = None;
+        crate::local_html::show_web(s, link);
+        tx.focus_when_shown("reload-html", tx.by_keys());
+        return;
+    }
+    begin_file(s, target, path, None);
+    download(s, tx);
+}
+
+fn begin_file(s: &mut State, target: &Target, path: String, download_size: Option<u64>) {
     s.rex_details = Some(Dialog {
         check: None,
         web: Default::default(),
@@ -66,8 +78,8 @@ pub(crate) fn preview(
         file: Some(File {
             zoom: Default::default(),
             path,
-            save_only: false,
-            size: 0,
+            save_only: download_size.is_some(),
+            size: download_size.unwrap_or_default(),
             visit: Arc::new(()),
             progress: None,
             received: 0,
@@ -75,10 +87,19 @@ pub(crate) fn preview(
             ready: false,
         }),
     });
-    download(s, tx);
+}
+
+#[cfg(collie_webview)]
+pub(crate) fn download_page(s: &mut State, target: &Target, path: String, size: u64, tx: &mut Tx) {
+    begin_file(s, target, path, Some(size));
+    pick_destination(s, tx, true);
 }
 
 fn choose_destination(s: &mut State, tx: &mut Tx) {
+    pick_destination(s, tx, false);
+}
+
+fn pick_destination(s: &mut State, tx: &mut Tx, close_on_cancel: bool) {
     let Some(file) = s.rex_details.as_ref().and_then(|d| d.file.as_ref()) else {
         return;
     };
@@ -106,6 +127,7 @@ fn choose_destination(s: &mut State, tx: &mut Tx) {
         }
         match result {
             Ok(Some(destination)) => request_file(s, Some(destination), tx),
+            Ok(None) if close_on_cancel => s.rex_details = None,
             Ok(None) => (),
             Err(error) => dialog.error = Some(format!("Could not choose a destination. {error}")),
         }
@@ -140,6 +162,7 @@ fn request_file(s: &mut State, destination: Option<rune::FileHandle>, tx: &mut T
     let progress = destination.as_ref().map(|_| Arc::new(AtomicU64::new(0)));
     let fresh = destination.is_some();
     let request = Request {
+        webview: cfg!(collie_webview),
         save: destination
             .zip(progress.clone())
             .map(|(destination, received)| Save {
@@ -569,6 +592,29 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
                 file.size = size;
                 file.save_only = true;
+            }
+            Ok(Ok(Response::Html(page, size))) => {
+                file.size = size;
+                file.save_only = true;
+                #[cfg(collie_webview)]
+                {
+                    let target = dialog.target.clone();
+                    let path = file.path.clone();
+                    if s.snapshot.selected.as_ref() != Some(&target) {
+                        close(s, tx);
+                        return true;
+                    }
+                    file.pending = None;
+                    if crate::local_html::show_rex_page(s, target, &path, page, size) {
+                        s.rex_details = None;
+                        tx.focus_when_shown("reload-html", tx.by_keys());
+                    } else if let Some(dialog) = &mut s.rex_details {
+                        dialog.error = Some("Couldn’t open the HTML preview.".into());
+                    }
+                    return true;
+                }
+                #[cfg(not(collie_webview))]
+                drop(page);
             }
             Ok(Ok(Response::Unchanged)) => {
                 if let Some(cache) = &s.rex_cache {

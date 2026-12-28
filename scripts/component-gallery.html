@@ -38,8 +38,19 @@ footer{border-top:1px solid #d8dad6;padding-top:16px}
   button[aria-pressed=true]{background:#9ddcc9;color:#102923;border-color:#9ddcc9}
   :focus-visible{outline-color:#fabf84}
 }
+#catalog details{border-bottom:1px solid #858b8744}
+#catalog summary{cursor:pointer;padding:13px 0;font-weight:600;overflow-wrap:anywhere}
+#catalog summary span{float:right;font:13px monospace;opacity:.8}
+#catalog figure{display:flex;flex-direction:column;gap:10px;margin:4px 0 16px}
+#catalog figcaption{align-self:start;font-size:14px;font-weight:500}
+#catalog img{height:auto;border-radius:6px}
 </style>
-<main>
+<main id="catalog">
+<small>Collie / Design system</small><h1>Component gallery</h1>
+<p>Expand a group to browse its screens.</p>
+__CATALOG__
+</main>
+<main id="interactive" hidden>
 <header>
 <div><small>Collie / Design system</small><h1>Component gallery</h1></div>
 <select id="layout" aria-label="Viewport and UI scale"></select>
@@ -121,10 +132,10 @@ function setZoom(actual){
 zoom.onclick=()=>setZoom(!frame.classList.contains('actual'));
 function render(){
   const f=active;
-  get('preview').src=(comparison.selectedIndex===1?f.before:f.after)||f.before;
+  get('preview').src=get((comparison.selectedIndex===1?f.before:f.after)||f.before).src;
   get('preview').alt=title(f)+' '+nameOf(f);
   get('difference').hidden=comparison.selectedIndex!==2;
-  if(!get('difference').hidden)get('difference').src=f.before;
+  if(!get('difference').hidden)get('difference').src=get(f.before).src;
 }
 changes.onchange=()=>show(frames.find(f=>f.id===changes.value)||active);
 mobile.onchange=()=>show(frames.find(f=>f.id===mobile.value));
@@ -153,5 +164,7 @@ document.addEventListener('keydown',e=>{
   cycle(e.key==='ArrowLeft'?-1:1,true);
 });
 show(drift[0]||frames[0]);
+get('catalog').hidden=true;
+get('interactive').hidden=false;
 </script>
 </html>

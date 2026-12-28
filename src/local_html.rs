@@ -121,7 +121,16 @@ enum Mode {
     Local,
     ConfiguredReport,
     Web(WebLink),
+    Rex(RexPage),
     Task(Report),
+}
+
+struct RexPage {
+    target: Target,
+    link: WebLink,
+    size: u64,
+    // Keep the isolated directory alive until the native page closes.
+    _document: collie::worker::download::HtmlPage,
 }
 
 const FIND_IN_ACTIONS_WIDTH: f32 = 160.0;
@@ -189,7 +198,7 @@ impl View {
     /// The web or file page the Browser view shows, if it shows one.
     pub(crate) fn web_link(&self) -> Option<&WebLink> {
         match &self.mode {
-            Mode::Web(link) => Some(link),
+            Mode::Web(link) | Mode::Rex(RexPage { link, .. }) => Some(link),
             _ => None,
         }
     }
@@ -531,6 +540,11 @@ fn can_reload(s: &State) -> bool {
 }
 
 fn reload(s: &mut State, tx: &mut Tx) {
+    if let Mode::Rex(page) = &s.html.mode {
+        let (target, link) = (page.target.clone(), page.link.clone());
+        crate::rex_ui::preview(s, &target, &link, tx);
+        return;
+    }
     if can_reload(s) {
         s.html.selection_request = None;
         s.html.quote_jump = None;
@@ -764,7 +778,7 @@ pub(crate) fn displayed_report_page_revision(binding: &Binding, path: &str) -> O
 pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
     match &s.html.mode {
         Mode::Task(report) if report.binding.current(s) => Some("Copy report link"),
-        Mode::Web(_) => Some("Copy page address"),
+        Mode::Web(_) | Mode::Rex(_) => Some("Copy page address"),
         _ => None,
     }
 }
@@ -785,6 +799,11 @@ pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
                     .unwrap_or(link);
                 crate::command_ui::navigation::copy_and_announce(tx, link.address(), "Report link copied");
             }
+        }
+        Mode::Rex(page) => {
+            crate::command_ui::navigation::copy_and_announce(
+                tx, page.link.url.clone(), "Page address copied",
+            );
         }
         Mode::Web(link) => {
             crate::command_ui::navigation::copy_and_announce(
@@ -1386,10 +1405,39 @@ pub(super) fn show_web(s: &mut State, link: &WebLink) {
     if !native::open_web(&link.url) {
         return;
     }
+    enter_browser(s, Mode::Web(link.clone()));
+}
+
+pub(super) fn show_rex_page(
+    s: &mut State,
+    target: Target,
+    path: &str,
+    document: collie::worker::download::HtmlPage,
+    size: u64,
+) -> bool {
+    let Some(link) = WebLink::file(std::path::Path::new(path)) else { return false };
+    s.html.discard_parked_report();
+    if !native::open_rex_page(&document.path()) {
+        return false;
+    }
+    enter_browser(s, Mode::Rex(RexPage { target, link, size, _document: document }));
+    true
+}
+
+fn download_rex_page(s: &mut State, tx: &mut Tx) {
+    if let Mode::Rex(page) = &s.html.mode
+        && let Some(path) = page.link.file_path()
+    {
+        let (target, size) = (page.target.clone(), page.size);
+        crate::rex_ui::download_page(s, &target, path.display().to_string(), size, tx);
+    }
+}
+
+fn enter_browser(s: &mut State, mode: Mode) {
     find::close(s);
     s.html.page_caption = None;
     s.html.caption_epoch = None;
-    s.html.mode = Mode::Web(link.clone());
+    s.html.mode = mode;
     s.html.placement = Placement::Command;
     native::review_keys(false, false);
     s.html.link_error = None;
@@ -1506,7 +1554,7 @@ fn mark_report_drafts(s: &mut State) {
 }
 
 fn refresh_page_caption(s: &mut State) -> bool {
-    if s.html.status != Status::Ready || !matches!(s.html.mode, Mode::Task(_) | Mode::Web(_)) {
+    if s.html.status != Status::Ready || !matches!(s.html.mode, Mode::Task(_) | Mode::Web(_) | Mode::Rex(_)) {
         return false;
     }
     let epoch = page_epoch();
@@ -1718,6 +1766,9 @@ pub(crate) fn close_report_label(s: &State) -> &'static str {
     if s.android.editing && s.html.showing_local() {
         return "Close HTML";
     }
+    if crate::chat::active(s) && matches!(s.html.mode, Mode::Rex(_) | Mode::Web(_)) {
+        return "Chat";
+    }
     if s.html.in_review() && !s.review.report_only() {
         "Diff"
     } else {
@@ -1886,7 +1937,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
             )
         }
         Mode::ConfiguredReport => ("Remote HTML preview".into(), None),
-        Mode::Web(link) => view.page_caption.clone().map_or_else(
+        Mode::Web(link) | Mode::Rex(RexPage { link, .. }) => view.page_caption.clone().map_or_else(
             || {
                 let kind = if link.is_file() { "File" } else { "Browser" };
                 (format!("{kind} · {}", link.authority), None)
@@ -2054,6 +2105,16 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
                 .shortcut_hint(browser_chord("Shift-D")),
         );
     }
+    if matches!(view.mode, Mode::Rex(_)) {
+        controls.push(if showing_tools {
+            secondary("browser-download", "Download", download_rex_page)
+        } else {
+            crate::ui::controls::icon_button(
+                "browser-download", "Download", crate::ui::controls::ActionIcon::Download,
+                touch, download_rex_page,
+            )
+        });
+    }
     let copy = compact.then(|| copy_link_title(s)).flatten();
     if let Some(label) = copy.filter(|_| showing_tools) {
         controls.push(secondary("browser-copy-link", label, copy_link));
@@ -2115,6 +2176,7 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
                 if report.title == heading { "Report".to_owned() } else { format!("Report · {}", report.title) },
                 crate::servers::label(s, &report.binding.target),
             ),
+            Mode::Rex(page) => (page.link.authority.clone(), crate::servers::label(s, &page.target)),
             Mode::Web(link) => (if link.is_file() { "File".into() } else { link.authority.clone() }, None),
             _ => ("Preview".into(), None),
         };

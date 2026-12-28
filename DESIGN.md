@@ -429,6 +429,12 @@ within the image and restore fit on the next double-tap. Start each new
 image at fit. Keep the toolbar fixed while zooming or scrolling. Inline
 conversation thumbnails stay compact to preserve the reading position.
 
+Open standalone HTML links in Collie’s web view on Android and macOS.
+Show the page title or filename and let Back return to the conversation.
+Keep Download available for remote pages. Local previews run without page
+scripts. Give generated galleries a readable layout with embedded images
+and native disclosure controls so they work in this view.
+
 Keep host, path and size available as secondary details. Show them before
 downloading an installer, archive or other file that cannot be previewed.
 Use the system save picker and show transfer progress. Never launch the

@@ -278,6 +278,15 @@ pub(super) fn open_document(uri: &str) {
     send(json!({ "op": "openFile", "url": uri }));
 }
 
+pub(super) fn open_rex_page(path: &Path) -> bool {
+    // Only the generated directory name crosses JNI, never the task-host path
+    // or a multi-megabyte JSON copy of the document.
+    let Some(dir) = path.parent().and_then(Path::file_name).and_then(|d| d.to_str()) else {
+        return false;
+    };
+    send(json!({ "op": "openRexPage", "directory": dir }))
+}
+
 pub(super) fn open_example() {
     send(json!({
         "op": "openExample",

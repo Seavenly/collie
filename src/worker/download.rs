@@ -18,7 +18,36 @@ pub enum Content {
         rgba: Vec<u8>,
     },
 }
+/// A standalone document. Keep the randomly named directory alive for the
+/// native reader, which opens the file asynchronously. In particular, WebKit
+/// grants access to the containing directory, so never share it with other files.
+pub struct HtmlPage(tempfile::TempDir);
+
+impl HtmlPage {
+    pub fn path(&self) -> std::path::PathBuf {
+        self.0.path().join("index.html")
+    }
+
+    fn stage(bytes: &[u8]) -> Result<Self> {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("rex-page-");
+        #[cfg(target_os = "android")]
+        let directory = {
+            let root = crate::ssh::private_directory()
+                .context("Private storage is unavailable")?.join("reading-v1");
+            std::fs::create_dir_all(&root)?;
+            builder.tempdir_in(root)?
+        };
+        #[cfg(not(target_os = "android"))]
+        let directory = builder.tempdir()?;
+        let page = Self(directory);
+        std::fs::write(page.path(), bytes)?;
+        Ok(page)
+    }
+}
+
 pub enum Response {
+    Html(HtmlPage, u64),
     SaveOnly(u64),
     Saved(String),
     Unchanged,
@@ -33,6 +62,7 @@ pub struct Save {
 
 #[derive(Debug)]
 pub struct Request {
+    pub webview: bool,
     pub save: Option<Save>,
     pub path: String,
     pub version: Option<String>,
@@ -94,7 +124,16 @@ async fn transfer(
     }
 }
 
-fn previewable(path: &str, size: u64) -> bool {
+pub fn is_html(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
+    })
+}
+
+fn previewable(path: &str, size: u64, webview: bool) -> bool {
+    if webview && is_html(path) {
+        return size <= LIMIT;
+    }
     let extension = std::path::Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
@@ -109,7 +148,26 @@ fn previewable(path: &str, size: u64) -> bool {
     }
 }
 
-pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> Result<Response> {
+// Fresh transfers and validated Android reading copies follow the same
+// type and size rules. Only an explicit HTML filename can enter a web view.
+fn preview(req: &Request, version: Option<String>, bytes: &[u8]) -> Result<Response> {
+    let size = bytes.len() as u64;
+    if !previewable(&req.path, size, req.webview) {
+        return Ok(Response::SaveOnly(size));
+    }
+    if req.webview && is_html(&req.path) {
+        if bytes.is_empty() || bytes.contains(&0) || std::str::from_utf8(bytes).is_err() {
+            return Ok(Response::SaveOnly(size));
+        }
+        return Ok(Response::Html(HtmlPage::stage(bytes)?, size));
+    }
+    Ok(match decode(bytes) {
+        Ok(content) => Response::Loaded(version, content, size),
+        Err(_) => Response::SaveOnly(size),
+    })
+}
+
+pub(super) async fn read(endpoint: &Endpoint, target: &Target, mut req: Request) -> Result<Response> {
     ensure!(
         req.path.starts_with('/')
             && !req.path.starts_with("//")
@@ -145,18 +203,18 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
     if answer["not_modified"] == true && validator.is_some() {
         if let Some((tag, bytes)) = cached {
             return tokio::task::spawn_blocking(move || {
-                let content = decode(&bytes)?;
+                let response = preview(&req, Some(tag), &bytes)?;
                 if let Some(store) = req.saved {
                     store.reused(&req.path, bytes.len());
                 }
-                Ok(Response::Loaded(Some(tag), content, bytes.len() as u64))
+                Ok(response)
             })
             .await?;
         }
         return Ok(Response::Unchanged);
     }
     let size = answer["size"].as_u64().context("File size unavailable.")?;
-    if req.save.is_none() && !previewable(&req.path, size) {
+    if req.save.is_none() && !previewable(&req.path, size, req.webview) {
         return Ok(Response::SaveOnly(size));
     }
     if req
@@ -192,7 +250,7 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
         };
         bytes
     };
-    if let (Some(mut stage), Some(save)) = (stage, req.save) {
+    if let (Some(mut stage), Some(save)) = (stage, req.save.take()) {
         stage.flush().await?;
         let mut file = stage.into_std().await;
         return tokio::task::spawn_blocking(move || {
@@ -216,13 +274,13 @@ pub(super) async fn read(endpoint: &Endpoint, target: &Target, req: Request) -> 
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let Ok(content) = decode(&bytes) else {
-            return Ok(Response::SaveOnly(size));
-        };
-        if let (Some(store), Some(tag)) = (req.saved, &version) {
+        let response = preview(&req, version.clone(), &bytes)?;
+        if !matches!(response, Response::SaveOnly(_))
+            && let (Some(store), Some(tag)) = (req.saved, &version)
+        {
             let _ = store.store(&req.path, tag, &bytes);
         }
-        Ok(Response::Loaded(version, content, size))
+        Ok(response)
     })
     .await?
 }
@@ -232,6 +290,12 @@ mod tests {
     use super::*;
     #[test]
     fn files_that_need_saving_skip_decoding() {
+        assert!(previewable("gallery.HTML", LIMIT, true));
+        assert!(previewable("a b.Htm", LIMIT, true));
+        assert!(!previewable("gallery.html", LIMIT + 1, true));
+        assert!(!previewable("gallery.html", LIMIT, false));
+        assert!(!previewable("gallery.html.txt", LIMIT, true));
+        let previewable = |path, size| previewable(path, size, true);
         assert!(!previewable("app.APK", 1));
         assert!(!previewable("archive.tar.gz", 12));
         assert!(previewable("notes.md", 256 * 1024));

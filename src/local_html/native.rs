@@ -169,6 +169,10 @@ fn open_address(bytes: &[u8], open: unsafe extern "C" fn(*const c_char)) -> bool
     true
 }
 
+pub(super) fn open_rex_page(path: &Path) -> bool {
+    collie::terminal_screen::WebLink::file(path).is_some_and(|link| open_web(&link.url))
+}
+
 pub(super) fn open_local(path: &Path) {
     open_address(path.as_os_str().as_bytes(), collie_html_open);
 }

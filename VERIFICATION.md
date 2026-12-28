@@ -248,6 +248,11 @@ save picker, reopen it and compare the saved bytes with the original. Check
 that Markdown and PNG links open directly in Preview, even with a Download
 label. Check that the heading renders without Markdown markers and the
 entire portrait image fits below one toolbar with no clipped bottom edge.
+On Android and macOS, tap a Chat file link to a standalone HTML gallery
+larger than 256 KiB and smaller than 8 MiB. Check the embedded screenshots,
+expand a group, refresh, download, and return to the same conversation.
+Run `scripts/test-component-gallery.py` with Chromium and the gallery to
+exercise both the script-free and interactive layouts.
 Use the download icon in each preview, cancel once, then save and
 compare the bytes with the original.
 Compare the same reply in each `chat-color-*.png` capture. Check emphasis,

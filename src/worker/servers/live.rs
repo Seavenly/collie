@@ -889,6 +889,51 @@ async fn preview_selection_keeps_the_last_drag_before_copy() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "requires Rex and /bin/sh"]
+async fn rex_html_gallery_preview() -> Result<()> {
+    use crate::worker::download::{Request, Response, read};
+    let (fixture, _client, target) = Fixture::start("GALLERY").await?;
+    let endpoint = Endpoint::Unix(fixture.socket.clone());
+    let path = fixture._dir.path().join("Design gallery.HTML");
+    let gallery = match std::env::var_os("COLLIE_TEST_HTML_GALLERY") {
+        Some(file) => fs::read_to_string(file)?,
+        None => format!(
+            "<!doctype html><title>Gallery</title><img src='data:image/png;base64,{}'>",
+            "A".repeat(6_869_000)
+        ),
+    };
+    fs::write(&path, &gallery)?;
+    // Rex withholds validators for recently modified files.
+    sleep(Duration::from_millis(1550)).await;
+    let request = || Request {
+        webview: true,
+        path: path.display().to_string(),
+        save: None,
+        version: None,
+        saved: Some(crate::worker::download::Saved {
+            root: fixture._dir.path().join("reading"),
+            server: "test".to_owned(),
+            label: "Rex".to_owned(),
+            force: false,
+        }),
+    };
+    for _ in 0..2 {
+        let Response::Html(page, size) = read(&endpoint, &target, request()).await? else {
+            anyhow::bail!("Expected an HTML preview");
+        };
+        let copy = page.path();
+        ensure!(size == gallery.len() as u64 && fs::read_to_string(&copy)? == gallery);
+        drop(page);
+        ensure!(!copy.exists());
+    }
+    let savings = fixture._dir.path().join("reading/file-savings");
+    ensure!(fs::read_to_string(savings).context("Gallery cache reuse")? == gallery.len().to_string());
+    fs::write(&path, b"invalid\0html")?;
+    ensure!(matches!(read(&endpoint, &target, request()).await?, Response::SaveOnly(_)));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
 async fn rex_details_and_conditional_preview() -> Result<()> {
     use crate::worker::download::{Content, Request, Response, read};
     let (fixture, mut client, target) = Fixture::start("ARTIFACT").await?;
@@ -903,6 +948,7 @@ async fn rex_details_and_conditional_preview() -> Result<()> {
     );
     ensure!(info.recovery == inspect::Recovery::Empty, "{info:?}");
     let request = |version| Request {
+        webview: false,
         save: None,
         path: file.display().to_string(),
         saved: None,

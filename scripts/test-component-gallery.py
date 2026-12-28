@@ -22,6 +22,22 @@ pane.onload = () => {
     };
     const key = name => doc.activeElement.dispatchEvent(new KeyboardEvent('keydown',
       {key:name, bubbles:true, cancelable:true}));
+    if (pane.hasAttribute('sandbox')) {
+      check(control('interactive').hidden && !control('catalog').hidden, 'script-free catalog missing');
+      const groups = [...doc.querySelectorAll('#catalog details')];
+      check(groups.length && groups[0].open, 'missing initial group');
+      for (const group of groups) {
+        group.open = true;
+        check(group.querySelector('img[src^="data:image/png;base64,"]'), 'empty screen group');
+      }
+      for (const width of [205, 320, 412, 1080]) {
+        pane.width = width;
+        check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth, 'catalog overflows');
+      }
+      result.textContent = 'PASS';
+      pane.remove();
+      return;
+    }
     const layout = control('layout');
     const mobile = control('mobile');
     const image = control('preview');
@@ -67,11 +83,10 @@ document.currentScript.remove();
 </script>"""
 
 
-def main(chromium, gallery, flags):
-    source = json.dumps(Path(gallery).read_text(encoding="utf-8")).replace("<", r"\u003c")
+def check_gallery(chromium, source, flags, harness):
     with tempfile.TemporaryDirectory(prefix="collie-gallery-") as directory:
         page = Path(directory) / "check.html"
-        page.write_text(HARNESS.replace("__GALLERY__", source), encoding="utf-8")
+        page.write_text(harness.replace("__GALLERY__", source), encoding="utf-8")
         run = subprocess.run([
             chromium, "--headless", "--disable-gpu", *flags,
             f"--user-data-dir={directory}/profile", "--virtual-time-budget=3000",
@@ -79,6 +94,12 @@ def main(chromium, gallery, flags):
         ], text=True, capture_output=True, timeout=30)
         if run.returncode or '<output id="result">PASS</output>' not in run.stdout:
             raise SystemExit((run.stdout or run.stderr)[:800])
+
+def main(chromium, gallery, flags):
+    source = json.dumps(Path(gallery).read_text(encoding="utf-8")).replace("<", r"\u003c")
+    check_gallery(chromium, source, flags, HARNESS.replace("<iframe ", '<iframe sandbox="allow-same-origin" '))
+    print("PASS script-free gallery in the restricted browser")
+    check_gallery(chromium, source, flags, HARNESS)
     print("PASS gallery width, touch controls, zoom, keyboard navigation and focus")
 
 

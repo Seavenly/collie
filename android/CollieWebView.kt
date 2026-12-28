@@ -80,6 +80,7 @@ internal class CollieWebView(
     private sealed interface LocalDocument {
         data class Picked(val uri: Uri) : LocalDocument
         data class Example(val html: String) : LocalDocument
+        data class Rex(val directory: String) : LocalDocument
     }
 
     private data class Reading(
@@ -145,6 +146,7 @@ internal class CollieWebView(
                 if (uri.startsWith("saved:")) openSaved(uri.removePrefix("saved:"))
                 else openLocal(LocalDocument.Picked(Uri.parse(uri)))
             }
+            "openRexPage" -> openLocal(LocalDocument.Rex(command.getString("directory")))
             "openExample" -> openLocal(LocalDocument.Example(command.getString("html")))
             "show" -> { shown = true; updateVisibility() }
             "hide" -> {
@@ -234,6 +236,7 @@ internal class CollieWebView(
             val html = when (document) {
                 is LocalDocument.Picked -> readLocal(document.uri)
                 is LocalDocument.Example -> document.html
+                is LocalDocument.Rex -> readRexPage(cache.root, document.directory)
             }
             activity.runOnUiThread {
                 if (generation != epoch) return@runOnUiThread
@@ -394,6 +397,11 @@ internal class CollieWebView(
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val current = scope
+                // Standalone pages embed their screenshots. Keep navigation and
+                // every request for an external resource inside the usual scope.
+                if (view === web && !request.isForMainFrame && request.method == "GET" &&
+                    (current?.origin == LOCAL_DOCUMENT || current?.report == "/file") &&
+                    request.url.scheme == "data" && embeddedImage(request.url.toString())) return null
                 if (view !== web || current?.allows(request.url) != true || request.method != "GET" ||
                     (request.isForMainFrame && current.interactive(request.url))) {
                     return response(403, "Blocked")
@@ -1175,3 +1183,21 @@ internal class CollieWebView(
         private fun Uri.effectivePort() = if (port != -1) port else if (scheme == "https") 443 else 80
     }
 }
+
+// The Rust worker stages one validated document in a private directory.
+// Never resolve an arbitrary Rex filename against the phone's filesystem.
+internal fun readRexPage(root: java.io.File, directory: String): String? {
+    if (!Regex("rex-page-[a-zA-Z0-9]+").matches(directory)) return null
+    val file = root.resolve(directory).resolve("index.html")
+    return try {
+        if (file.length() !in 1L..(8L * 1024 * 1024)) null else file.readText()
+    } catch (_: IOException) {
+        null
+    }
+}
+
+internal fun embeddedImage(url: String): Boolean =
+    url.startsWith("data:image/png;base64,", ignoreCase = true) ||
+        url.startsWith("data:image/jpeg;base64,", ignoreCase = true) ||
+        url.startsWith("data:image/webp;base64,", ignoreCase = true) ||
+        url.startsWith("data:image/gif;base64,", ignoreCase = true)

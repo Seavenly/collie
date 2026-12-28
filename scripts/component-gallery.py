@@ -2,6 +2,7 @@
 """Capture native Collie controls and optionally check against reviewed renders."""
 import argparse
 import base64
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -218,6 +219,37 @@ def compare(current, baseline):
     return frames
 
 
+def render(frames):
+    """Make each image readable without scripts and reuse it for comparisons."""
+    groups = {}
+    metadata = []
+    for index, frame in enumerate(frames):
+        item = frame.copy()
+        group = frame["layout"]
+        if not frame.get("scene"):
+            group += f' · {frame["zoom"]}%'
+        title = escape(frame.get("scene") or frame["theme"])
+        views = groups.setdefault(group, [])
+        for side, label in (("after", "Current"), ("before", "Baseline")):
+            if image_url := frame[side]:
+                key = f"{side}-{index}"
+                item[side] = key
+                caption = title if frame["status"] == "Capture" else f"{title} · {label}"
+                views.append(
+                    f'<figure><figcaption>{caption}</figcaption>'
+                    f'<img id="{key}" loading="lazy" alt="{caption}" src="{image_url}"></figure>'
+                )
+        metadata.append(item)
+    catalog = "".join(
+        f'<details{" open" if index == 0 else ""}><summary>{escape(group)}'
+        f' <span>{len(views)}</span></summary>{"".join(views)}</details>'
+        for index, (group, views) in enumerate(groups.items())
+    )
+    template = Path(__file__).with_suffix(".html").read_text()
+    payload = json.dumps(metadata).replace("<", r"\u003c")
+    return template.replace("__CATALOG__", catalog).replace("__FRAMES__", payload)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -232,10 +264,8 @@ def main():
         frames = compare(current, args.baseline)
         if args.record:
             shutil.copytree(current, args.record)
-    template = Path(__file__).with_suffix(".html").read_text()
-    payload = json.dumps(frames).replace("<", r"\u003c")
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(template.replace("__FRAMES__", payload))
+    args.report.write_text(render(frames), encoding="utf-8")
     changes = [f["id"] for f in frames if f["status"] not in {"Matched", "Capture"}]
     print(f"{len(frames)} frames, {len(changes)} changed - {args.report}")
     if changes:

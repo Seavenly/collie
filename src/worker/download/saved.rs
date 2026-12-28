@@ -68,6 +68,7 @@ impl Saved {
         let mime = match image::guess_format(bytes) {
             Ok(image::ImageFormat::Png) => "image/png",
             Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+            _ if super::is_html(path) => "text/html",
             _ => "text/plain",
         };
         let now = SystemTime::now()
