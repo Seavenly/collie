@@ -312,11 +312,17 @@ impl ReadPage {
 /// Whether the Load earlier row at `rect` lies within a screen above the
 /// visible transcript, so the previous page arrives before the reader does.
 /// A failed read waits for the button rather than retrying as it scrolls.
+/// Only an idle tail poll gives way, and a tail page queues the load: a
+/// jump or another deliberate read in flight must never be replaced. A
+/// reading position being restored lands first, so the prepended page is
+/// anchored to it instead of shifting it.
 fn near_top(c: &Chat, [_, y, _, h]: [f32; 4]) -> bool {
     c.start > 0
+        && c.validated
+        && c.restore.is_none()
         && c.error.is_none()
         && c.viewport_height > 0.
-        && !(c.request == ReadPage::Earlier && c.pending.is_some())
+        && (c.pending.is_none() || c.waiting || c.request == ReadPage::Next)
         && y + h >= c.viewport_top - c.viewport_height
 }
 
@@ -879,7 +885,8 @@ mod tests {
     #[test]
     fn earlier_pages_load_within_a_screen_of_the_top() {
         let make = |start, error: Option<&str>, viewport_height| Chat {
-            start, error: error.map(Into::into), viewport_top: 100., viewport_height, ..Default::default()
+            start, error: error.map(Into::into), viewport_top: 100., viewport_height,
+            validated: true, ..Default::default()
         };
         let c = make(5, None, 600.);
         // The Load earlier row's rect, in window points.
@@ -891,6 +898,10 @@ mod tests {
         assert!(!near_top(&make(5, Some("offline"), 600.), visible),
             "A failed read waits for the button instead of retrying on every frame");
         assert!(!near_top(&make(5, None, 0.), visible), "Before layout");
+        let restoring = Chat { restore: Some((7, 0)), ..make(5, None, 600.) };
+        assert!(!near_top(&restoring, visible), "A restored position lands before the page above it");
+        let cached = Chat { validated: false, ..make(5, None, 600.) };
+        assert!(!near_top(&cached, visible), "An unvalidated cached passage waits");
     }
 
     #[test]

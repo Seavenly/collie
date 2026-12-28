@@ -60,7 +60,7 @@ pub(super) fn retire(s: &mut State) {
             source_end: c.source_end, newer: false, entries: c.entries, usage: c.usage,
         },
     });
-    // Each window is already bounded to 300 entries / 1 MiB plus one record.
+    // Each window is already bounded (WINDOW_ENTRIES and WINDOW_BYTES) plus one record.
     recent.truncate(3);
 }
 

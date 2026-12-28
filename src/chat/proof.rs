@@ -999,14 +999,18 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     });
     for _ in 0..6 { step(rt); }
     tap(rt, "chat-last-prompt")?;
-    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
-        c.entries.first().is_some_and(|e| e.kind == Kind::User && e.images == 5)
-    })).context("Last prompt beyond the current window")?;
+    // Earlier pages may load behind the prompt as it comes into view, so it
+    // need not stay first in the window. It must be loaded and on screen.
+    let prompt = |s: &State| s.chat.as_ref()
+        .and_then(|c| c.entries.iter().find(|e| e.kind == Kind::User && e.images == 5))
+        .map(|e| e.offset);
+    wait(rt, |s| prompt(s).is_some()).context("Last prompt beyond the current window")?;
     for _ in 0..6 { step(rt); }
     let c = rt.state.chat.as_ref().unwrap();
-    let key = format!("chat-message/{}/0", c.entries[0].offset);
+    let key = format!("chat-message/{}/0", prompt(&rt.state).context("Last prompt")?);
     let top = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key))
         .context("Off-page prompt")?.rect[1] - c.viewport_top;
+    ensure!(top < c.viewport_height, "Off-page prompt below the view at {top}");
     ensure!(top >= 0., "Off-page prompt clipped at {top}");
     tap(rt, "chat-find")?;
     wait(rt, |s| {

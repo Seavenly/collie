@@ -85,7 +85,12 @@ fn go(s: &mut State, prompt: bool, tx: &mut Tx) {
     } else {
         &c.jumps.answer
     };
-    let Some((at, index)) = dest.key else {
+    // The index follows the tail. Pages loaded while scrolling back are
+    // older, so their newest prompt is the last one; search only past them.
+    let loaded = || prompt.then(|| {
+        c.entries.iter().rev().find(|e| e.kind == Kind::User).map(|e| (e.offset, e.index))
+    }).flatten();
+    let Some((at, index)) = dest.key.or_else(loaded) else {
         let before = c.start;
         if prompt {
             lookup(s, before, tx);
