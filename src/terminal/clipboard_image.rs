@@ -330,3 +330,14 @@ pub(crate) fn quote_path(path: &str) -> String {
         format!("'{}'", path.replace('\'', "'\\''"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // The image picker, image saving and file uploads all open native dialogs.
+    // Without Rune's feature every dialog fails at runtime with an error.
+    #[cfg(all(feature = "desktop", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    #[test]
+    fn desktop_builds_open_native_file_dialogs() {
+        let _ = rune::FileDialogs::native();
+    }
+}

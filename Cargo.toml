@@ -6,7 +6,7 @@ default-run = "collie"
 
 [features]
 default = ["desktop"]
-desktop = ["client", "rune/accessibility"]
+desktop = ["client", "rune/accessibility", "rune/native-file-dialog"]
 client = ["embedded-ssh", "dep:ring", "dep:tar", "dep:flate2", "ureq/rustls", "dep:image", "dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time", "dep:uuid"]
 embedded-ssh = ["dep:rand", "dep:russh"]
 android-client = ["client", "dep:jni", "rune/accessibility"]
