@@ -23,6 +23,8 @@ env:
   COMPONENT: ${{ inputs.component }}
   TAG: ${{ inputs.tag }}
   REVISION: ${{ inputs.revision || github.sha }}
+  # Marks every build from this workflow as the release of its commit.
+  COLLIE_RELEASE_REVISION: ${{ inputs.revision || github.sha }}
 
 jobs:
   verify:
@@ -46,6 +48,7 @@ jobs:
           python3 scripts/test-cut-release.py
           python3 scripts/test-android-feed.py
           python3 scripts/test-client-update.py
+          python3 scripts/test-dev-install.py
           python3 scripts/test-retry-release.py
   native:
     needs: verify

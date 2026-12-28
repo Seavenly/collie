@@ -1,8 +1,12 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+include!("server/build_revision.rs");
+
 fn main() {
     let target = env::var("CARGO_CFG_TARGET_OS");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=server/build_revision.rs");
+    emit_build_revision();
     if target.as_deref() == Ok("android") {
         const MANIFEST: &str = "android/AndroidManifest.xml";
         println!("cargo:rerun-if-changed={MANIFEST}");

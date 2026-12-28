@@ -45,6 +45,31 @@ pub(crate) fn mixed_hosts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Current components must be visible and aligned: {checks:?}"
     );
     screenshot(rt, &dir.join("updates-current.png"))?;
+    // A server built from a checkout names its commit instead of the release checkmark.
+    let set_build = |rt: &mut Runtime<State>, build: Option<&str>| {
+        let build = build.map(str::to_owned);
+        rt.update(move |s, _| {
+            let st = s.updates.hosts.get_mut("mac").unwrap().1.as_mut().unwrap();
+            st.build = build;
+        });
+        step(rt);
+    };
+    set_build(rt, Some("local 0123456789ab"));
+    let current = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .filter(|node| node.help.as_deref() == Some("Up to date") && node.visible[3] >= 15.)
+            .count()
+    };
+    ensure!(
+        current(rt) == 4
+            && rt.elements().iter().any(|e| e.visible[3] >= 10.
+                && e.text.as_deref() == Some("0.1.11 · Local build 0123456")),
+        "A local server build must replace its checkmark with the commit"
+    );
+    screenshot(rt, &dir.join("updates-local-build.png"))?;
+    set_build(rt, None);
+    ensure!(current(rt) == 5);
     let bounds = |rt: &Runtime<State>| {
         ["connection-dialog", "updates-host/", "updates-host/mac"].map(|key| {
             rt.elements()

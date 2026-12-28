@@ -65,6 +65,7 @@ def main():
     if os.environ.get("GITHUB_ACTIONS") == "true":
         prefetch_aro(os.environ["ZIG"])
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+    os.environ["COLLIE_RELEASE_REVISION"] = revision
     subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "collie",
                     "--target-dir", target], check=True)
     print(package(target / "release/collie", ROOT / "dist", version, host, revision))

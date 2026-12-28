@@ -568,6 +568,7 @@ Before publishing, run the release and recovery checks with disposable state.
 python3 scripts/test-release.py
 python3 scripts/test-cut-release.py
 python3 scripts/test-client-update.py
+python3 scripts/test-dev-install.py
 python3 scripts/test-retry-release.py
 cargo test --locked --lib updates::
 cargo test --locked --lib updates::catalog::tests::live_discovery -- --ignored --nocapture
@@ -578,7 +579,11 @@ use `scripts/release.sh all --dry-run` to check the planned tags. Inspect
 Settings → Updates, each server’s Updates page and the confirmation on a
 narrow screen. Check the Settings badge, channel selection and batch host list.
 At 430 × 620, check that all five current versions and their checkmarks
-fit without scrolling. Compare the dialog and both host positions while
+fit without scrolling. Run `target/debug/collie --build-revision` and
+`collie-server build-revision`: a local build prints `local COMMIT` and
+Updates shows "Local build" with no checkmark. Builds with
+`COLLIE_RELEASE_REVISION` print `release COMMIT` and show the checkmark
+only for the published commit. Compare the dialog and both host positions while
 loading, after a failed check and when current. Check that the Android
 button shows the smaller signed transfer size when gzip is available.
 Verify rollback from the server’s overflow menu,

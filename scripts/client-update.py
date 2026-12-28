@@ -40,6 +40,18 @@ def version(binary):
     return match[1]
 
 
+def build(binary):
+    # Older servers lack this command. A missing revision is never labelled.
+    try:
+        result = subprocess.run([binary, "build-revision"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = result.stdout.strip()
+    if result.returncode or not re.fullmatch(r"release [0-9a-f]{40}|local( [0-9a-f]{4,40})?", text):
+        return None
+    return text
+
+
 def running():
     if not BINARY.exists():
         return None
@@ -104,7 +116,8 @@ def inspect():
                 info.update(busy=False, verified=False, message="Update interrupted. Check recovery before retrying.")
             except BlockingIOError:
                 pass
-    info.update(target=target(), running=running(),
+    current = running()
+    info.update(target=target(), running=current, build=build(BINARY) if current else None,
                 recovery=recovery())
     return info
 

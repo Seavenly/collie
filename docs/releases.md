@@ -96,6 +96,30 @@ Check `codesign --verify --strict "$NEW_APP"`, run
 the new copy in Finder. Check local and remote connections, notification
 clicks, microphone permission and sleep/wake. Reopen the old app to revert.
 
+## Local development builds
+
+Between releases, build and install the current checkout on your Mac:
+
+```sh
+python3 scripts/dev-install.py            # server, then the app
+python3 scripts/dev-install.py server     # or only one of them
+python3 scripts/dev-install.py desktop --debug
+```
+
+The server goes through `install-server.py` with its usual checks and
+rollback. The app is packaged from `~/Applications/Collie.app` with that
+bundle's connection settings and the local signing identity. The script
+checks the signature and connection, then asks Collie to quit and swaps the bundle.
+It keeps the last three bundles in `~/.cache/collie/previous-apps`. Open one
+to revert. Use `--dry-run` to list the steps. No release key is needed.
+
+Local builds report `local COMMIT`, and Settings → Updates shows them as
+**Local build** without a checkmark. Release packaging sets
+`COLLIE_RELEASE_REVISION`, so only the published commit of a version counts
+as that release. The next published release is always newer than a local
+build, so Updates offers it once you push and cut one. Keep remote servers
+on published releases.
+
 ## Cut a release
 
 Use a clean main checkout synced with origin. Run the coordinator through

@@ -219,7 +219,42 @@ fn version_row(name: &str, value: &str, quiet: bool, mark: Mark, h: f32) -> El {
     .label(format!("{name} {value}, {help}"))
 }
 
-fn component(title: &str, v: &str, release: Option<&Release>, u: &Updates, h: f32) -> El {
+/// Name a build that is not the published release of its version, such as one
+/// from a development checkout. Builds that predate revisions return None.
+fn local_build(build: &str, version: &str, release: Option<&Release>) -> Option<String> {
+    let build = build.trim();
+    let commit = if let Some(revision) = build.strip_prefix("release ") {
+        // Release packaging of another commit, for example a prebuilt server.
+        release
+            .filter(|r| r.version() == version && r.commit != revision)
+            .map(|_| revision)?
+    } else if build == "local" {
+        ""
+    } else {
+        build.strip_prefix("local ")?
+    };
+    let short = commit.get(..7).unwrap_or(commit);
+    Some(if short.is_empty() {
+        "Local build".into()
+    } else {
+        format!("Local build {short}")
+    })
+}
+
+fn component(
+    title: &str,
+    v: &str,
+    build: Option<&str>,
+    release: Option<&Release>,
+    u: &Updates,
+    h: f32,
+) -> El {
+    // A local build never shows the published release's checkmark.
+    if let Some(local) = build.and_then(|b| local_build(b, v, release))
+        && !release.is_some_and(|r| r.newer(v))
+    {
+        return version_row(title, &format!("{v} · {local}"), false, Mark::None, h);
+    }
     let mark = match release {
         Some(r) if r.version() == v => Mark::Current,
         Some(r) if r.newer(v) => {
@@ -290,6 +325,7 @@ fn device_section(body: El, s: &State, h: f32, width: f32) -> El {
         .child(col().w_full().gap(3.).child(title).child(component(
             "Collie",
             crate::connection_ui::display_version(s),
+            (!s.demo).then_some(crate::CLIENT_BUILD),
             release,
             u,
             h,
@@ -460,7 +496,7 @@ fn server_section(s: &State, host: servers::Server, h: f32, touch: bool) -> El {
         .iter()
         .find(|r| r.tag.starts_with("server-") && r.asset(&st.target).is_some());
     let summary = if let Some(v) = &st.running {
-        component("Collie Server", v, release, u, h)
+        component("Collie Server", v, st.build.as_deref(), release, u, h)
     } else {
         server("Unavailable", Mark::Failed("Collie Server unavailable"))
     };
@@ -628,5 +664,31 @@ mod tests {
         status.running = Some("1.2.3".into());
         status.history[0].rollback = true;
         assert_eq!(rollback_version(&status), None);
+    }
+
+    #[test]
+    fn only_the_published_commit_counts_as_the_release() {
+        let commit = "c".repeat(40);
+        let release: Release = serde_json::from_value(serde_json::json!({
+            "schema": 1, "tag": "server-v0.1.22", "commit": commit, "assets": []
+        }))
+        .unwrap();
+        let r = Some(&release);
+        assert_eq!(local_build(&format!("release {commit}"), "0.1.22", r), None);
+        // The same version packaged from another commit is not the release.
+        let other = format!("release {}", "d".repeat(40));
+        assert_eq!(
+            local_build(&other, "0.1.22", r).as_deref(),
+            Some("Local build ddddddd")
+        );
+        assert_eq!(local_build(&other, "0.1.23", r), None);
+        assert_eq!(
+            local_build("local 0123456789ab", "0.1.22", r).as_deref(),
+            Some("Local build 0123456")
+        );
+        assert_eq!(local_build("local", "0.1.22", None).as_deref(), Some("Local build"));
+        // Unknown text from a newer build is not labelled.
+        assert_eq!(local_build("nightly", "0.1.22", r), None);
+        assert!(crate::CLIENT_BUILD.starts_with("release ") || crate::CLIENT_BUILD.starts_with("local"));
     }
 }

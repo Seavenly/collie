@@ -273,6 +273,8 @@ def release(args):
         for name, tag in tags.items():
             dispatch(name, tag, commit)
         return
+    # Only release builds carry their commit as the published revision.
+    os.environ["COLLIE_RELEASE_REVISION"] = commit
     with tempfile.TemporaryDirectory(prefix="collie-release-") as tmp:
         builds = {}
         for name, tag in tags.items():

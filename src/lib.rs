@@ -5,6 +5,8 @@
 const CLIENT_VERSION: &str = env!("COLLIE_ANDROID_VERSION");
 #[cfg(not(target_os = "android"))]
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// "release COMMIT" for a published build, otherwise "local [COMMIT]" (see build.rs).
+const CLIENT_BUILD: &str = env!("COLLIE_BUILD");
 
 #[cfg(feature = "client")]
 extern crate self as collie;

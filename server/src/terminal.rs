@@ -107,6 +107,9 @@ enum Action {
     },
     /// Print the agent skill shipped with this version of Collie
     Skill,
+    /// Print "release COMMIT" for a published build, otherwise "local [COMMIT]"
+    #[command(hide = true)]
+    BuildRevision,
     /// Read, check and edit the notes inbox (wiki/inbox.md) without committing
     Inbox(crate::today::edit::Inbox),
     /// Print the directory for this task’s report and assets
@@ -353,6 +356,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
         }
         Action::Skill => {
             print!("{}", include_str!("../../skills/collie/SKILL.md"));
+            Dispatch::Done
+        }
+        Action::BuildRevision => {
+            println!("{}", env!("COLLIE_BUILD").trim_end());
             Dispatch::Done
         }
         Action::Inbox(inbox) => {

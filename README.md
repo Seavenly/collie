@@ -101,7 +101,9 @@ release catalog check in UTC.
 
 Use **Settings → Servers** to manage connections. **Settings → Updates**
 shows installed versions for this device and each server. A checkmark
-means the installed version matches the selected release. Rex always uses
+means the installed version matches the selected release. A build from a
+checkout shows **Local build** with its commit instead. See
+[local development builds](docs/releases.md#local-development-builds). Rex always uses
 its stable channel. See [GitHub Releases](https://github.com/Seavenly/collie/releases)
 for release notes and earlier versions.
 

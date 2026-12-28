@@ -2445,6 +2445,10 @@ pub fn run_desktop() {
         println!("collie {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if args.first().is_some_and(|argument| argument == "--build-revision") {
+        println!("{}", crate::CLIENT_BUILD.trim_end());
+        return;
+    }
     if args
         .first()
         .is_some_and(|argument| argument == "--check-connection")

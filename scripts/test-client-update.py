@@ -90,6 +90,18 @@ class UpdateTest(unittest.TestCase):
                     with tempfile.TemporaryDirectory(dir=self.home) as tmp:
                         fn({**self.request,**changes}, Path(tmp))
 
+    def test_build_revision(self):
+        fn = update["build"]
+        cases = [("echo release " + "b"*40, "release " + "b"*40), ("echo local 0123456789ab", "local 0123456789ab"),
+                 ("echo local", "local"), ("echo 'error: unrecognized subcommand' >&2; exit 2", None),
+                 ("echo nightly", None)]
+        for body, expected in cases:
+            binary = self.home / "collie-server"
+            binary.write_text("#!/bin/sh\n" + body + "\n")
+            binary.chmod(0o700)
+            self.assertEqual(fn(binary), expected, body)
+        self.assertIsNone(fn(self.home / "missing"))
+
     def test_traversal(self):
         archive=self.home/"bad.tgz"
         with tarfile.open(archive,"w:gz") as arc:

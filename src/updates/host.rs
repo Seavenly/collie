@@ -30,6 +30,9 @@ pub(super) struct Status {
     pub message: String,
     pub recovery: Option<String>,
     pub busy: bool,
+    /// The running server's build revision. Older servers and helpers omit it.
+    #[serde(default)]
+    pub build: Option<String>,
 }
 
 pub(super) enum Host {

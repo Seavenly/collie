@@ -27,6 +27,8 @@ git archive "$commit" -- server workflows skills/collie "${workflow_skills[@]/#/
   scripts/test-install-server.py | tar -xf - -C "$tmp/source"
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/server/target"}
+# The archive has no Git metadata. Record the packaged commit as its revision.
+export COLLIE_RELEASE_REVISION=$commit
 unset CARGO_BUILD_TARGET
 binary=$(python3 -B - "$tmp/source/scripts" <<'PYTHON'
 import runpy
