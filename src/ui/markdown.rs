@@ -75,5 +75,8 @@ pub(crate) fn style(body: TextStyle) -> MarkdownStyle {
         .table_cell_padding(9., 7.)
         .table_flush_left(false)
         .table_tabular_figures(true)
+        // Give a narrow table's spare width to its columns, so its outline never
+        // encloses an empty strip beside the last column.
+        .table_full_width(true)
         .rule(color(theme::BORDER))
 }
