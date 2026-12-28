@@ -31,6 +31,21 @@ def package(binary, output, version, host, revision):
         return archive.replace(output / archive.name)
 
 
+def prefetch_aro(zig):
+    # Ghostty's translate_c pins this package via Git. Codeberg can reject
+    # Git discovery on hosted runners even when the archive is available.
+    revision = "d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b"
+    expected = "aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa"
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "aro.tar.gz"
+        url = f"https://codeberg.org/ziglang/arocc/archive/{revision}.tar.gz"
+        subprocess.run(["curl", "--fail", "--location", "--retry", "3",
+                        "--max-time", "60", "--output", archive, url], check=True)
+        actual = subprocess.check_output([zig, "fetch", archive], text=True).strip()
+        if actual != expected:
+            raise ValueError("Unexpected Zig package hash for Ghostty's aro dependency")
+
+
 def main():
     os.chdir(ROOT)
     if platform.system() not in ("Linux", "Darwin"):
@@ -42,6 +57,8 @@ def main():
     version = re.search(r'^version = "(.+)"', Path("Cargo.toml").read_text(), re.M)[1]
     subprocess.run(["./scripts/bootstrap.sh"], check=True)
     os.environ.setdefault("ZIG", str(ROOT / ".deps/zig-0.17.0/zig"))
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        prefetch_aro(os.environ["ZIG"])
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "collie",
                     "--target-dir", target], check=True)
