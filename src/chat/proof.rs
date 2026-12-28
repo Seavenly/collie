@@ -1351,30 +1351,54 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         crate::workflows_ui::author_proof(rt,dir)?;
     }
     tap(rt, "flow-close")?;
-    for (line,key,name) in [
-        ("/flock-review demo/engine#7 --focus 'API behavior'","flow-target","review"),
-        ("/flock-feature 'Preserve selection' --gated","flock-field-goal","feature"),
-        ("/flock-epic DEMO-10 --dry-run","flock-field-epic","epic"),
-    ]{
-        tap(rt,"compact-terminal-input")?;
+    for (line, key, name) in [
+        (
+            "/flock-review demo/engine#7 --focus 'API behavior'",
+            "flow-target",
+            "review",
+        ),
+        (
+            "/flock-feature 'Preserve selection' --gated",
+            "flock-field-goal",
+            "feature",
+        ),
+        ("/flock-epic DEMO-10 --dry-run", "flock-field-epic", "epic"),
+    ] {
+        tap(rt, "compact-terminal-input")?;
+        let prefix = format!("/flock-{name}");
+        rt.ime(rune::Ime::Commit(prefix.into()));
+        for _ in 0..3 {
+            step(rt);
+        }
+        tap(rt, "completion-0").with_context(|| format!("Select {name} from Chat"))?;
+        wait(rt, crate::workflows_ui::attached)?;
+        ensure!(
+            rt.find(key).is_some(),
+            "Missing {name} form after completion"
+        );
+        ensure!(rt.state.compact_drafts[&target].text.is_empty());
+        ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
+        tap(rt, "flow-close")?;
+        tap(rt, "compact-terminal-input")?;
         rt.ime(rune::Ime::Commit(line.into()));
         step(rt);
         tap(rt, "compact-terminal-send")?;
-        wait(rt,crate::workflows_ui::attached).with_context(||format!("Open {line} on this task host"))?;
+        wait(rt, crate::workflows_ui::attached)
+            .with_context(|| format!("Open {line} on this task host"))?;
         ensure!(rt.state.compact_drafts[&target].text.is_empty());
         ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
-        ensure!(rt.find(key).is_some(),"Missing {name} form field");
-        screenshot(rt,&dir.join(format!("flock-{name}.png")))?;
-        tap(rt,"flow-close")?;
+        ensure!(rt.find(key).is_some(), "Missing {name} form field");
+        screenshot(rt, &dir.join(format!("flock-{name}.png")))?;
+        tap(rt, "flow-close")?;
     }
-    tap(rt,"compact-terminal-input")?;
-    let invalid="/flock-feature --story";
+    tap(rt, "compact-terminal-input")?;
+    let invalid = "/flock-feature --story";
     rt.ime(rune::Ime::Commit(invalid.into()));
     step(rt);
     tap(rt, "compact-terminal-send")?;
-    ensure!(rt.state.compact_drafts[&target].text==invalid && rt.state.workflows.is_none());
+    ensure!(rt.state.compact_drafts[&target].text == invalid && rt.state.workflows.is_none());
     ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
-    rt.update(|s,_|{
+    rt.update(|s, _| {
         s.notice.clear();
         s.compact_drafts.get_mut(&target).unwrap().clear();
     });
@@ -1394,6 +1418,21 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(rt.state.compact_drafts[&target].text == "Inspect this image");
     step(rt);
     screenshot(rt, &dir.join("picked-together.png"))?;
+    let with_files = "/flock-feature Inspect this image";
+    rt.update(|s, _| *s.compact_drafts.get_mut(&target).unwrap() = rune::TextEdit::new(with_files));
+    step(rt);
+    tap(rt, "compact-terminal-send")?;
+    step(rt);
+    ensure!(rt.state.workflows.is_none() && rt.state.compact_drafts[&target].text == with_files);
+    ensure!(
+        draft_images(&rt.state, false, &target).len() == 2
+            && rt.state.chat.as_ref().unwrap().outbox.is_empty()
+    );
+    rt.update(|s, _| {
+        s.notice.clear();
+        *s.compact_drafts.get_mut(&target).unwrap() = rune::TextEdit::new("Inspect this image");
+    });
+    step(rt);
     tap(rt, "compact-terminal-send")?;
     wait(rt, |s| {
         s.chat.as_ref().is_some_and(|c| {
