@@ -13,6 +13,8 @@ mod index;
 mod jumps;
 pub(crate) mod markup;
 mod panels;
+mod model;
+pub(crate) use model::{dialog as model_dialog, open as open_model, picking};
 mod permission;
 pub(crate) mod transfer;
 mod visits;
@@ -64,6 +66,7 @@ pub(crate) struct Chat {
     reply_to: Option<String>,
     confirmed_replies: Vec<String>,
     panel: Panel,
+    picker: model::Picker,
     reveal: Option<u64>,
     index: index::Index,
     jumps: jumps::Jumps,
@@ -219,7 +222,7 @@ pub(crate) fn archive_visible(s: &State) -> bool {
 }
 
 pub(crate) fn can_find(s: &State) -> bool {
-    ((visible(s) && !launching(s)) || archive_visible(s))
+    ((visible(s) && !launching(s) && !picking(s)) || archive_visible(s))
         && !viewer_open(s)
 }
 
@@ -255,6 +258,8 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
         images::close(s, tx);
     } else if s.chat.as_ref().is_some_and(|c| c.selected.is_some()) {
         tx.clear_text_selection();
+    } else if picking(s) {
+        model::close(s, tx);
     } else if s.chat
         .as_ref()
         .is_some_and(|c| c.search || c.panel != Panel::None)
@@ -556,7 +561,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let working = !chat.archive && a.phase == AgentPhase::Working;
     let revision = a.phase_revision;
-    if jumps::poll(s, tx) || permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
+    if model::poll(s, tx) || jumps::poll(s, tx) || permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
         tx.wake_after(Duration::ZERO);
         return true;
     }

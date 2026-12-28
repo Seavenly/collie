@@ -1203,6 +1203,16 @@ for the task you see in Chat or Terminal. Alerts for other tasks stay on
 your phone. Visiting a task leaves Activity entries and pending decisions
 unchanged.
 
+- **Model and effort** is in the Chat menu for a registered task. When
+  the task is idle, open it there or send `/model` by itself. Choose a model
+  and effort in the same dialog, then select **Apply** for this session.
+  The dropdown lists the models and versions offered by the running
+  provider’s session picker. When Claude reports the model behind Default,
+  Collie shows its name alongside it. Use the segments below to set effort.
+  Opening the menu keeps your draft and attachments.
+  Collie reads the running provider’s picker through Rex. If the prompt is
+  occupied or the provider does not show a supported session-only picker,
+  use **Show terminal** to inspect it.
 - **Command suggestions** open when you start a draft with `/` in Chat or
   the terminal composer for a tracked task. In Codex, type `$` at the start
   of any word to mention a skill. Keep typing to filter, then tap a suggestion

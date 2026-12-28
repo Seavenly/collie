@@ -483,9 +483,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     // A failed attachment needs one fresh frame to clear the terminal error.
     // Otherwise the hidden-preview policy could block its own recovery.
     let chat = crate::chat::active(s);
-    let recovering = chat && s.snapshot.terminal_error.is_some();
+    let needs_frame = chat && (s.snapshot.terminal_error.is_some() || crate::chat::picking(s));
     crate::android_host::set_command_hidden(
-        s.command_terminal_hidden() && !recovering, chat && !recovering,
+        s.command_terminal_hidden() && !needs_frame, chat && !needs_frame,
     );
     if crate::android_host::take_resume() {
         servers::resume(s);

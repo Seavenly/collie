@@ -147,6 +147,23 @@ captures. Check the highlighted match, keyboard clearance, truncation and
 touch targets. The live fixture uses isolated provider executables and a
 recording terminal to check discovery and selection without sending a draft.
 
+Inspect `claude/model-menu.png` and each provider’s `model.png` and
+`effort.png`. Check that the dialog fits its contents over the conversation,
+the selected segments remain legible, and Apply stays in the footer.
+Inspect each provider’s `model-versions.png` and the narrow phone dropdown
+in `claude/model-overflow.png`. Check that Claude’s Default shows the
+reported model and that both Opus versions have separate rows. Selecting
+a version should collapse the list and leave effort in the same dialog.
+Compare the open and closed captures. The menu should align with the field,
+float over the effort controls and have a distinct fill and visible outline
+on all four sides. Opening it must preserve the dialog bounds. Escape or a
+tap outside the menu should return to the dialog without applying a change.
+The fixture opens the picker through the Chat menu with a draft for Claude
+and through `/model` for Codex. It checks the provider keystrokes and
+returns to Chat without adding a message. On an idle live task, also close
+the picker after adjusting effort and verify that the provider is back at
+its prompt before sending another message.
+
 ### Chat network regression checks
 
 The server workspace suite verifies that both provider formats return identical

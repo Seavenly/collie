@@ -90,6 +90,17 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
     }
     let drafts = if review { &s.compact_review_drafts } else { &s.compact_drafts };
     let draft = drafts.get(target).map_or("", |d| d.text.as_str());
+    if !review && crate::chat::visible(s) {
+        if crate::chat::picking(s) { return; }
+        if draft.trim() == "/model" && !crate::chat::launching(s) {
+            if !retry_needed(s, false, target) {
+                s.compact_drafts.get_mut(target).unwrap().clear();
+                draft_changed(s, false, target);
+                crate::chat::open_model(s, tx);
+            }
+            return;
+        }
+    }
     if collie::hq::flock::command(draft).is_some() {
         let line = draft.to_owned();
         completion::intercept(s, tx, review, target, &line);

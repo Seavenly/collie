@@ -187,6 +187,22 @@ around actions. At 125% on a hinge, verify that the focused field and every
 footer action each have at least 44 visible points of height. For touch Find
 in a report or patch, use Done to end editing. Desktop Find uses Close.
 
+**Dropdowns inside dialogs.** Use `ui::dialog_dropdown` for the Chat model
+and Settings theme menus on desktop and mobile. Anchor the list 4 points
+from its field, above the dialog content. Keep the dialog, field and footer
+fixed when the menu opens. Allow the list to extend beyond the card, flip
+above the field when needed and scroll within the safe pane. Use an opaque
+`FIELD` fill, a 1-point contrasting outline and a soft shadow so the menu
+edge stays visible over both the card and the dimmed page. Highlight the
+selection with a check and a filled row. Keep touch rows at least 44 points
+tall. Escape, Back or an outside tap dismisses the list first and restores
+focus to the field.
+
+In Chat, match the model menu width to the field. Show versioned names and
+the model behind Default when reported. Keep effort segmented in the same
+dialog. Opening the list may cover effort and Apply. Dismissing it leaves
+both controls in place.
+
 Keep Return and Escape predictable. The shared chrome, primary, and danger buttons activate with Return when focused. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.

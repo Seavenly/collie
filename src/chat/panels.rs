@@ -87,7 +87,12 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
     match c.panel {
         Panel::Menu => {
             let mut stats = Vec::new();
-            if let Some(model) = &c.usage.model {
+            if !c.archive {
+                items = items.child(controls::settings_link(
+                    "chat-model", "Model and effort", c.usage.model.as_deref().unwrap_or(""),
+                    h, model::open,
+                ));
+            } else if let Some(model) = &c.usage.model {
                 stats.push(model.clone());
             }
             if let Some(n) = c.usage.tokens {

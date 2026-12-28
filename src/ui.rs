@@ -641,6 +641,20 @@ pub(super) fn anchored_menu(key: &str, heading: &str, anchor: &str) -> El {
         .fill(color(theme::PANEL))
 }
 
+/// A dropdown can extend past its dialog, within the safe overlay bounds.
+pub(super) fn dialog_dropdown(key: &str, heading: &str, anchor: &str, overlay: &str, touch: bool) -> El {
+    anchored_menu(key, heading, anchor)
+        .anchored_fit(anchor, Side::Bottom, Align::End, 4.)
+        .anchored_in(overlay)
+        .min_h(0.)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .padding(if touch { 4. } else { 5. })
+        .gap(if touch { 0. } else { 2. })
+        .fill(color(theme::FIELD))
+        .border(1., color(theme::MUTED).alpha(0.72))
+        .shadow(4., 14., color(theme::SCRIM).alpha(0.45))
+}
+
 pub(super) fn show_popup_menu(s: &mut State, request: rune::PopupMenuRequest, _: &mut Tx) {
     s.popup_menu = Some(request);
 }
@@ -746,6 +760,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool, keyboa
     push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
     push(crate::rex_ui::view(s, bounds, touch), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
+    push(crate::chat::model_dialog(s, bounds, touch), DIM);
     push(crate::chat::archive_view(s, bounds, touch), DIM);
     push(crate::chat::image_viewer(s, bounds, touch), DIM);
     push(crate::decisions::view(s, bounds, touch), DIM);

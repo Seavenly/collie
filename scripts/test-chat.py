@@ -237,7 +237,62 @@ line = input()
 Path(sys.argv[1]).write_text(line)
 with open(sys.argv[2], 'a') as stream:
     stream.write(sys.argv[3]+'\\n'+sys.argv[4]+'\\n')
+import os, sqlite3, tty, termios
+def phase(value):
+    with sqlite3.connect(Path(sys.argv[1]).parent/"hq/attention.sqlite3") as db:
+        db.execute("UPDATE agent_activity SET phase=?, revision=revision+1", (value,))
+def show(body):
+    print("\\033[2J\\033[H" + body, end="", flush=True)
+codex = sys.argv[5] == "codex"
+prompt = "──────────\\n" + ("› " if codex else "❯ ") + "\\n──────────\\033[2;3H"
+show(prompt)
+phase("idle")
+assert input() == "/model"
+fd = sys.stdin.fileno()
+saved = termios.tcgetattr(fd)
+tty.setcbreak(fd)
+def expect(keys):
+    for byte in keys:
+        assert os.read(fd, 1) == bytes([byte])
+def models(second, level="Low", later=False):
+    marker = "›" if codex else "❯"
+    prefix = [" ", " "]
+    prefix[second] = marker
+    if codex and later:
+        show(f"  Select Model and Effort\\n↑\\n{prefix[0]} 9. GPT-5.6 Terra\\n{prefix[1]}     GPT-5.6 Luna\\n  enter select · esc back")
+    elif codex:
+        show(f"  Select Model and Effort\\n{prefix[0]} 1. GPT-6.1 Terra (current)\\n{prefix[1]} 2. GPT-6.1 Sol\\n↓\\n  enter select · esc back")
+    else:
+        show(f"  Select model\\n  {prefix[0]} 1. Default ✔  Use the default model (currently Opus 5.5)\\n  {prefix[1]} 2. Opus  Opus 5.6 · Complex tasks\\n    3. Opus  Opus 5.5 · Everyday tasks\\n    4. Sonnet  Sonnet 5.5 · Routine tasks\\n    5. Haiku  Haiku 5.5 · Quick tasks\\n  ◐ {level} effort ←/→ to adjust\\n  Enter to set as default · s to use this session only · Esc to cancel")
+models(False)
+if codex:
+    expect(b"\\n")
+    show("  Select Reasoning Level for GPT-6.1 Terra\\n› 1. Medium\\n  2. High\\n  enter default · s session · esc back")
+    expect(b"\\033")
+    models(False)
+    expect(b"\\033[6~")
+    models(False, later=True)
+    expect(b"\\n")
+    show("  Select Reasoning Level for GPT-5.6 Terra\\n› 1. Low\\n  2. High\\n  enter default · s session · esc back")
+    expect(b"\\033")
+    models(False, later=True)
+expect(b"\\033[B")
+models(True, later=codex)
+if codex:
+    expect(b"\\n")
+    show("  Select Reasoning Level for GPT-5.6 Luna\\n  1. Low\\n› 2. Medium (default)\\n  3. High\\n  4. Extra high\\n  enter default · s session · esc back")
+    expect(b"\\033[B")
+    show("  Select Reasoning Level for GPT-5.6 Luna\\n  1. Low\\n  2. Medium (default)\\n› 3. High\\n  4. Extra high\\n  enter default · s session · esc back")
+else:
+    expect(b"\\033[C")
+    models(True, "Medium")
+    expect(b"\\033[C")
+    models(True, "High")
+expect(b"s")
+termios.tcsetattr(fd, termios.TCSANOW, saved)
+show(prompt)
 line = input()
+phase("working")
 Path(sys.argv[1]+".image").write_text(line)
 record = json.loads(sys.argv[3])
 item = record.get("payload", record.get("message"))
@@ -265,6 +320,7 @@ time.sleep(40)
         str(path),
         json.dumps(message("user", "Please verify recovery.")),
         json.dumps(message("assistant", "Received the follow-up.")),
+        provider,
     ]
     block = {
         "flavor": "com.superlogical.terminal.shell",

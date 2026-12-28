@@ -1340,6 +1340,25 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         tx.instant();
     });
     step(rt);
+    wait(rt, |s| agent(s).is_some_and(|a| a.phase != AgentPhase::Working))
+        .context("Idle model fixture")?;
+    if provider == "codex" {
+        rt.ime(rune::Ime::Commit("/model ".into()));
+        step(rt);
+        tap(rt, "compact-terminal-send")?;
+    } else {
+        rt.ime(rune::Ime::Commit("Keep this draft".into()));
+        step(rt);
+        tap(rt, "chat-menu")?;
+        screenshot(rt, &dir.join("model-menu.png"))?;
+        tap(rt, "chat-model")?;
+    }
+    model::proof(rt, dir, provider)?;
+    ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
+    let expected = if provider == "codex" { "" } else { "Keep this draft" };
+    ensure!(rt.state.compact_drafts[&target].text == expected);
+    rt.update(|s, _| s.compact_drafts.get_mut(&target).unwrap().clear());
+    tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("/collie-workflows".into()));
     for _ in 0..3 { step(rt); }
     tap(rt, "completion-0").context("Collie workflow completion")?;

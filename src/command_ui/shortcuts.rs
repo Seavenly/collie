@@ -4,7 +4,7 @@ use super::navigation::{ALT, PRIMARY};
 use crate::{
     State, theme,
     ui::{
-        anchored_menu, chrome_button, color, divider, font, label, menu_item, search_overlay,
+        dialog_dropdown, chrome_button, color, divider, font, label, menu_item, search_overlay,
         theme_swatches,
     },
 };
@@ -897,20 +897,7 @@ fn theme_control(s: &State, open: bool, touch: bool, available: f32) -> El {
 }
 
 fn theme_menu(current: theme::Theme, touch: bool) -> El {
-    let menu = anchored_menu(THEME_MENU, "Interface theme", THEME)
-        .anchored_fit(THEME, rune::Side::Bottom, rune::Align::End, 4.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        });
-    let menu = if touch {
-        menu.gap(0.).padding(4.)
-    } else {
-        menu
-    };
-    // The card is shorter than the list at larger zoom levels. Use the
-    // full safe pane, which still excludes hinges and the keyboard.
-    menu.anchored_in("shortcuts-overlay")
+    dialog_dropdown(THEME_MENU, "Interface theme", THEME, "shortcuts-overlay", touch)
         .modal_tx(true, close_theme)
         .w(196.0)
         .children(theme::Theme::ALL.map(|theme| {
