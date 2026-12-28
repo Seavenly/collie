@@ -118,7 +118,9 @@ fn current(s: &State, tx: &Tx) -> Option<(Owner, Token)> {
         (&s.review_agent_route()?.target, &s.compact_review_drafts)
     } else {
         if navigation::command_handoff_pending(s)
-            || (crate::chat::visible(s) && crate::chat::blocking(s).is_some())
+            // Only a live provider prompt takes the next keys. A Collie decision or an
+            // asynchronous question leaves the conversation free for commands.
+            || (crate::chat::visible(s) && crate::chat::guarded(s))
         {
             return None;
         }

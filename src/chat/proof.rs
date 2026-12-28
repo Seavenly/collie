@@ -431,6 +431,39 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     let send_at = rt.find("compact-terminal-send").context("Idle Send")?;
     screenshot(&mut rt, &dir.join("chat-idle.png"))?;
     let saved = rt.state.compact_drafts.remove(&target);
+    // On desktop, a decision waiting in its card leaves commands available, while a provider
+    // prompt that would take the next Return keeps them closed.
+    rt.set_viewport((1380., 820.), 1.);
+    for (kind, decision, menu) in [("question", true, true), ("approval", false, false)] {
+        let mut request = serde_json::json!({
+            "id":"slash-request","agent":"chat-demo","session":target.session,"block":target.block,
+            "kind":kind,"body":"Which builds should I run?"});
+        if decision {
+            request["details"] = serde_json::json!({"context":"","groups":[{"heading":"",
+                "options":[{"label":"A","text":"Both","recommended":true}]}],
+                "decision":{"revision":1,"state":"open","messages":[],"blocking":true}});
+        }
+        let request: collie::hq::Question = serde_json::from_value(request)?;
+        rt.update(move |s, _| s.attention.questions.insert(0, request));
+        for _ in 0..4 { step(&mut rt); }
+        ensure!(rt.find("chat-request").is_some(), "Missing {kind} card");
+        tap(&mut rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit("/".into()));
+        for _ in 0..4 { step(&mut rt); }
+        ensure!(rt.find("completion-0").is_some() == menu,
+            "With a pending {kind}, the slash menu should be {}", if menu { "open" } else { "closed" });
+        if menu {
+            screenshot(&mut rt, &dir.join("chat-commands-desktop.png"))?;
+        }
+        rt.key(rune::Key::Escape.into());
+        rt.update(|s, _| {
+            s.attention.questions.retain(|q| q.id != "slash-request");
+            s.compact_drafts.remove(&target);
+        });
+        for _ in 0..4 { step(&mut rt); }
+    }
+    rt.set_viewport((412., 820.), 1.);
+    for _ in 0..4 { step(&mut rt); }
     tap(&mut rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Preedit("/".into(), None, Vec::new()));
     step(&mut rt);
