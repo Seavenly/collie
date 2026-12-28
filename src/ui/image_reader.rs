@@ -6,6 +6,8 @@ pub(crate) struct Zoom {
     area: [f32; 2],
     scale: f32,
     offset: [f32; 2],
+    /// Device pixels per point, zero until the viewport is laid out.
+    density: f32,
 }
 
 impl Default for Zoom {
@@ -14,6 +16,7 @@ impl Default for Zoom {
             area: [0.; 2],
             scale: 1.,
             offset: [0.; 2],
+            density: 0.,
         }
     }
 }
@@ -24,8 +27,15 @@ impl Zoom {
         (self.scale, self.offset)
     }
 
+    /// Fitting fills the viewport. An image smaller than it would be enlarged
+    /// and blurred, so it opens at one image pixel per device pixel instead.
+    fn native(&self, size: [f32; 2]) -> f32 {
+        let fit = (self.area[0] / size[0]).min(self.area[1] / size[1]) * self.density;
+        if fit > 1. { 1. / fit } else { 1. }
+    }
+
     fn pan(&mut self, size: [f32; 2], offset: [f32; 2]) {
-        let fit = (self.area[0] / size[0]).min(self.area[1] / size[1]);
+        let fit = (self.area[0] / size[0]).min(self.area[1] / size[1]) * self.native(size);
         self.offset = std::array::from_fn(|i| {
             let limit = ((size[i] * fit * self.scale - self.area[i]) / 2.).max(0.);
             offset[i].clamp(-limit, limit)
@@ -60,10 +70,11 @@ pub(crate) fn view(
         ))
         .on_layout_tx(move |s: &mut State, [_, _, w, h], tx| {
             if let Some(z) = current(s) {
-                let previous = z.offset;
+                let previous = (z.offset, z.native(size));
                 z.area = [w, h];
+                z.density = tx.scale();
                 z.pan(size, z.offset);
-                if previous != z.offset {
+                if previous != (z.offset, z.native(size)) {
                     tx.instant();
                     return;
                 }
@@ -97,7 +108,29 @@ pub(crate) fn view(
             el().w_full()
                 .h_full()
                 .pixels_fit(pixels, SurfaceFit::Fit)
-                .scale(zoom.scale)
+                .scale(zoom.scale * zoom.native(size))
                 .offset(zoom.offset[0], zoom.offset[1]),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Zoom;
+
+    #[test]
+    fn images_fit_without_enlarging_past_device_pixels() {
+        let zoom = Zoom {
+            area: [800., 600.],
+            density: 2.,
+            ..Default::default()
+        };
+        // A 1000 pixel image fitted to 800 points would cover 1600 pixels.
+        let small = [1000., 500.];
+        let shown = small[0] * 800. / small[0] * zoom.native(small) * zoom.density;
+        assert_eq!(shown, 1000.);
+        // A larger image still shrinks to fit.
+        assert_eq!(zoom.native([4000., 2000.]), 1.);
+        // Before layout reports the density, keep fitting.
+        assert_eq!(Zoom::default().native(small), 1.);
+    }
 }
