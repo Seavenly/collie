@@ -1143,10 +1143,31 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     wait(rt, |s| draft_images(s, false, &target).len() == 2)?;
     step(rt);
     screenshot(rt, &dir.join("multiple.png"))?;
+    // Paste a bare image, then a copied PNG file. Plain text still pastes as text.
+    tap(rt, "compact-terminal-input")?;
+    let png = std::fs::read(dir.join("history.png"))?;
+    let image = rune::clipboard::ClipboardImage::from_png(png.clone()).context("Clipboard PNG")?;
+    rt.paste_content(rune::clipboard::ClipboardContent::new("").with_image(image));
+    wait(rt, |s| draft_images(s, false, &target).len() == 3).context("Pasted image")?;
+    let copied = dir.join("copied.png");
+    std::fs::write(&copied, &png)?;
+    rt.paste_content(rune::clipboard::ClipboardContent::new("copied.png").with_files([copied]));
+    wait(rt, |s| draft_images(s, false, &target).len() == 4).context("Pasted image file")?;
+    ensure!(rt.state.compact_drafts[&target].text.is_empty(), "Image pastes must not add text");
+    rt.paste("Pasted words");
+    step(rt);
+    ensure!(rt.state.compact_drafts[&target].text == "Pasted words"
+        && draft_images(&rt.state, false, &target).len() == 4, "Text pastes stay text");
+    screenshot(rt, &dir.join("pasted.png"))?;
+    rt.update(|s, _| {
+        s.compact_drafts.insert(target.clone(), Default::default());
+    });
     let second = rt.state.compact_images[&target][1].path.clone();
     tap(rt, "chat-remove-attachment")?;
     ensure!(rt.state.compact_images[&target][0].path == second);
-    tap(rt, "chat-remove-attachment")?;
+    for _ in 0..3 {
+        tap(rt, "chat-remove-attachment")?;
+    }
     ensure!(rt.find("chat-remove-attachment").is_none());
     let recipient = agent(&rt.state).unwrap().id.clone();
     rt.update(|s, _| {

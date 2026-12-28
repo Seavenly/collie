@@ -2714,6 +2714,14 @@ pub(crate) fn compact_composer(
                 }
             },
         );
+        let field = if in_chat {
+            let paste_target = target.clone();
+            field.on_input_paste(move |s: &mut State, content, tx| {
+                terminal::clipboard_image::paste_to_chat(s, &paste_target, content, tx)
+            })
+        } else {
+            field
+        };
         let field = terminal::composer::completion::field(s, field);
         let field = if sheet {
             field

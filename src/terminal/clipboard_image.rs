@@ -143,6 +143,55 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     });
 }
 
+/// Chat's composer attaches a pasted image, or copied PNG and JPEG files, to
+/// its draft as the picker does. Anything else returns false and pastes as text.
+pub(crate) fn paste_to_chat(
+    s: &mut State,
+    target: &collie::backend::Target,
+    content: &rune::ClipboardContent,
+    tx: &mut Tx,
+) -> bool {
+    let files = content.files();
+    let picked = !files.is_empty() && files.iter().all(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ["png", "jpg", "jpeg"].contains(&ext.to_ascii_lowercase().as_str()))
+    });
+    // Copied files also offer their names as text. A bare image offers none.
+    let image = content.image().filter(|_| !picked && content.text().trim().is_empty());
+    if !picked && image.is_none() {
+        return false;
+    }
+    if s.snapshot.selected.as_ref() != Some(target)
+        || crate::chat::input_owner(s, target).is_none()
+        || !crate::chat::ready(s)
+    {
+        navigation::set_feedback(s, "Wait for Chat to connect before attaching an image.".into(), tx);
+        return true;
+    }
+    if super::composer::attaching(s, target)
+        || super::composer::sending(s, false, target)
+        || super::composer::retry_needed(s, false, target)
+    {
+        navigation::set_feedback(s, "Wait for the message to send before attaching an image.".into(), tx);
+        return true;
+    }
+    let visit = RoutedTerminal::Main(super::TerminalVisit::capture(s, target.clone()));
+    let revision = s.terminal_interaction_revision;
+    if let Some(image) = image {
+        if image.png().len() > ImageDestination::MAX_BYTES {
+            navigation::set_feedback(s, "The clipboard image is larger than 16 MiB.".into(), tx);
+            return true;
+        }
+        // Like a pick, the result belongs to the Chat draft rather than to terminal focus.
+        stage_images(s, visit, revision, true, tx, std::iter::once(Ok(image.clone())));
+    } else {
+        let files: Vec<_> = files.iter().map(rune::FileHandle::from_path).collect();
+        stage_images(s, visit, revision, true, tx, files.into_iter().map(read_image));
+    }
+    true
+}
+
 fn read_image(file: rune::FileHandle) -> Result<ClipboardImage, String> {
     let mut bytes = Vec::new();
     file.reader()
