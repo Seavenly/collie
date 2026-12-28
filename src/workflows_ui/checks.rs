@@ -420,15 +420,20 @@ pub(crate) fn flock_proof(
         rt.update(|s, _| {
             let d = s.workflows.as_mut().unwrap();
             d.repo = TextEdit::new(target);
+            d.native.repo = TextEdit::new(value(&plans["checkout"]));
         });
         tap(rt, "wf-pr")?;
         tap(rt, "flow-program-full")?;
         tap(rt, "flock-review-more")?;
         tap(rt, "flock-option-prepare_draft")?;
-        tap(rt, "flow-profile-Work")?;
         capture(rt, "review")?;
         tap(rt, "flow-preview")?;
         wait(rt, ready)?;
+        let preview = &rt.state.workflows.as_ref().unwrap().detail;
+        ensure!(
+            preview["profile"] == "Work" && preview["target"] == "demo/engine#7",
+            "Resolve the task checkout and its project profile"
+        );
         capture(rt, "review-plan")?;
         tap(rt, "flow-start")?;
         wait(rt, |s| {

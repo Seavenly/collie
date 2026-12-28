@@ -93,6 +93,8 @@ with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
     env = dict(HOME=temp, PATH=f"{root}:/usr/bin:/bin", COLLIE_HQ_STATE=str(state), GIT_CONFIG_NOSYSTEM="1")
     fixture = Path(__file__).with_name("test-flock-review.py")
     runpy.run_path(str(fixture))["snapshot"](root, env)
+    subprocess.run(["git", "-C", str(root / "repo"), "remote", "add", "origin",
+                    "https://github.com/demo/engine.git"], env=env, check=True)
     for tool in ("git", "gh", "codex", "claude"):
         shutil.copyfile(fixture, root / tool)
         (root / tool).chmod(0o700)
@@ -105,9 +107,9 @@ with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
             time.sleep(.05)
         roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
                  for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
-        api("configure", name="Work", profile=dict(roles=roles, allowed=["claude", "codex"], calls=12, seconds=90, parallel=4))
+        api("configure", name="Work", project="demo/engine", profile=dict(roles=roles, allowed=["claude", "codex"], calls=12, seconds=90, parallel=4))
         ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
-                  COLLIE_FLOCK_PROOF=json.dumps(dict(review="demo/engine#7")))
+                  COLLIE_FLOCK_PROOF=json.dumps(dict(review="#7", checkout=str(root / "repo"))))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)
         assert (root / "pending").exists()
         print("PASS native Full review, contested finding resolution and pending draft confirmation")

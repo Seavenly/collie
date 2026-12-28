@@ -32,7 +32,9 @@ fn words(s: &str) -> Result<Vec<String>> {
             } else {
                 word.push(ch)
             }
-        } else if matches!(ch, '\'' | '"') && word.is_empty() {
+        } else if matches!(ch, '\'' | '"')
+            && (word.is_empty() || word.starts_with("--") && word.ends_with('='))
+        {
             quote = Some(ch);
             started = true
         } else if ch.is_whitespace() {
@@ -171,8 +173,30 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
     match kind {
         "review" => {
             ensure!(args.len() <= 1, "Put review instructions after --focus");
-            let target = if !joined.is_empty() && !joined.contains('#') && q["repo"].is_string() {
-                format!("{}#{}", q["repo"].as_str().unwrap(), joined)
+            let target = if let Some(repo) = q["repo"].as_str() {
+                ensure!(
+                    repo.split_once('/')
+                        .is_some_and(|(owner, name)| !owner.is_empty()
+                            && !name.is_empty()
+                            && !name.contains('/'))
+                        && !repo.contains('#'),
+                    "Supply --repo owner/repo"
+                );
+                let number = match joined.split_once('#') {
+                    Some((scope, number)) => {
+                        ensure!(
+                            scope.is_empty() || scope.eq_ignore_ascii_case(repo),
+                            "The review target conflicts with --repo"
+                        );
+                        number
+                    }
+                    None => joined.as_str(),
+                };
+                ensure!(
+                    number.bytes().all(|b| b.is_ascii_digit()),
+                    "Enter one pull request number"
+                );
+                format!("{repo}#{number}")
             } else {
                 joined
             };
@@ -248,6 +272,32 @@ mod tests {
         let q = parse("/flock epic DEV-5 --only DEV-1,DEV-2 --dry-run", "/work").unwrap();
         assert_eq!(q["only"], json!(["DEV-1", "DEV-2"]));
         assert_eq!(q["dry_run"], true);
+    }
+    #[test]
+    fn review_repository_is_never_shadowed_by_the_task_checkout() {
+        for number in ["#42", "42", "acme/web#42"] {
+            let q = parse(&format!("/flock-review {number} --repo acme/web"), "/other").unwrap();
+            assert_eq!(q["target"], "acme/web#42");
+        }
+        assert_eq!(
+            parse("/flock-review --repo acme/web", "/other").unwrap()["target"],
+            "acme/web#"
+        );
+        assert!(parse("/flock-review other/org#42 --repo acme/web", "/other").is_err());
+    }
+    #[test]
+    fn quoted_inline_flags_keep_their_whole_value() {
+        let q=parse(r#"/flock-feature Don't drop filters --verify="cargo test --locked" --verify='cargo fmt --check'"#,"").unwrap();
+        assert_eq!(
+            q["verify"],
+            json!(["cargo test --locked", "cargo fmt --check"])
+        );
+        assert_eq!(q["goal"], "Don't drop filters");
+        assert_eq!(
+            parse(r#"/flock-review 42 --focus="cache invalidation""#, "").unwrap()["focus"],
+            "cache invalidation"
+        );
+        assert!(parse(r#"/flock-feature Fix --verify="cargo test"#, "").is_err());
     }
     #[test]
     fn invalid_drafts_are_never_reinterpreted() {

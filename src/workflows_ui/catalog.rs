@@ -13,6 +13,12 @@ pub(super) enum Target {
     Input,
 }
 impl Dialog {
+    fn checkout_pull(&self) -> bool {
+        self.mode == Target::Pull
+            && self.native.enabled
+            && !self.native.repo.text.is_empty()
+            && self.target().trim_start_matches('#').parse::<u64>().is_ok()
+    }
     pub(super) fn target(&self) -> &str {
         match self.mode {
             Target::Practice => self.sample,
@@ -253,7 +259,7 @@ pub(super) fn profile_choices(d: &Dialog, h: f32, demo: bool) -> El {
             .flat_map(|m| m.keys().map(String::as_str))
             .collect()
     };
-    if !demo && d.default_profile().is_some() {
+    if !demo && (d.checkout_pull() || d.default_profile().is_some()) {
         profiles = profiles.child(
             chrome_button("flow-default", "Default", d.profile.is_empty(), |s, _| {
                 let d = s.workflows.as_mut().unwrap();
@@ -498,11 +504,15 @@ fn run(d: &Dialog, h: f32, touch: bool) -> El {
             );
     }
     body = body.child(profile_choices(d, h, demo));
-    let missing_profile = !demo && d.profile.is_empty() && d.default_profile().is_none();
+    let missing_profile =
+        !demo && d.profile.is_empty() && !d.checkout_pull() && d.default_profile().is_none();
     let missing_program = supplied && d.input_program.is_empty();
     if !demo && d.profile.is_empty() {
         body = body.child(
             label(match d.default_profile() {
+                _ if d.checkout_pull() => {
+                    "Resolve the default profile from the task repository at preview.".to_owned()
+                }
                 Some((scope, name)) => format!("{scope} default · {name}"),
                 None => "Choose a profile. No default applies to this target.".to_string(),
             })
@@ -540,9 +550,7 @@ fn preview(s: &mut State, tx: &mut Tx) {
     let d = s.workflows.as_mut().unwrap();
     let supplied = d.mode == Target::Input;
     let pull = d.mode == Target::Pull;
-    let relative = d.native.enabled
-        && !d.native.repo.text.is_empty()
-        && d.target().trim_start_matches('#').parse::<u64>().is_ok();
+    let relative = d.checkout_pull();
     if pull && !relative && (!d.target().contains('#') || !d.target().contains('/')) {
         d.error = Some("Enter a pull request like owner/repo#42.".into());
         return;
