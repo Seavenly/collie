@@ -40,6 +40,8 @@ use std::{
 pub(crate) use view::{body, button, context_handle, menu_button, search_button};
 
 const LOG: &str = "chat-history";
+/// The transcript's reading width, which the desktop composer shares.
+pub(crate) const COLUMN_WIDTH: f32 = 780.;
 const QUERY: &str = "chat-query";
 #[derive(Default)]
 pub(crate) struct Chat {

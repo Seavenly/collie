@@ -2564,6 +2564,9 @@ pub(crate) fn compact_composer(
         navigation::command_handoff_pending(s)
     };
     let in_chat = !review && crate::chat::visible(s);
+    // A desktop Chat draft grows with its text and shares the transcript's
+    // reading width. Phones keep the draft sheet and its handle.
+    let desk_chat = in_chat && phone_height.is_none();
     let keys_open = !in_chat && s.compact_terminal_keys != TerminalKeys::Closed;
     let sheet = phone_height.is_some() && !ready;
     let height = if sheet { draft_sheet::COMPACT_HEIGHT } else { input_height };
@@ -2751,6 +2754,8 @@ pub(crate) fn compact_composer(
             field.align_y(Align::Start)
         } else if sheet {
             field
+        } else if desk_chat {
+            composer_viewport(field, input_key, Some((DESK_DRAFT_LINES, DESK_DRAFT_MAX)))
         } else {
             composer_viewport(
                 field, input_key, grow.map(|height| (4, (height - 176.0).clamp(44.0, 88.0))),
@@ -2860,8 +2865,13 @@ pub(crate) fn compact_composer(
             draft_sheet::actions(image, key_toggle, send),
             |space| keys_open.then(|| sheet_keys::bar(s, review, space)))
     } else {
-        terminal_composer_row("compact-composer").h(input_height)
-            .on_layout_tx(draft_sheet::measure_width)
+        let row = if desk_chat {
+            // Grow with the draft and keep the actions beside its last line.
+            row().key("compact-composer").w_full().min_h(input_height).py(3.).items_end()
+        } else {
+            terminal_composer_row("compact-composer").h(input_height)
+        };
+        row.on_layout_tx(draft_sheet::measure_width)
             .px(spacing)
             .gap(spacing)
             .child(entry)
@@ -2991,8 +3001,18 @@ pub(crate) fn compact_composer(
         .fill(color(theme::CHROME))
         .children((retry && !tight).then(|| terminal_retry_status(false)))
         .children((has_images && !ready).then(|| crate::chat::image_strip(s, target, sending)))
-        .child(deck.key("compact-composer-controls").w_full())
+        .child(if desk_chat {
+            // Match the transcript column so long drafts wrap where messages do.
+            row().w_full().justify_center()
+                .child(deck.key("compact-composer-controls").w_full().max_w(crate::chat::COLUMN_WIDTH))
+        } else {
+            deck.key("compact-composer-controls").w_full()
+        })
 }
+
+/// A desktop Chat draft grows to ten lines, then scrolls.
+const DESK_DRAFT_LINES: usize = 10;
+const DESK_DRAFT_MAX: f32 = 220.0;
 
 pub fn demo() -> Snapshot {
     let block=Block {block_id:"block:demo".into(),label:"Claude Code".into(),creator_name:"com.superlogical.terminal".into(),title:"Claude Code".into(),cwd:"~/projects/native-workspace".into(),

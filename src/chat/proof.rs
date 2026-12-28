@@ -305,6 +305,28 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         screenshot(&mut rt, &dir.join(format!("chat-table-{width}.png")))?;
         ensure!(rt.find("chat-context").is_some() == rt.find("expand-terminal-draft").is_some());
     }
+    // A desktop draft grows with its text up to a cap, inside the reading column.
+    let rect = |rt: &rune::Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect)
+            .with_context(|| format!("Missing {key}"))
+    };
+    let one_line = rect(&rt, "compact-terminal-input-viewport")?;
+    for (lines, file) in [(4, "chat-composer-grown.png"), (40, "chat-composer-max.png")] {
+        let draft_target = target.clone();
+        rt.update(move |s, _| {
+            let draft = s.compact_drafts.get_mut(&draft_target).unwrap();
+            *draft = TextEdit::new(&"Edit a longer draft here and read it back before sending.\n".repeat(lines));
+        });
+        for _ in 0..8 { step(&mut rt); }
+        let grown = rect(&rt, "compact-terminal-input-viewport")?;
+        let controls = rect(&rt, "compact-composer-controls")?;
+        ensure!(grown[3] > one_line[3] + 40. && grown[3] <= 221., "Draft height {grown:?} from {one_line:?}");
+        ensure!(controls[2] <= crate::chat::COLUMN_WIDTH + 0.5, "Composer width {controls:?}");
+        screenshot(&mut rt, &dir.join(file))?;
+    }
+    let draft_target = target.clone();
+    rt.update(move |s, _| *s.compact_drafts.get_mut(&draft_target).unwrap() = TextEdit::new("Keep my notes"));
+    for _ in 0..4 { step(&mut rt); }
     rt.set_viewport((412., 700.), 1.);
     rt.update(|s, tx| {
         s.chat.as_mut().unwrap().entries.last_mut().unwrap().text = concat!(

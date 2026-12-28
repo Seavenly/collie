@@ -648,7 +648,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     const ROW_GAP: f32 = 6.;
     let mut list = col()
         .w_full()
-        .max_w(780.)
+        .max_w(COLUMN_WIDTH)
         .min_w(0.)
         .px(LIST_PAD)
         .py(10.)
