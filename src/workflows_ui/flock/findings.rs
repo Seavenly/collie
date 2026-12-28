@@ -122,6 +122,25 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             "comments"
         }
     )));
+    let gaps = v["usage"]["gaps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(V::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>();
+    if let Some((first, more)) = gaps.split_first() {
+        let mut gap = col()
+            .key("flock-gaps")
+            .w_full()
+            .gap(4.)
+            .child(heading("Coverage gaps"))
+            .child(label(first.to_string()).wrap());
+        if !more.is_empty() {
+            gap = gap.child(label(format!("{} more in Review coverage", more.len())).wrap());
+        }
+        body = body.child(gap);
+    }
     let mut blockers = col().w_full().key("flock-blockers").gap(6.);
     for blocker in v["draft_blockers"].as_array().into_iter().flatten() {
         blockers = blockers.child(label(show(blocker)).wrap());
@@ -253,8 +272,12 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
                 .child(label(value(&issue["message"]).to_owned()).wrap());
         }
     }
-    if let Some(coverage) = v["coverage"].as_array().filter(|a| !a.is_empty()) {
+    let coverage = v["coverage"].as_array().map_or(&[][..], Vec::as_slice);
+    if !coverage.is_empty() || gaps.len() > 1 {
         body = body.child(heading("Review coverage"));
+        for gap in gaps.into_iter().skip(1) {
+            body = body.child(label(gap.to_owned()).wrap());
+        }
         for lens in coverage {
             body = body
                 .child(heading(format!(

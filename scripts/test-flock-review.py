@@ -329,6 +329,7 @@ def exercise(home, server, artifacts):
         assert doc["ledger_corrected"] and not doc["cluster"]
         assert 'href="#finding-1"' in doc["html"] and 'id="finding-1"' in doc["html"]
         for rendered in [doc["html"], doc["markdown"]]:
+            assert rendered.index("A finding could not be anchored") < rendered.index("Corrected walkthrough")
             assert "originally misleading" in rendered and "Overview check · supported" in rendered
             assert "The original explanation omitted valid callers." in rendered
             assert "A valid session is rejected." in rendered and "96% confidence" in rendered

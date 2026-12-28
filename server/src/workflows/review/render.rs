@@ -265,6 +265,26 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     if let Some(title) = v["title"].as_str() {
         writeln!(md, "\n{}", literal(title))?;
     }
+    let gaps = v["usage"]["gaps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(V::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>();
+    if let Some((first, more)) = gaps.split_first() {
+        section(&mut md, &mut html, "Coverage gaps", first)?;
+        if !more.is_empty() {
+            let rest = more.join("\n");
+            writeln!(md, "\n{}", literal(&rest))?;
+            write!(
+                html,
+                "<details><summary>Show {} more</summary><p>{}</p></details>",
+                more.len(),
+                esc(&rest)
+            )?;
+        }
+    }
     if v["stale"] == true {
         section(
             &mut md,
@@ -452,19 +472,14 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         }
         html.push_str("</section>");
     }
-    for (name, items) in [
-        ("Coverage gaps", &v["usage"]["gaps"]),
-        ("Draft unavailable", &v["draft_blockers"]),
-    ] {
-        let body = items
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(V::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
-        section(&mut md, &mut html, name, &body)?;
-    }
+    let blockers = v["draft_blockers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(V::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    section(&mut md, &mut html, "Draft unavailable", &blockers)?;
     if let Some(status) = v["delivery"]["state"].as_str() {
         section(
             &mut md,
