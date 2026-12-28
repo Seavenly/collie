@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import shlex
 import shutil
 import sqlite3
@@ -14,6 +15,16 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+
+def claude_managed():
+    """Mirror collie-server's managed Claude Code policy check for this host."""
+    names = ("managed-settings.json", "managed-settings.d", "managed-mcp.json")
+    folders = ("/etc/claude-code", "/Library/Application Support/ClaudeCode")
+    plists = [Path("/Library/Managed Preferences/com.anthropic.claudecode.plist")]
+    if user := os.environ.get("USER"):
+        plists.append(Path("/Library/Managed Preferences") / user / "com.anthropic.claudecode.plist")
+    return any(Path(f, n).exists() for f in folders for n in names) or any(p.exists() for p in plists)
 
 
 def run(app, server, captures, provider, root, stack):
@@ -49,6 +60,13 @@ else:
           "response": {"commands": [command]}}}))
 """)
     probe.chmod(0o700)
+    if provider == "claude" and claude_managed():
+        # Collie never runs Claude Code to list commands under a managed
+        # policy, since per-run settings cannot override managed hooks.
+        # Check the passive discovery it uses instead.
+        command = root / ".claude" / "commands" / "fixture-review.md"
+        command.parent.mkdir(parents=True)
+        command.write_text("Review the changes\n")
     socket = root / "rex.sock"
     config = root / "init.lua"
     config.touch()
@@ -223,7 +241,9 @@ else:
                 header,
                 message("user", "Please verify recovery."),
                 *delegated,
-                *(message("assistant", f"Earlier check {i}") for i in range(315)),
+                # Outgrow the desktop Chat window (1000 entries) so jumps reach
+                # history beyond what stays loaded.
+                *(message("assistant", f"Earlier check {i}") for i in range(1015)),
                 prompt,
                 *operations,
                 message("assistant", "Resume from the **last confirmed byte**."),
@@ -430,4 +450,6 @@ if __name__ == "__main__":
             tempfile.TemporaryDirectory(prefix="collie-chat-") as directory,
             ExitStack() as stack,
         ):
-            run(app, server, captures, provider, Path(directory), stack)
+            # macOS temporary folders are symlinks (/var -> /private/var). The
+            # provider probes compare their resolved working directory with HOME.
+            run(app, server, captures, provider, Path(directory).resolve(), stack)
