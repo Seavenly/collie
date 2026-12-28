@@ -37,6 +37,10 @@ pub async fn read(service: &Service, live: bool) -> Result<Snapshot> {
         if let Some(id) = service.default_space.get() {
             value["default_spaces"] = serde_json::json!([id]);
         }
+        // An older or unavailable workflow store must never block attention.
+        if live {
+            let _ = crate::workflows::progress(&service.root, &mut value);
+        }
         let bytes = serde_json::to_vec(&value)?;
         let revision = format!("{:x}", Sha256::digest(&bytes));
         Ok(Snapshot {

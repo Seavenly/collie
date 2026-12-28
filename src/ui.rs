@@ -751,6 +751,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(crate::chat::markup::view(s, bounds, touch), DIM);
     push(crate::catch_up::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
+    push(crate::workflows_ui::view(s, bounds, touch), DIM);
     push(crate::terminal::composer::retry::dialog(s, bounds, touch), DIM);
     layers
 }

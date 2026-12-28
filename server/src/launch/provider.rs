@@ -42,6 +42,7 @@ fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
         .args(args)
         .env("COLLIE_HQ_STATE", root)
         .env("COLLIE_HQ_LAUNCH", stamp);
+    crate::workflows::attach(command, provider, root);
     Ok(())
 }
 

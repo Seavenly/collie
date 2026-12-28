@@ -1,0 +1,625 @@
+use super::*;
+use futures_util::{StreamExt, stream};
+use std::{process::Stdio, sync::Arc};
+use tokio::sync::Semaphore;
+
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    time::sleep,
+};
+
+fn update<F: FnOnce(&mut V) -> Result<()>>(root: &Path, id: &str, f: F) -> Result<V> {
+    let mut db = db(root)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut v = read(&tx, id)?;
+    f(&mut v)?;
+    write(&tx, &mut v)?;
+    tx.commit()?;
+    Ok(v)
+}
+fn active(root: &Path, id: &str, f: impl FnOnce(&mut V) -> Result<()>) -> Result<V> {
+    update(root, id, |v| {
+        ensure!(v["state"] == "running", "Run stopped");
+        f(v)
+    })
+}
+
+fn close_gate(root: &Path, run: &V) {
+    if run["decisions"] == true
+        && let (Some(owner), Some(id), Some(program)) = (
+            run["owner"].as_str(),
+            run["id"].as_str(),
+            run["program"].as_str(),
+        )
+    {
+        if let Err(e) = crate::terminal::workflow_gate::poll(root, owner, id, program, true) {
+            eprintln!("Workflow {id} inbox cleanup: {e}");
+        }
+    }
+}
+
+pub(super) async fn serve(root: &Path) -> Result<()> {
+    let lease = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("workflows.lock"))?;
+    initialize(root)?;
+    while lease.try_lock().is_err() {
+        sleep(Duration::from_secs(1)).await
+    }
+    let c = db(root)?;
+    let interrupted = c
+        .prepare("SELECT id FROM runs WHERE state IN ('running','cancelling')")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in interrupted {
+        if let Ok(run) = read(&c, &id) {
+            close_gate(root, &run);
+        }
+        settle(
+            root,
+            &id,
+            "Server restarted. Verify prior work before retrying.",
+        )?;
+    }
+    // A run waiting for an inbox decision consumes no worker permit. Admission
+    // bounds the number of resident VMs independently from provider concurrency.
+    let permits = Arc::new(Semaphore::new(6));
+    let mut running = tokio::task::JoinSet::new();
+    loop {
+        if running.len() < 8 {
+            let next: Option<String> = c
+                .query_row(
+                    "SELECT id FROM runs WHERE state='queued' ORDER BY rowid LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(id) = next {
+                let claim = update(root, &id, |v| {
+                    ensure!(v["state"] == "queued", "Not queued");
+                    v["state"] = json!("running");
+                    v["started"] = json!(now());
+                    v["phase"] = json!("Preparing");
+                    Ok(())
+                });
+                let run = match claim {
+                    Ok(v) => v,
+                    Err(e) => {
+                        settle(root, &id, &e.to_string())?;
+                        continue;
+                    }
+                };
+                let path = root.to_owned();
+                let slots = permits.clone();
+                running.spawn(async move {
+                    let outcome = futures_util::FutureExt::catch_unwind(
+                        std::panic::AssertUnwindSafe(execute(&path, &id, run, &slots)),
+                    )
+                    .await;
+                    if !matches!(outcome, Ok(Ok(()))) {
+                        if let Ok(run) = read(&db(&path)?, &id) {
+                            close_gate(&path, &run);
+                        }
+                        settle(
+                            &path,
+                            &id,
+                            "Execution interrupted. Inspect before retrying.",
+                        )?;
+                    }
+                    Ok::<(), anyhow::Error>(())
+                });
+                continue;
+            }
+        }
+        tokio::select! {
+            result=running.join_next(), if !running.is_empty()=>{if let Some(result)=result{result??;}},
+            _=sleep(Duration::from_millis(250))=>{}
+        }
+    }
+}
+
+fn finish_steps(run: &mut V) -> Result<()> {
+    let finished = json!(now());
+    run["finished"] = finished.clone();
+    for step in run["steps"].as_array_mut().context("Invalid step list")? {
+        if matches!(step["state"].as_str(), Some("running" | "queued")) {
+            step["state"] = json!("interrupted");
+            step["finished"] = finished.clone();
+        }
+    }
+    Ok(())
+}
+
+fn settle(root: &Path, id: &str, reason: &str) -> Result<()> {
+    if let Err(error) = update(root, id, |v| {
+        if matches!(
+            v["state"].as_str(),
+            Some("queued" | "running" | "cancelling")
+        ) {
+            v["state"] = json!("interrupted");
+            v["error"] = json!(reason);
+            finish_steps(v)?;
+        }
+        Ok(())
+    }) {
+        if error.downcast_ref::<rusqlite::Error>().is_some() {
+            return Err(error);
+        }
+        // Retain unreadable evidence for recovery without blocking healthy rows.
+        db(root)?.execute("UPDATE runs SET state='invalid' WHERE id=? AND state IN ('running','queued','cancelling')",[id])?;
+        eprintln!("Could not recover workflow {id}: {error:#}");
+    }
+    Ok(())
+}
+
+async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()> {
+    let work = async {
+        ensure!(
+            run["definition"] == definition(run["source"].as_str().context("Missing source")?),
+            "Workflow changed. Preview again."
+        );
+        if let Some(owner) = run["owner"].as_str() {
+            owner_live(root, owner)?;
+        }
+        let frozen = evaluation::original(&db(root)?, &run)?;
+        let evidence = if let Some(mut old) = frozen {
+            ensure!(
+                old["digest"] == run["pin"]["digest"],
+                "Comparison input changed"
+            );
+            old["evidence"].take()
+        } else {
+            review::prepare(&run).await?
+        };
+        if matches!(run["program"].as_str(), Some("quick" | "full")) {
+            db(root)?.execute(
+                "INSERT INTO workflow_evidence VALUES(?,?)",
+                params![id, evidence.to_string()],
+            )?;
+        }
+        active(root, id, |v| {
+            v["snapshot"] = json!({"base":evidence["base"],"head":evidence["head"],"digest":hash(&evidence),"gaps":evidence["gaps"]});
+
+            Ok(())
+        })?;
+        let mut report = vm(root, id, &run, &evidence, slots).await?;
+        if run["program"] == "quick" || run["program"] == "full" {
+            let audit = if run["program"] == "full" {
+                &mut report["audited"]
+            } else {
+                &mut report
+            };
+            let mut missing = false;
+            for group in ["findings", "contested", "missed"] {
+                for f in audit[group].as_array_mut().into_iter().flatten() {
+                    f["context"] = json!(review::anchor(
+                        &evidence["patch"],
+                        f["path"].as_str().unwrap_or(""),
+                        f["line"].as_u64().unwrap_or(0)
+                    ));
+                    if run["delta"] == true
+                        && review::anchor(
+                            &evidence["delta"],
+                            f["path"].as_str().unwrap_or(""),
+                            f["line"].as_u64().unwrap_or_default(),
+                        )
+                        .is_none()
+                    {
+                        f["context"] = V::Null;
+                    }
+                    missing |= f["context"].is_null();
+                }
+            }
+            if missing {
+                active(root, id, |r| {
+                    r["snapshot"]["gaps"]
+                        .as_array_mut()
+                        .context("Missing coverage")?
+                        .push(json!("A finding could not be anchored to a changed line"));
+                    Ok(())
+                })?;
+            }
+        }
+        let fresh = review::fresh(&run, &evidence).await.unwrap_or(false);
+        Ok::<_, anyhow::Error>((report, fresh))
+    };
+    let stop = async {
+        loop {
+            sleep(Duration::from_millis(150)).await;
+            if !db(root)?.query_row("SELECT state='running' FROM runs WHERE id=?", [id], |r| {
+                r.get::<_, bool>(0)
+            })? {
+                bail!("Stopped")
+            }
+        }
+    };
+    let result = tokio::select! {
+        result=work=>result,
+        stopped=stop=>stopped,
+        _=sleep(Duration::from_secs(run["seconds"].as_u64().unwrap()))=>Err(anyhow::anyhow!("Run deadline exceeded"))
+    };
+    close_gate(root, &run);
+    update(root, id, |v| {
+        finish_steps(v)?;
+        if v["state"] == "cancelling" {
+            v["state"] = json!("cancelled")
+        } else if v["state"] == "running" {
+            match result {
+                Ok((report, fresh)) => {
+                    if v["program"] == "full" {
+                        let missing = review::unmatched(&v["steps"], &report["audited"]);
+                        if !missing.is_empty() {
+                            v["snapshot"]["gaps"].as_array_mut().context("Missing coverage")?
+                                .push(json!(format!("Review locations absent from audit. Check the original steps for exclusions or moved findings: {}",missing.join(", "))));
+                        }
+                    }
+                    let gaps = v["snapshot"]["gaps"]
+                        .as_array()
+                        .is_some_and(|g| !g.is_empty())
+                        || v["steps"].as_array().unwrap().iter().any(|s| {
+                            s["state"] != "complete"
+                                || s["output"]["gaps"]
+                                    .as_array()
+                                    .is_some_and(|a| !a.is_empty())
+                        });
+                    let mut report = report;
+                    if (!fresh || gaps) && matches!(v["program"].as_str(), Some("quick" | "full")) {
+                        let audit = if v["program"] == "full" {
+                            &mut report["audited"]
+                        } else {
+                            &mut report
+                        };
+                        audit["posture"] = json!("Incomplete review");
+                    }
+                    v["report"] = report;
+                    v["stale"] = json!(!fresh);
+                    v["state"] = json!(if fresh && !gaps {
+                        "complete"
+                    } else {
+                        "incomplete"
+                    });
+                }
+                Err(e) => {
+                    v["error"] = json!(format!("{e:#}"));
+                    v["state"] = json!(if v["steps"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|s| s["state"] == "complete")
+                    {
+                        "incomplete"
+                    } else {
+                        "failed"
+                    })
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn answer_is_yes(root: &Path, id: &str) -> Result<bool> {
+    Ok(read(&db(root)?, id)?["verification"] == true)
+}
+async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> Result<V> {
+    let dir = tempfile::tempdir_in(root)?;
+    let mut child = Command::new(host::current_exe()?)
+        .arg("workflow-vm")
+        .current_dir(dir.path())
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut answer = json!({"source":run["source"],"input":{"target":run["target"],"focus":run["focus"],"data":run["input"]}});
+    let prior = if run["reuse"] == true {
+        let old = read(
+            &db(root)?,
+            run["retry_of"].as_str().context("Missing prior run")?,
+        )?;
+        ensure!(
+            old["snapshot"]["digest"] == hash(evidence)
+                && [
+                    "definition",
+                    "focus",
+                    "delta",
+                    "routes",
+                    "phases",
+                    "owner",
+                    "input"
+                ]
+                .iter()
+                .all(|key| old[*key] == run[*key]),
+            "Inputs or routes changed. Start a fresh review."
+        );
+        old
+    } else {
+        V::Null
+    };
+    let mut reusable = prior.is_object();
+    let mut batch = 0;
+    let mut decided = false;
+    for _ in 0..80 {
+        let bytes = answer.to_string();
+        ensure!(
+            bytes.len() < script::LIMIT as usize,
+            "Batch response too large"
+        );
+        input.write_all(bytes.as_bytes()).await?;
+        input.write_all(b"\n").await?;
+        let mut buf = String::new();
+        (&mut output)
+            .take(script::LIMIT + 1)
+            .read_line(&mut buf)
+            .await?;
+        ensure!(
+            !buf.is_empty() && buf.len() <= script::LIMIT as usize,
+            "Program failed or exceeded VM limits"
+        );
+        let message: V = serde_json::from_str(&buf)?;
+        ensure!(
+            within_depth(&message, 32),
+            "Workflow message exceeds nesting limit"
+        );
+        let fields = message.as_object().context("Expected a workflow command")?;
+        ensure!(
+            fields.len() == 1 && !fields.contains_key("artifact")
+                || fields.len() == 2
+                    && fields.contains_key("artifact")
+                    && fields.contains_key("value"),
+            "Invalid workflow command"
+        );
+        if let Some(reason) = message["error"].as_str() {
+            bail!(
+                "Program error: {}",
+                reason
+                    .chars()
+                    .take(240)
+                    .filter(|c| !c.is_control())
+                    .collect::<String>()
+            )
+        }
+        if let Some(v) = message.get("done") {
+            drop(input);
+            ensure!(child.wait().await?.success(), "VM failed");
+            return Ok(v.clone());
+        }
+        if let Some(phase) = message["phase"].as_str() {
+            ensure!(phase.len() <= 100, "Invalid phase");
+            active(root, id, |r| {
+                r["phase"] = json!(phase);
+                Ok(())
+            })?;
+            answer = V::Null;
+            continue;
+        }
+        if message["decision"] == "verification" {
+            ensure!(
+                !decided && run["decisions"] == true && run["routes"]["verifier"].is_object(),
+                "Verification decision unavailable"
+            );
+            decided = true;
+            active(root, id, |r| {
+                r["phase"] = json!("Waiting for verification choice");
+                Ok(())
+            })?;
+            loop {
+                if let Some(choice) = crate::terminal::workflow_gate::poll(
+                    root,
+                    run["owner"].as_str().context("No conversation")?,
+                    id,
+                    run["program"].as_str().unwrap(),
+                    false,
+                )? {
+                    answer = json!(choice);
+                    active(root, id, |r| {
+                        r["verification"] = json!(choice);
+                        Ok(())
+                    })?;
+                    break;
+                }
+                sleep(Duration::from_secs(1)).await
+            }
+            continue;
+        }
+        if let Some(name) = message["artifact"].as_str() {
+            ensure!(
+                valid(name)
+                    && !message["value"].is_null()
+                    && message["value"].to_string().len() <= 16384,
+                "Invalid artifact"
+            );
+            active(root, id, |r| {
+                ensure!(
+                    r["artifacts"][name].is_null()
+                        && r["artifacts"].as_object().map_or(0, |o| o.len()) < 8,
+                    "Duplicate artifact or limit exceeded"
+                );
+                r["artifacts"][name] = message["value"].clone();
+                Ok(())
+            })?;
+            answer = V::Null;
+            continue;
+        }
+        let jobs = message["jobs"].as_array().context("Expected jobs")?;
+        for job in jobs {
+            ensure!(
+                job["role"] != "verifier" || run["decisions"] != true || answer_is_yes(root, id)?,
+                "Verification requires approval"
+            );
+            ensure!(
+                job.as_object().is_some_and(|o| o
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "role" | "task" | "lens" | "data")))
+                    && job["role"]
+                        .as_str()
+                        .is_some_and(|r| run["routes"][r].is_object())
+                    && job["task"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 8192)
+                    && (job["lens"].is_null() || job["lens"].as_str().is_some_and(valid)),
+                "Invalid job or undeclared role"
+            );
+        }
+        let current = read(&db(root)?, id)?;
+        ensure!(
+            current["steps"].as_array().unwrap().len() + jobs.len()
+                <= run["calls"].as_u64().unwrap() as usize,
+            "Call allowance exceeded"
+        );
+        for (provider, cap) in run["provider_calls"].as_object().into_iter().flatten() {
+            let used = current["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|step| {
+                    run["routes"][step["role"].as_str().unwrap()]["provider"] == *provider
+                })
+                .count();
+            let requested = jobs
+                .iter()
+                .filter(|job| run["routes"][job["role"].as_str().unwrap()]["provider"] == *provider)
+                .count();
+            ensure!(
+                used + requested <= cap.as_u64().unwrap() as usize,
+                "{provider} call allowance exceeded"
+            );
+        }
+        let mut results = vec![V::Null; jobs.len()];
+        batch += 1;
+        let start = current["steps"].as_array().unwrap().len();
+        let mut cached = vec![];
+        for (i, job) in jobs.iter().enumerate() {
+            let step = &prior["steps"][start + i];
+            cached.push(
+                (reusable
+                    && step["state"] == "complete"
+                    && step["input"] == hash(job)
+                    && step["output"]["gaps"].as_array().is_some_and(Vec::is_empty))
+                .then(|| step["output"].clone()),
+            );
+        }
+        // Once a branch needs a new result, invalidate all subsequent batches.
+        reusable &= cached.iter().all(Option::is_some);
+        active(root, id, |r| {
+            let steps = r["steps"].as_array_mut().context("Missing steps")?;
+            for (job, previous) in jobs.iter().zip(&cached) {
+                let data = &job["data"];
+                let input = if data.to_string().len() <= 4096 {
+                    data.clone()
+                } else {
+                    json!({"digest":hash(data),"omitted":true})
+                };
+                let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap());
+                steps.push(json!({"batch":batch,"route":route,"role":job["role"],"lens":job["lens"],"task":job["task"],"data":input,
+                    "input":hash(job),"state":"queued","reused":previous.is_some()}));
+            }
+            Ok(())
+        })?;
+        let mut tasks = stream::iter(jobs.clone().into_iter().zip(cached).enumerate())
+            .map(|(i, (j, cache))| async move {
+                (
+                    i,
+                    attempt(root, id, run, &j, evidence, start + i, cache, slots).await,
+                )
+            })
+            .buffer_unordered(run["parallel"].as_u64().unwrap() as usize);
+        while let Some((i, res)) = tasks.next().await {
+            results[i] = res?
+        }
+        answer = V::Array(results);
+    }
+    bail!("Program exceeded phase limit")
+}
+async fn attempt(
+    root: &Path,
+    id: &str,
+    run: &V,
+    job: &V,
+    evidence: &V,
+    index: usize,
+    cache: Option<V>,
+    slots: &Semaphore,
+) -> Result<V> {
+    let role = job["role"].as_str().context("Expected role")?;
+    let current = read(&db(root)?, id)?;
+    let route = &current["steps"][index]["route"];
+    ensure!(
+        route.is_object()
+            && job["task"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty() && s.len() <= 8192),
+        "Undeclared role or oversized instruction"
+    );
+    let _permit = if cache.is_none() {
+        Some(slots.acquire().await?)
+    } else {
+        None
+    };
+    if let Some(owner) = run["owner"].as_str() {
+        owner_live(root, owner)?;
+    }
+    active(root, id, |v| {
+        if run["fixture"] != true {
+            let cfg = settings(&db(root)?)?;
+            if let Some(alt) = run["switched"][role]["profile"].as_str() {
+                let selected = &cfg["profiles"][run["profile"].as_str().unwrap()];
+                ensure!(
+                    selected["fallback"] == alt
+                        && catalog::resolve(&cfg, alt)?["roles"][role] == *route,
+                    "Fallback revoked"
+                );
+            }
+            let project = if run["target"] == "input" {
+                String::new()
+            } else {
+                review::coordinate(run["target"].as_str().unwrap())?
+                    .0
+                    .to_lowercase()
+            };
+            for a in [
+                &cfg["profiles"][run["profile"].as_str().unwrap()]["allowed"],
+                &cfg["projects"][project]["allowed"],
+            ] {
+                if let Some(list) = a.as_array() {
+                    ensure!(list.contains(&route["provider"]), "Access revoked")
+                }
+            }
+        }
+        v["phase"] = json!(role);
+        v["steps"][index]["state"] = json!("running");
+        v["steps"][index]["started"] = json!(now());
+        Ok(())
+    })?;
+    let mut usage = V::Null;
+    let result = match cache {
+        Some(value) => Ok(value),
+        None => worker::call(root, run, job, evidence, route, &mut usage).await,
+    };
+    let mut value = V::Null;
+    active(root, id, |v| {
+        let s = &mut v["steps"][index];
+        s["finished"] = json!(now());
+        s["usage"] = usage;
+        match result {
+            Ok(output) => {
+                s["state"] = json!("complete");
+                s["output"] = output.clone();
+                value = output
+            }
+            Err(e) => {
+                s["state"] = json!("failed");
+                s["error"] = json!(format!("{e:#}"))
+            }
+        }
+        Ok(())
+    })?;
+    Ok(value)
+}

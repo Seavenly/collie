@@ -7,6 +7,7 @@ use crate::server_id::{local, server_of};
 #[cfg(test)]
 mod attention_tests;
 pub mod task_cleanup;
+mod workflows;
 pub mod usage;
 pub mod health;
 pub mod wait_clock;
@@ -231,6 +232,8 @@ pub struct Agent {
     pub outdated: bool,
     #[serde(default)]
     pub deferred_restart: Option<String>,
+    #[serde(default)]
+    pub workflow: Option<workflows::Progress>,
     #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,

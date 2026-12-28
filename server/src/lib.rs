@@ -31,6 +31,7 @@ mod today;
 mod transcript;
 pub mod usage;
 mod waits;
+mod workflows;
 mod workspace;
 
 use anyhow::{Result, ensure};
@@ -106,6 +107,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
     usage::start(service.clone());
     health::start(service.root.clone(), &service.health, service.push.clone());
     clipboard::start(service.root.clone());
+    workflows::start(service.root.clone());
     waits::start(service.root.clone(), feed.clone(), service.waits.clone());
     Ok(Router::new()
         .route(
@@ -120,6 +122,9 @@ async fn dispatch(
     State((service, feed)): State<(Service, attention::Feed)>,
     request: Request,
 ) -> Result<Response, StatusCode> {
+    if request.method() == Method::POST && request.uri().path() == "/v1/workflows" {
+        return workflows::handle(&service, request).await;
+    }
     if request.method() == Method::POST && request.uri().path() == "/v1/chat/permission" {
         return terminal::hooks::chat_permission::handle(&service, request).await;
     }

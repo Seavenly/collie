@@ -1,0 +1,548 @@
+//! Entry points for launching workflows, editing reusable definitions and browsing results.
+use super::*;
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Page {
+    Run,
+    Library,
+    History,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Target {
+    Practice,
+    Pull,
+    Input,
+}
+impl Dialog {
+    pub(super) fn target(&self) -> &str {
+        match self.mode {
+            Target::Practice => self.sample,
+            Target::Pull => self.repo.text.trim(),
+            Target::Input => "input",
+        }
+    }
+}
+pub(super) fn refresh(s: &mut State, tx: &mut Tx) {
+    if s.workflows.as_ref().unwrap().page == Page::History {
+        activity::search(s, tx, false)
+    } else {
+        list(s, tx)
+    }
+}
+pub(super) fn view(d: &Dialog, size: f32, touch: bool) -> El {
+    let mut tabs = controls::segmented_group("Workflow views");
+    for (page, key, title) in [
+        (Page::Run, "wf-run", "Run"),
+        (Page::Library, "wf-library", "Library"),
+        (Page::History, "wf-history-open", "History"),
+    ] {
+        tabs = tabs.child(controls::segment(
+            "wf-pages",
+            key,
+            title,
+            d.page == page,
+            touch,
+            move |s, tx| {
+                let d = s.workflows.as_mut().unwrap();
+                if d.pending.is_some() || d.page == page {
+                    return;
+                }
+                d.error = None;
+                if page == Page::History {
+                    activity::search(s, tx, false)
+                } else {
+                    d.page = page;
+                    d.history = V::Null;
+                }
+            },
+        ));
+    }
+    let body = match d.page {
+        Page::Run => run(d, size, touch),
+        Page::Library => library(d, size),
+        Page::History => {
+            let body = activity::history(col().w_full().gap(8.), d, size);
+            run_rows(body, d, size, &d.history["matches"], 50)
+        }
+    };
+    col()
+        .w_full()
+        .gap(12.)
+        .child(
+            buttons()
+                .key("wf-navigation")
+                .child(tabs)
+                .children((!d.host.is_empty()).then(|| label(&d.host).wrap())),
+        )
+        .child(body.key(match (d.page, d.mode) {
+            (Page::Run, Target::Practice) => "wf-practice-form",
+            (Page::Run, Target::Pull) => "wf-pull-form",
+            (Page::Run, Target::Input) => "wf-text-form",
+            _ => "wf-page",
+        }))
+}
+fn new_profile(s: &mut State, _: &mut Tx) {
+    let route = json!({"provider":"codex","model":"","effort":"high"});
+    edit(
+        s,
+        json!({
+            "action":"configure","name":"","default":false,
+            "profile":{"allowed":["codex"],"roles":{"reviewer":route,"auditor":route,"critic":route,"verifier":route,"explainer":route},
+            "calls":12,"parallel":3,"seconds":1200}
+        }),
+    )
+}
+fn new_program(s: &mut State, _: &mut Tx) {
+    edit(
+        s,
+        json!({"action":"save","name":"","roles":["reviewer"],
+        "source":"return ctx.agent('reviewer', 'Investigate the focus area', ctx.input.data);"}),
+    )
+}
+fn library(d: &Dialog, h: f32) -> El {
+    let cfg = &d.catalog["config"];
+    let mut body = col().w_full().gap(8.);
+    for (group, action, title) in [
+        ("profiles", "configure", "Execution profiles"),
+        ("programs", "save", "Programs"),
+    ] {
+        let profile = group == "profiles";
+        if !profile {
+            body = body.child(divider());
+            if d.catalog["dynamic"] != true {
+                return body.child(label("This server supports built-in programs only.").wrap());
+            }
+        }
+        let create = if profile {
+            chrome_button("flow-profile-new", "New profile", false, new_profile)
+        } else {
+            chrome_button("flow-create", "New program", false, new_program)
+        };
+        body = body.child(buttons().child(heading(title).grow(1.)).child(create.h(h)));
+        if !cfg[group].as_object().is_some_and(|m| !m.is_empty()) {
+            body = body.child(
+                label(if profile {
+                    "Assign providers, models, effort and limits for work or personal use."
+                } else {
+                    "Write a program or adapt a template. You can preview it before saving."
+                })
+                .wrap(),
+            )
+        }
+        for (name, v) in cfg[group].as_object().into_iter().flatten() {
+            let q = if action == "save" {
+                json!({"action":action,"name":name,"source":v["source"],"roles":v["roles"],"decisions":v["decisions"],"version":v["version"],"existing":true})
+            } else {
+                json!({"action":action,"name":name,"profile":v,"existing":true,"default":cfg["default"]==*name})
+            };
+
+            let summary = if profile {
+                let mut details = vec![];
+                if cfg["default"] == *name {
+                    details.push("Server default".to_string())
+                }
+                if let Some(parent) = v["extends"].as_str() {
+                    details.push(format!("Inherits {parent}"))
+                }
+                let allowed = v["allowed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| {
+                        if v == "claude" {
+                            "Claude Code"
+                        } else {
+                            "Codex"
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                details.push(format!("Allows {allowed}"));
+                details.push(format!("{} call cap", v["calls"]));
+                if let Some(fallback) = v["fallback"].as_str() {
+                    details.push(format!("Fallback to {fallback}"))
+                }
+                details.join(" · ")
+            } else {
+                let roles = v["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(value)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("v{} · {roles}", v["version"].as_u64().unwrap_or(1))
+            };
+            body = body.child(
+                row()
+                    .key(format!("wf-entry-{group}-{name}"))
+                    .w_full()
+                    .items_center()
+                    .gap(8.)
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .gap(3.)
+                            .child(heading(name))
+                            .child(label(summary).wrap()),
+                    )
+                    .child(controls::icon_button(
+                        &format!("flow-edit-{group}-{name}"),
+                        &format!("Edit {name}"),
+                        ActionIcon::Edit,
+                        h >= 44.,
+                        move |s, _| edit(s, q.clone()),
+                    )),
+            );
+        }
+    }
+    if let Some(templates) = d.catalog["templates"].as_object() {
+        body = body
+            .child(divider())
+            .child(heading("Start from a template"));
+        for (name, t) in templates {
+            let data = json!({"action":"save","name":"","source":t["source"],"roles":t["roles"]});
+            let description = match name.as_str() {
+                "Investigate" => "Review a pull request by subsystem and verify reported issues.",
+                "Perspectives" => "Compare two independent readings of supplied text.",
+                _ => "Start with this program.",
+            };
+            body = body.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(8.)
+                    .child(
+                        chrome_button(&format!("wf-template-{name}"), name, false, move |s, _| {
+                            edit(s, data.clone())
+                        })
+                        .h(h)
+                        .label(format!("Adapt {name}")),
+                    )
+                    .child(label(description).wrap().grow(1.).min_w(0.)),
+            );
+        }
+    }
+    body
+}
+
+impl Dialog {
+    // Display the matching configured default. Keep the request implicit so
+    // the host resolves the current policy and validates it again at approval.
+    fn default_profile(&self) -> Option<(&str, &str)> {
+        let cfg = &self.catalog["config"];
+        if self.mode == Target::Pull
+            && let Some((repo, _)) = self.target().split_once('#')
+            && let Some(name) = cfg["projects"][repo.to_lowercase()]["default"].as_str()
+        {
+            return Some(("Project", name));
+        }
+        cfg["default"].as_str().map(|name| ("Server", name))
+    }
+}
+pub(super) fn profile_choices(d: &Dialog, h: f32, demo: bool) -> El {
+    let cfg = &d.catalog["config"];
+    let mut profiles = buttons();
+    let names: Vec<_> = if demo {
+        vec!["Practice", "Practice-High"]
+    } else {
+        cfg["profiles"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.keys().map(String::as_str))
+            .collect()
+    };
+    if !demo && d.default_profile().is_some() {
+        profiles = profiles.child(
+            chrome_button("flow-default", "Default", d.profile.is_empty(), |s, _| {
+                let d = s.workflows.as_mut().unwrap();
+                d.error = None;
+                d.profile.clear()
+            })
+            .h(h),
+        );
+    }
+    for name in names {
+        let n = name.to_owned();
+        profiles = profiles.child(
+            chrome_button(
+                &format!("flow-profile-{name}"),
+                name,
+                if demo {
+                    d.practice_profile == name
+                } else {
+                    d.profile == name
+                },
+                move |s, _| {
+                    let d = s.workflows.as_mut().unwrap();
+                    d.error = None;
+                    if demo {
+                        d.practice_profile = n.clone()
+                    } else {
+                        d.profile = n.clone()
+                    }
+                },
+            )
+            .h(h),
+        );
+    }
+    profiles
+}
+fn run(d: &Dialog, h: f32, touch: bool) -> El {
+    let mut body = col().gap(9.).w_full();
+    let pending = d.catalog["proposals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| d.owner.as_ref().is_none_or(|owner| p["owner"] == *owner))
+        .collect::<Vec<_>>();
+    if !pending.is_empty() {
+        body = body.child(heading(format!("Awaiting approval · {}", pending.len())));
+        let limit = if d.all_plans { pending.len() } else { 2 };
+        for p in pending.iter().take(limit) {
+            let id = p["id"].clone();
+            let target = match value(&p["target"]) {
+                "input" => "Supplied text",
+                v => v,
+            };
+            let title = format!("{} · {} · {target}", plan::program(p), value(&p["profile"]));
+            body = body.child(
+                chrome_button(&format!("wf-{id}"), &title, false, move |s, tx| {
+                    send(s, tx, json!({"action":"proposal","id":id}))
+                })
+                .h(h)
+                .help(&title),
+            );
+        }
+        if pending.len() > 2 {
+            body = body.child(
+                chrome_button(
+                    "wf-all-plans",
+                    if d.all_plans {
+                        "Show fewer"
+                    } else {
+                        "Show all plans"
+                    },
+                    false,
+                    |s, _| {
+                        let d = s.workflows.as_mut().unwrap();
+                        d.all_plans = !d.all_plans;
+                    },
+                )
+                .h(h),
+            );
+        }
+        body = body.child(divider())
+    }
+    let mut modes = controls::segmented_group("Workflow input");
+    for (mode, key, title) in [
+        (Target::Practice, "wf-practice", "Practice"),
+        (Target::Pull, "wf-pr", "Pull request"),
+        (Target::Input, "wf-text", "Text"),
+    ] {
+        if mode == Target::Input && d.catalog["dynamic"] != true {
+            continue;
+        }
+        modes = modes.child(controls::segment(
+            "wf-targets",
+            key,
+            title,
+            d.mode == mode,
+            touch,
+            move |s, _| {
+                let d = s.workflows.as_mut().unwrap();
+                d.mode = mode;
+                d.error = None;
+            },
+        ));
+    }
+    body = body.child(heading("Target")).child(modes);
+    let demo = d.mode == Target::Practice;
+    let supplied = d.mode == Target::Input;
+    let cfg = &d.catalog["config"];
+    if demo {
+        let mut samples = buttons();
+        for (key, title) in [
+            ("fixture", "With a bug"),
+            ("repaired", "Repaired"),
+            ("clean", "Clean"),
+        ] {
+            samples = samples.child(
+                chrome_button(
+                    &format!("wf-sample-{key}"),
+                    title,
+                    d.sample == key,
+                    move |s, _| s.workflows.as_mut().unwrap().sample = key,
+                )
+                .h(h),
+            );
+        }
+        body = body
+            .child(
+                label("Try Quick review offline with simulated agents. No provider usage.").wrap(),
+            )
+            .child(samples);
+    } else {
+        if !supplied {
+            body = body.child(
+                form_field(&d.repo)
+                    .key("flow-target")
+                    .label("Repository and pull request")
+                    .placeholder("owner/repo#42", color(theme::MUTED))
+                    .h(h.max(34.))
+                    .on_edit(|s: &mut State| &mut s.workflows.as_mut().unwrap().repo),
+            );
+        }
+        body = body.child(heading("Program"));
+        let mut programs = buttons();
+        for name in ["quick", "full"].into_iter().chain(
+            cfg["programs"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.keys().map(String::as_str)),
+        ) {
+            let builtin = matches!(name, "quick" | "full");
+            if builtin && supplied || !builtin && d.catalog["dynamic"] != true {
+                continue;
+            }
+            let n = name.to_owned();
+            programs = programs.child(
+                chrome_button(
+                    &format!("flow-program-{name}"),
+                    match name {
+                        "quick" => "Quick review",
+                        "full" => "Full review",
+                        _ => name,
+                    },
+                    if supplied {
+                        &d.input_program
+                    } else {
+                        &d.program
+                    } == name,
+                    move |s, _| {
+                        let d = s.workflows.as_mut().unwrap();
+                        if supplied {
+                            d.input_program = n.clone()
+                        } else {
+                            d.program = n.clone()
+                        }
+                    },
+                )
+                .h(h),
+            );
+        }
+        if supplied && !cfg["programs"].as_object().is_some_and(|p| !p.is_empty()) {
+            return body
+                .child(
+                    label("Create a program or adapt Perspectives in Library to process text.")
+                        .wrap(),
+                )
+                .child(
+                    buttons().child(
+                        chrome_button("flow-create", "New program", false, new_program).h(h),
+                    ),
+                );
+        }
+        body = body.child(programs).child(
+            form_field(if supplied { &d.input } else { &d.focus })
+                .key("flow-focus")
+                .label(if supplied {
+                    "Input text"
+                } else {
+                    "Review focus"
+                })
+                .placeholder(
+                    if supplied {
+                        "Input text"
+                    } else {
+                        "Optional focus"
+                    },
+                    color(theme::MUTED),
+                )
+                .on_edit(move |s: &mut State| {
+                    let d = s.workflows.as_mut().unwrap();
+                    if supplied { &mut d.input } else { &mut d.focus }
+                }),
+        );
+        if !supplied {
+            body = body.child(
+                buttons().child(
+                    chrome_button("flow-delta", "Since my last review", d.delta, |s, _| {
+                        let d = s.workflows.as_mut().unwrap();
+                        d.delta = !d.delta
+                    })
+                    .h(h),
+                ),
+            )
+        }
+    }
+    body = body.child(heading("Execution profile"));
+    if !demo && !cfg["profiles"].as_object().is_some_and(|p| !p.is_empty()) {
+        return body
+            .child(label("Create an execution profile to use live agents.").wrap())
+            .child(
+                buttons().child(
+                    chrome_button("flow-profile-new", "New profile", false, new_profile).h(h),
+                ),
+            );
+    }
+    body = body.child(profile_choices(d, h, demo));
+    let missing_profile = !demo && d.profile.is_empty() && d.default_profile().is_none();
+    let missing_program = supplied && d.input_program.is_empty();
+    if !demo && d.profile.is_empty() {
+        body = body.child(
+            label(match d.default_profile() {
+                Some((scope, name)) => format!("{scope} default · {name}"),
+                None => "Choose a profile. No default applies to this target.".to_string(),
+            })
+            .key("wf-default-help")
+            .wrap(),
+        );
+    }
+    if missing_program {
+        body = body.child(
+            label("Choose a program for this text.")
+                .key("wf-program-help")
+                .wrap(),
+        )
+    }
+    let waiting = d.pending.is_some();
+    body = body.child(
+        buttons()
+            .child(
+                primary_button("flow-preview", "Preview run", preview)
+                    .disabled(waiting || missing_profile || missing_program)
+                    .h(h),
+            )
+            .children(waiting.then(|| controls::activity_ring(14., color(theme::ACCENT), None))),
+    );
+    if d.catalog["runs"].as_array().is_some_and(|a| !a.is_empty()) {
+        body = body.child(divider()).child(heading("Recent runs"));
+        body = run_rows(body, d, h, &d.catalog["runs"], 3)
+    }
+    body
+}
+fn preview(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_mut().unwrap();
+    let supplied = d.mode == Target::Input;
+    let pull = d.mode == Target::Pull;
+    if pull && (!d.target().contains('#') || !d.target().contains('/')) {
+        d.error = Some("Enter a pull request like owner/repo#42.".into());
+        return;
+    }
+    if supplied && d.input_program.is_empty() {
+        return;
+    }
+    let program = match d.mode {
+        Target::Practice => "quick",
+        Target::Pull => &d.program,
+        Target::Input => &d.input_program,
+    };
+    let profile = if d.mode == Target::Practice {
+        &d.practice_profile
+    } else {
+        &d.profile
+    };
+    let q = json!({"action":"preview","target":d.target(),"program":program,"profile":profile,"focus":if pull{&d.focus.text}else{""},"input":supplied.then_some(&d.input.text),"delta":d.delta && pull,"owner":d.owner});
+    send(s, tx, q)
+}

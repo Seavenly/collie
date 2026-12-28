@@ -19,7 +19,9 @@ use std::{
 
 const INPUT: &str = "compact-terminal-input";
 const LIST: &str = "composer-suggestions";
+const WORKFLOWS: (&str, &str) = ("collie-workflows", "Open Workflows in Collie");
 const CODEX: &[(&str, &str)] = &[
+    WORKFLOWS,
     ("compact", "Summarize this conversation"),
     ("diff", "Show changes in Terminal"),
     ("export", "Save this conversation as Markdown"),
@@ -44,6 +46,7 @@ const CODEX: &[(&str, &str)] = &[
 ];
 const CLAUDE: &[(&str, &str)] = &[
     ("clear", "Start a new conversation"),
+    WORKFLOWS,
     ("compact", "Summarize this conversation"),
     ("context", "Show context usage"),
     ("help", "Open help in Terminal"),
@@ -246,7 +249,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if changed {
         // A late catalog must not change a row the user already navigated to.
-        let matches = ranked(owner.provider, &t, &m.catalog);
+        let mut matches = ranked(owner.provider, &t, &m.catalog);
+        if !s.hq_worker.as_ref().is_some_and(|w| {
+            w.supports_workflows(collie::server_id::server_of(&owner.id))
+        }) {
+            matches.retain(|item| item.name != WORKFLOWS.0 || item.description != WORKFLOWS.1);
+        }
         m.selected = if edited || m.selected == 0 {
             0
         } else {
@@ -287,6 +295,15 @@ fn choose(s: &mut State, tx: &mut Tx, index: usize) -> bool {
     } else {
         &mut s.compact_drafts
     };
+    if t.prefix == '/' && item.name == WORKFLOWS.0 && item.description == WORKFLOWS.1 {
+        let input = draft.get_mut(&owner.target).unwrap();
+        input.set_selection(t.start, t.end);
+        input.insert("");
+        m.dismissed = true;
+        super::draft_changed(s, owner.review, &owner.target);
+        crate::workflows_ui::open_task(s, tx, &owner.id);
+        return true;
+    }
     apply(draft.get_mut(&owner.target).unwrap(), &t, &item.name);
     m.dismissed = true;
     super::draft_changed(s, owner.review, &owner.target);

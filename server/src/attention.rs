@@ -180,6 +180,10 @@ pub async fn upgrade(
         collie_protocol::EPIC_HEADER,
         HeaderValue::from_static(collie_protocol::WORKSPACES_VERSION),
     );
+    response.headers_mut().insert(
+        collie_protocol::WORKFLOWS_HEADER,
+        HeaderValue::from_static("v1"),
+    );
     Ok(response)
 }
 

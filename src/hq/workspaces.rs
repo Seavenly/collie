@@ -13,6 +13,7 @@ use tokio::sync::watch;
 
 #[derive(Default)]
 pub(super) struct Topics {
+    pub(super) workflows: AtomicBool,
     review: Mutex<Topic>,
     today: Mutex<Topic>,
     engineering: Mutex<Topic>,

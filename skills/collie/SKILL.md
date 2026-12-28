@@ -108,3 +108,20 @@ repeating the flag. Keep it around 60 words and skip unchanged updates.
 - Check `collie-hq links` and `collie-hq session ID` before adding missing context. Use `collie-hq link URL --label 'Design'` or `collie-hq link-pr 'owner/repo#42'`. Add `--review` for a review session.
 - For a real dependency use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` and remove it with `collie-hq depends-on SESSION_ID --remove` when unblocked.
 - When intentionally parking a task, use `collie-hq wait-pr 'owner/repo#42' --for merge` or `collie-hq wait --until-cleared 'Waiting for staging'`. Check `show-wait` before changing a wait and use `clear-wait` when it ends.
+
+## Run a Collie workflow
+
+For a Collie workflow or an investigation with independent branches and
+a synthesis step, read `collie-hq workflow skill`
+and list the server's profiles with `collie-hq workflow list`. Preview
+the selected program, pinned scope, routes and call limits before starting.
+Use a fresh preview for each new launch.
+For generated investigations, send a draft with `collie-hq workflow propose`
+and let the user review the plan, adjust its profile and start it in
+Collie. Use the approved run's routes in reports. Never start a proposal
+on their behalf.
+For custom programs, check the run state and any program error before
+summarizing the output. Keep one-off code in the run unless the user wants it saved. Do not change the user's
+provider policy to bypass a failed route. These read-only reviews are
+separate from any personal /review-flow command. An incomplete result or
+disputed finding needs attention. Do not post findings to GitHub.

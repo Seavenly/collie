@@ -44,6 +44,7 @@ tokio-util = { version = "0.7", features = ["io"] }
 clap = { version = "4", features = ["derive"] }
 regex = "1"
 caseless = "0.2"
+rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"

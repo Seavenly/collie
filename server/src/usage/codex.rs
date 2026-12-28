@@ -108,6 +108,7 @@ fn windows(result: &Value) -> Vec<Value> {
                 &values["usedPercent"],
                 &values["resetsAt"],
                 minutes.and_then(|m| m.checked_mul(60)),
+                key == "codex",
             ) {
                 meters.push(meter);
                 if meters.len() == 24 {
@@ -505,8 +506,8 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                json!({"label":"1d","used":100,"duration_seconds":86400,"resets_at":null}),
-                json!({"label":"Model A · 20m","used":12.5,"duration_seconds":1200,"resets_at":null})
+                json!({"label":"1d","used":100,"account_wide":true,"duration_seconds":86400,"resets_at":null}),
+                json!({"label":"Model A · 20m","used":12.5,"account_wide":false,"duration_seconds":1200,"resets_at":null})
             ]
         );
     }

@@ -531,6 +531,24 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     rt.set_font_smoothing(rune::FontSmoothing::Off);
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
+    if demo && std::env::var_os("COLLIE_WORKFLOW_LIVE_PROOF").is_some() {
+        return crate::workflows_ui::live_proof(&mut rt, dir);
+    }
+    if demo && let Ok(source) = std::env::var("COLLIE_WORKFLOW_PROOF") {
+        let cases: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(source)?)?;
+        for (i, case) in cases.into_iter().enumerate() {
+            rt.update(|s, _| crate::workflows_ui::proof(s, case));
+            for width in [1100, 600, 390] {
+                rt.set_viewport((width as f32, 780.), 1.);
+                for _ in 0..4 {
+                    step(&mut rt);
+                }
+                ensure!(rt.find("flow-close").is_some(), "Missing workflow dialog");
+                screenshot(&mut rt, &dir.join(format!("workflow-{i}-{width}.png")))?;
+            }
+        }
+        return Ok(());
+    }
     if demo {
         if std::env::var_os("COLLIE_SCALE_TOUCH_PROOF").is_some() {
             // Android removes display density first, leaving window points.

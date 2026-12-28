@@ -26,11 +26,18 @@ fn seconds(n: &Value) -> Option<i64> {
     n.as_i64().filter(|n| *n > 0)
 }
 
-fn window(label: &str, used: &Value, reset: &Value, duration: Option<i64>) -> Option<Value> {
+fn window(
+    label: &str,
+    used: &Value,
+    reset: &Value,
+    duration: Option<i64>,
+    account_wide: bool,
+) -> Option<Value> {
     if !(0.0..=100.0).contains(&used.as_f64()?) {
         return None;
     }
-    Some(json!({"label":label,"used":used,"resets_at":seconds(reset),"duration_seconds":duration}))
+    Some(json!({"label":label,"used":used,"resets_at":seconds(reset),
+        "duration_seconds":duration,"account_wide":account_wide}))
 }
 
 /// A spend allowance: the meter shows the share used, capped at 100%, and
@@ -201,7 +208,7 @@ impl Claude {
 }
 
 impl Reader {
-    async fn current(
+    pub(crate) async fn current(
         &self,
         root: &std::path::Path,
         force: bool,
@@ -227,6 +234,9 @@ impl Reader {
             .collect();
             let root = root.to_owned();
             let _ = tokio::task::spawn_blocking(move || {
+                if let Err(error) = crate::workflows::record_quota(&root, &fresh) {
+                    eprintln!("Workflow quota cache: {error:#}");
+                }
                 for (provider, account) in fresh {
                     if let Err(error) = history::record(&root, provider, &account) {
                         eprintln!("Usage history: could not record {provider} spend: {error:#}");

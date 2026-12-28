@@ -139,6 +139,7 @@ pub(super) fn program(
                 .arg(thread)
                 .args(flags)
                 .env("COLLIE_HQ_LAUNCH", &stamp);
+            crate::workflows::attach(&mut command, provider, root);
             Some(stamp)
         }
     };

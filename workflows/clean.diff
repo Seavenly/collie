@@ -1,0 +1,6 @@
+diff --git a/access.rs b/access.rs
+--- a/access.rs
++++ b/access.rs
+@@ -1 +1,2 @@
++/// Require a signed-in user.
+ fn allowed(user: Option<User>) -> bool { user.is_some() }

@@ -251,6 +251,43 @@ fn change(
     Ok(())
 }
 
+pub(super) fn workflow_answer(
+    db: &Connection,
+    id: &str,
+    owner: &str,
+    closing: bool,
+) -> Result<Option<bool>> {
+    let row = read(db, id, owner)?;
+    let thread = &row["decision"];
+    let revision = thread["revision"].as_u64().context("Missing revision")?;
+    match thread["state"].as_str() {
+        Some("open" | "follow_up") if closing => {
+            change(db, id, owner, revision, "withdraw", "", &Edits::default())?;
+            Ok(None)
+        }
+        Some("open" | "follow_up") => Ok(None),
+        Some("answered" | "accepted") if !closing => {
+            let text = thread["messages"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|m| m["text"].as_str())
+                .unwrap_or("")
+                .trim();
+            let choice = match text {
+                "A" | "Run verification" | "A=Run verification" | "A - Run verification" => true,
+                "B" | "Skip verification" | "B=Skip verification" | "B - Skip verification" => false,
+                _ => anyhow::bail!("Unrecognized workflow choice. Check the conversation."),
+            };
+            if thread["state"] == "answered" {
+                change(db, id, owner, revision, "ack", "", &Edits::default())?;
+            }
+            Ok(Some(choice))
+        }
+        _ if closing => Ok(None),
+        _ => anyhow::bail!("Verification decision closed"),
+    }
+}
+
 pub(crate) fn submit(db: &Connection, id: &str, data: &Value) -> Result<()> {
     let kind = data["action"].as_str().unwrap_or_default();
     ensure!(

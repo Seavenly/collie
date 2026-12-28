@@ -311,6 +311,23 @@ time.sleep(40)
         assert error.code == 404
     else:
         raise AssertionError("Unauthenticated catalog access")
+    catalog=json.loads(subprocess.check_output([server,"workflow","list","{}"],env=env))
+    if catalog["dynamic"]:
+        route=dict(provider=provider,model="sample",effort="high")
+        profile=dict(allowed=[provider],roles={"reviewer":route},calls=2,seconds=30,parallel=1)
+        def configure(**options):
+            return json.loads(subprocess.check_output(
+                [server, "workflow", "configure", json.dumps(options)], env=env
+            ))["config"]["revision"]
+        revision = configure(name="Demo", profile=profile, default=True)
+        alternate = dict(profile, calls=1, roles={"reviewer": dict(route, effort="low")})
+        configure(name="Alternate", profile=alternate, revision=revision)
+        owner_env=dict(env,REX_SESSION=created["session_id"],REX_BLOCK=created["initial_windows"][0]["block_ids"][0])
+        source="ctx.artifact('scope',ctx.input.data); return 'Ready';"
+        request=dict(program="adhoc",plan="Keep the supplied example as a named artifact and return a confirmation. No workers are needed.",target="input",input="Demo input",roles=["reviewer"],source=source)
+        plan=json.loads(subprocess.check_output([server,"workflow","propose","-"],input=json.dumps(request),text=True,env=owner_env))
+        assert plan["state"]=="awaiting approval"
+        env["COLLIE_CHAT_WORKFLOW_PROOF"]=plan["proposal"]
     env.update(
         COLLIE_HQ_URL=url,
         COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
@@ -320,6 +337,13 @@ time.sleep(40)
     subprocess.run(
         [app, "--proof", str(captures / provider)], env=env, check=True, timeout=45
     )
+    if proposal:=env.get("COLLIE_CHAT_WORKFLOW_PROOF"):
+        run=json.loads(subprocess.check_output([server,"workflow","proposal",json.dumps(dict(id=proposal))],env=owner_env))
+        assert run["state"]=="complete" and run["owner"]==task and run["source"]==source
+        assert run["profile"]=="Alternate" and run["calls"]==1 and not run["steps"]
+        listed = json.loads(subprocess.check_output([server, "workflow", "list"], env=owner_env))
+        assert listed["config"]["profiles"]["Alternate"]["calls"] == 2
+        assert listed["config"]["default"] == "Demo" and len(listed["runs"]) == 1
     assert (root / "sent").read_text() == "Please verify recovery.", (
         "Wrong terminal input"
     )

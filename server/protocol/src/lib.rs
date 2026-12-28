@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// Negotiated separately so attention-only peers can keep using v1.
 pub const WORKSPACES_HEADER: &str = "collie-workspaces";
 pub const WORKSPACES_VERSION: &str = "v1";
+pub const WORKFLOWS_HEADER: &str = "collie-workflows";
 pub const EPIC_HEADER: &str = "collie-epic";
 pub const ENGINEERING_HEADER: &str = "collie-engineering";
 

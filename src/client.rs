@@ -31,6 +31,7 @@ mod theme;
 mod today_ui;
 mod ui;
 mod usage_ui;
+mod workflows_ui;
 mod wait_clock_ui;
 mod wait_editor_ui;
 
@@ -120,6 +121,8 @@ pub struct State {
     chat_transfer: Option<chat::transfer::Transfer>,
     markup: Option<chat::markup::Editor>,
     catch_up: Option<catch_up::Dialog>,
+    flow_watch: workflows_ui::Watch,
+    workflows: Option<workflows_ui::Dialog>,
     usage: Option<usage_ui::Dialog>,
     usage_watch: usage_ui::Watch,
     archive_undo: Option<notifications::ArchiveUndo>,
@@ -1760,6 +1763,8 @@ fn init() -> State {
         chat_transfer: None,
         markup: None,
         catch_up: None,
+        flow_watch: Default::default(),
+        workflows: None,
         usage: None,
         usage_watch: Default::default(),
         archive_undo: None,
@@ -2259,6 +2264,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= chat::markup::poll(s, tx);
     changed |= chat::transfer::poll(s, tx);
     changed |= decisions::poll(s, tx);
+    changed |= workflows_ui::watch(s,tx);
+    changed |= workflows_ui::poll(s, tx);
     changed |= usage_ui::poll(s, tx);
     changed |= usage_ui::watch(s, tx);
     #[cfg(collie_webview)]
@@ -2538,6 +2545,10 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.key == rune::Key::Escape && s.catch_up.is_some() {
         catch_up::close(s, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.workflows.is_some() {
+        workflows_ui::close(s, tx);
         return true;
     }
     if event.key == rune::Key::Escape && s.usage.is_some() {

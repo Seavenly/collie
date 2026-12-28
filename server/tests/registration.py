@@ -239,6 +239,7 @@ def handoffs(home):
         settings.write_text('{"agent_handoffs":true,"enabled":false,"decision_inbox":false}')
         response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
         assert response["hookEventName"] == "SessionStart"
+        assert "collie-hq workflow skill" in response["additionalContext"]
         assert "collie-hq update-task" in response["additionalContext"]
         assert "ask --decision" not in response["additionalContext"]
         assert json.loads(run(provider + "-hook", payload=dict(event, source="compact")))["hookSpecificOutput"] == response

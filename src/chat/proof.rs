@@ -1340,6 +1340,18 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         tx.instant();
     });
     step(rt);
+    rt.ime(rune::Ime::Commit("/collie-workflows".into()));
+    for _ in 0..3 { step(rt); }
+    tap(rt, "completion-0").context("Collie workflow completion")?;
+    wait(rt, crate::workflows_ui::attached).context("Open the task host's workflow catalog")?;
+    ensure!(rt.state.compact_drafts[&target].text.is_empty());
+    ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
+    screenshot(rt, &dir.join("workflow-catalog.png"))?;
+    if std::env::var_os("COLLIE_CHAT_WORKFLOW_PROOF").is_some() {
+        crate::workflows_ui::author_proof(rt,dir)?;
+    }
+    tap(rt, "flow-close")?;
+    tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Inspect this image".into()));
     step(rt);
     tap(rt, "composer-attach-image")?;

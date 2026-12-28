@@ -10,6 +10,7 @@ mod pins;
 pub(crate) use pins::line as title_line;
 mod session;
 mod tasks;
+pub(crate) mod workflow_gate;
 use crate::{database, host, publish, rex};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -28,6 +29,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Preview, launch or inspect a Collie workflow
+    Workflow(crate::workflows::Cli),
+    #[command(hide = true)]
+    WorkflowVm,
+    #[command(hide = true)]
+    WorkflowSupervisor {
+        parent: u32,
+        program: PathBuf,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+    #[command(hide = true)]
+    WorkflowFixture,
     /// Serve the workspace on loopback
     Serve {
         /// Listen on this TCP port, or choose an available port with 0
@@ -292,6 +306,26 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
     let cli = Cli::parse_from(name.into_iter().chain(args));
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     Ok(match cli.action {
+        Action::Workflow(cli) => {
+            cli.run()?;
+            Dispatch::Done
+        }
+        Action::WorkflowSupervisor {
+            parent,
+            program,
+            args,
+        } => {
+            crate::workflows::supervise(parent, program, args)?;
+            Dispatch::Done
+        }
+        Action::WorkflowVm => {
+            crate::workflows::vm()?;
+            Dispatch::Done
+        }
+        Action::WorkflowFixture => {
+            crate::workflows::fixture()?;
+            Dispatch::Done
+        }
         Action::Serve { port } => Dispatch::Serve(port),
         #[cfg(target_os = "linux")]
         Action::Adopt { dry_run } => {
@@ -475,7 +509,7 @@ async fn execute(action: Action) -> Result<()> {
     Ok(())
 }
 
-fn active_agent(db: &Connection, session: &str, block: &str) -> Result<Option<String>> {
+pub(crate) fn active_agent(db: &Connection, session: &str, block: &str) -> Result<Option<String>> {
     Ok(db
         .query_row(
             "SELECT id FROM agent_sessions WHERE session=? AND block=? AND archived_at IS NULL

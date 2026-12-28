@@ -3051,3 +3051,115 @@ since. The Epic list names each epic by its Jira summary, unless its run names i
 ```sh
 python3 scripts/test-epic.py ./target/debug/collie artifacts/epic
 ```
+
+## Workflows
+
+Open **Workflows** in the Command palette or Review, or choose
+`/collie-workflows` in Collie Chat. Under **Run**, select **Practice** and
+**With a bug** for an offline Quick review. The simulated reviewer and auditor check a
+deliberately broken access check. Try **Repaired** or **Clean** as controls.
+The dialog can close while the server continues. Reopen a recent run to
+inspect its steps, pinned lines, coverage, disputed findings and local report.
+
+For live work, open **Library** and create a named execution profile on the task host. Enter
+the exact installed CLI provider, model ID and effort for each role. Copy
+the reviewer settings to all roles, then change individual roles as needed.
+**Limits** sets call caps, concurrency and time. **Overrides** controls
+fallback and per-phase changes. **Defaults** assigns a host or repository
+default. Changing the profile name saves a copy.
+A work profile can keep every call on Codex while a personal profile can
+use Claude Code for review and Codex for audit. A profile uses the host's
+existing CLI login. Choosing it leaves the interactive session unchanged.
+Set a server default or assign a repository default and its provider
+allowlist. An explicit profile still has to satisfy that project's policy.
+To share model choices, select a parent profile and choose **Inherit** on
+each role that should follow it. Each child keeps its own provider rules
+and limits. Preview shows the planned split by provider. A delta review
+requires a prior head in the current history and pins it before launch.
+
+In **Run**, select **Pull request** and enter `owner/repo#42` with GitHub CLI access on that host. Review the
+resolved routes and limits before starting. Quick uses two calls. Full
+uses eleven, including five parallel review lenses, a behavior ledger,
+critique, verification, audit and a checked explanation. Limits cap total calls, calls by provider,
+parallelism and time. Expand a step for reported input and output tokens. They do not guarantee a spending or token budget.
+The providers receive PR evidence including comments and rules. Reports
+remain on the host. No workflow submits a GitHub review or pending draft.
+
+For assistant-driven work, use the embedded instructions and command API.
+
+```sh
+collie-hq workflow skill
+collie-hq workflow list
+collie-hq workflow preview '{"program":"quick","target":"fixture"}'
+```
+
+Custom programs use JavaScript function bodies with a bounded Rust host
+API. Saving or previewing checks syntax without running the program.
+Return a JSON value directly. Use `ctx.parallel` to run independent jobs.
+A Promise or a missing return fails the run.
+See [the workflow skill](skills/workflow/SKILL.md) and the
+[branching example](workflows/investigate.js). Select **Text** and a saved program to
+supply text without a GitHub request. The CLI target for this is `input`.
+**New program** lets you preview a draft once without naming it. A live
+profile is required even if you opened the editor from practice. Save the
+source from an inspected run to reuse it. **Revision history** loads the
+current version or one of eight previous versions into the editor. Saving
+creates another version. Deleting the program removes its history.
+Generated programs require a supported Linux server with seccomp and
+close_range. No Node installation, global plugin or dotfile changes are
+required. Codex uses Collie's hook guidance and command entry. Claude
+Code also gets a launch-scoped plugin when available.
+
+In a managed Claude Code or Codex conversation, ask for a read-only
+investigation with independent questions and a synthesis. The embedded
+skill tells the agent how to collect bounded input, adapt the **Perspectives**
+or **Investigate** template and submit a draft. Open **Review workflow plan**
+from Chat, check the code, providers, evidence and limits, then start it
+or dismiss it. Select another execution profile to see its routes before
+approval. The program, evidence and 15-minute approval deadline stay
+fixed. Once started, a proposal links to its run until that run expires. The task opens the
+live inspector and the terminal icon returns to the task. Completion
+notices open the result. The client can catch up after a brief disconnect
+from the same server. After restarting the client, check History.
+
+**History** finds retained runs by PR, program, profile, ID or
+commit. Filter by state and open **Profile usage** to see recorded calls
+and tokens over the last 30 days. Missing usage is counted separately.
+**Check account limits** reads Collie's provider meters. Quota fallback is
+off by default. Choose a second profile to use its routes when an
+account-wide meter observed within five minutes shows 100% usage.
+A model-specific meter or monthly spend limit cannot trigger a switch. The original preset's provider rules,
+project restrictions and call limits still apply. A route change needs
+a fresh preview. A worker failure never triggers a second provider call.
+Phase overrides apply to a role in a numbered batch and can change model
+and effort. Fallback uses the alternate route's model and effort.
+
+For a second opinion, open a finished built-in review and select another
+profile under **Preview another review on this evidence**. Check which
+providers will receive the saved evidence. Starting a comparison incurs
+new calls. **Compare results** groups findings by file and changed line,
+including disputed items, audit decisions, coverage gaps, time and token
+counts. Review the text before deciding whether two findings agree.
+Rerunning a comparison uses the original evidence. If a saved program
+has changed, the result offers the recorded source as a one-off run
+alongside the latest library version when it is still available.
+Freshness is checked separately. Runs predating retained snapshots need
+a new baseline.
+
+For a first comparison with an existing review process, use a PR with
+known outcomes and record the commit, scope and focus before looking at
+the results. Start with an explicitly selected profile and leave fallback
+off. Check the preview against the provider access and call budget for
+that host. Compare findings by the issue they describe, then check each
+claim against the pinned lines. Record false positives, missed issues,
+contested items and coverage gaps separately. Two findings on one line
+can describe different problems. A changed PR or incomplete review calls
+for a fresh baseline before comparing quality.
+
+The server stores profiles, source, bounded evidence and results in
+`workflows.sqlite3` beside its attention database. Treat that directory
+as private. Terminal runs expire after 30 days on subsequent admission.
+Creating `workflows.disabled` in the server state directory blocks new
+previews and starts. Inspect and cancel existing runs before downgrading.
+A restart marks interrupted work for explicit retry. Existing Review
+actions remain available independently.

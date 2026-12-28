@@ -1,0 +1,963 @@
+//! Host-owned, read-only workflow runs. Admission and cancellation are serialized
+//! by SQLite across the server and local CLI. A client never owns a worker.
+mod catalog;
+mod engine;
+mod routing;
+pub(crate) use routing::record_quota;
+mod evaluation;
+mod library;
+mod proposals;
+mod review;
+mod script;
+mod worker;
+use crate::{Service, host, snapshot};
+use anyhow::{Context, Result, bail, ensure};
+use axum::{
+    Json,
+    extract::Request,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value as V, json};
+use sha2::{Digest, Sha256};
+use std::{fs, io::Read, path::Path, time::Duration};
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+fn hash(v: &V) -> String {
+    format!("{:x}", Sha256::digest(v.to_string()))
+}
+fn valid(s: &str) -> bool {
+    (1..=96).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+fn db(root: &Path) -> Result<Connection> {
+    let db = Connection::open(root.join("workflows.sqlite3"))?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    Ok(db)
+}
+fn initialize(root: &Path) -> Result<()> {
+    let c = db(root)?;
+    let version: i32 = c.query_row("pragma user_version", [], |r| r.get(0))?;
+    ensure!(version <= 1, "Unsupported workflow store");
+    c.execute_batch("BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, request TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS run_queue ON runs(state,updated);
+    CREATE INDEX IF NOT EXISTS run_recent ON runs(state IN ('running','queued','cancelling'),updated)
+        WHERE state!='invalid';
+    CREATE TABLE IF NOT EXISTS previews(receipt TEXT PRIMARY KEY, pin TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS program_history(name TEXT NOT NULL,body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS program_names ON program_history(name);
+    CREATE TABLE IF NOT EXISTS workflow_evidence(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS workflow_quota(provider TEXT PRIMARY KEY,checked INTEGER,body TEXT);
+    CREATE TABLE IF NOT EXISTS workflow_proposals(id TEXT PRIMARY KEY,owner TEXT,expires INTEGER,body TEXT,run TEXT);
+    CREATE INDEX IF NOT EXISTS proposal_expiry ON workflow_proposals(expires) WHERE run IS NULL;
+    CREATE INDEX IF NOT EXISTS proposal_run ON workflow_proposals(run) WHERE run IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS workflow_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,body TEXT);
+    INSERT OR IGNORE INTO settings(id,body) VALUES('event_stream',lower(hex(randomblob(16))));
+    PRAGMA user_version=1; COMMIT;")?;
+    Ok(())
+}
+fn settings(c: &Connection) -> Result<V> {
+    let data: Option<String> = c
+        .query_row("SELECT body FROM settings WHERE id='config'", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(serde_json::from_str(data.as_deref().unwrap_or(
+        r#"{"profiles":{},"projects":{},"programs":{}}"#,
+    ))?)
+}
+const ROLES: [&str; 5] = ["reviewer", "auditor", "critic", "verifier", "explainer"];
+fn validate_profile(p: &V) -> Result<()> {
+    ensure!(
+        p["roles"].as_object().is_some_and(|o| !o.is_empty()),
+        "Missing routes"
+    );
+    ensure!(
+        p["allowed"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(|v| v == "codex" || v == "claude")),
+        "Invalid provider policy"
+    );
+    for (role, route) in p["roles"].as_object().context("Missing roles")? {
+        ensure!(ROLES.contains(&role.as_str()), "Unknown role");
+        let provider = route["provider"].as_str().context("Missing provider")?;
+        ensure!(
+            matches!(provider, "codex" | "claude")
+                && p["allowed"]
+                    .as_array()
+                    .is_some_and(|a| a.contains(&route["provider"])),
+            "Provider denied by profile"
+        );
+        ensure!(
+            route["model"]
+                .as_str()
+                .is_some_and(|m| valid(m) && !m.starts_with('-')),
+            "Invalid model"
+        );
+        let e = route["effort"].as_str().unwrap_or("");
+        ensure!(
+            matches!(e, "low" | "medium" | "high" | "xhigh") || provider == "claude" && e == "max",
+            "Invalid effort"
+        );
+    }
+    if !p["provider_calls"].is_null() {
+        let caps = p["provider_calls"]
+            .as_object()
+            .context("Invalid provider limits")?;
+        ensure!(
+            caps.iter()
+                .all(|(k, v)| matches!(k.as_str(), "claude" | "codex")
+                    && v.as_u64().is_some_and(|n| n <= 32)),
+            "Invalid provider limit"
+        );
+    }
+    for (key, limit) in [("calls", 32), ("parallel", 6), ("seconds", 3600)] {
+        ensure!(
+            p[key].as_u64().is_some_and(|n| n > 0 && n <= limit),
+            "Invalid {key} limit"
+        );
+    }
+    Ok(())
+}
+fn profile(name: &str) -> V {
+    let r = json!({"provider":"codex","model":if name=="Practice"{"fixture-small"}else{"fixture-large"},"effort":if name=="Practice"{"low"}else{"high"}});
+    json!({"allowed":["codex"],"roles":{"reviewer":r,"auditor":r},"calls":2,"parallel":1,"seconds":30})
+}
+fn definition(source: &str) -> String {
+    hash(&json!([
+        source,
+        1,
+        include_str!("../../workflows/review.md")
+    ]))
+}
+fn validate_program(q: &V) -> Result<()> {
+    ensure!(
+        q["source"]
+            .as_str()
+            .is_some_and(|s| (1..=32768).contains(&s.len())),
+        "Invalid script"
+    );
+    ensure!(
+        q["roles"].as_array().is_some_and(|a| !a.is_empty()
+            && a.len() <= 5
+            && a.iter().all(|v| ROLES.contains(&v.as_str().unwrap_or("")))),
+        "Invalid roles"
+    );
+    ensure!(
+        q["decisions"] != true || q["roles"].as_array().unwrap().contains(&json!("verifier")),
+        "Declare a verifier for verification decisions"
+    );
+    Ok(())
+}
+fn routed(c: &Connection, cfg: &V, q: &V) -> Result<V> {
+    let mut cfg = cfg.clone();
+    cfg["quota"] = routing::quota(c)?;
+    plan(&cfg, q)
+}
+fn plan(config: &V, q: &V) -> Result<V> {
+    let name = q["program"].as_str().unwrap_or("quick");
+    let target = q["target"].as_str().unwrap_or("fixture");
+    let demo = matches!(target, "fixture" | "repaired" | "clean");
+    let custom = if name == "adhoc" {
+        validate_program(q)?;
+        q
+    } else {
+        &config["programs"][name]
+    };
+    let supplied = target == "input";
+    ensure!(
+        !supplied || !matches!(name, "quick" | "full") && !q["input"].is_null(),
+        "Select a custom program and supply input"
+    );
+    ensure!(
+        !(demo || supplied) || q["delta"] != true,
+        "Delta requires a pull request"
+    );
+    let source = match name {
+        "quick" => include_str!("../../workflows/quick.js"),
+        "full" => include_str!("../../workflows/full.js"),
+        _ => custom["source"].as_str().context("Unknown workflow")?,
+    };
+    ensure!(
+        !demo || name == "quick",
+        "Practice supports Quick Review only"
+    );
+    let project = if demo || supplied {
+        ""
+    } else {
+        review::coordinate(target)?.0
+    };
+    let policy = &config["projects"][project.to_lowercase()];
+    let selected = q["profile"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| demo.then_some("Practice"))
+        .or_else(|| policy["default"].as_str())
+        .or_else(|| config["default"].as_str())
+        .unwrap_or(if demo { "Practice" } else { "" });
+    let p = if demo {
+        ensure!(
+            matches!(selected, "Practice" | "Practice-High"),
+            "Select a practice profile"
+        );
+        profile(selected)
+    } else {
+        catalog::resolve(config, selected).context("Choose a configured workflow profile")?
+    };
+    validate_profile(&p).context("Choose a configured workflow profile")?;
+    let roles = match name {
+        "quick" => json!(["reviewer", "auditor"]),
+        "full" => json!(ROLES),
+        _ => custom["roles"].clone(),
+    };
+    let roles = roles.as_array().context("Missing roles")?;
+    ensure!(!roles.is_empty() && roles.len() <= 5, "Declare 1-5 roles");
+    let mut routes = json!({});
+    let mut switched = json!({});
+    for r in roles {
+        let key = r.as_str().context("Expected role name")?;
+        let route = &p["roles"][key];
+        ensure!(!route.is_null(), "No route for {key}");
+        let alternate;
+        let route = if let Some(name) = p["fallback"].as_str()
+            && routing::exhausted(config, route)
+        {
+            alternate = catalog::resolve(config, name)?;
+            let replacement = &alternate["roles"][key];
+            ensure!(
+                replacement.is_object()
+                    && replacement["provider"] != route["provider"]
+                    && p["allowed"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&replacement["provider"])
+                    && !routing::exhausted(config, replacement),
+                "No permitted fallback for {key}"
+            );
+            switched[key] = json!({"from":route["provider"],"profile":name});
+            replacement
+        } else {
+            route
+        };
+        if let Some(allowed) = policy["allowed"].as_array() {
+            ensure!(
+                allowed.contains(&route["provider"]),
+                "Project denies {key} provider"
+            )
+        }
+        routes[key] = route.clone();
+    }
+    let distinct = routes["reviewer"].is_object()
+        && routes["auditor"].is_object()
+        && routes["reviewer"]["provider"] != routes["auditor"]["provider"];
+    ensure!(
+        p["require_diversity"] != true || routes["auditor"].is_null() || distinct,
+        "A different audit provider is required"
+    );
+    ensure!(
+        p["calls"].as_u64().unwrap()
+            >= match name {
+                "quick" => 2,
+                "full" => 11,
+                _ => 1,
+            },
+        "Insufficient call allowance"
+    );
+    ensure!(
+        q["focus"].as_str().unwrap_or("").len() <= 4096,
+        "Focus too long"
+    );
+    let mut run = json!({
+        "owner":q["owner"].as_str(),
+        "settings_revision":config["revision"],"program":name,"target":target,"profile":selected,
+        "routes":routes,"definition":definition(source),"source":source,"fixture":demo,
+        "focus":q["focus"].as_str().unwrap_or(""),"calls":p["calls"],
+        "parallel":p["parallel"],"seconds":p["seconds"],"diverse":distinct,"delta":q["delta"]==true,"version":1});
+    run["switched"] = switched;
+    run["phases"] = p["phases"].clone();
+    for field in ["proposal", "evaluate", "retry_of", "owner"] {
+        ensure!(
+            q[field].is_null() || q[field].as_str().is_some_and(valid),
+            "Invalid {field} identifier"
+        );
+    }
+    run["evaluate"] = q["evaluate"].clone();
+    run["proposal"] = q["proposal"].clone();
+    if let Some(plan) = q["plan"].as_str() {
+        ensure!(plan.len() <= 2048, "Plan description too long");
+        run["plan"] = json!(plan);
+    }
+    run["provider_calls"] = json!({});
+    let mut planned = std::collections::BTreeMap::<&str, u64>::new();
+    for (role, route) in routes.as_object().unwrap() {
+        let count = match (name, role.as_str()) {
+            ("quick", _) => 1,
+            ("full", "reviewer") => 5,
+            ("full", "verifier" | "explainer") => 2,
+            ("full", _) => 1,
+            _ => continue,
+        };
+        *planned
+            .entry(route["provider"].as_str().context("Missing provider")?)
+            .or_default() += count;
+    }
+    for (provider, cap) in p["provider_calls"].as_object().into_iter().flatten() {
+        let limit = cap.as_u64().unwrap().min(p["calls"].as_u64().unwrap());
+        ensure!(
+            limit >= planned.get(provider.as_str()).copied().unwrap_or_default(),
+            "Insufficient {provider} call allowance"
+        );
+        run["provider_calls"][provider] = json!(limit);
+    }
+    run["planned"] = json!(planned);
+    let custom_program = !matches!(name, "quick" | "full");
+    ensure!(
+        !custom_program
+            || cfg!(all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )),
+        "Dynamic workflows unavailable here"
+    );
+    run["selection"] = json!(if q["profile"].as_str().is_some_and(|s| !s.is_empty()) {
+        "Explicit"
+    } else if demo {
+        "Practice"
+    } else if policy["default"].is_string() {
+        "Project default"
+    } else {
+        "Host default"
+    });
+    run["retry_of"] = q["retry_of"].clone();
+    run["reuse"] = json!(q["reuse"] == true);
+    ensure!(
+        run["reuse"] != true || !custom_program && q["retry_of"].is_string(),
+        "Reuse requires a prior built-in review"
+    );
+    run["decisions"] = json!(custom_program && custom["decisions"] == true);
+    ensure!(
+        run["decisions"] != true || run["owner"].is_string(),
+        "Open from a tracked conversation to use decisions"
+    );
+    run["program_version"] = if name == "adhoc" {
+        V::Null
+    } else {
+        custom["version"].clone()
+    };
+    run["expected_calls"] = match name {
+        "quick" => json!(2),
+        "full" => json!(11),
+        _ => V::Null,
+    };
+    run["input"] = q["input"].clone();
+    run["roles"] = json!(roles);
+    ensure!(
+        run["input"].to_string().len() <= 8192,
+        "Program input too large"
+    );
+    let mut approval = run.clone();
+    // Native clients echo the resolved profile even when using a default.
+    approval.as_object_mut().unwrap().remove("selection");
+    run["receipt"] = json!(hash(&approval));
+    Ok(run)
+}
+fn read(c: &Connection, id: &str) -> Result<V> {
+    let raw: String = c
+        .query_row("SELECT body FROM runs WHERE id=?", [id], |r| r.get(0))
+        .context("Unknown run")?;
+    Ok(serde_json::from_str(&raw)?)
+}
+fn within_depth(v: &V, depth: usize) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    match v {
+        V::Array(a) => a.iter().all(|v| within_depth(v, depth - 1)),
+        V::Object(o) => o.values().all(|v| within_depth(v, depth - 1)),
+        _ => true,
+    }
+}
+fn write(c: &Connection, run: &mut V) -> Result<()> {
+    run["revision"] = json!(run["revision"].as_u64().unwrap_or(0) + 1);
+    ensure!(within_depth(run, 64), "Run exceeds nesting limit");
+    let body = run.to_string();
+    ensure!(body.len() <= 2800000, "Run exceeds storage limit");
+    c.execute(
+        "UPDATE runs SET state=?,updated=?,body=? WHERE id=?",
+        params![run["state"].as_str(), now(), body, run["id"].as_str()],
+    )?;
+    if matches!(
+        run["state"].as_str(),
+        Some("complete" | "failed" | "cancelled" | "incomplete" | "interrupted")
+    ) {
+        library::finished(c, run)?;
+    }
+    Ok(())
+}
+/// Attach bounded progress only. Keep source, model outputs, input and even
+/// script-defined phase names out of the shared attention snapshot.
+pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
+    let c = Connection::open_with_flags(
+        root.join("workflows.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    c.busy_timeout(Duration::from_millis(20))?;
+    let mut stmt=c.prepare("SELECT json_extract(body,'$.owner'), json_extract(body,'$.program'),state, (SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='complete'),id,json_array_length(body,'$.steps'),(SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='running'),json_extract(body,'$.phase')='Waiting for verification choice' FROM runs WHERE json_valid(body) AND state IN ('running','queued','cancelling') ORDER BY state='running' DESC,rowid LIMIT 8")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let Some(id) = row.get::<_, Option<String>>(0)? else {
+            continue;
+        };
+        if let Some(agent) = snapshot["agents"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|v| v["id"] == id)
+        {
+            if agent["workflow"].is_null() {
+                let program: String = row.get(1)?;
+                let state: String = row.get(2)?;
+                let n: u32 = row.get(3)?;
+                let total: u32 = row.get(5)?;
+                let active: u32 = row.get(6)?;
+                let waiting = row.get::<_, Option<bool>>(7)?.unwrap_or_default();
+                agent["workflow"] = json!({"id":row.get::<_,String>(4)?,"title":if waiting{format!("{program} · awaiting verification")}else if total==0 || state!="running" {format!("{program} · {state}")} else {format!("{program} · {n}/{total} complete · {active} active")},"count":1});
+            } else {
+                agent["workflow"]["count"] =
+                    json!(agent["workflow"]["count"].as_u64().unwrap_or(1) + 1);
+            }
+        }
+    }
+    proposals::pending(&c, snapshot)?;
+    Ok(())
+}
+fn owner_live(root: &Path, owner: &str) -> Result<()> {
+    let c = crate::database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let (session, block): (String, String) = c.query_row(
+        "SELECT session,block FROM agent_sessions WHERE id=? AND archived_at IS NULL",
+        [owner],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    ensure!(
+        crate::terminal::active_agent(&c, &session, &block)?.as_deref() == Some(owner),
+        "Conversation changed. Reopen Workflows."
+    );
+    Ok(())
+}
+fn verify_providers(draft: &V) -> Result<()> {
+    if draft["fixture"] == true {
+        return Ok(());
+    }
+    for route in draft["routes"]
+        .as_object()
+        .context("Missing routes")?
+        .values()
+    {
+        let provider = route["provider"].as_str().context("Missing provider")?;
+        ensure!(
+            host::executable(provider).is_some(),
+            "{provider} is unavailable on this host"
+        );
+    }
+    Ok(())
+}
+
+fn seal(c: &Connection, draft: &mut V, pin: &V, expires: i64) -> Result<()> {
+    // Each preview has its own lifetime. Returning to a previous profile
+    // must not reactivate a receipt held by a different client.
+    let stored = json!({"approval": draft["receipt"], "pin":pin});
+    draft["receipt"] = json!(uuid::Uuid::new_v4().to_string());
+    draft["valid_for"] = json!((expires - now()).max(0));
+    draft["pin"] = pin.clone();
+    draft["expires"] = json!(expires);
+    draft["quota"] = routing::quota(c)?;
+    c.execute("DELETE FROM previews WHERE expires<=?", [now()])?;
+    c.execute(
+        "INSERT INTO previews(receipt,pin,expires) VALUES(?,?,?)",
+        params![draft["receipt"].as_str(), stored.to_string(), expires],
+    )?;
+    Ok(())
+}
+
+fn command(root: &Path, mut q: V) -> Result<V> {
+    let mut c = db(root)?;
+    ensure!(within_depth(&q, 32), "Request exceeds nesting limit");
+    if q["action"] == "proposal" {
+        return proposals::open(&c, q["id"].as_str().context("Missing proposal")?);
+    }
+    if q["action"] == "propose" {
+        ensure!(
+            q["owner"].is_string(),
+            "Propose from a tracked conversation"
+        );
+        q["proposal"] = json!(format!("proposal-{}", uuid::Uuid::new_v4()));
+    }
+    let action = q["action"].as_str().context("Missing action")?;
+    let id = q["id"].as_str().unwrap_or("");
+    if matches!(action, "preview" | "propose" | "reroute" | "start") {
+        ensure!(
+            !root.join("workflows.disabled").exists(),
+            "New workflow runs disabled on this host"
+        );
+    }
+    match action {
+        "compare" => {
+            return evaluation::compare(&c, id, q["other"].as_str().context("Missing comparison")?);
+        }
+        "events" | "search" => return library::browse(&c, &q),
+        "dismiss" => {
+            proposals::dismiss(&c, id)?;
+            return library::recent(&c);
+        }
+        _ => (),
+    }
+    if action == "list" {
+        return library::recent(&c);
+    }
+    if action == "history" {
+        return catalog::history(&c, q["name"].as_str().context("Missing name")?);
+    }
+    if action == "inspect" {
+        if let Some(since) = q["since"].as_u64()
+            && c.query_row(
+                "SELECT json_extract(body,'$.revision')=? FROM runs WHERE id=?",
+                params![since, id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Ok(json!({"id":id,"unchanged":true}));
+        }
+        return read(&c, id);
+    }
+    // Resolve the revision before taking the writer lock. Only the server
+    // can supply a live snapshot. The start request echoes its short-lived receipt.
+    if matches!(action, "preview" | "propose" | "start")
+        && let Some(owner) = q["owner"].as_str()
+    {
+        owner_live(root, owner)?;
+    }
+    if action == "preview" {
+        ensure!(
+            q["proposal"].is_null(),
+            "Use the proposal to change its execution profile."
+        );
+    }
+    if action == "save" {
+        validate_program(&q)?;
+        script::check(root, q["source"].as_str().unwrap())?;
+    }
+    let mut pin = V::Null;
+    if matches!(action, "preview" | "propose") {
+        let draft = routed(&c, &settings(&c)?, &q)?;
+        if !matches!(draft["program"].as_str(), Some("quick" | "full")) {
+            script::check(root, draft["source"].as_str().context("Missing program")?)?;
+        }
+        if draft["fixture"] != true {
+            verify_providers(&draft)?;
+            let target = draft["target"].as_str().unwrap();
+            if let Some(snapshot) = evaluation::original(&c, &draft)? {
+                pin = snapshot["pin"].clone();
+                pin["digest"] = snapshot["digest"].clone();
+            } else if target != "input" {
+                pin = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?
+                    .block_on(review::pin(target, draft["delta"] == true))?;
+            }
+        }
+    }
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut cfg = settings(&tx)?;
+    let out = match action {
+        "reroute" => proposals::reroute(root, &tx, &q)?,
+        "preview" | "propose" => {
+            let mut draft = routed(&tx, &cfg, &q)?;
+            if draft["fixture"] == true
+                && let Some(snapshot) = evaluation::original(&tx, &draft)?
+            {
+                pin = json!({"digest":snapshot["digest"]});
+            }
+            verify_providers(&draft)?;
+            seal(&tx, &mut draft, &pin, now() + proposals::LIFETIME)?;
+            if action == "propose" {
+                proposals::stage(&tx, &draft)?
+            } else {
+                draft
+            }
+        }
+        "configure" | "save" | "delete" => {
+            let name = q["name"]
+                .as_str()
+                .filter(|s| valid(s))
+                .context("Invalid name")?;
+            ensure!(
+                !matches!(
+                    name,
+                    "quick" | "full" | "adhoc" | "Practice" | "Practice-High"
+                ),
+                "Reserved name"
+            );
+            ensure!(
+                q["revision"] == cfg["revision"],
+                "Settings changed. Refresh first."
+            );
+            if action == "configure" {
+                catalog::configure(&mut cfg, &q, name)?;
+            } else {
+                catalog::change_program(&tx, &mut cfg, &q, name)?;
+            }
+            cfg["revision"] = json!(cfg["revision"].as_u64().unwrap_or(0) + 1);
+            ensure!(cfg.to_string().len() < 262144, "Settings too large");
+            tx.execute(
+                "INSERT OR REPLACE INTO settings VALUES('config',?)",
+                [cfg.to_string()],
+            )?;
+            library::recent(&tx)?
+        }
+        "start" => {
+            let key = q["key"]
+                .as_str()
+                .filter(|s| valid(s))
+                .context("Invalid request key")?;
+            let fingerprint = hash(&q);
+            if let Some((old, f)) = tx
+                .query_row(
+                    "SELECT id,fingerprint FROM runs WHERE request=?",
+                    [key],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?
+            {
+                ensure!(fingerprint == f, "Request key already used");
+                read(&tx, &old)?
+            } else {
+                let mut run = routed(&tx, &cfg, &q)?;
+                let stored: String = tx
+                    .query_row(
+                        "SELECT pin FROM previews WHERE receipt=? AND expires>?",
+                        params![q["receipt"].as_str(), now()],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .context("Preview expired. Preview again.")?;
+                let stored: V = serde_json::from_str(&stored)?;
+                if let Some(approval) = stored.get("approval") {
+                    ensure!(approval == &run["receipt"], "Refresh the execution preview");
+                    run["pin"] = stored["pin"].clone();
+                } else {
+                    // Hosts may restart while a pre-upgrade preview is still open.
+                    ensure!(
+                        q["receipt"] == hash(&json!([run["receipt"], stored])),
+                        "Refresh the execution preview"
+                    );
+                    run["pin"] = stored;
+                }
+                run["receipt"] = q["receipt"].clone();
+                // Retries with the original key have already returned above.
+                // Any later failure rolls back consumption with the run insert.
+                tx.execute(
+                    "DELETE FROM previews WHERE receipt=?",
+                    [q["receipt"].as_str()],
+                )?;
+                let count: i64 = tx.query_row(
+                    "SELECT count(*) FROM runs WHERE state IN ('running','queued','cancelling')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                ensure!(count < 8, "Queue full");
+                run["id"] = json!(uuid::Uuid::new_v4().to_string());
+                proposals::claim(&tx, &run)?;
+                run["state"] = json!("queued");
+                run["created"] = json!(now());
+                run["steps"] = json!([]);
+                run["revision"] = json!(1);
+                if let Some(old) = q["retry_of"].as_str() {
+                    let prior = read(&tx, old)?;
+                    ensure!(
+                        prior["target"] == run["target"] && prior["program"] == run["program"],
+                        "Different rerun target"
+                    );
+                    if run["reuse"] == true {
+                        ensure!(
+                            matches!(
+                                prior["state"].as_str(),
+                                Some("failed" | "incomplete" | "interrupted")
+                            ),
+                            "Only failed or incomplete reviews can reuse steps"
+                        );
+                    }
+                }
+                tx.execute(
+                    "INSERT INTO runs VALUES(?,?,?,'queued',?,?)",
+                    params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
+                )?;
+                tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')",[now()-30*86400])?;
+                tx.execute("DELETE FROM workflow_proposals WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=workflow_proposals.run)",[])?;
+                for table in ["workflow_evidence", "workflow_events"] {
+                    tx.execute(
+                        &format!("DELETE FROM {table} WHERE id NOT IN (SELECT id FROM runs)"),
+                        [],
+                    )?;
+                }
+                run
+            }
+        }
+        "cancel" => {
+            let mut run = read(&tx, id)?;
+            if matches!(run["state"].as_str(), Some("queued" | "running")) {
+                run["state"] = json!(if run["state"] == "queued" {
+                    "cancelled"
+                } else {
+                    "cancelling"
+                });
+                if run["state"] == "cancelled" {
+                    run["finished"] = json!(now());
+                }
+                write(&tx, &mut run)?;
+            }
+            run
+        }
+        _ => bail!("Unknown workflow action"),
+    };
+    tx.commit()?;
+    Ok(out)
+}
+
+pub(crate) fn attach(command: &mut std::process::Command, provider: &str, root: &Path) {
+    if provider == "claude" && root.join("workflows.sqlite3").is_file() {
+        match plugin(root) {
+            Ok(dir) => {
+                command.arg("--plugin-dir").arg(dir);
+            }
+            Err(e) => eprintln!("Workflow plugin unavailable: {e}"),
+        }
+    }
+}
+/// Materialize only the version embedded in this server. A fresh directory
+/// avoids adopting unrelated plugin files or executing user-editable hooks.
+pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
+    let manifest =
+        r#"{"name":"collie","version":"1.0.0","description":"Read-only Collie workflows"}"#;
+    let skill = include_str!("../../skills/workflow/SKILL.md");
+    let version = format!("{:x}", Sha256::digest(skill));
+    let dir = root.join(format!("workflow-plugin-{version}"));
+    if !dir.exists() {
+        let tmp = tempfile::tempdir_in(root)?;
+        host::create(&tmp.path().join("skills/workflow"))?;
+        host::create(&tmp.path().join(".claude-plugin"))?;
+        fs::write(tmp.path().join(".claude-plugin/plugin.json"), manifest)?;
+        fs::write(tmp.path().join("skills/workflow/SKILL.md"), skill)?;
+        if let Err(e) = fs::rename(tmp.path(), &dir)
+            && !dir.is_dir()
+        {
+            return Err(e.into());
+        }
+    }
+    for (sub, n) in [
+        ("", 2),
+        ("skills", 1),
+        ("skills/workflow", 1),
+        (".claude-plugin", 1),
+    ] {
+        let path = if sub.is_empty() {
+            dir.clone()
+        } else {
+            dir.join(sub)
+        };
+        ensure!(
+            path.symlink_metadata()?.is_dir() && fs::read_dir(path)?.count() == n,
+            "Unexpected plugin tree"
+        );
+    }
+    for (name, expected) in [
+        (".claude-plugin/plugin.json", manifest),
+        ("skills/workflow/SKILL.md", skill),
+    ] {
+        let path = dir.join(name);
+        let m = path.symlink_metadata()?;
+        ensure!(
+            m.is_file()
+                && m.len() == expected.len() as u64
+                && fs::read_to_string(path)? == expected,
+            "Unexpected plugin file"
+        );
+    }
+    Ok(dir)
+}
+pub(crate) fn start(root: std::sync::Arc<std::path::PathBuf>) {
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = engine::serve(&root).await {
+                eprintln!("Workflow scheduler restarting: {e:#}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+pub(crate) async fn handle(service: &Service, request: Request) -> Result<Response, StatusCode> {
+    if !snapshot::authorized(request.headers(), &service.authorization) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let body = axum::body::to_bytes(request.into_body(), 65536)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let q: V = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if q["action"] == "limits" {
+        service.usage.current(&service.root, false).await;
+        return Ok(Json(json!({"capacity":db(&service.root).and_then(|c|routing::quota(&c)).unwrap_or_default()})).into_response());
+    }
+    let root = service.root.clone();
+    let result = tokio::task::spawn_blocking(move || command(&root, q))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut response = result.unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+    if matches!(
+        response["state"].as_str(),
+        Some("queued" | "running" | "cancelling")
+    ) {
+        // Do not persist a client clock sample or include it in admission.
+        response["observed_at"] = json!(now());
+    }
+    Ok(Json(response).into_response())
+}
+
+#[derive(clap::Args)]
+pub(crate) struct Cli {
+    /// list, history, search, propose, proposal, preview, start, inspect, wait, cancel, compare, configure, save or delete
+    action: String,
+    /// JSON object, or - to read stdin
+    #[arg(default_value = "{}")]
+    request: String,
+}
+impl Cli {
+    pub(crate) fn run(self) -> Result<()> {
+        if self.action == "skill" {
+            print!("{}", include_str!("../../skills/workflow/SKILL.md"));
+            return Ok(());
+        }
+        let root = host::state()?;
+        let mut q: V = if self.request == "-" {
+            serde_json::from_reader(std::io::stdin().take(65537))?
+        } else {
+            serde_json::from_str(&self.request)?
+        };
+        ensure!(
+            q.is_object() && q.to_string().len() <= 65536,
+            "Expected a small JSON object"
+        );
+        if matches!(self.action.as_str(), "preview" | "propose" | "start") {
+            q.as_object_mut().unwrap().remove("owner");
+            if let (Some(session), Some(block)) =
+                (host::setting("REX_SESSION"), host::setting("REX_BLOCK"))
+            {
+                let attention =
+                    crate::database::open(&root, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                q["owner"] = json!(crate::terminal::active_agent(&attention, &session, &block)?);
+            }
+        }
+        ensure!(
+            self.action != "reroute" && (self.action != "start" || q["proposal"].is_null()),
+            "Approve a proposed workflow in Collie"
+        );
+        let wait = self.action == "wait";
+        q["action"] = json!(if wait { "inspect" } else { &self.action });
+        for i in 0..=600 {
+            let mut v = command(&root, q.clone())?;
+            if self.action == "proposal" && v["id"].is_null() {
+                v = proposals::status(&v);
+            }
+            if !wait
+                || i == 600
+                || !matches!(
+                    v["state"].as_str(),
+                    Some("running" | "queued" | "cancelling")
+                )
+            {
+                println!("{v}");
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        Ok(())
+    }
+}
+pub(crate) use script::child as vm;
+pub(crate) use worker::{fixture, supervise};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_stays_inside_the_server_state() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut command = std::process::Command::new("claude");
+        attach(&mut command, "claude", dir.path());
+        assert_eq!(command.get_args().count(), 0);
+        initialize(dir.path())?;
+        attach(&mut command, "claude", dir.path());
+        let plugin = plugin(dir.path())?;
+        assert!(plugin.starts_with(dir.path()));
+        assert_eq!(command.get_args().next().unwrap(), "--plugin-dir");
+        assert_eq!(
+            fs::read_to_string(plugin.join("skills/workflow/SKILL.md"))?,
+            include_str!("../../skills/workflow/SKILL.md")
+        );
+        fs::write(plugin.join("hooks.json"), "{}")?;
+        assert!(super::plugin(dir.path()).is_err());
+        let mut codex = std::process::Command::new("codex");
+        attach(&mut codex, "codex", dir.path());
+        assert_eq!(codex.get_args().count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_admission_returns_one_run() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        initialize(root)?;
+        let mut preview = command(root, json!({"action":"preview"}))?;
+        preview["key"] = json!("duplicate");
+        preview["action"] = json!("start");
+        std::thread::scope(|scope| -> Result<()> {
+            let other = scope.spawn(|| command(root, preview.clone()));
+            let first = command(root, preview.clone())?;
+            let second = other.join().unwrap()?;
+            assert_eq!(first["id"], second["id"]);
+            assert_eq!(
+                db(root)?.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i32>(0))?,
+                1
+            );
+            let stopped = command(root, json!({"action":"cancel","id":first["id"]}))?;
+            assert_eq!(stopped["state"], "cancelled");
+            assert_eq!(command(root, preview.clone())?["state"], "cancelled");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn approval_is_bound_to_program_and_input() -> Result<()> {
+        let cfg = json!({"profiles":{"sample":profile("Practice")}});
+        let mut q = json!({"program":"adhoc","profile":"sample","target":"input","source":"return true","roles":["reviewer"],"input":"a"});
+        if !cfg!(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )) {
+            assert!(plan(&cfg, &q).is_err());
+            return Ok(());
+        }
+        let original = plan(&cfg, &q)?;
+        q["input"] = json!("b");
+        assert_ne!(original["receipt"], plan(&cfg, &q)?["receipt"]);
+        q["input"] = json!("a");
+        q["source"] = json!("return false");
+        assert_ne!(original["receipt"], plan(&cfg, &q)?["receipt"]);
+        Ok(())
+    }
+}

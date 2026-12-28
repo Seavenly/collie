@@ -491,6 +491,18 @@ fn activity(
             tab.agent
                 .and_then(|agent| crate::task_cleanup_ui::recovery_button(s, agent, touch)),
         );
+    if let Some(agent) = tab.agent
+        && let Some(progress) = &agent.workflow
+    {
+        let owner = agent.id.clone();
+        let run = progress.id.clone();
+        task = task.child(chrome_button(
+            "task-workflow",
+            &progress.title,
+            false,
+            move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &run),
+        ).h(target_size(touch, 30.0)));
+    }
     if !block.warning.is_empty() {
         task = task.child(
             text(&block.warning)

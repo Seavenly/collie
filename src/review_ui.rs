@@ -1146,7 +1146,7 @@ impl ReviewState {
         }
     }
 
-    fn selected_pull(&self) -> Option<&Pull> {
+    pub(crate) fn selected_pull(&self) -> Option<&Pull> {
         let key = self.selection_key()?;
         self.feed.pulls.iter().find(|pull| pull.key == key)
     }

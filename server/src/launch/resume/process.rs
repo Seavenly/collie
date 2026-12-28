@@ -57,6 +57,43 @@ fn terminal(pid: i32) -> Option<[i32; 4]> {
     ])
 }
 
+/// Workflow workers have no interactive transcript. Check their live ancestry,
+/// group leader and executable after the exact-transcript check. Never exclude
+/// a process just because it supplied a command-line flag.
+fn supervised_workflow(pid: i32) -> Option<bool> {
+    let [_, group, _, _] = terminal(pid)?;
+    if group <= 1 || group == pid {
+        return Some(false);
+    }
+    let [parent, leader, _, _] = terminal(group)?;
+    let exe = crate::host::current_exe().ok()?;
+    if leader != group
+        || fs::read_link(format!("/proc/{group}/exe")).ok()? != exe
+        || fs::read_link(format!("/proc/{parent}/exe")).ok()? != exe
+    {
+        return Some(false);
+    }
+    let args = read(Path::new(&format!("/proc/{group}/cmdline"))).ok()??;
+    let mut args = args.split(|b| *b == 0).skip(1);
+    if args.next() != Some(b"workflow-supervisor".as_slice())
+        || args.next() != Some(parent.to_string().as_bytes())
+    {
+        return Some(false);
+    }
+    let mut current = pid;
+    for _ in 0..8 {
+        let [p, g, _, _] = terminal(current)?;
+        if g != group {
+            return Some(false);
+        }
+        if p == group {
+            return Some(true);
+        }
+        current = p;
+    }
+    Some(false)
+}
+
 fn descendant(pid: i32, pids: &[i32]) -> Option<bool> {
     let [mut parent, group, tty, foreground] = terminal(pid)?;
     if tty == 0 || group != foreground {
@@ -284,6 +321,9 @@ impl Scan<'_> {
         }
         if self.transcripts.iter().any(|file| files.contains(file)) {
             return Ok(Some((process, true)));
+        }
+        if supervised_workflow(pid) == Some(true) {
+            return Ok(None);
         }
         let other = if self.provider == "claude" {
             other_claude(&args, &files, self.config, self.thread, self.jobs)

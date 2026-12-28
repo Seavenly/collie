@@ -267,7 +267,7 @@ fn get<T: serde::de::DeserializeOwned>(client: Client, path: &str, limit: u64) -
     decode(response, limit)
 }
 
-fn request<C: Send + 'static, T: Send + 'static>(
+pub(super) fn request<C: Send + 'static, T: Send + 'static>(
     client: C,
     read: impl FnOnce(C) -> Result<T> + Send + 'static,
 ) -> Result<Pending<T>> {

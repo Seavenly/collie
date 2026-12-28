@@ -655,7 +655,10 @@ pub(crate) fn notice_scroll_key(message: &str) -> String {
 /// A persistent warning can outlive its workspace. Defer it while a
 /// drawer is open and leave enough room to read it without a hover device.
 pub(crate) fn notice(s: &State, touch: bool, height: f32) -> Option<El> {
-    if s.notice.is_empty() || s.compact_drawer.is_some() || s.drawer_drag.is_some() {
+    if s.notice.is_empty(){
+        return crate::workflows_ui::notice(s,touch);
+    }
+    if s.compact_drawer.is_some() || s.drawer_drag.is_some() {
         return None;
     }
     // Fit complete lines in roughly a quarter of the usable viewport. Long

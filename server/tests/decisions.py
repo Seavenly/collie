@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as folder:
             start = context("startup")
             assert "request_user_input_async" in start and "AskUserQuestion" in start
             assert "MUST publish" in start and "collie-hq ask --decision" in start
+            assert "collie-hq workflow skill" in start
             assert "collie-hq skill" in start and "collie-hq update-task" in start
             agent = db.execute("SELECT id FROM agent_sessions WHERE block=?", (env["REX_BLOCK"],)).fetchone()[0]
             agents.append((agent, env["REX_BLOCK"]))

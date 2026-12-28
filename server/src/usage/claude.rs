@@ -155,7 +155,13 @@ pub(super) fn windows(data: &Value, now: i64, zone: &jiff::tz::TimeZone) -> Vec<
             if reset <= now {
                 return None;
             }
-            window(label, &quota["utilization"], &json!(reset), Some(*duration))
+            window(
+                label,
+                &quota["utilization"],
+                &json!(reset),
+                Some(*duration),
+                matches!(*key, "five_hour" | "seven_day"),
+            )
         })
         .collect();
     if let Some((used, limit, currency)) = allowance(data)
@@ -307,6 +313,12 @@ mod tests {
         );
         assert_eq!(rows[0]["used"], 12.5);
         assert_eq!(rows[0]["duration_seconds"], 18000);
+        assert_eq!(rows[0]["account_wide"], true);
+        assert_eq!(rows[1]["account_wide"], true);
+        let scoped = windows(&json!({"seven_day_opus": {
+            "utilization": 100, "resets_at": "2031-05-14T09:00:00+00:00"
+        }}), now, &zone());
+        assert_eq!(scoped[0]["account_wide"], false);
         let spent = &rows[2];
         assert!((spent["used"].as_f64().unwrap() - 24.68).abs() < 1e-9);
         assert_eq!(

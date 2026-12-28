@@ -21,13 +21,13 @@ pub(super) struct Exposure {
     conversation: bool,
 }
 
-pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool, touch: bool) -> El {
+pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool, workflows: bool, touch: bool) -> El {
     let mut content = col()
         .w_full()
         .min_w(0.0)
         .gap(14.0)
         .padding(16.0)
-        .children(overview_actions(r, key, launch_available, touch).map(|bar| bar.key("review-overview-actions")));
+        .children(overview_actions(r, key, launch_available, workflows, touch).map(|bar| bar.key("review-overview-actions")));
     match r.overview.as_ref() {
         Some(Ok(data)) => {
             content = content.child(review_summary(data, r.selected_pull()));
@@ -101,7 +101,7 @@ fn retry(key: &str, touch: bool) -> El {
         .h(target_size(touch, 28.0))
 }
 
-fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, touch: bool) -> Option<El> {
+fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, workflows: bool, touch: bool) -> Option<El> {
     let launch = launch_available.then(|| {
         let (key, caption, depth) = if r.has_new_feedback(key) {
             (
@@ -134,8 +134,20 @@ fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, touch: b
             })
         }
     });
-    (launch.is_some() || status.is_some())
-        .then(|| action_row().children(launch).children(status.map(label)))
+    (launch.is_some() || status.is_some()).then(|| {
+        action_row()
+            .children(launch)
+            .children((launch_available && workflows).then(|| {
+                chrome_button(
+                    "review-workflows",
+                    "Workflows",
+                    false,
+                    crate::workflows_ui::open,
+                )
+                .h(target_size(touch, 30.0))
+            }))
+            .children(status.map(label))
+    })
 }
 
 fn action_row() -> El {

@@ -820,3 +820,78 @@ It drives visible window coordinates through Rune's touch mapping at
 100%, 110%, 80% and 125%. On Android also reopen Settings after a cold
 start at 110%, reset to 100%, and check scrolling and selection near the
 bottom edge. The proof uses the runtime without a physical touch panel.
+
+## Built-in workflows
+
+Build server and client sequentially using the repository toolchains.
+Run the following from the repository root on a development host with the
+build guard. Adjust binary paths if using separate target directories.
+
+```sh
+collie-build-safe cargo test --locked --manifest-path server/Cargo.toml --workspace
+collie-build-safe cargo test --locked --lib
+collie-build-safe cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
+collie-build-safe cargo build --locked --bin collie
+server=server/target/debug/collie-server
+client=target/debug/collie
+cases="$HOME/.cache/collie-build/wf-cases.json"
+"$server" skill | diff -u skills/collie/SKILL.md -
+"$server" workflow skill | diff -u skills/workflow/SKILL.md -
+collie-build-safe python3 scripts/test-workflows.py "$server" "$cases" "$client"
+collie-build-safe python3 scripts/test-chat.py "$client" "$server" artifacts/workflows/chat
+collie-build-safe env COLLIE_DEMO=1 COLLIE_WORKFLOW_PROOF="$cases" HOME="$(mktemp -d "$HOME/.cache/collie-build/wf-home-XXXXXX")" "$client" --proof artifacts/workflows
+collie-build-safe python3 scripts/test-review.py "$client"
+collie-build-safe python3 scripts/test-hq-sessions.py "$client"
+```
+
+The Chat fixture opens the command under each provider. On a dynamic host
+it submits a draft from each tracked CLI and changes profiles in the client.
+Check that the receipt changes while source and deadline stay fixed. The
+fixture approves the new route, verifies owner, call cap, effort and artifact,
+then saves the exact source from the result. No model call is required. Inspect each
+provider’s workflow-preview.png and workflow-saved-preview.png under
+artifacts/workflows/chat. The second preview selects a saved revision
+with new text and a changed call limit. Only the first run should exist.
+
+The connected proof exercises a real disposable service, switches from
+Practice through Pull request and Library, cancels, reruns, disconnects,
+opens the missed completion notice once, reopens a result through filtered
+History and returns to the same filter. Verify the profile sections in
+edit-Roles.png, edit-Limits.png, edit-Overrides.png and edit-Defaults.png.
+Inspect library.png and the pinned lines in connected-390.png and
+connected-1100.png in artifacts/workflows. The numbered cases show
+the catalog, preview, report, running, interrupted, profile, failed and
+incomplete states, then one-off output, program history and mixed-profile
+preview on hosts supporting dynamic programs. Cases 11 through 13 cover
+comparison, fallback and profile history. Cases 14 through 16 show a
+populated library, a historical custom program and a comparison rerun.
+Cases 17 and 18 show a project default and the text launch form without
+an implicit program or profile. Change CI after the baseline
+and check that a frozen comparison keeps the original evidence digest.
+The harness checks single-launch receipts, idempotent retries, refusal of
+old receipts after switching profiles twice, proposal links after invitation
+expiry, syntax checks on save and preview and CLI proposal approval refusal.
+If a saved program changes while approval is pending, both starting and
+switching profiles must fail. Reopening the proposal must still show the
+original source and receipt. With each provider as the primary, the test
+ages an exhausted quota reading past five minutes while leaving its
+reset time in the future. The old approval must fail without dispatch.
+Refreshing must restore the primary provider while preserving the pinned
+revision, owner and expiry. The harness also checks worker arguments,
+scratch cleanup after timeout or cancellation, profile and project rules,
+an old conversation owner and completion events. Confirm moving status, route disclosure,
+scrolling, stop actions, long evidence and coverage at 390, 600 and 1100 points.
+These are desktop CPU renders. Repeat on Android with a remote host.
+
+The harness uses a temporary HOME, isolated tokens and simulated tools.
+It checks admission retries, rejection of changed input, interruption,
+branch reuse, project restrictions, Claude-only, Codex-only and mixed
+profiles, role inheritance, cyclic parents, corrupt recovery, delta pins,
+missing CI, program revisions, rejected provider overrides and both
+providers' tracked one-off launches. It starts another review while an
+inbox decision is pending. No paid provider or GitHub calls should occur.
+For a separate live smoke test,
+use a public PR and an explicitly selected profile, inspect the base and
+head, and confirm missing CI or evidence prevents a complete verdict.
+Never use a private diff to test an unapproved provider. See
+[the implementation record](docs/workflows-goal.md) for remaining checks.

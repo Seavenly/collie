@@ -289,6 +289,14 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
+    if s.hq_worker.as_ref().is_some_and(|w| w.supports_workflows(w.primary_server())) {
+        commands.push(command(
+            "workflows",
+            "Workflows",
+            "review run profiles Claude Codex",
+            crate::workflows_ui::open,
+        ));
+    }
     commands.push(command(
         "agent-usage",
         "Agent usage",

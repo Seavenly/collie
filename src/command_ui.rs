@@ -1270,6 +1270,10 @@ impl<'a> Catalog<'a> {
                     (Some(Group::NeedsYou), reason)
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
+                } else if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.awaiting_approval()) {
+                    (Some(Group::NeedsYou), "Review workflow plan")
+                } else if agent.is_some_and(|a| a.workflow.is_some()) {
+                    (Some(Group::Working), "")
                 } else if background == Some(hq::BackgroundPhase::Working) {
                     (Some(Group::Working), "Working in background")
                 } else if background != Some(hq::BackgroundPhase::Idle)
@@ -1553,11 +1557,20 @@ fn delegated_task(id: &str) -> Option<Delegated> {
     }
 }
 
-/// What runs in the background of a Claude task whose turn is over but which Claude still
-/// reports working. None while the turn runs, and for anything Claude doesn't say is a
-/// background agent or shell.
-fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Background<'a>> {
+/// Collie runs can outlive a turn on either provider. Claude can also
+/// report its own background agents and shells after a turn ends.
+fn background_work<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option<Background<'a>> {
     let agent = agent?;
+    if let Some(workflow) = &agent.workflow {
+        if workflow.awaiting_approval() {
+            return None;
+        }
+        return Some(Background::Agents {
+            count: workflow.count,
+            workflows: true,
+            title: &workflow.title,
+        });
+    }
     if agent.provider != Provider::Claude
         || agent.phase == hq::AgentPhase::Working
         || agent.starting
@@ -2333,6 +2346,7 @@ fn workspace_modal_open(s: &State) -> bool {
         || s.archive_retention.is_some()
         || s.decisions.is_some()
         || s.catch_up.is_some()
+        || s.workflows.is_some()
         || s.usage.is_some()
         || crate::review_ui::drafts::library_open(s)
         || crate::review_ui::drafts::commenting_over_report(s)
@@ -2353,6 +2367,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || s.archive_retention.is_some()
         || s.decisions.is_some()
         || s.catch_up.is_some()
+        || s.workflows.is_some()
         || s.usage.is_some()
     {
         return false;
@@ -2693,7 +2708,7 @@ mod tests {
         .unwrap()
     }
 
-    fn watched<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<&'a str> {
+    fn watched<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option<&'a str> {
         match background_work(block, agent) {
             Some(Background::Shells { title }) => Some(title),
             _ => None,
@@ -2717,6 +2732,24 @@ mod tests {
         assert_eq!(waiting_label("permission"), "Approval requested");
         assert_eq!(waiting_label("question"), "Open question");
         assert_eq!(waiting_label("other"), "Input requested");
+    }
+
+    #[test]
+    fn collie_workflows_show_progress_on_either_provider() {
+        let block = block(serde_json::json!([]));
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut agent = claude("idle");
+            agent.provider = provider;
+            agent.workflow = Some(serde_json::from_value(serde_json::json!({
+                "count": 1, "title": "quick · step 2"
+            })).unwrap());
+            assert!(matches!(
+                background_work(&block, Some(&agent)),
+                Some(Background::Agents { count: 1, workflows: true, title: "quick · step 2" })
+            ));
+            agent.workflow.as_mut().unwrap().id = "proposal-test".into();
+            assert!(background_work(&block, Some(&agent)).is_none());
+        }
     }
 
     #[test]
