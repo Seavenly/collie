@@ -24,6 +24,7 @@ pub(crate) use panels::archive_view;
 pub(crate) use visits::{Routing, Visit, archived, completed};
 #[cfg(feature = "desktop")]
 pub(crate) mod proof;
+pub(crate) mod transcript;
 mod view;
 use crate::{State, command_ui, terminal};
 use collie::{

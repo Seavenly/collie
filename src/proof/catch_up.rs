@@ -505,6 +505,35 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     expect_element(rt, "decision-refresh")?;
     tap(rt, "decision-refresh")?;
+    // Exercise real Markdown inside the inbox, independent of the selected Chat.
+    rt.update(|s, _| {
+        let thread = s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
+        thread.messages = serde_json::from_value(json!([
+            {"role":"user","text":"What happens if we wait until tomorrow?","at":now},
+            {"role":"agent","text":"**I’d alert after two hours.** The worker can keep retrying while someone investigates.\n\n1. **Short outage**\n   - Retry every `15 minutes`.\n   - Stay quiet if the queue recovers.\n2. **Long outage**\n   - Notify the team after eight failed checks.\n   - Keep retrying until the queue clears.","at":now,"changes":["Recommendation"]}
+        ])).unwrap();
+        thread.revision += 1;
+    });
+    step(rt);
+    expect_element(rt, "decision-message-1")?;
+    let (x, y) = rt.find("decision-message-1").context("Markdown reply")?;
+    let initial_y = rt.presented("decision-message-0").context("Prompt")?.0[1];
+    rt.wheel_event(rune::WheelEvent::new(0., 4096.).at(x, y).notch(true));
+    step(rt);
+    ensure!(rt.presented("decision-message-0").context("Prompt")?.0[1] > initial_y,
+        "Long discussions should scroll back to the user prompt");
+    visible_controls(rt, &["decision-message-0", "decision-field", "decision-send"])?;
+    screenshot(rt, &dir.join("discussion-list.png"))?;
+    rt.wheel_event(rune::WheelEvent::new(0., -4096.).at(x, y).notch(true));
+    step(rt);
+    rt.update(|s, _| {
+        let thread = s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
+        thread.messages[1].text = "The alert policy is separate from retries.\n\n```toml\nretry_minutes = 15\nalert_after_failures = 8\n```".into();
+        thread.revision += 1;
+    });
+    step(rt);
+    expect_element(rt, "decision-code/question/1/0")?;
+    screenshot(rt, &dir.join("discussion-code.png"))?;
     rt.update(|s,_|{
         let thread=s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
         thread.messages=serde_json::from_value(json!([

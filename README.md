@@ -1404,7 +1404,8 @@ when nothing is selected. **Ask** sends only your written follow-up. The questio
 context. For longer context or replies, start each point on a new line
 with `- `. Keep paths and lists of IDs on their own lines. **Ask follow-up** saves immediately and moves the request
 behind ready items while keeping the conversation in view. **Discussion**
-shows messages in order and marks changed fields. **Choices** shows the
+uses Chat’s prompt bubbles and Markdown rendering for replies, including lists,
+tables and copyable code blocks. Each reply identifies any changed fields. **Choices** shows the
 current question, context, options and recommendation. Both views share
 one draft. A revision change prevents sending an outdated choice. **Close** dismisses the inbox.
 You can leave other decisions unanswered. **Send answer**

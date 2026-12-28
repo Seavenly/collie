@@ -53,8 +53,10 @@ Keep the question to one direct sentence. Start each option with the action
 and include its main consequence. Lead the context with what changes and
 who is affected. Put independent facts or recommendations on separate
 lines starting with `- `. Put long paths and ID lists on a final reference
-line. Use the same structure for longer replies. Avoid compressed strings
-of numbered clauses. The inbox supplies its own headings and option keys.
+line. Discussion replies render Markdown in Collie Chat style. For longer
+replies, use short paragraphs, bold key points and indent supporting bullets
+under numbered items. Keep the question and options plain text.
+The inbox supplies its own headings and option keys.
 Retry an unresolved decision with the same key, question, context, choices,
 recommendation and blocking flag. Check that the returned ID matches the
 original request. Use a new key for a new decision.

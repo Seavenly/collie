@@ -1,7 +1,7 @@
 //! One inbox across hosts. Keep drafts bound to the exact question revision.
 mod reading;
 use crate::{
-    State, theme,
+    State, chat::transcript, theme,
     ui::{
         chrome_button, color, controls, divider, font, form_overlay, primary_button, terminal_for,
         type_scale,
@@ -14,6 +14,8 @@ use tokio::sync::oneshot;
 
 const CLOSE: &str = "decision-close";
 const FIELD: &str = "decision-field";
+const DIALOG_WIDTH: f32 = 816.;
+const OVERLAY_PAD: f32 = 12.;
 pub(super) type Drafts = std::collections::HashMap<(String, String, u64), Draft>;
 
 #[derive(Default)]
@@ -383,6 +385,16 @@ fn origin(s: &State, q: &Question, width: f32) -> El {
     line
 }
 
+fn open_discussion_link(s: &mut State, url: &str, tx: &mut Tx) {
+    let result = collie::terminal_screen::WebLink::parse(url)
+        .filter(|link| !link.is_file())
+        .ok_or_else(|| "Open this link in the original session.".to_owned())
+        .and_then(|link| crate::terminal::links::open_outside(&link, tx));
+    if let Err(error) = result && let Some(dialog) = &mut s.decisions {
+        dialog.error = Some(error);
+    }
+}
+
 pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     let d = s.decisions.as_ref()?;
     let items = queue(s);
@@ -614,26 +626,32 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             tabs = tabs.child(bar).child(divider());
             if discussion {
                 key.push_str("-discussion");
+                let width = (bounds[2] - 2. * OVERLAY_PAD).min(DIALOG_WIDTH)
+                    - 2. * (transcript::LIST_PAD + transcript::MESSAGE_PAD);
+                let style = transcript::style(width);
+                body = body.padding(transcript::LIST_PAD).gap(transcript::ROW_GAP);
                 for (i, msg) in thread.messages.iter().enumerate() {
                     let user = msg.role == "user";
-                    let mut entry = col().key(format!("decision-message-{i}")).w_full().gap(5.);
-                    if user {
-                        entry = entry.padding(10.).radius(7.).fill(color(theme::PANEL));
-                    }
-                    entry = entry
-                        .child(
-                            text(if user { "You" } else { "Agent" })
-                                .font(type_scale::emphasis())
-                                .color(color(if user { theme::MUTED } else { theme::LINK })),
+                    let card = transcript::card(
+                        format!("decision-message-{i}"),
+                        if user { "You" } else { "Agent" },
+                    );
+                    let mut entry = if user {
+                        transcript::prompt(card, &msg.text, None, None)
+                    } else {
+                        // The global inbox can belong to a different host than the active Chat.
+                        let markdown = crate::ui::markdown::document(&msg.text)
+                            .on_link_tx(open_discussion_link);
+                        transcript::reply(
+                            card,
+                            markdown,
+                            format!("decision-code/{}/{i}", q.id),
+                            touch,
+                            &style,
                         )
-                        .child(if user {
-                            paragraph(&msg.text)
-                        } else {
-                            reading::prose(&msg.text)
-                        });
+                    };
                     if !msg.changes.is_empty() {
-                        entry =
-                            entry.child(caption(&format!("Updated · {}", msg.changes.join(" · "))));
+                        entry = entry.child(caption(&format!("Updated · {}", msg.changes.join(" · "))));
                     }
                     body = body.child(entry);
                 }
@@ -899,7 +917,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             controls::scroll_key(&key, event, tx)
         })
         .w_full()
-        .max_w(816.)
+        .max_w(DIALOG_WIDTH)
         .max_h((bounds[3] - 24.).max(64.))
         .child(head)
         .child(divider())
@@ -919,7 +937,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         .child(foot.child(buttons));
     Some(
         form_overlay("decision-overlay", bounds)
-            .padding(12.)
+            .padding(OVERLAY_PAD)
             .child(panel),
     )
 }

@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::controls::{ActionIcon, icon_button};
 use crate::{
     theme,
-    ui::{self, chrome_button, color, controls, font, type_scale},
+    ui::{self, chrome_button, color, controls, type_scale},
 };
 use collie_protocol::chat::Kind;
 use rune::{El, ScrollSpec, col, row, text};
@@ -239,45 +239,9 @@ fn message_menu(s: &mut State, key: (u64, u32), event: rune::PointerEvent, tx: &
     });
 }
 
-fn prompt_fill() -> rune::Color {
-    color(theme::PANEL).mix(color(theme::ACCENT), 0.12)
-}
-
-fn prompt_text(caption: &str) -> El {
-    text(caption)
-        .font(font(14., 400.).lh(20.))
-        .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
-        .wrap_anywhere()
-        .selectable(true)
-}
-
 fn delivery_icon(icon: ActionIcon, label: &str) -> El {
     row().size(18., 20.).shrink_by(0.).center().label(label).help(label)
-        .child(controls::action_icon(icon, ui::readable_ink(color(theme::LINK), prompt_fill(), 3.)))
-}
-
-fn prompt_body(card: El, caption: &str, strip: Option<El>, status: Option<El>) -> El {
-    if caption.is_empty() && let Some(images) = strip {
-        return card.child(prompt_row(images, status));
-    }
-    card.child(prompt_row(prompt_text(caption), status)).children(strip)
-}
-
-fn prompt_row(body: El, status: Option<El>) -> El {
-    row().w_full().min_w(0.).gap(5.).items_end()
-        .child(body.grow(1.).min_w(0.))
-        .children(status)
-}
-
-fn prompt_surface(content: El) -> El {
-    col()
-        .w_full()
-        .min_w(0.)
-        .pl(22.)
-        .child(content
-            .fill(prompt_fill())
-            .border(1., color(theme::ACCENT).alpha(0.45))
-            .radius(9.).px(12.).py(9.))
+        .child(controls::action_icon(icon, ui::readable_ink(color(theme::LINK), transcript::prompt_fill(), 3.)))
 }
 
 // Inline code needs a directory component to distinguish it from ordinary text.
@@ -287,8 +251,6 @@ fn file_reference(cwd: &str, value: &str) -> Option<String> {
     }
     terminal::links::chat_file(cwd, value).map(|link| link.url)
 }
-
-const MESSAGE_PAD: f32 = 4.;
 
 fn message(
     c: &Chat,
@@ -314,60 +276,9 @@ fn message(
     // A path sent through Rex can appear as plain text in the transcript.
     // Reuse local thumbnails, then fetch bounded previews for visible uploads.
     let (prompt, previews) = attachments::display(c, e);
-    let content = || {
-        let mut markdown = ui::markdown::document(prompt.as_ref());
-        if !c.archive {
-            let cwd = agent.cwd.clone();
-            markdown =
-                markdown.code_link(color(theme::INFO), move |value| file_reference(&cwd, value));
-        }
-        markdown
-            .code_frame_key(key)
-            .code_frame(move |block, frame| {
-                let source = frame.source.to_owned();
-                col()
-                    .w_full()
-                    .min_w(0.)
-                    .child(
-                        row()
-                            .items_center()
-                            .w_full()
-                            .child(
-                                ui::label(frame.language.unwrap_or("Code").to_owned())
-                                    .min_w(0.)
-                                    .grow(1.)
-                                    .truncate(),
-                            )
-                            .child(icon_button(
-                                &format!("chat-code/{}/{}/{}", key.0, key.1, frame.index),
-                                "Copy code",
-                                ActionIcon::Copy,
-                                touch,
-                                move |_, tx| {
-                                    command_ui::navigation::copy_and_announce(
-                                        tx,
-                                        source.clone(),
-                                        "Code copied",
-                                    );
-                                },
-                            )),
-                    )
-                    .child(block)
-            })
-            .on_link_tx(terminal::links::open_chat)
-            .render(style)
-    };
-    let card = col()
-        .key(format!("chat-message/{}/{}", key.0, key.1))
-        .w_full()
-        .min_w(0.)
-        .gap(4.)
+    let card = transcript::card(format!("chat-message/{}/{}", key.0, key.1), &label)
         .focusable(true)
-        .role("group")
-        .label(&label)
-        .help(&label)
         .on_secondary_press_local(move |s: &mut State, press, tx| message_menu(s, key, press, tx))
-        .selection_group(true)
         .on_selection_change(move |s: &mut State, change, _| {
             if let Some(c) = &mut s.chat {
                 if let Some(sel) = change.selection().filter(|sel| !sel.text().is_empty()) {
@@ -392,9 +303,21 @@ fn message(
             None
         };
         let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
-        prompt_surface(prompt_body(card, &prompt, strip, confirmed))
+        transcript::prompt(card, &prompt, strip, confirmed)
     } else {
-        card.px(MESSAGE_PAD).py(5.).child(content())
+        let mut markdown = ui::markdown::document(prompt.as_ref());
+        if !c.archive {
+            let cwd = agent.cwd.clone();
+            markdown =
+                markdown.code_link(color(theme::INFO), move |value| file_reference(&cwd, value));
+        }
+        transcript::reply(
+            card,
+            markdown.on_link_tx(terminal::links::open_chat),
+            format!("chat-code/{}/{}", key.0, key.1),
+            touch,
+            style,
+        )
     }
 }
 
@@ -565,7 +488,7 @@ fn outgoing(mut list: El, c: &Chat) -> El {
                 None,
             )
         });
-        list = list.child(prompt_surface(prompt_body(card, caption, strip, status)));
+        list = list.child(transcript::prompt(card, caption, strip, status));
     }
     list
 }
@@ -609,9 +532,8 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .child(toolbar(s, c, touch))
             .child(panels::content(s, c, a, touch));
     }
-    const LIST_PAD: f32 = 10.;
-    let style = ui::markdown::style(font(14., 400.).lh(21.))
-        .text_width(c.markdown_width);
+    use transcript::{LIST_PAD, ROW_GAP};
+    let style = transcript::style(c.markdown_width);
     let mut log = col()
         .key(LOG)
         .grow(1.)
@@ -645,7 +567,6 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 controls::scroll_key(LOG, event, tx)
             }
         });
-    const ROW_GAP: f32 = 6.;
     let mut list = col()
         .w_full()
         .max_w(COLUMN_WIDTH)
@@ -654,7 +575,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         .py(10.)
         .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
             // Give Rune the space available for wrapping before it scrolls a table.
-            let available = width - 2. * (LIST_PAD + MESSAGE_PAD);
+            let available = width - 2. * (LIST_PAD + transcript::MESSAGE_PAD);
             if let Some(c) = &mut s.chat && c.markdown_width != available {
                 c.markdown_width = available;
             } else {
