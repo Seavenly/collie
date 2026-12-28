@@ -60,7 +60,8 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
             dict(key="DEMO-11", label="agent-auto", summary="Update the answer"),
             dict(key="DEMO-12", label="human-gate", summary="Check the deployed value", blockedBy=["DEMO-11"])])
         ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
-                  COLLIE_FLOCK_PROOF=json.dumps([proof, epic]))
+                  COLLIE_FLOCK_PROOF=json.dumps([proof, dict(epic, concurrency=1, stories=[
+                      dict(key="DEMO-1", label="agent-auto", summary="Independent change"), *epic["stories"]])]))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=100, check=True)
         rows = api("feature_list")["runs"]
         assert len(rows) == 1 and rows[0]["state"] == "complete", rows

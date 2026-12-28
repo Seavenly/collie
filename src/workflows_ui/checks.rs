@@ -414,6 +414,18 @@ pub(crate) fn flock_proof(
         crate::proof::tap(rt, "epic-flock")?;
         response(rt, "waiting")?;
         ensure!(rt.state.workflows.as_ref().unwrap().native.data["epic"] == "DEMO-10");
+        let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
+        tap(rt, "flow-close")?;
+        let request =
+            collie::hq::flock::parse("/flock-epic demo-10 --finish", "/another-checkout")?;
+        rt.update(move |s, tx| launch(s, tx, "task", "/another-checkout", request));
+        response(rt, "waiting")?;
+        ensure!(rt.state.workflows.as_ref().unwrap().native.data["id"] == id);
+        ensure!(
+            rt.find("flock-finish-confirm").is_some(),
+            "Reopening must require confirmation"
+        );
+        capture(rt, "finish")?;
         return Ok(());
     }
     if let Some(target) = plans["review"].as_str() {
@@ -567,6 +579,10 @@ pub(crate) fn flock_proof(
     capture(rt, "epic")?;
     tap(rt, "flock-preview")?;
     response(rt, "dry-run")?;
+    ensure!(
+        rt.find("flock-ranked-0-DEMO-11").is_some() && rt.find("flock-ranked-1-DEMO-1").is_some(),
+        "Dry run must rank the dependency first"
+    );
     capture(rt, "wave")?;
     ensure!(
         rt.find("flock-approve").is_none(),

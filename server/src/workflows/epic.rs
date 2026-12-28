@@ -125,9 +125,20 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         }
         _ => {}
     }
-    let id = text(q, "id")?;
     if action == "epic_inspect" {
-        let mut run = store::load(root, id)?;
+        let mut run = if let Some(key) = q["epic"].as_str() {
+            let epic = epics::issue(key).context("Invalid Jira epic key")?;
+            store::existing(root, &epic)?
+                .context("No active Flock run for this epic. Check the key and host.")?
+        } else {
+            store::load(root, text(q, "id")?)?
+        };
+        if let Some(repo) = q["repo"].as_str() {
+            ensure!(
+                run["repo"] == json!(git::repository(repo)?),
+                "Epic belongs to another repository"
+            );
+        }
         let expired = run["owner"]
             .as_str()
             .map(|owner| owner_current(root, owner))
@@ -135,10 +146,11 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
             == Some(false);
         run["ownerExpired"] = expired.into();
         if !expired && run["revision"] == q["since"] {
-            return Ok(json!({"id":id,"unchanged":true}));
+            return Ok(json!({"id":run["id"],"unchanged":true}));
         }
         return Ok(run);
     }
+    let id = text(q, "id")?;
     if action == "epic_cancel" {
         return scheduler::cancel(root, id);
     }

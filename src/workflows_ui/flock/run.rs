@@ -142,6 +142,50 @@ fn decision(mut body: El, d: &Dialog, h: f32) -> El {
     }
     body
 }
+fn projected_wave(mut body: El, run: &V) -> El {
+    let ready = run["ready"].as_array().map_or(&[][..], Vec::as_slice);
+    let running = run["stories"]
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.values())
+        .filter(|s| s["state"] == "running")
+        .count();
+    let slots = (run["concurrency"].as_u64().unwrap_or(1) as usize).saturating_sub(running);
+    body = body.child(heading("Proposed wave"));
+    if ready.is_empty() {
+        return body
+            .child(label("No eligible stories. Check the blockers and filters below.").wrap());
+    }
+    body = body.child(
+        label(format!(
+            "{slots} open {} · research and file overlap can change this order.",
+            if slots == 1 { "slot" } else { "slots" }
+        ))
+        .wrap(),
+    );
+    for (index, key) in ready.iter().filter_map(V::as_str).enumerate() {
+        if index == slots {
+            body = body.child(heading("Waiting for a slot"));
+        }
+        let story = &run["stories"][key];
+        let count = story["unblocks"].as_u64().unwrap_or_default();
+        let impact = if count > 0 {
+            format!(" · unblocks {count}")
+        } else {
+            String::new()
+        };
+        body = body.child(
+            label(format!(
+                "{}. {key} · {}{impact}",
+                index + 1,
+                value(&story["summary"])
+            ))
+            .key(format!("flock-ranked-{index}-{key}"))
+            .wrap(),
+        );
+    }
+    body
+}
 pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     let p = &d.native;
     let v = &p.data;
@@ -305,11 +349,14 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         }
         body = summary::gate(body, &v["gate"]);
         body = summary::brief(body, &v["brief"]);
-        for (key, title) in [("questions", "Open questions"), ("ready", "Ready stories")] {
-            let items = lines(&v[key]);
-            if !items.is_empty() {
-                body = body.child(heading(title)).child(label(items).wrap());
-            }
+        if !feature {
+            body = projected_wave(body, v);
+        }
+        let questions = lines(&v["questions"]);
+        if !questions.is_empty() {
+            body = body
+                .child(heading("Open questions"))
+                .child(label(questions).wrap());
         }
         if v["jira"] == true || v["jira_updates"] == true {
             body = body.child(heading("Includes Jira updates"))
@@ -352,6 +399,12 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             ));
         }
         body = body.child(status);
+        if !feature {
+            body = body.child(label(value(&v["repo"]).to_owned()).wrap());
+            if state == "dry-run" {
+                body = projected_wave(body, v);
+            }
+        }
         if let Some(key) = p.delivery["done"].as_str() {
             let story = &v["stories"][key];
             if story["state"] != "done"
@@ -470,7 +523,11 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     json!({"action":"epic_resume","id":id,"revision":revision,"unattended":false}),
                 ));
             }
-            if v["branch"] != v["target"] {
+            let children = v["stories"]
+                .as_object()
+                .is_some_and(|stories| stories.values().any(|s| s["state"] == "running"));
+            let delivery = v["delivery"].is_object();
+            if !children && !delivery && v["branch"] != v["target"] {
                 for (op, title) in [
                     ("integrate", "Preview integration"),
                     ("refresh", "Preview refresh"),
@@ -483,13 +540,16 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     ));
                 }
             }
-            if v["stories"].as_object().is_some_and(|map| {
-                map.values().any(|item| {
-                    item["landed"] == true
-                        && item["cleaned"] != true
-                        && item["worktree"].is_string()
+            if !children
+                && !delivery
+                && v["stories"].as_object().is_some_and(|map| {
+                    map.values().any(|item| {
+                        item["landed"] == true
+                            && item["cleaned"] != true
+                            && item["worktree"].is_string()
+                    })
                 })
-            }) {
+            {
                 actions = actions.child(action(
                     "cleanup",
                     "Preview cleanup",
@@ -497,7 +557,21 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     json!({"action":"epic_cleanup","id":id,"revision":revision}),
                 ));
             }
-            if p.delivery["finish"] == true {
+            let queued = v["outbox"].as_array().is_some_and(|rows| !rows.is_empty());
+            if children || delivery || queued {
+                if p.delivery["finish"] == true {
+                    body = body.child(
+                        label(if children {
+                            "Wait for active stories before closing this epic."
+                        } else if delivery {
+                            "Resolve the pending delivery before closing this epic."
+                        } else {
+                            "Resume to send queued Jira updates before closing this epic."
+                        })
+                        .wrap(),
+                    );
+                }
+            } else if p.delivery["finish"] == true {
                 actions = actions.child(action(
                     "finish-confirm",
                     "Confirm close-out",

@@ -83,7 +83,7 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
         }
     }
     let mut q = json!({"kind":kind});
-    if kind != "review" {
+    if kind == "feature" {
         q["repo"] = json!(cwd)
     }
     if kind == "review" {
@@ -249,6 +249,18 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
                     !joined.is_empty(),
                     "Supply the epic key before the operation"
                 );
+                ensure!(
+                    q.as_object().unwrap().keys().all(|k| matches!(
+                        k.as_str(),
+                        "kind" | "repo" | "integrate" | "refresh" | "finish" | "done"
+                    )),
+                    "An active epic uses its approved settings. Only --repo can accompany an operation."
+                );
+                if let Some(story) = q["done"].as_str() {
+                    q["done"] = json!(story.to_ascii_uppercase());
+                }
+            } else if q["repo"].is_null() {
+                q["repo"] = json!(cwd);
             }
             q["epic"] = json!(joined.to_ascii_uppercase());
         }
@@ -298,6 +310,19 @@ mod tests {
             "cache invalidation"
         );
         assert!(parse(r#"/flock-feature Fix --verify="cargo test"#, "").is_err());
+    }
+    #[test]
+    fn reopen_epic_only_requires_a_checkout_when_explicit() {
+        let q = parse("/flock-epic ac-1 --done ac-2", "/other").unwrap();
+        assert!(q["repo"].is_null());
+        assert_eq!(q["done"], "AC-2");
+        let q = parse("/flock-epic AC-1 --finish --repo /repo", "/other").unwrap();
+        assert_eq!(q["repo"], "/repo");
+        assert!(parse("/flock-epic AC-1 --finish --unattended", "/other").is_err());
+        assert_eq!(
+            parse("/flock-epic AC-1 --dry-run", "/repo").unwrap()["repo"],
+            "/repo"
+        );
     }
     #[test]
     fn invalid_drafts_are_never_reinterpreted() {

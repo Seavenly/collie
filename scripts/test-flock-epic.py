@@ -244,6 +244,12 @@ def run(server, home):
         run_id = begin("A-1", demo, stack=True, concurrency=2, only=["A-2", "A-3", "A-4", "A-5"])
         run = wait(run_id)
         assert run["wave"] == ["A-2"] and run["stage"] == "wave", run
+        assert api("epic_inspect", epic="A-1", repo=str(repo / ".")).get("id") == run_id
+        other = home / "another-checkout"
+        git("init", "-q", str(other))
+        api("epic_inspect", epic="A-1", repo=str(other), error="another repository")
+        assert api("epic_inspect", epic="A-1")["revision"] == run["revision"]
+        print("Reopening by key checks the requested checkout before offering delivery")
         api("epic_decide", id=run_id, decision="approve", revision=0, error="changed")
         for expected in (["A-3", "A-4"], ["A-5"], []):
             api("epic_decide", id=run_id, decision="approve", revision=run["revision"])

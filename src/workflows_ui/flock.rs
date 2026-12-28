@@ -84,11 +84,12 @@ impl Panel {
             delivery: V::Null,
         }
     }
-    pub(super) fn take_epic_request(&mut self) -> bool {
-        std::mem::take(&mut self.requested)
-    }
-    pub(super) fn epic_key(&self) -> &str {
-        self.epic.text.trim()
+    pub(super) fn take_epic_request(&mut self) -> Option<V> {
+        std::mem::take(&mut self.requested).then(|| {
+            json!({
+                "action":"epic_inspect","epic":self.epic.text.trim(),"repo":self.options["repo"]
+            })
+        })
     }
     pub(super) fn active(&self) -> bool {
         self.data.is_object()

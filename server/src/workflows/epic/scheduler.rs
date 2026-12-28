@@ -248,11 +248,13 @@ fn dispatch(root: &Path, run: &mut V) -> Result<()> {
 }
 
 fn report(run: &V) -> String {
-    let mut lines = vec![format!(
-        "# {} · {}",
-        run["epic"].as_str().unwrap(),
-        run["title"].as_str().unwrap_or("")
-    )];
+    let key = run["epic"].as_str().unwrap_or_default();
+    let title = run["title"].as_str().unwrap_or_default().trim();
+    let mut lines = vec![if title.is_empty() || title == key {
+        format!("# {key}")
+    } else {
+        format!("# {key} · {title}")
+    }];
     lines.push(format!(
         "\n{}\n\n## Review and landing order",
         run["summary"].as_str().unwrap_or("")

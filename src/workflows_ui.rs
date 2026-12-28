@@ -218,17 +218,6 @@ impl Dialog {
             self.preview_origin = None;
             self.comparison_origin = None;
             self.comparison = V::Null;
-            if self.native.take_epic_request() {
-                if let Some(row) = v["epics"].as_array().into_iter().flatten().find(|e| {
-                    e["state"] != "complete"
-                        && value(&e["epic"]).eq_ignore_ascii_case(self.native.epic_key())
-                }) {
-                    self.open_id = row["id"].as_str().map(str::to_owned);
-                } else {
-                    self.error =
-                        Some("No active Flock run for this epic. Check the key and host.".into());
-                }
-            }
             self.catalog = v;
             self.detail = V::Null;
             self.editor = None;
@@ -407,6 +396,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let delay = Duration::from_secs(1 << d.retries);
             d.next = Instant::now() + delay;
             tx.wake_after(delay);
+            return true;
+        }
+        if d.catalog.is_object()
+            && let Some(q) = d.native.take_epic_request()
+        {
+            send(s, tx, q);
             return true;
         }
         if d.catalog.is_object()
