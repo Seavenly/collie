@@ -473,7 +473,7 @@ pub struct Wait {
     /// What the task waits on, such as a Slack thread, and its name.
     #[serde(default)]
     pub link: Option<String>,
-    /// When its agent set it, in seconds. A wait edited in Collie keeps that time.
+    /// When its agent set it, in seconds. Editing the wait sets it again.
     #[serde(default)]
     pub set_at: Option<u64>,
     #[serde(default)]
