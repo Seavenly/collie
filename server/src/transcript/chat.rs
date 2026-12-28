@@ -647,4 +647,29 @@ mod tests {
         assert_eq!(first.entries[0].text, "question 0");
         Ok(())
     }
+
+    #[test]
+    fn pasted_text_shows_without_its_wrapper() -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        for text in [
+            "Sure. \n\n<pasted_content id=\"aae0\">\nfirst paste\n</pasted_content id=\"aae0\">\n\n Then <pasted_content id=\"b1\">\nsecond\nline\n</pasted_content id=\"b1\">\n",
+            "Unclosed <pasted_content id=\"c2\">\nstays as typed\n</pasted_content id=\"other\">",
+        ] {
+            writeln!(
+                file,
+                "{}",
+                json!({"sessionId":"abc","type":"user","message":{"content":[{"type":"text","text":text}]}})
+            )?;
+        }
+        let page = page(&mut file, "abc", false, "fixture".into(), Cursor::default())?;
+        let texts: Vec<_> = page.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Sure. \n\nfirst paste\n\n Then second\nline",
+                "Unclosed <pasted_content id=\"c2\">\nstays as typed\n</pasted_content id=\"other\">",
+            ]
+        );
+        Ok(())
+    }
 }

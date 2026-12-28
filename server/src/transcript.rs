@@ -108,7 +108,40 @@ pub(crate) fn prompt(record: &Value) -> Option<String> {
     {
         return None;
     }
-    Some(text)
+    Some(unwrap_pastes(&text))
+}
+
+/// Claude Code wraps pasted text as `<pasted_content id="…">` … `</pasted_content id="…">`.
+/// Show the text as it was pasted, and leave a tag without its match as typed.
+fn unwrap_pastes(text: &str) -> String {
+    const OPEN: &str = "<pasted_content id=\"";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let paste = after.split_once("\">").and_then(|(id, body)| {
+            let id_ok = !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            id_ok.then(|| body.split_once(&format!("</pasted_content id=\"{id}\">")))?
+        });
+        match paste {
+            Some((inner, tail)) => {
+                out.push_str(&rest[..start]);
+                let inner = inner.strip_prefix('\n').unwrap_or(inner);
+                out.push_str(inner.strip_suffix('\n').unwrap_or(inner));
+                rest = tail;
+            }
+            None => {
+                out.push_str(&rest[..start + OPEN.len()]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn tool(block: &Value) -> String {

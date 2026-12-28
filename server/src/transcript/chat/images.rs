@@ -40,8 +40,8 @@ fn data(b: &Value) -> Option<&str> {
         "image" if b["source"]["type"] == "base64" => b["source"]["data"].as_str(),
         "input_image" | "output_image" => {
             let url = b["image_url"].as_str()?;
-            url.strip_prefix("data:image/png;base64,")
-                .or_else(|| url.strip_prefix("data:image/jpeg;base64,"))
+            let (kind, data) = url.strip_prefix("data:image/")?.split_once(";base64,")?;
+            matches!(kind, "png" | "jpeg" | "webp" | "gif").then_some(data)
         }
         _ => None,
     }
@@ -74,14 +74,35 @@ pub(super) fn read(
     );
     let data = images(&record, codex);
     let bytes = STANDARD.decode(data.get(index).context("Missing attachment")?)?;
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Ok(bytes);
+    }
+    // Clients show PNG and JPEG. Agents also read WebP and GIF files, such
+    // as screen capture contact sheets, so convert those here once rather
+    // than teach every client another decoder.
     ensure!(
-        bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+            || bytes.starts_with(b"GIF87a")
+            || bytes.starts_with(b"GIF89a"),
         "Unsupported image"
     );
-    Ok(bytes)
+    let image = decode(&bytes)?;
+    let png = encode(&image, image::ImageFormat::Png)?;
+    // Clients download at most 4 MiB. A photo can grow past that as PNG.
+    if png.len() <= 4 * 1024 * 1024 {
+        return Ok(png);
+    }
+    encode(&image.to_rgb8().into(), image::ImageFormat::Jpeg)
 }
 
 pub(super) fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
+    encode(
+        &decode(bytes)?.thumbnail(288, 192).into_rgba8().into(),
+        image::ImageFormat::Png,
+    )
+}
+
+fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
     let reader = || image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format();
     let (w, h) = reader()?.into_dimensions()?;
     ensure!(
@@ -92,9 +113,12 @@ pub(super) fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(96 * 1024 * 1024);
     source.limits(limits);
-    let preview = source.decode()?.thumbnail(288, 192).into_rgba8();
+    Ok(source.decode()?)
+}
+
+fn encode(image: &image::DynamicImage, format: image::ImageFormat) -> Result<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
-    preview.write_to(&mut out, image::ImageFormat::Png)?;
+    image.write_to(&mut out, format)?;
     Ok(out.into_inner())
 }
 
@@ -159,6 +183,44 @@ mod tests {
             read(&mut file, "test", true, offset, 0, None)?,
             [255, 216, 255]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn webp_and_gif_attachments_reach_clients_as_png() -> Result<()> {
+        let encoded = |format| -> Result<String> {
+            let picture = image::RgbaImage::from_pixel(640, 360, image::Rgba([40, 90, 200, 255]));
+            Ok(STANDARD.encode(encode(&picture.into(), format)?))
+        };
+        let mut file = tempfile::tempfile()?;
+        let block = json!({"type":"tool_result","content":[{"type":"image","source":{
+            "type":"base64","media_type":"image/webp","data":encoded(image::ImageFormat::WebP)?}}]});
+        writeln!(
+            file,
+            "{}",
+            json!({"sessionId":"one","type":"user","message":{"content":[block]}})
+        )?;
+        let offset = file.seek(SeekFrom::End(0))?;
+        let url = format!(
+            "data:image/gif;base64,{}",
+            encoded(image::ImageFormat::Gif)?
+        );
+        let codex = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"input_image","image_url":url}]}});
+        writeln!(file, "{codex}")?;
+        for (codex, offset) in [(false, 0), (true, offset)] {
+            let bytes = read(
+                &mut file,
+                if codex { "test" } else { "one" },
+                codex,
+                offset,
+                0,
+                None,
+            )?;
+            assert_eq!(image::guess_format(&bytes)?, image::ImageFormat::Png);
+            assert_eq!(image::load_from_memory(&bytes)?.width(), 640);
+            assert_eq!(image::load_from_memory(&thumbnail(&bytes)?)?.height(), 162);
+        }
         Ok(())
     }
 }
