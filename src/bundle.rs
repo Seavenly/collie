@@ -66,7 +66,7 @@ struct Forward {
     exit: mpsc::Receiver<()>,
     // Closing this pipe ends the helper and cleans up its Rex session.
     // A direct connection has no helper and keeps the exit channel open instead.
-    _lifetime: Result<ChildStdin, mpsc::SyncSender<()>>,
+    lifetime: Result<ChildStdin, mpsc::SyncSender<()>>,
 }
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -106,6 +106,13 @@ impl RexForward {
     pub fn hq_endpoint(&self) -> Option<(&str, &Path)> {
         let (origin, token) = &self.forward.as_ref()?.hq;
         Some((origin, token))
+    }
+
+    /// Whether Collie Server is reached on this machine without a Rex forward.
+    pub fn is_direct(&self) -> bool {
+        self.forward
+            .as_ref()
+            .is_some_and(|forward| forward.lifetime.is_err())
     }
 
     pub fn retry_now(&mut self) {
@@ -215,7 +222,7 @@ impl Bundle {
                 hq::check_attention(origin, token).context("Collie Server connection check failed")?;
             println!(
                 "Collie Server reached {}.",
-                if forward._lifetime.is_err() { "directly on this machine" } else { "through a Rex forward" }
+                if forward.lifetime.is_err() { "directly on this machine" } else { "through a Rex forward" }
             );
             Self::print_attention(&attention);
         }
@@ -351,7 +358,7 @@ impl Bundle {
             return Ok(Forward {
                 hq: (format!("http://127.0.0.1:{}", hq.port), hq.token.clone()),
                 exit,
-                _lifetime: Err(keep),
+                lifetime: Err(keep),
             });
         }
         let mut command = Command::new(self.resources.join("scripts/run-with-rex.sh"));
@@ -393,7 +400,7 @@ impl Bundle {
         Ok(Forward {
             hq: (origin.to_owned(), hq.token.clone()),
             exit,
-            _lifetime: Ok(lifetime),
+            lifetime: Ok(lifetime),
         })
     }
 }

@@ -50,10 +50,14 @@ impl Host {
         );
         #[cfg(not(target_os = "android"))]
         if cfg.host.is_empty() {
+            // A packaged app learns its server address when it connects, not
+            // from COLLIE_HQ_URL. A direct connection means the server is here.
+            let direct = s
+                .rex_forward
+                .as_ref()
+                .is_some_and(crate::bundle::RexForward::is_direct);
             ensure!(
-                !cfg.socket.is_empty()
-                    && (cfg.hq_url == "http://127.0.0.1:8765"
-                        || cfg.hq_url == "http://localhost:8765"),
+                local_server(cfg, direct),
                 "Use Collie SSH or local Collie Server for updates"
             );
             return Ok(Self::Local);
@@ -90,5 +94,42 @@ impl Host {
             }
         };
         serde_json::from_slice(&bytes).context("Unexpected host update response")
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn local_server(cfg: &servers::Config, direct: bool) -> bool {
+    !cfg.socket.is_empty()
+        && (cfg.hq_url == "http://127.0.0.1:8765"
+            || cfg.hq_url == "http://localhost:8765"
+            || (cfg.hq_url.is_empty() && direct))
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_packaged_app_with_a_direct_connection_updates_its_local_server() {
+        // The installed Mac app: Rex socket and port from the bundle, no URL.
+        let bundled = servers::Config {
+            socket: "/rex/server.sock".into(),
+            hq_port: "8765".into(),
+            ..Default::default()
+        };
+        assert!(!local_server(&bundled, false), "A forwarded socket may lead to another host");
+        assert!(local_server(&bundled, true));
+        let from_source = servers::Config {
+            hq_url: "http://127.0.0.1:8765".into(),
+            ..bundled.clone()
+        };
+        assert!(local_server(&from_source, false));
+        let elsewhere = servers::Config {
+            hq_url: "http://127.0.0.1:41234".into(),
+            ..bundled.clone()
+        };
+        assert!(!local_server(&elsewhere, true));
+        let terminal_only = servers::Config { socket: String::new(), ..bundled };
+        assert!(!local_server(&terminal_only, true));
     }
 }
