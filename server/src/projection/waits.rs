@@ -58,6 +58,14 @@ pub(crate) fn label(title: &Value, link: &Value) -> Value {
     }
 }
 
+/// When a wait was last set, in seconds, read from its time-ordered ID. Waits set by
+/// servers that gave random IDs have none.
+fn set_at(id: &Value) -> Option<u64> {
+    let id = uuid::Uuid::try_parse(id.as_str()?).ok()?;
+    let (seconds, _) = id.get_timestamp().filter(|_| id.get_version_num() == 7)?.to_unix();
+    Some(seconds)
+}
+
 fn default_note(item: &Value) -> bool {
     let Some((_, number)) = item["pr"].as_str().and_then(|s| s.rsplit_once('#')) else {
         return false;
@@ -77,6 +85,7 @@ pub(super) fn listed(db: &Connection, now: &Zoned) -> Result<Vec<Value>> {
         flags(item, &["ready", "preparing"]);
         item["default_note"] = default_note(item).into();
         item["link_title"] = label(&item["link_title"], &item["link"]);
+        item["set_at"] = set_at(&item["id"]).into();
         for key in [
             "deadline_label",
             "calendar_time",
@@ -117,4 +126,21 @@ pub(crate) fn present(
     }
     .into();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_at_reads_time_ordered_ids_only() {
+        let before = jiff::Timestamp::now().as_second() as u64;
+        let id = uuid::Uuid::now_v7().simple().to_string();
+        let at = set_at(&id.into()).expect("v7 time");
+        assert!(at >= before && at <= before + 1);
+        for old in [uuid::Uuid::new_v4().simple().to_string(), "w".into()] {
+            assert_eq!(set_at(&old.into()), None);
+        }
+        assert_eq!(set_at(&Value::Null), None);
+    }
 }

@@ -996,6 +996,18 @@ fn ready_reason<'a>(s: &'a State, agent: Option<&hq::Agent>, wait: &'a hq::Wait)
     }
 }
 
+/// An agent still in the turn in which it set its wait is polling for it, as Codex does
+/// inside a turn, so the task waits rather than works. Claude ends the turn instead and
+/// reaches the same Waiting row. A new turn, such as your next message, is work again.
+fn polling(agent: Option<&hq::Agent>, wait: Option<&hq::Wait>) -> bool {
+    let (Some(agent), Some(wait)) = (agent, wait) else {
+        return false;
+    };
+    agent.phase == hq::AgentPhase::Working
+        && !wait.ready
+        && wait.set_at.zip(agent.phase_changed_at).is_some_and(|(set, turn)| set >= turn)
+}
+
 fn restates_marks(wait: &hq::Wait, pulls: &LinkedPulls<'_>) -> bool {
     wait.default_note
         && wait.watch_error.is_none()
@@ -1278,6 +1290,7 @@ impl<'a> Catalog<'a> {
                     (Some(Group::Working), "Working in background")
                 } else if background != Some(hq::BackgroundPhase::Idle)
                     && watching.is_none()
+                    && !polling(agent, wait)
                     && (phase == hq::AgentPhase::Working
                         || (activity == "working"
                             && !block

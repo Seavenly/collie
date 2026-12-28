@@ -4,13 +4,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
+import os
 import re
 import sqlite3
 import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID
 
 import hq_review
 import hq_task_attention
@@ -105,6 +106,24 @@ def until_label(deadline, now=None):
     if days == 1:
         return f"tomorrow {clock}"
     return f"{deadline:%m/%d/%Y} {clock}"
+
+
+def time_id(now=None):
+    """A version 7 UUID: its first 48 bits are the milliseconds it was made, so a wait's id
+    says when the agent set it (Rust's Uuid::now_v7 writes the same layout)."""
+    millis = int((time.time() if now is None else now) * 1000) & (1 << 48) - 1
+    random = int.from_bytes(os.urandom(10), "big")
+    value = millis << 80 | 7 << 76 | (random >> 62 & 0xfff) << 64 | 2 << 62 | random & (1 << 62) - 1
+    return UUID(int=value).hex
+
+
+def set_at(identifier):
+    """When a wait was set, in seconds, read from a time-ordered id; None for older random ids."""
+    try:
+        value = UUID(identifier)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return (value.int >> 80) // 1000 if value.version == 7 else None
 
 
 def presentation(row):
@@ -222,7 +241,7 @@ def save(db, address, note, *, seconds=None, when=None, pr=None, condition=None,
             baseline = CASE WHEN waits.pr = excluded.pr AND waits.result IS NULL
                             THEN waits.baseline ELSE NULL END,
             result = NULL, watch_error = NULL
-    """, (*address, note, until, uuid4().hex, pr, condition, calendar, agent, link))
+    """, (*address, note, until, time_id(), pr, condition, calendar, agent, link))
 
 
 @dataclass(frozen=True)

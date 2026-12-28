@@ -53,7 +53,7 @@ with host["open_db"](root) as db:
         db.execute("INSERT INTO task_links (id, agent, url, created) VALUES (?, 'one', ?, ?)",
                    (str(index), url, now))
     db.execute("""INSERT INTO waits (id, agent, session, block, note, until, calendar, link)
-        VALUES ('w1', 'one', 's', 'b', 'Check', ?, 1, ?)""", (now + 86400, url))
+        VALUES (?, 'one', 's', 'b', 'Check', ?, 1, ?)""", (host["hq_wait"].time_id(now - 30), now + 86400, url))
     db.execute("""INSERT INTO waits (id, session, block, note, until, pr, condition)
         VALUES ('w2', 'free', 'b', 'Approval on #1', 0, 'org/repo#1', 'approval')""")
     db.execute("""INSERT INTO questions (id, agent, session, block, kind, event_key, body, created)

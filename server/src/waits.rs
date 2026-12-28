@@ -146,13 +146,15 @@ fn commit(
             );
         }
     }
+    // Each setting gets a new time-ordered ID, so the projection can say when the wait was set
+    // without a schema change that older servers could not open.
     tx.execute("INSERT INTO waits(session,block,note,until,id,pr,condition,calendar,agent,link)
         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET
         note=excluded.note,until=excluded.until,id=excluded.id,pr=excluded.pr,condition=excluded.condition,
         calendar=excluded.calendar,link=excluded.link,
         baseline=CASE WHEN waits.pr=excluded.pr AND waits.result IS NULL THEN waits.baseline ELSE NULL END,
         result=NULL,watch_error=NULL",
-        params![address[0],address[1],note,until,uuid::Uuid::new_v4().simple().to_string(),pr,mode,calendar,agent,link])?;
+        params![address[0],address[1],note,until,uuid::Uuid::now_v7().simple().to_string(),pr,mode,calendar,agent,link])?;
     if let Some(agent) = agent {
         if let Some(link) = link
             && let Some(message) = links::task(
