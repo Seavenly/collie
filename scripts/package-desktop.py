@@ -41,7 +41,12 @@ def prefetch_aro(zig):
         url = f"https://codeberg.org/ziglang/arocc/archive/{revision}.tar.gz"
         subprocess.run(["curl", "--fail", "--location", "--retry", "3",
                         "--max-time", "60", "--output", archive, url], check=True)
-        actual = subprocess.check_output([zig, "fetch", archive], text=True).strip()
+        # Zig 0.17 hashes a wrapped tarball correctly but retains the wrapper
+        # in its global cache. Fetch the package root so a later build can
+        # validate the cached files against the same hash.
+        with tarfile.open(archive, "r:gz") as source:
+            source.extractall(tmp, filter="data")
+        actual = subprocess.check_output([zig, "fetch", Path(tmp) / "arocc"], text=True).strip()
         if actual != expected:
             raise ValueError("Unexpected Zig package hash for Ghostty's aro dependency")
 
