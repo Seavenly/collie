@@ -23,6 +23,8 @@ pub(super) struct Panel {
     formatter: TextEdit,
     acceptance: TextEdit,
     constraints: TextEdit,
+    context: TextEdit,
+    exclusions: TextEdit,
     epic: TextEdit,
     only: TextEdit,
     skip: TextEdit,
@@ -66,6 +68,8 @@ impl Panel {
             formatter: empty(),
             acceptance: empty(),
             constraints: empty(),
+            context: empty(),
+            exclusions: empty(),
             epic: empty(),
             only: empty(),
             skip: empty(),
@@ -248,19 +252,7 @@ pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
             } else {
                 "epic"
             };
-            p.base = TextEdit::new(value(&q["base"]));
-            p.goal = TextEdit::new(value(&q["goal"]));
-            p.story = TextEdit::new(value(&q["story"]));
-            p.epic = TextEdit::new(value(&q["epic"]));
-            p.only = TextEdit::new(&lines(&q["only"]).replace('\n', ", "));
-            p.skip = TextEdit::new(&lines(&q["skip"]).replace('\n', ", "));
-            p.verify = TextEdit::new(&lines(&q["verify"]));
-            p.acceptance = TextEdit::new(&lines(&q["acceptance"]));
-            p.constraints = TextEdit::new(&lines(&q["constraints"]));
-            p.more = !p.base.text.is_empty()
-                || !p.acceptance.text.is_empty()
-                || !p.constraints.text.is_empty()
-                || !p.verify.text.is_empty();
+            p.populate(&q);
             if let Some(id) = q["review_only"].as_str() {
                 d.open_id = Some(id.to_owned())
             }
@@ -435,22 +427,46 @@ pub(super) fn form(mut body: El, d: &Dialog, h: f32) -> El {
         let mut checks = col().w_full().gap(8.).key("flock-checks");
         if feature {
             checks = checks
-                .child(field!(p, "Base · defaults to HEAD", base, false))
+                .child(heading("Base revision"))
+                .child(field!(p, "Defaults to HEAD", base, false))
+                .child(heading("Acceptance criteria"))
                 .child(field!(
                     p,
-                    "Acceptance criteria · one per line",
+                    "One observable result per line",
                     acceptance,
+                    true
+                ))
+                .child(heading("Exclusions"))
+                .child(field!(
+                    p,
+                    "One item to leave out per line",
+                    exclusions,
+                    true
+                ))
+                .child(heading("Context files shared with workers"))
+                .child(field!(
+                    p,
+                    "Paths from repository root · one per line",
+                    context,
                     true
                 ));
         }
-        checks=checks.child(field!(p,"Constraints · one per line",constraints,true))
-            .child(heading("Checks on the task host"))
-            .child(field!(p,"Install commands · one per line",install,true))
-            .child(field!(p,"Full suite · auto-detect when blank",suite,false))
-            .child(field!(p,"Focused tests · use {files}",focused,false))
-            .child(field!(p,"Format · use {files}",formatter,false))
-            .child(field!(p,"Static checks · one per line",checks,true))
-            .child(field!(p,"Verification commands · one per line",verify,true))
+        checks = checks
+            .child(heading("Constraints"))
+            .child(field!(p,"One requirement per line",constraints,true))
+            .child(divider())
+            .child(heading("Install commands"))
+            .child(field!(p,"One command per line",install,true))
+            .child(heading("Full test suite"))
+            .child(field!(p,"Auto-detect when blank",suite,false))
+            .child(heading("Focused tests"))
+            .child(field!(p,"Command using {files}",focused,false))
+            .child(heading("Formatting"))
+            .child(field!(p,"Command using {files}",formatter,false))
+            .child(heading("Static checks"))
+            .child(field!(p,"One command per line",checks,true))
+            .child(heading("Verification commands"))
+            .child(field!(p,"One command per line",verify,true))
             .child(label("Verification commands replace automatic suite detection. Enter a full suite above to keep both.").wrap())
             .child(label("Only include commands you trust to run on this host. Check the proposed gate before starting.").wrap());
         body = body.child(checks);
@@ -516,8 +532,6 @@ fn preview(s: &mut State, tx: &mut Tx) {
             "grill",
             "gated",
             "jira",
-            "context",
-            "exclusions",
             "max_retries",
             "max_fix_rounds",
             "codex",
@@ -571,8 +585,12 @@ fn preview(s: &mut State, tx: &mut Tx) {
         ("verify", &p.verify),
         ("constraints", &p.constraints),
         ("acceptance", &p.acceptance),
+        ("context", &p.context),
+        ("exclusions", &p.exclusions),
     ] {
-        if edit.text.trim().is_empty() || key == "acceptance" && p.kind != "feature" {
+        if edit.text.trim().is_empty()
+            || matches!(key, "acceptance" | "context" | "exclusions") && p.kind != "feature"
+        {
             continue;
         }
         q[key] = json!(
@@ -774,15 +792,34 @@ mod run;
 mod summary;
 pub(super) use run::{detail, footer};
 
-#[cfg(feature = "desktop")]
 impl Panel {
+    fn populate(&mut self, q: &V) {
+        self.base = TextEdit::new(value(&q["base"]));
+        self.goal = TextEdit::new(value(&q["goal"]));
+        self.story = TextEdit::new(value(&q["story"]));
+        self.epic = TextEdit::new(value(&q["epic"]));
+        self.only = TextEdit::new(&lines(&q["only"]).replace('\n', ", "));
+        self.skip = TextEdit::new(&lines(&q["skip"]).replace('\n', ", "));
+        self.verify = TextEdit::new(&lines(&q["verify"]));
+        self.acceptance = TextEdit::new(&lines(&q["acceptance"]));
+        self.constraints = TextEdit::new(&lines(&q["constraints"]));
+        self.context = TextEdit::new(&lines(&q["context"]));
+        self.exclusions = TextEdit::new(&lines(&q["exclusions"]));
+        self.more = !self.context.text.is_empty()
+            || !self.exclusions.text.is_empty()
+            || !self.base.text.is_empty()
+            || !self.acceptance.text.is_empty()
+            || !self.constraints.text.is_empty()
+            || !self.verify.text.is_empty();
+    }
+    #[cfg(feature = "desktop")]
     pub(super) fn fixture(&mut self, q: V) {
         self.repo = TextEdit::new(value(&q["repo"]));
-        self.goal = TextEdit::new(value(&q["goal"]));
-        self.epic = TextEdit::new(value(&q["epic"]));
-        self.constraints = TextEdit::new(&lines(&q["constraints"]));
-        self.acceptance = TextEdit::new(&lines(&q["acceptance"]));
-        self.verify = TextEdit::new(&lines(&q["verify"]));
+        self.populate(&q);
         self.options = q;
+    }
+    #[cfg(feature = "desktop")]
+    pub(super) fn clear_context(&mut self) {
+        self.context.clear();
     }
 }

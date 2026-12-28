@@ -3086,8 +3086,11 @@ creating a pending GitHub review. Check the report for skipped evidence
 and disputed claims. Submission stays with you.
 
 **Feature** accepts a brief or `--story DEV-42`. Add `--grill` for
-questions, `--gated` to approve the plan before building, and repeat
-`--verify "command"` to specify checks. Read every proposed command.
+questions and `--gated` to approve the plan before building. Open
+**Checks and constraints** to edit context files, exclusions, and the
+full test suite. Use `--verify "command"` only to allow work checked
+without a changed test. This disables automatic suite detection. Enter
+the full suite separately to run both. Read every proposed command.
 Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.

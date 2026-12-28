@@ -489,10 +489,23 @@ pub(crate) fn flock_proof(
     capture(rt, "profiles")?;
     tap(rt, "wf-run")?;
     tap(rt, "flock-feature")?;
-    let feature = plans[0].clone();
+    let mut feature = plans[0].clone();
+    feature["context"] = json!(["missing.md"]);
+    feature["exclusions"] = json!(["Keep the interface"]);
     rt.update(move |s, _| s.workflows.as_mut().unwrap().native.fixture(feature));
     step(rt);
     tap(rt, "flow-profile-Personal")?;
+    tap(rt, "flock-preview")?;
+    wait(rt, |s| {
+        s.workflows
+            .as_ref()
+            .is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains("missing.md")))
+    })?;
+    rt.update(|s, _| s.workflows.as_mut().unwrap().native.clear_context());
+    tap(rt, "flock-field-context")?;
+    rt.ime(rune::Ime::Commit("answer.txt".into()));
+    step(rt);
+    screenshot(rt, &dir.join("corrected-context.png"))?;
     tap(rt, "flock-preview")?;
     response(rt, "approval")?;
     let personal = &rt.state.workflows.as_ref().unwrap().native.data;
@@ -500,12 +513,24 @@ pub(crate) fn flock_proof(
         personal["execution"]["roles"]["builder"]["model"] == "fixture-personal",
         "Builder should follow reviewer"
     );
+    ensure!(
+        personal["brief"]["context"]
+            .as_array()
+            .is_some_and(|a| a.len() == 1)
+    );
+    ensure!(
+        personal["brief"]["exclusions"]
+            .to_string()
+            .contains("Keep the interface")
+    );
     capture(rt, "personal")?;
     tap(rt, "flow-back")?;
+    rt.update(|s, _| s.workflows.as_mut().unwrap().native.clear_context());
     tap(rt, "flow-profile-Work")?;
     capture(rt, "feature")?;
     tap(rt, "flock-preview")?;
     response(rt, "approval")?;
+    ensure!(rt.state.workflows.as_ref().unwrap().native.data["brief"]["context"] == json!([]));
     capture(rt, "approval")?;
     rt.update(|s, _| s.workflows.as_mut().unwrap().deadline = Some(Instant::now()));
     wait(rt, |s| s.workflows.as_ref().is_some_and(|d| d.expired))?;

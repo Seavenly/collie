@@ -15,8 +15,14 @@ From a tracked task send JSON to `collie-hq workflow feature_preview -`
 on stdin. For example, with paths and profile replaced for this host
 
 ```json
-{"repo":"/path/to/repo","profile":"Work","goal":"Preserve the selection after refresh","acceptance":["The selected row remains active after the list refreshes"],"gated":true,"verify":["cargo test --locked"]}
+{"repo":"/path/to/repo","profile":"Work","goal":"Preserve the selection after refresh","acceptance":["The selected row remains active after the list refreshes"],"gated":true,"gate":{"suiteCmd":"cargo test --locked"}}
 ```
+
+Use `gate.suiteCmd` for the normal test suite, or leave it out for automatic
+detection. Add `verify` only to allow slices checked by those commands
+without a changed test. It replaces automatic suite detection. Supply
+both fields to keep the suite alongside separate verification commands.
+List context files relative to the repository root, one path per entry.
 
 Include story, base, context, constraints, exclusions, grill, max_retries
 and max_fix_rounds when appropriate. The approved profile controls every

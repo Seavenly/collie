@@ -219,6 +219,7 @@ def exercise():
     assert "error" in preview(max_retries=-1)
     assert preview(profile="Mixed")["minimumByProvider"] == {"claude": 5, "codex": 1}
     stale = preview()
+    assert stale["gate"]["suiteCmd"] == gate["suiteCmd"] and not stale["gate"]["verifyCmds"]
     git("commit", "-q", "--allow-empty", "-m", "Advance base")
     assert "error" in api("feature_start", receipt=stale["receipt"])
     original = git("rev-parse", "HEAD")
@@ -231,6 +232,11 @@ def exercise():
     timeout = wait(launch(gate=dict(suiteCmd="sleep 3 && touch $HOME/late-task", timeoutSec=1)), "failed")
     assert "timed out" in timeout["error"] and not (home / "calls").exists()
     print("PASS preview, stale base, invalid configuration and red baseline")
+
+    rejected = wait(launch("multi-stuck", gated=True), "failed")
+    assert "without approved commands" in rejected["error"], rejected["error"]
+    assert "builder" not in (home / "calls").read_text()
+    print("PASS a full suite alone does not authorize verification-only work")
 
     key = launch(gated=True)
     pending = wait(key, "waiting")
