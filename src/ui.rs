@@ -13,6 +13,8 @@ use rune::{Align, Color, Cx, El, Key, KeyEvent, Side, Tx, col, el, row, text, te
 pub(crate) mod image_reader;
 pub(crate) mod brand;
 pub(crate) mod controls;
+pub(crate) mod conversation;
+use conversation::composer;
 pub(crate) mod command_header;
 mod literal_query;
 pub(crate) use literal_query::LiteralQuery;
@@ -2425,19 +2427,7 @@ fn terminal_draft_field(
 ) -> El {
     let input_target = target.clone();
     let changed_target = target.clone();
-    text_input(draft, draft_sheet::draft_font())
-        .key(key)
-        .label(name)
-        .placeholder(placeholder, color(theme::MUTED))
-        .align_y(Align::Center)
-        .w_full()
-        .min_w(0.0)
-        .min_h(44.0)
-        .px(10.0)
-        .py(5.0)
-        .wrap_anywhere()
-        .reveal_caret_on_focus(true)
-        .color(color(theme::TEXT))
+    composer::field(key, name, placeholder, draft)
         .on_edit(move |s: &mut State| {
             crate::terminal::composer::drafts_mut(s, review)
                 .entry(input_target.clone())
@@ -2449,25 +2439,6 @@ fn terminal_draft_field(
         })
 }
 
-fn composer_viewport(field: El, key: &str, lines: Option<(usize, f32)>) -> El {
-    let viewport = if let Some((lines, max_height)) = lines {
-        rune::auto_grow(field, 1, lines).min_h(44.0).max_h(max_height)
-    } else {
-        col()
-            .h(44.0)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(field)
-    };
-    viewport
-        .key(format!("{key}-viewport"))
-        .min_w(0.0)
-        .grow(1.0)
-        .fill(color(theme::FIELD))
-        .radius(6.0)
-        .clip_rounded(6.0)
-        .scroll_edge_fade(6.0)
-}
-
 pub(crate) fn terminal_composer_field(
     key: &str,
     name: &str,
@@ -2477,11 +2448,11 @@ pub(crate) fn terminal_composer_field(
     review: bool,
     submit: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    composer_viewport(
+    composer::viewport(
         terminal_draft_field(key, name, placeholder, draft, target, review, submit),
-        key,
-        None,
-    )
+        &format!("{key}-viewport"),
+        composer::Height::Fixed,
+    ).grow(1.)
 }
 
 pub(crate) fn terminal_composer_row(key: &str) -> El {
@@ -2754,12 +2725,15 @@ pub(crate) fn compact_composer(
             field.align_y(Align::Start)
         } else if sheet {
             field
-        } else if desk_chat {
-            composer_viewport(field, input_key, Some((DESK_DRAFT_LINES, DESK_DRAFT_MAX)))
         } else {
-            composer_viewport(
-                field, input_key, grow.map(|height| (4, (height - 176.0).clamp(44.0, 88.0))),
-            )
+            let height = if desk_chat {
+                composer::Height::lines(DESK_DRAFT_LINES)
+            } else if let Some(height) = grow {
+                composer::Height::Growing { lines: 4, limit: (height - 176.0).clamp(44.0, 88.0) }
+            } else {
+                composer::Height::Fixed
+            };
+            composer::viewport(field, &format!("{input_key}-viewport"), height).grow(1.)
         }
     };
     let expand = sheet.then(|| {
@@ -3012,7 +2986,6 @@ pub(crate) fn compact_composer(
 
 /// A desktop Chat draft grows to ten lines, then scrolls.
 const DESK_DRAFT_LINES: usize = 10;
-const DESK_DRAFT_MAX: f32 = 220.0;
 
 pub fn demo() -> Snapshot {
     let block=Block {block_id:"block:demo".into(),label:"Claude Code".into(),creator_name:"com.superlogical.terminal".into(),title:"Claude Code".into(),cwd:"~/projects/native-workspace".into(),

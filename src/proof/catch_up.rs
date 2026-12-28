@@ -475,8 +475,17 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(hotkey);
     step(rt);
     tap(rt, "decision-field")?;
-    rt.paste(&"How often do we retry? Can you explain what happens if the connection drops during a retry and how we recover? ".repeat(14));
+    let editor_height = |rt: &Runtime<State>| rt.presented("decision-editor").map(|(rect, _)| rect[3]).context("Missing decision editor");
+    let empty = editor_height(rt)?;
+    rt.paste("Can we retry automatically?\nHow long do we wait?\nWhat if it fails again?");
     step(rt);
+    let grown = editor_height(rt)?;
+    ensure!(grown > empty + 10., "Decision editor stayed at {empty} or shrank to {grown}");
+    screenshot(rt, &dir.join("decision-grown.png"))?;
+    rt.paste(&"\nHow often do we retry? Can you explain what happens if the connection drops during a retry and how we recover? ".repeat(14));
+    step(rt);
+    let capped = editor_height(rt)?;
+    ensure!(capped > grown && capped <= 116., "Unexpected decision editor cap {capped}");
     screenshot(rt, &dir.join("decision-long.png"))?;
     visible_controls(rt, &["decision-ask", "decision-send"])?;
     let (x, y) = rt.find("decision-editor").context("Decision editor")?;
@@ -491,6 +500,12 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Decision draft scroll {delta} left offset {offset}"
         );
     }
+    tap(rt, "decision-next")?;
+    ensure!(rt.state.decision_drafts.iter().any(|((id, _, _), draft)| {
+        id == "question" && draft.parts().1.starts_with("Can we retry automatically?")
+    }), "Draft was not saved for the original decision");
+    tap(rt, "decision-prev")?;
+    ensure!(editor_height(rt)? == capped, "Long draft lost on return");
     step(rt);
     rt.update(|s, _| {
         s.attention.questions[0]

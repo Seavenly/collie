@@ -1,11 +1,12 @@
 use super::*;
 use crate::ui::controls::{ActionIcon, icon_button};
+use crate::ui::conversation::{self, ConversationView, Message, ROW_GAP};
 use crate::{
     theme,
     ui::{self, chrome_button, color, controls, type_scale},
 };
 use collie_protocol::chat::Kind;
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, col, row, text};
 use std::collections::HashMap;
 
 pub(crate) fn button(s: &State, folded: bool) -> El {
@@ -241,7 +242,7 @@ fn message_menu(s: &mut State, key: (u64, u32), event: rune::PointerEvent, tx: &
 
 fn delivery_icon(icon: ActionIcon, label: &str) -> El {
     row().size(18., 20.).shrink_by(0.).center().label(label).help(label)
-        .child(controls::action_icon(icon, ui::readable_ink(color(theme::LINK), transcript::prompt_fill(), 3.)))
+        .child(controls::action_icon(icon, ui::readable_ink(color(theme::LINK), conversation::prompt_fill(), 3.)))
 }
 
 // Inline code needs a directory component to distinguish it from ordinary text.
@@ -257,7 +258,7 @@ fn message(
     e: &Entry,
     agent: &hq::Agent,
     touch: bool,
-    style: &rune_kit::MarkdownStyle,
+    view: &ConversationView,
 ) -> El {
     let key = (e.offset, e.index);
     let user = e.kind == Kind::User;
@@ -276,7 +277,7 @@ fn message(
     // A path sent through Rex can appear as plain text in the transcript.
     // Reuse local thumbnails, then fetch bounded previews for visible uploads.
     let (prompt, previews) = attachments::display(c, e);
-    let card = transcript::card(format!("chat-message/{}/{}", key.0, key.1), &label)
+    let card = conversation::card(format!("chat-message/{}/{}", key.0, key.1), &label)
         .focusable(true)
         .on_secondary_press_local(move |s: &mut State, press, tx| message_menu(s, key, press, tx))
         .on_selection_change(move |s: &mut State, change, _| {
@@ -303,7 +304,11 @@ fn message(
             None
         };
         let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
-        transcript::prompt(card, &prompt, strip, confirmed)
+        view.message(card, Message::Prompt {
+            text: &prompt,
+            attachments: strip,
+            status: confirmed,
+        })
     } else {
         let mut markdown = ui::markdown::document(prompt.as_ref());
         if !c.archive {
@@ -311,13 +316,10 @@ fn message(
             markdown =
                 markdown.code_link(color(theme::INFO), move |value| file_reference(&cwd, value));
         }
-        transcript::reply(
-            card,
-            markdown.on_link_tx(terminal::links::open_chat),
-            format!("chat-code/{}/{}", key.0, key.1),
-            touch,
-            style,
-        )
+        view.message(card, Message::Reply {
+            markdown: markdown.on_link_tx(terminal::links::open_chat),
+            code_key: format!("chat-code/{}/{}", key.0, key.1),
+        })
     }
 }
 
@@ -488,7 +490,7 @@ fn outgoing(mut list: El, c: &Chat) -> El {
                 None,
             )
         });
-        list = list.child(transcript::prompt(card, caption, strip, status));
+        list = list.child(conversation::prompt(card, caption, strip, status));
     }
     list
 }
@@ -496,8 +498,7 @@ fn outgoing(mut list: El, c: &Chat) -> El {
 pub(crate) fn body(s: &State, touch: bool) -> El {
     let c = s.chat.as_ref().unwrap();
     if c.launching {
-        let mut list = col().key(LOG).w_full().grow(1.).min_h(0.)
-            .scroll(ScrollSpec::stick_bottom()).padding(10.).gap(6.);
+        let mut list = conversation::rows(col());
         if c.outbox.is_empty() {
             list = list.child(ui::label(if ready(s) {
                 "Send a message to start chatting with Codex"
@@ -505,7 +506,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 "Waiting for a live connection to send"
             }).wrap());
         }
-        return outgoing(list, c);
+        return conversation::viewport(LOG).grow(1.).child(outgoing(list, c));
     }
     let a = reader(s).unwrap();
     let inline = (c.panel == Panel::Request
@@ -532,17 +533,10 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .child(toolbar(s, c, touch))
             .child(panels::content(s, c, a, touch));
     }
-    use transcript::{LIST_PAD, ROW_GAP};
-    let style = transcript::style(c.markdown_width);
-    let mut log = col()
-        .key(LOG)
+    let view = ConversationView::new(c.column_width, touch);
+    let mut log = conversation::viewport(LOG)
         .grow(1.)
-        .w_full()
-        .min_h(0.)
-        .min_w(0.)
-        .items_center()
         .focusable(true)
-        .scroll(ScrollSpec::stick_bottom())
         .on_scroll_offset(c.viewport.observe())
         .scroll_anchor()
         .on_drawn_layout_tx(|s: &mut State, [_, top, _, height], tx| {
@@ -567,23 +561,15 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                 controls::scroll_key(LOG, event, tx)
             }
         });
-    let mut list = col()
-        .w_full()
+    let mut list = conversation::rows(col())
         .max_w(COLUMN_WIDTH)
-        .min_w(0.)
-        .px(LIST_PAD)
-        .py(10.)
         .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
-            // Give Rune the space available for wrapping before it scrolls a table.
-            let available = width - 2. * (LIST_PAD + transcript::MESSAGE_PAD);
-            if let Some(c) = &mut s.chat && c.markdown_width != available {
-                c.markdown_width = available;
+            if let Some(c) = &mut s.chat && c.column_width != width {
+                c.column_width = width;
             } else {
                 tx.live_only();
             }
-        })
-        .gap(ROW_GAP)
-        .shrink_by(0.);
+        });
     if c.start > 0 {
         let loading = c.request == ReadPage::Earlier && c.pending.is_some();
         list = list.child(
@@ -660,7 +646,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .copied()
             .filter(|_| e.kind != Kind::Result);
         let item = match e.kind {
-            Kind::User | Kind::Assistant | Kind::Progress => jumps::track(message(c, e, a, touch, &style), c, e),
+            Kind::User | Kind::Assistant | Kind::Progress => jumps::track(message(c, e, a, touch, &view), c, e),
             Kind::Notice if e.title == "Conversation compacted" => {
                 compaction().key(format!("chat-notice/{}/{}", e.offset, e.index))
             }

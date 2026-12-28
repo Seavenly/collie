@@ -1,20 +1,15 @@
-use rune::{El, ScrollSpec, TextEdit, TextStyle, col, el, row};
+use rune::{El, ScrollSpec, TextEdit, col, el, row};
 
-use super::{color, font};
+use super::{color, conversation::composer::{draft_font, LINE_HEIGHT}};
 use crate::{State, theme};
 
 const VIEWPORT: &str = "compact-terminal-input-viewport";
 const CARET: &str = "draft-sheet-caret";
-const LINE_HEIGHT: f32 = 21.0;
 const ACTION_HEIGHT: f32 = 44.0;
 pub(super) const COMPACT_HEIGHT: f32 = 74.0;
 const HANDLE_HEIGHT: f32 = 22.0;
 pub(super) const KEYS_GAP: f32 = 6.0;
 const ACTION_GAP: f32 = 2.0;
-
-pub(super) fn draft_font() -> TextStyle {
-    font(15.0, 450.0).lh(LINE_HEIGHT)
-}
 
 fn footer_clearance(draft: &TextEdit, width: f32, actions_width: f32) -> f32 {
     let available = width - 20.0;

@@ -1,5 +1,7 @@
 //! Message presentation shared by Chat and the decision inbox. The caller owns
 //! navigation, selection actions and delivery to the correct conversation.
+pub(crate) mod composer;
+
 use crate::{
     command_ui, theme,
     ui::{
@@ -11,12 +13,68 @@ use crate::{
 use rune::{El, col, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
-pub(crate) const LIST_PAD: f32 = 10.;
-pub(crate) const MESSAGE_PAD: f32 = 4.;
+const LIST_PAD: f32 = 10.;
+const MESSAGE_PAD: f32 = 4.;
 pub(crate) const ROW_GAP: f32 = 6.;
 
-pub(crate) fn style(width: f32) -> MarkdownStyle {
-    ui::markdown::style(font(14., 400.).lh(21.)).text_width(width)
+/// Callers provide message data and optional presentation elements. The renderer
+/// has no access to an agent, session, transport, or decision.
+pub(crate) enum Message<'a> {
+    Prompt {
+        text: &'a str,
+        attachments: Option<El>,
+        status: Option<El>,
+    },
+    Reply {
+        markdown: Markdown,
+        code_key: String,
+    },
+}
+
+pub(crate) struct ConversationView {
+    style: MarkdownStyle,
+    touch: bool,
+}
+
+impl ConversationView {
+    pub(crate) fn new(column_width: f32, touch: bool) -> Self {
+        let width = column_width - 2. * (LIST_PAD + MESSAGE_PAD);
+        let style = ui::markdown::style(font(14., 400.).lh(21.)).text_width(width);
+        Self { style, touch }
+    }
+
+    pub(crate) fn message(&self, card: El, message: Message<'_>) -> El {
+        match message {
+            Message::Prompt {
+                text,
+                attachments,
+                status,
+            } => prompt(card, text, attachments, status),
+            Message::Reply { markdown, code_key } => {
+                reply(card, markdown, code_key, self.touch, &self.style)
+            }
+        }
+    }
+}
+
+/// Keep the reading column separate from its scroll surface so callers can
+/// interleave notices and tools, or track a history anchor on the viewport.
+pub(crate) fn rows(list: El) -> El {
+    list.w_full()
+        .min_w(0.)
+        .padding(LIST_PAD)
+        .gap(ROW_GAP)
+        .shrink_by(0.)
+}
+
+pub(crate) fn viewport(key: &str) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .min_w(0.)
+        .min_h(0.)
+        .items_center()
+        .scroll(rune::ScrollSpec::stick_bottom())
 }
 
 pub(crate) fn card(key: String, label: &str) -> El {
@@ -35,7 +93,7 @@ pub(crate) fn prompt(card: El, caption: &str, strip: Option<El>, status: Option<
     prompt_surface(prompt_body(card, caption, strip, status))
 }
 
-pub(super) fn prompt_fill() -> rune::Color {
+pub(crate) fn prompt_fill() -> rune::Color {
     color(theme::PANEL).mix(color(theme::ACCENT), 0.12)
 }
 
@@ -78,13 +136,7 @@ fn prompt_surface(content: El) -> El {
     )
 }
 
-pub(crate) fn reply(
-    card: El,
-    markdown: Markdown,
-    code_key: String,
-    touch: bool,
-    style: &MarkdownStyle,
-) -> El {
+fn reply(card: El, markdown: Markdown, code_key: String, touch: bool, style: &MarkdownStyle) -> El {
     card.px(MESSAGE_PAD).py(5.).child(
         markdown
             .code_frame_key((&code_key, touch))

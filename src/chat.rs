@@ -24,7 +24,6 @@ pub(crate) use panels::archive_view;
 pub(crate) use visits::{Routing, Visit, archived, completed};
 #[cfg(feature = "desktop")]
 pub(crate) mod proof;
-pub(crate) mod transcript;
 mod view;
 use crate::{State, command_ui, terminal};
 use collie::{
@@ -64,7 +63,7 @@ pub(crate) struct Chat {
     first_unread: Option<(u64, u32)>,
     viewport_top: f32,
     viewport_height: f32,
-    markdown_width: f32,
+    column_width: f32,
     thumbnails: images::Thumbnails,
     detail: activity::Detail,
     viewport: crate::ui::controls::ListViewport,

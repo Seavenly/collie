@@ -1,14 +1,15 @@
 //! One inbox across hosts. Keep drafts bound to the exact question revision.
 mod reading;
 use crate::{
-    State, chat::transcript, theme,
+    State, theme,
     ui::{
+        conversation::{self, composer, ConversationView, Message},
         chrome_button, color, controls, divider, font, form_overlay, primary_button, terminal_for,
         type_scale,
     },
 };
 use collie::hq::Question;
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -626,30 +627,26 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
             tabs = tabs.child(bar).child(divider());
             if discussion {
                 key.push_str("-discussion");
-                let width = (bounds[2] - 2. * OVERLAY_PAD).min(DIALOG_WIDTH)
-                    - 2. * (transcript::LIST_PAD + transcript::MESSAGE_PAD);
-                let style = transcript::style(width);
-                body = body.padding(transcript::LIST_PAD).gap(transcript::ROW_GAP);
+                let width = (bounds[2] - 2. * OVERLAY_PAD).min(DIALOG_WIDTH);
+                let view = ConversationView::new(width, touch);
+                body = conversation::rows(body);
                 for (i, msg) in thread.messages.iter().enumerate() {
                     let user = msg.role == "user";
-                    let card = transcript::card(
+                    let card = conversation::card(
                         format!("decision-message-{i}"),
                         if user { "You" } else { "Agent" },
                     );
-                    let mut entry = if user {
-                        transcript::prompt(card, &msg.text, None, None)
+                    let message = if user {
+                        Message::Prompt { text: &msg.text, attachments: None, status: None }
                     } else {
                         // The global inbox can belong to a different host than the active Chat.
-                        let markdown = crate::ui::markdown::document(&msg.text)
-                            .on_link_tx(open_discussion_link);
-                        transcript::reply(
-                            card,
-                            markdown,
-                            format!("decision-code/{}/{i}", q.id),
-                            touch,
-                            &style,
-                        )
+                        Message::Reply {
+                            markdown: crate::ui::markdown::document(&msg.text)
+                                .on_link_tx(open_discussion_link),
+                            code_key: format!("decision-code/{}/{i}", q.id),
+                        }
                     };
+                    let mut entry = view.message(card, message);
                     if !msg.changes.is_empty() {
                         entry = entry.child(caption(&format!("Updated · {}", msg.changes.join(" · "))));
                     }
@@ -779,42 +776,25 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 ));
             }
             if editable {
-                let height = if short { 46. } else { 68. };
-                let field = text_input(&d.draft.input, font(15., 400.))
-                    .key(FIELD)
-                    .label("Answer or follow-up")
-                    .placeholder(if d.draft.choice.is_some() {
-                        "Add context (optional)…"
-                    } else {
-                        "Write an answer or ask a follow-up…"
-                    }, color(theme::MUTED))
-                    .w_full()
-                    .min_w(0.)
-                    .min_h(height)
-                    .padding(9.)
-                    .wrap_anywhere()
-                    .reveal_caret_on_focus(true)
-                    .color(color(theme::TEXT))
+                let placeholder = if d.draft.choice.is_some() {
+                    "Add context (optional)…"
+                } else {
+                    "Write an answer or ask a follow-up…"
+                };
+                // Enter must never implicitly choose between answering and asking.
+                let field = composer::field(FIELD, "Answer or follow-up", placeholder, &d.draft.input)
                     .on_edit(|s: &mut State| {
                         let d = s.decisions.as_mut().unwrap();
                         d.dismiss = false;
                         d.error = None;
                         &mut d.draft.input
                     });
-                foot = foot.child(
-                    col()
-                        .key("decision-editor")
-                        .w_full()
-                        .h(height)
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .radius(5.)
-                        .clip_rounded(5.)
-                        .scroll_edge_fade(8.)
-                        .fill(color(theme::FIELD))
-                        .child(field),
-                );
+                let height = if short {
+                    composer::Height::Fixed
+                } else {
+                    composer::Height::lines(5)
+                };
+                foot = foot.child(composer::viewport(field, "decision-editor", height).w_full());
                 buttons = buttons
                     .child(controls::secondary_button(
                         "decision-dismiss",
@@ -878,7 +858,11 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     if let Some(err) = &d.error {
         foot = foot.child(controls::Feedback::Warning.row(err))
     }
-    let content_key = key.clone();
+    let content = if discussion {
+        conversation::viewport(&key)
+    } else {
+        col().key(&key).w_full().min_h(0.).scroll(ScrollSpec { stick_bottom: false })
+    };
     let panel = controls::dialog("decision-dialog", "Decision inbox", theme::CHROME)
         .modal_tx(true, close)
         .on_key(move |s: &mut State, event, tx| {
@@ -922,17 +906,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         .child(head)
         .child(divider())
         .child(tabs)
-        .child(
-            col()
-                .key(content_key)
-                .w_full()
-                .min_h(0.)
-                .shrink()
-                .scroll(ScrollSpec {
-                    stick_bottom: discussion,
-                })
-                .child(body),
-        )
+        .child(content.shrink().child(body))
         .child(divider())
         .child(foot.child(buttons));
     Some(

@@ -456,6 +456,16 @@ downloading an installer, archive or other file that cannot be previewed.
 Use the system save picker and show transfer progress. Never launch the
 saved file automatically.
 
+### Shared conversation controls
+
+Use `ui::conversation` for Chat and decision discussions. Keep message spacing,
+Markdown, code controls and the multiline editor together so both surfaces
+inherit improvements. Each host owns its drafts, link destinations and send
+actions. Desktop Chat grows to ten lines. Decisions grow to five lines and
+stay compact on short screens, scrolling inside the editor so the question
+and actions remain available. Enter must never choose between Ask follow-up
+and Send answer.
+
 ### Chat in Command
 
 Keep the task title, live status and terminal actions in the Command header.
