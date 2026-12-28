@@ -158,6 +158,28 @@ pub(crate) fn select(s: &mut State, tx: &mut Tx, id: &str) -> bool {
     show(s, tx, Some(q));
     true
 }
+/// Opens a decision with one option already chosen, ready to send, so a shortcut such as
+/// Chat's decision card still answers through the dialog that shows delivery and errors.
+pub(crate) fn choose(s: &mut State, tx: &mut Tx, id: &str, group: usize, option: usize) -> bool {
+    if !select(s, tx, id) {
+        return false;
+    }
+    let Some(d) = &mut s.decisions else { return false };
+    let Some(opt) = d
+        .item
+        .as_ref()
+        .and_then(|q| q.details.as_ref())
+        .and_then(|info| info.groups.get(group))
+        .and_then(|g| g.options.get(option))
+    else {
+        return true;
+    };
+    d.draft.choice = Some(format!("{} - {}", opt.label, opt.text));
+    d.dismiss = false;
+    d.error = None;
+    tx.focus_when_shown("decision-send", tx.by_keys());
+    true
+}
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if let Some(d) = s.decisions.take() {
         tx.focus_when_shown(

@@ -449,6 +449,93 @@ pub(crate) fn context_handle(s: &State) -> Option<El> {
     )
 }
 
+/// Below this column width a decision card shows only its question; its options need room.
+const CARD_OPTIONS_WIDTH: f32 = 560.;
+
+/// A pending request as a card the width of the transcript column, on top of the composer.
+/// Tapping the question opens it. A decision with one short set of options also shows them as
+/// buttons, each opening the decision with that option chosen.
+fn request_card(q: &collie::hq::Question, title: &str, width: f32, touch: bool) -> El {
+    let question = q.kind == "question";
+    let id = q.id.clone();
+    let open = chrome_button("chat-request", "", false, move |s, tx| open_request(s, &id, tx))
+        .label(title)
+        .h_full()
+        .grow(1.)
+        // The question keeps room to read before its options shrink.
+        .min_w(if width >= CARD_OPTIONS_WIDTH { 240. } else { 0. })
+        .px(12.)
+        .gap(7.)
+        .radius(9.)
+        .items_center()
+        .justify_start()
+        .children(question.then(|| command_ui::question_icon(16.)))
+        .child(
+            text(if question { &q.body } else { title })
+                .truncate()
+                .min_w(0.)
+                .grow(1.)
+                .font(type_scale::section())
+                .color(color(if question { theme::TEXT } else { theme::LINK })),
+        );
+    let options = q
+        .details
+        .as_ref()
+        .filter(|info| q.decision().is_some() && info.groups.len() == 1 && width >= CARD_OPTIONS_WIDTH)
+        .map(|info| &info.groups[0].options)
+        .filter(|options| (1..=3).contains(&options.len()))
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(j, opt)| {
+            let id = q.id.clone();
+            let name = format!("{} - {}{}", opt.label, opt.text, if opt.recommended { ", recommended" } else { "" });
+            ui::button(&format!("chat-request-option-{j}"), "", move |s, tx| {
+                crate::decisions::choose(s, tx, &id, 0, j);
+            })
+            .label(&name)
+            .help(&name)
+            .press_on_return()
+            .focus_ring(1., 0., color(theme::LINK))
+            .h(controls::target_size(touch, 28.))
+            .max_w(180.)
+            .min_w(0.)
+            .shrink()
+            .px(10.)
+            .gap(6.)
+            .radius(7.)
+            .fill(color(if opt.recommended { theme::PRIMARY } else { theme::CHROME }))
+            .hover(color(if opt.recommended { theme::PRIMARY_HOVER } else { theme::OPTION_HOVER }))
+            .child(
+                text(&opt.label)
+                    .font(type_scale::control())
+                    .color(color(if opt.recommended { theme::LINK } else { theme::MUTED })),
+            )
+            .child(text(&opt.text).truncate().min_w(0.).font(type_scale::control()).color(color(theme::TEXT)))
+        })
+        .collect::<Vec<_>>();
+    // Touch options keep their 44-point targets inside the card.
+    let height = if touch && !options.is_empty() { 52. } else { controls::target_size(touch, 40.) };
+    // Desktop insets the card like the composer's field and buttons below it.
+    let inset = if touch { 0. } else { 6. };
+    let column = col().w_full().max_w(crate::chat::COLUMN_WIDTH).min_w(0.).px(inset);
+    row().key("chat-request-row").w_full().justify_center().pt(4.).pb(3.).child(column.child(
+        row()
+            .key("chat-request-surface")
+            .w_full()
+            .min_w(0.)
+            .h(height)
+            .items_center()
+            .gap(6.)
+            .pr(4.)
+            .radius(10.)
+            .fill(color(theme::FIELD))
+            .border(1., color(theme::BORDER))
+            .child(open)
+            .children(options),
+    ))
+}
+
 pub(super) fn floating_row(height: f32) -> El {
     row()
         .h(height)
@@ -920,7 +1007,6 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
         );
     }
     if let Some(q) = blocking(s) {
-        let id = q.id.clone();
         let caption = if q.kind == "approval" {
             if c.bridge.prompt.as_ref().is_some_and(|p| p.question == q.id) {
                 "Review permission"
@@ -933,37 +1019,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             "Open question"
         };
         let title = format!("{caption} · {}", q.body);
-        body = body.child(
-            chrome_button("chat-request", "", false, move |s, tx| {
-                open_request(s, &id, tx);
-            })
-            .label(&title)
-            .w_full()
-            .h(44.)
-            .px(10.)
-            .center()
-            .hover(rune::Color::TRANSPARENT)
-            .hover_group_pointer()
-            .child(
-                floating_row(36.)
-                    .key("chat-request-surface")
-                    .group_fill(color(theme::BORDER))
-                    .w_full()
-                    .min_w(0.)
-                    .items_center()
-                    .px(12.)
-                    .gap(7.)
-                    .children((q.kind == "question").then(|| command_ui::question_icon(16.)))
-                    .child(
-                        text(if q.kind == "question" { &q.body } else { &title })
-                            .truncate()
-                            .min_w(0.)
-                            .grow(1.)
-                            .font(type_scale::section())
-                            .color(color(if q.kind == "question" { theme::TEXT } else { theme::LINK })),
-                    ),
-            ),
-        );
+        body = body.child(request_card(q, &title, c.column_width, touch));
     }
     body
 }

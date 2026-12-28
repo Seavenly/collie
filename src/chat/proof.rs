@@ -870,9 +870,30 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             .map(|e| e.rect).context("Decision bar");
         let target = rect("chat-request")?;
         let surface = rect("chat-request-surface")?;
-        ensure!(target[3] >= 44. && surface[3] < target[3] && surface[0] > target[0]
-            && surface[0] + surface[2] < target[0] + target[2], "Decision bar insets");
+        let composer = rect("compact-composer-controls")?;
+        let right = |r: [f32; 4]| r[0] + r[2];
+        // Narrow windows use touch controls, whose composer field spans the column.
+        let wide = width > 1000.;
+        let inset = if wide { 6. } else { 0. };
+        ensure!(target[0] >= surface[0] && right(target) <= right(surface) && target[3] >= 28.
+            && (surface[0] - composer[0] - inset).abs() <= 1.
+            && (right(composer) - right(surface) - inset).abs() <= 1.,
+            "The decision card should line up with the composer: {surface:?}, {composer:?}");
+        ensure!(rt.find("chat-request-option-1").is_some() == wide,
+            "Options show on the card only when the column has room");
         screenshot(&mut rt, &dir.join(format!("chat-decision-bar-{width}.png")))?;
+        if wide {
+            tap(&mut rt, "chat-request-option-1")?;
+            for _ in 0..8 { step(&mut rt); }
+            ensure!(rt.find("decision-send").is_some(), "An option on the card opens the decision");
+            screenshot(&mut rt, &dir.join("chat-decision-bar-chosen.png"))?;
+            tap(&mut rt, "decision-close")?;
+            for _ in 0..8 { step(&mut rt); }
+            let draft = ("chat-choice".to_owned(), "chat-demo".to_owned(), 1);
+            ensure!(rt.state.decision_drafts.remove(&draft).is_some_and(|d|
+                d.parts() == (Some("Desktop - Check the wide layout"), "")),
+                "An option on the card should be chosen, not sent");
+        }
     }
     rt.update(|s, _| s.attention.questions[0].body = "Which builds should I run?".into());
     step(&mut rt);

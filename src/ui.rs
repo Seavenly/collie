@@ -2980,7 +2980,8 @@ pub(crate) fn compact_composer(
             target.block
         ))
         .w_full()
-        .fill(color(theme::CHROME))
+        // Desktop Chat continues the transcript's background, so only the column's controls show.
+        .fill(color(if desk_chat { theme::PANEL } else { theme::CHROME }))
         .children((retry && !tight).then(|| terminal_retry_status(false)))
         .children((has_images && !ready && !desk_chat).then(|| crate::chat::image_strip(s, target, sending)))
         .child(if desk_chat {
