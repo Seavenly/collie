@@ -116,6 +116,8 @@ pub(crate) fn annotate(db: &Connection, entries: &mut [Value]) -> Result<()> {
 }
 
 // Include activity revision so even a short turn between probes resets the grace period.
+// Open decisions survive the restart and the inbox notifies the resumed process.
+// Wait only while a notice may be mid-write, since an uncertain one is never resent.
 pub(super) fn current(db: &Connection, id: &str, token: &str, revision: i64) -> Result<()> {
     ensure!(db.prepare("SELECT 1 FROM deferred_restarts d JOIN agent_sessions a ON d.agent=a.id
         JOIN agent_activity p ON p.agent=a.id
@@ -123,7 +125,8 @@ pub(super) fn current(db: &Connection, id: &str, token: &str, revision: i64) -> 
         AND a.archived_at IS NULL AND a.resume_ticket IS NULL AND a.background_viewer=0
         AND NOT EXISTS (SELECT 1 FROM codex_subagents WHERE conversation=a.agent_id AND returned=0)
         AND NOT EXISTS (SELECT 1 FROM questions q JOIN question_details t ON t.question=q.id
-            WHERE q.agent=a.id AND q.resolved IS NULL AND json_extract(t.value,'$.decision') IS NOT NULL)")?
+            WHERE q.agent=a.id AND q.resolved IS NULL
+            AND json_extract(t.value,'$.decision.delivery')='uncertain')")?
         .exists(params![id,token,revision])?, "Restart canceled or session changed.");
     Ok(())
 }
@@ -332,6 +335,42 @@ mod tests {
         db.execute("UPDATE agent_sessions SET block='replacement'", [])?;
         assert!(!db.prepare("SELECT 1 FROM deferred_restarts")?.exists([])?);
         assert!(change(&db, "a", &request).is_err());
+        Ok(())
+    }
+
+    // Decisions live in SQLite and the inbox notifies the resumed process,
+    // so only a notice mid-write to the old terminal holds a restart.
+    #[test]
+    fn open_decisions_wait_only_for_an_inflight_notice() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../../schema.sql"))?;
+        db.execute_batch(
+            "INSERT INTO agent_sessions (id,provider,agent_id,session,block,cwd,title)
+            VALUES ('a','claude','t','s','b','/','test');
+            INSERT INTO agent_activity VALUES('a','idle','turn',1,1);
+            INSERT INTO questions (id,session,block,event_key,body,created,agent)
+            VALUES ('q','s','b','release-order','Which first?',1,'a');
+            INSERT INTO question_details VALUES('q',
+                '{\"decision\":{\"revision\":1,\"state\":\"open\"}}');",
+        )?;
+        change(&db, "a", &json!({"session":"s","block":"b","action":"queue"}))?;
+        let mut agents = [json!({"id":"a"})];
+        annotate(&db, &mut agents)?;
+        let token = agents[0]["deferred_restart"].as_str().unwrap();
+        current(&db, "a", token, 1)?;
+        let mark = |state: &str| {
+            db.execute(
+                "UPDATE question_details SET value=json_set(value,
+                '$.decision.state','answered','$.decision.delivery',?1)",
+                [state],
+            )
+        };
+        mark("queued")?;
+        current(&db, "a", token, 1)?;
+        mark("uncertain")?;
+        assert!(current(&db, "a", token, 1).is_err());
+        mark("notified")?;
+        current(&db, "a", token, 1)?;
         Ok(())
     }
 }

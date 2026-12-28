@@ -1923,8 +1923,10 @@ in the Actions menu or run `collie-hq restart --conversation ID --cancel`.
 
 Collie Server checks the queue about every 12 seconds, even when the desktop
 app is closed. It requires two consecutive idle observations, a recognizable
-empty prompt, and no pending approvals or open Collie decisions. An unknown
-prompt layout can keep a restart pending. A restart resumes the conversation
+empty prompt, and no pending approvals. Open Collie decisions don't hold a
+restart. They stay open, and the resumed conversation receives their replies.
+A restart waits only while a reply notice is being written to the terminal.
+An unknown prompt layout can keep a restart pending. A restart resumes the conversation
 with the installed harness version. It does not install upgrades or restore
 running processes. Archiving or moving the conversation to another pane
 clears the request.
