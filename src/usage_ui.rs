@@ -51,6 +51,7 @@ pub(super) struct Dialog {
     hosts: Vec<Host>,
     message: Option<String>,
     next_tick: Option<u64>,
+    next_read: Option<u64>,
     /// The provider shown when the window is too narrow for both.
     provider: Provider,
 }
@@ -64,6 +65,7 @@ impl Default for Dialog {
             hosts: Vec::new(),
             message: None,
             next_tick: None,
+            next_read: None,
             provider: Provider::Codex,
         }
     }
@@ -245,6 +247,8 @@ fn load_usage(s: &mut State, tx: &mut Tx, refresh: bool) {
     let worker = s.hq_worker.clone();
     let Some(dialog) = &mut s.usage else { return };
     dialog.message = None;
+    dialog.next_read = Some(unix_time() + WATCH);
+    tx.wake_after(Duration::from_secs(WATCH));
     if ids.is_empty() || (matches!(scope, Scope::Host(_)) && !enabled[0]) {
         tx.scroll_to_instant("usage-content", 0., 0.);
         dialog.message = Some(if matches!(scope, Scope::All) {
@@ -352,6 +356,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     let now = unix_time();
+    if dialog.next_read.is_some_and(|at| now >= at) && !dialog.pending() {
+        load_usage(s, tx, false);
+        return true;
+    }
     let tick = dialog
         .next_tick
         .is_some_and(|at| at <= now || at - now > 60);
@@ -650,6 +658,7 @@ struct Overview {
     tasks: Vec<TaskUse>,
     /// The account's own total for the month, where the provider reports it.
     account_tokens: Option<u64>,
+    account_days: BTreeMap<String, u64>,
     spend: BTreeMap<String, Spend>,
     /// The month's spend reading, for months the live meters no longer show.
     month_spend: Option<collie::hq::usage::MonthSpend>,
@@ -677,8 +686,13 @@ fn gather(snapshots: &[(String, &Snapshot)], provider: Provider, month: &str) ->
     let mut o = Overview::default();
     // The freshest live reading of each account.
     let mut live: BTreeMap<String, Account> = BTreeMap::new();
-    let mut accounts: BTreeMap<String, (Option<u64>, BTreeMap<String, collie::hq::usage::MonthSpend>)> =
-        BTreeMap::new();
+    #[derive(Default)]
+    struct CombinedAccount {
+        tokens: Option<u64>,
+        days: BTreeMap<String, (Option<u64>, u64)>,
+        spend: BTreeMap<String, collie::hq::usage::MonthSpend>,
+    }
+    let mut accounts: BTreeMap<String, CombinedAccount> = BTreeMap::new();
     let mut models: Vec<ModelUse> = Vec::new();
     let mut tasks: Vec<TaskUse> = Vec::new();
     for (host, snapshot) in snapshots {
@@ -741,6 +755,7 @@ fn gather(snapshots: &[(String, &Snapshot)], provider: Provider, month: &str) ->
             {
                 Some(known) => {
                     known.sessions += task.sessions;
+                    known.unpriced |= task.unpriced;
                     known.tokens += task.tokens;
                     known.cost += task.cost;
                     known.usd = known.usd.zip(task.usd).map(|(a, b)| a + b);
@@ -750,14 +765,19 @@ fn gather(snapshots: &[(String, &Snapshot)], provider: Provider, month: &str) ->
         }
         for account in &history.accounts {
             let entry = accounts.entry(account.account.clone()).or_default();
-            entry.0 = entry.0.max(account.tokens);
+            entry.tokens = entry.tokens.max(account.tokens);
+            // A shared account can have different history coverage on each host.
+            for (day, count) in &account.days {
+                let reading = entry.days.entry(day.clone()).or_default();
+                *reading = (*reading).max((account.updated, *count));
+            }
             for spend in &account.spend {
                 let newer = entry
-                    .1
+                    .spend
                     .get(&spend.month)
                     .is_none_or(|known| spend.captured_at > known.captured_at);
                 if newer {
-                    entry.1.insert(spend.month.clone(), spend.clone());
+                    entry.spend.insert(spend.month.clone(), spend.clone());
                 }
             }
         }
@@ -768,8 +788,13 @@ fn gather(snapshots: &[(String, &Snapshot)], provider: Provider, month: &str) ->
     tasks.truncate(5);
     o.models = models;
     o.tasks = tasks;
-    for (_, (tokens, spend)) in accounts {
-        if let Some(tokens) = tokens {
+    for CombinedAccount { tokens, days, spend } in accounts.into_values() {
+        if !days.is_empty() {
+            for (day, (_, count)) in days {
+                *o.account_days.entry(day).or_default() += count;
+                *o.account_tokens.get_or_insert(0) += count;
+            }
+        } else if let Some(tokens) = tokens {
             *o.account_tokens.get_or_insert(0) += tokens;
         }
         for (key, reading) in spend {
@@ -1006,6 +1031,14 @@ fn spend_section(provider: Provider, o: &Overview, cx: &Context) -> El {
 }
 
 fn coverage(provider: Provider, o: &Overview, cx: &Context) -> El {
+    if let Some(total) = o.account_tokens {
+        return row()
+            .w_full()
+            .items_center()
+            .gap(8.)
+            .child(text("Account tokens this month").font(font(13., 600.)).color(color(theme::TEXT)).grow(1.).wrap())
+            .child(mono(tokens(total), 13.));
+    }
     let hosts = match (cx.all, o.hosts) {
         (true, n) if n > 1 => format!("From Collie sessions on {n} hosts"),
         (true, _) => "From Collie sessions on 1 host".into(),
@@ -1054,12 +1087,16 @@ fn type_control() -> rune::TextStyle {
 fn day_chart(provider: Provider, o: &Overview, cx: &Context) -> El {
     let count = days_in(&cx.month);
     let today = local(cx.now).filter(|_| cx.current).map(|d| d.day());
-    let through = o.problem.as_ref().and_then(|p| p.through).and_then(local).map(|d| d.day());
+    let account = !o.account_days.is_empty();
+    let through = o.problem.as_ref().filter(|_| !account).and_then(|p| p.through).and_then(local).map(|d| d.day());
     let values: Vec<u64> = (1..=count)
         .map(|day| {
-            o.days
-                .get(&format!("{}-{day:02}", cx.month))
-                .map_or(0, Kinds::total)
+            let key = format!("{}-{day:02}", cx.month);
+            if account {
+                o.account_days.get(&key).copied().unwrap_or_default()
+            } else {
+                o.days.get(&key).map_or(0, Kinds::total)
+            }
         })
         .collect();
     let elapsed = today.unwrap_or(count);
@@ -1075,7 +1112,7 @@ fn day_chart(provider: Provider, o: &Overview, cx: &Context) -> El {
             day_name(&cx.month, day as u8 + 1),
             tokens(*value)
         ),
-        None => "no Collie sessions yet".into(),
+        None => "no tokens reported".into(),
     };
     let (top, lines) = scale(values.iter().copied().max().unwrap_or(0) as f64);
     const HEIGHT: f32 = 76.;
@@ -1140,7 +1177,7 @@ fn day_chart(provider: Provider, o: &Overview, cx: &Context) -> El {
     col()
         .w_full()
         .gap(6.)
-        .child(heading("Tokens by day", Some(&note)))
+        .child(heading(if account { "Tokens by day" } else { "Session tokens by day" }, Some(&note)))
         .child(
             row()
                 .w_full()
@@ -1210,7 +1247,7 @@ fn month_tokens(provider: Provider, o: &Overview, cx: &Context) -> El {
             row()
                 .w_full()
                 .items_center()
-                .child(text("Tokens this month").font(font(13.0, 600.0)).color(color(theme::TEXT)).grow(1.))
+                .child(text("Collie session tokens").font(font(13.0, 600.0)).color(color(theme::TEXT)).grow(1.))
                 .child(mono(tokens(total), 13.)),
         )
         .child(bar)
@@ -1227,14 +1264,14 @@ fn ranked(name: El, fraction: f32, tone: theme::Role, count: u64, figure: String
         .child(name.grow(1.).min_w(0.))
         .children((!narrow).then(|| el().w(120.).child(track(fraction, tone, 4.))))
         .child(mono(tokens(count), 12.).w(56.).align(Align::End))
-        .child(
+        .children((!figure.is_empty()).then(||
             text(figure)
                 .font(font(12.0, 500.0).mono())
                 .color(color(theme::QUIET))
                 .nowrap()
                 .w(58.)
-                .align(Align::End),
-        )
+                .align(Align::End)
+        ))
 }
 
 /// Dollars on a billed account, otherwise the share of the month's cost.
@@ -1286,11 +1323,12 @@ fn models(provider: Provider, o: &Overview, cx: &Context) -> El {
 }
 
 fn tasks(o: &Overview) -> El {
+    let totals_only = o.tasks.iter().any(|t| t.unpriced);
     col()
         .w_full()
         .gap(8.)
         .child(
-            heading("Top Collie tasks", Some(cost_note(o)))
+            heading("Top Collie tasks", Some(if totals_only { "tokens" } else { cost_note(o) }))
                 .help("The tasks you started in Collie, by name. A task that ran as several sessions counts once."),
         )
         .children(o.tasks.iter().map(|t| {
@@ -1305,7 +1343,7 @@ fn tasks(o: &Overview) -> El {
                 0.,
                 theme::BORDER,
                 t.tokens,
-                figure(t.usd, t.cost, t.tokens, o),
+                if totals_only { String::new() } else { figure(t.usd, t.cost, t.tokens, o) },
                 true,
             )
         }))
@@ -1331,7 +1369,18 @@ fn sections(provider: Provider, o: Option<&Overview>, cx: &Context) -> Vec<El> {
         return parts;
     }
     parts.push(coverage(provider, o, cx));
+    if !o.account_days.is_empty() || o.total.total() > 0 {
+        parts.push(day_chart(provider, o, cx));
+    }
     if o.total.total() == 0 {
+        if !o.tasks.is_empty() {
+            parts.push(tasks(o));
+            return parts;
+        }
+        if o.account_tokens.is_some() {
+            parts.push(quiet("No per-session breakdown is available for this month.").wrap());
+            return parts;
+        }
         parts.push(
             label(if o.since.is_some() {
                 "Tokens appear here once Collie’s sessions run."
@@ -1342,7 +1391,6 @@ fn sections(provider: Provider, o: Option<&Overview>, cx: &Context) -> Vec<El> {
         );
         return parts;
     }
-    parts.push(day_chart(provider, o, cx));
     parts.push(month_tokens(provider, o, cx));
     parts.push(models(provider, o, cx));
     if !o.tasks.is_empty() {
@@ -1782,8 +1830,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             content = content.children(spend_chart(&views, &cx));
             content = content.child(
                 text(
-                    "Spend and limits come from each provider’s account. Tokens, models and tasks come from \
-                     the sessions Collie started. Input counts uncached input; cached input and cache writes \
+                    "Codex totals cover the whole account when available. Session details come from \
+                     tasks Collie started. Input counts uncached input. Cached input and cache writes \
                      are listed separately. Costs per model and task are estimates.",
                 )
                 .font(font(11.0, 500.0))
@@ -1896,6 +1944,8 @@ mod tests {
                         captured_at: spend as u64,
                     }],
                     tokens,
+                    days: BTreeMap::new(),
+                    updated: None,
                 }],
                 days: days
                     .iter()
@@ -1914,12 +1964,32 @@ mod tests {
                     title: "Search ranking".into(),
                     repo: "web-app".into(),
                     sessions: 1,
+                    unpriced: false,
                     tokens: 5,
                     cost: 10,
                     usd: Some(1.0),
                 }],
             }],
         }
+    }
+
+    #[test]
+    fn account_days_merge_by_freshness_without_counting_sessions_twice() {
+        let snapshot = |account: &str, updated, count| {
+            let mut h = history(&[], Some(count), 0.);
+            let a = &mut h.providers[0].accounts[0];
+            a.account = account.into();
+            a.updated = Some(updated);
+            a.days.insert("2031-01-01".into(), count);
+            Snapshot { history: Some(h), ..Snapshot::default() }
+        };
+        let a = snapshot("shared", 2, 60);
+        let b = snapshot("shared", 1, 70);
+        let c = snapshot("other", 1, 50);
+        let o = gather(&[("a".into(), &a), ("b".into(), &b), ("c".into(), &c)], Provider::Codex, "2031-01");
+        assert_eq!(o.account_days["2031-01-01"], 110);
+        assert_eq!(o.account_tokens, Some(110));
+        assert_eq!(o.total.total(), 0);
     }
 
     #[test]

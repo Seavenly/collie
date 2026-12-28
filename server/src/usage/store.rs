@@ -59,6 +59,12 @@ pub(super) fn open(root: &Path) -> Result<Connection> {
         SCHEMA => {}
         _ => bail!("Unsupported usage history schema {version}, expected {SCHEMA}"),
     }
+    // Additive so older servers can still open the history on rollback.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS codex_task_days(
+            agent TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL,
+            PRIMARY KEY(agent, day));",
+    )?;
     Ok(db)
 }
 

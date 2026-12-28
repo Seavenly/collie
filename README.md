@@ -926,19 +926,22 @@ by kind, use by model and effort, and the top Collie tasks. Use the
 arrows beside the month to go back. **Spend by month** charts each
 account's billed spend.
 
-Spend and limits come from each provider's account. Tokens, models and
-tasks come only from the sessions Collie started, counted from the day
-Collie Server first collects them on a host; nothing earlier is filled
-in. Collie Server checks those sessions every 15 minutes and on
-**Refresh**, and records each account's spend at least once a day.
+Spend and limits come from each provider's account. Collie Server
+checks usage every 15 minutes and on **Refresh**. Today's totals can
+change as providers process usage. Session details cover tasks Collie
+started, counted since collection began on each host.
 
-- **Codex**: Collie asks the Codex app server what each of its threads
-  used and counts the change since the last check. The account's own
-  daily total shows the rest as **Outside Collie**.
-- **Claude**: Collie reads the model, effort and token counts of each
-  reply in its sessions' logs, including subagents, and counts each
-  reply once. Claude reports no account total, so nothing outside
-  Collie is shown.
+- **Codex** reports daily and monthly totals for the whole account,
+  including activity before Collie started collecting. **All hosts**
+  counts a shared account once. When Codex provides thread estimates,
+  Collie also shows token kinds, models and effort for its sessions.
+  On personal plans, Collie can show task totals from the read-only
+  token counter in Codex's local thread index. If the index is missing
+  or incompatible, the account chart still works. Collie doesn't open
+  conversations or read their messages to collect Codex usage.
+- **Claude** reports no account total. Collie reads the model, effort
+  and token counts of each reply in its sessions' logs, including
+  subagents, and counts each reply once.
 
 Input counts uncached input; cached input and cache writes are listed
 separately. On accounts billed by spend, model and task costs are

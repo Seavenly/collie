@@ -1,7 +1,6 @@
 //! Collect usage history from the sessions Collie started, and answer a
-//! month of it. Spend and limits come from each provider's account; tokens,
-//! models and tasks from Collie's own sessions, counted from the time this
-//! host first collected them. Nothing earlier is backfilled.
+//! month of it. Codex also reports account-wide daily totals independently
+//! of session details. Only those totals can predate collection.
 use super::{codex, store, transcripts};
 use crate::{database, host};
 use anyhow::{Context, Result};
@@ -20,9 +19,6 @@ pub(super) const READING_EVERY: i64 = 20 * 3600;
 /// How long one round may spend asking Codex about its threads.
 const THREADS_FOR: Duration = Duration::from_secs(60);
 const THREAD: Duration = Duration::from_secs(10);
-/// Account-wide daily totals change slowly; read them at most this often.
-const DAILY_EVERY: i64 = 3600;
-
 /// An account's identity, hashed so hosts can match it without sharing it.
 pub(super) fn account_key(provider: &str, id: Option<String>) -> String {
     use sha2::{Digest, Sha256};
@@ -194,7 +190,11 @@ fn save_thread(
     modified: i64,
 ) -> Result<()> {
     let tx = db.unchecked_transaction()?;
-    if let Some((account, day)) = count {
+    let switched = tx.execute(
+        "DELETE FROM state WHERE key = ?",
+        [format!("task:codex:{thread}")],
+    )? > 0;
+    if !switched && let Some((account, day)) = count {
         let previous = snapshot(&tx, thread)?;
         for ((model, effort, speed), t) in delta(&previous, groups) {
             store::add(
@@ -229,11 +229,41 @@ fn save_thread(
     Ok(())
 }
 
+/// A task total has no model, token kinds or price. Keep it separate from
+/// metered groups. When a source changes, baseline it to avoid counting the
+/// same lifetime tokens a second time.
+fn save_task_total(
+    db: &Connection,
+    thread: &str,
+    total: i64,
+    day: &str,
+    baseline: bool,
+    modified: i64,
+) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    let key = format!("task:codex:{thread}");
+    let previous = store::state(&tx, &key)?.unwrap_or(if baseline { total } else { 0 });
+    if total > previous {
+        tx.execute(
+            "INSERT INTO codex_task_days VALUES (?1, ?2, ?3)
+             ON CONFLICT(agent, day) DO UPDATE SET tokens = tokens + excluded.tokens",
+            rusqlite::params![thread, day, total - previous],
+        )?;
+    }
+    store::set_state(&tx, &key, total.max(previous))?;
+    tx.execute(
+        "INSERT INTO codex_polls VALUES (?1, ?2) ON CONFLICT(thread) DO UPDATE SET modified = excluded.modified",
+        rusqlite::params![thread, modified],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 async fn collect_codex(root: PathBuf, agents: Agents, now: i64) -> Result<()> {
     let Some(program) = host::executable("codex") else {
         return Ok(());
     };
-    let (since, due, daily) = {
+    let (since, due, totals) = {
         let root = root.clone();
         let agents = agents.clone();
         tokio::task::spawn_blocking(move || -> Result<_> {
@@ -255,15 +285,11 @@ async fn collect_codex(root: PathBuf, agents: Agents, now: i64) -> Result<()> {
                 }
             }
             due.sort_by_key(|(_, r)| std::cmp::Reverse(r.modified));
-            let daily = store::state(&db, "daily:codex")?.is_none_or(|at| now - at >= DAILY_EVERY);
-            Ok((since, due, daily))
+            let ids = due.iter().map(|(id, _)| id.clone()).collect();
+            Ok((since, due, codex::task_totals(&ids)))
         })
         .await??
     };
-    if due.is_empty() && !daily {
-        let db = store::open(&root)?;
-        return succeeded(&db, "codex", now);
-    }
     let account = tokio::task::spawn_blocking(codex_account).await?;
     let started = tokio::time::Instant::now();
     let mut server =
@@ -289,54 +315,69 @@ async fn collect_codex(root: PathBuf, agents: Agents, now: i64) -> Result<()> {
         .date()
         .to_string();
     let mut problem = None;
-    if daily {
-        match server.request("account/usage/read", None, THREAD).await {
-            Ok(result) => {
-                let days = codex::daily_tokens(&result);
-                let (root, account) = (root.clone(), account.clone());
-                tokio::task::spawn_blocking(move || -> Result<()> {
-                    let db = store::open(&root)?;
-                    for (day, tokens) in days {
-                        store::account_day(&db, "codex", &account, &day, tokens)?;
-                    }
-                    store::set_state(&db, "daily:codex", now)
-                })
-                .await??;
-            }
-            Err(error) => {
-                eprintln!("Codex usage history: account usage unavailable: {error:#}");
-            }
+    // Every scheduled round and manual refresh reads the account once.
+    match server.request("account/usage/read", None, THREAD).await {
+        Ok(result) => {
+            let days = codex::daily_tokens(&result);
+            let (root, account) = (root.clone(), account.clone());
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let mut db = store::open(&root)?;
+                let tx = db.transaction()?;
+                for (day, tokens) in days {
+                    store::account_day(&tx, "codex", &account, &day, tokens)?;
+                }
+                store::set_state(&tx, &format!("daily:codex:{account}"), now)?;
+                Ok(tx.commit()?)
+            })
+            .await??;
+        }
+        Err(error) => {
+            eprintln!("Codex usage history: account usage unavailable: {error:#}");
+            problem = Some(CODEX_FAILED);
         }
     }
+    // Avoid a billing request per thread on plans without estimates. Unknown
+    // plans keep using the normal billing API, including older Codex versions.
+    let personal = !due.is_empty()
+        && server
+            .request("account/read", Some(json!({"refreshToken":false})), THREAD)
+            .await
+            .is_ok_and(|r| {
+                matches!(
+                    r["account"]["planType"].as_str(),
+                    Some("free" | "go" | "plus" | "pro" | "prolite")
+                )
+            });
     for (thread, rollout) in due {
         if started.elapsed() > THREADS_FOR {
             break;
         }
-        let result = server
-            .request(
-                "account/usage/read",
-                Some(json!({"threadId": thread})),
-                THREAD,
-            )
-            .await;
-        let groups = match result.as_ref().map(codex::thread_groups) {
-            Ok(Some(groups)) => groups,
-            Ok(None) => {
-                // No estimate for this thread (yet); try again when it changes.
-                continue;
-            }
-            Err(error) => {
-                eprintln!("Codex usage history: thread usage unavailable: {error:#}");
-                problem = Some(if error.is::<codex::Slow>() {
-                    CODEX_SLOW
-                } else {
-                    CODEX_FAILED
-                });
-                break;
+        let groups = if personal {
+            None
+        } else {
+            let result = server
+                .request(
+                    "account/usage/read",
+                    Some(json!({"threadId": thread})),
+                    THREAD,
+                )
+                .await;
+            match result.as_ref().map(codex::thread_groups) {
+                Ok(groups) => groups,
+                Err(error) => {
+                    eprintln!("Codex usage history: thread usage unavailable: {error:#}");
+                    problem = Some(if error.is::<codex::Slow>() {
+                        CODEX_SLOW
+                    } else {
+                        CODEX_FAILED
+                    });
+                    break;
+                }
             }
         };
         // Threads that began before collection started are only measured from
         // here; their earlier use is not counted.
+        let total = totals.get(&thread).copied();
         let (root, account, today) = (root.clone(), account.clone(), today.clone());
         tokio::task::spawn_blocking(move || -> Result<()> {
             let db = store::open(&root)?;
@@ -348,8 +389,21 @@ async fn collect_codex(root: PathBuf, agents: Agents, now: i64) -> Result<()> {
                 )
                 .is_ok();
             let baseline = !known && rollout.started.is_none_or(|at| at < since);
-            let count = (!baseline).then_some((account.as_str(), today.as_str()));
-            save_thread(&db, &thread, &groups, count, rollout.modified)
+            if let Some(groups) = groups.filter(|g| !g.is_empty()) {
+                let count = (!baseline).then_some((account.as_str(), today.as_str()));
+                save_thread(&db, &thread, &groups, count, rollout.modified)
+            } else if let Some(total) = total {
+                save_task_total(
+                    &db,
+                    &thread,
+                    total,
+                    &today,
+                    known || baseline,
+                    rollout.modified,
+                )
+            } else {
+                Ok(())
+            }
         })
         .await??;
     }
@@ -578,21 +632,16 @@ fn provider_month(
         {
             *spent.get_or_insert(0.0) += usd;
         }
-        let reported: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM account_days WHERE provider = ?1 AND account = ?2)",
-            rusqlite::params![provider, account],
-            |r| r.get(0),
-        )?;
-        let tokens: Option<i64> = if reported {
-            db.query_row(
-                "SELECT COALESCE(SUM(tokens), 0) FROM account_days WHERE provider = ?1 AND account = ?2 AND day LIKE ?3",
-                rusqlite::params![provider, account, pattern],
-                |r| r.get(0),
-            )?
-        } else {
-            None
-        };
-        accounts.push(json!({"account": account, "spend": spend, "tokens": tokens}));
+        let days = db
+            .prepare("SELECT day, tokens FROM account_days WHERE provider = ?1 AND account = ?2 AND day LIKE ?3")?
+            .query_map(rusqlite::params![provider, account, pattern], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<std::collections::BTreeMap<_, _>>>()?;
+        let tokens = (!days.is_empty()).then(|| days.values().sum::<i64>());
+        let updated = store::state(db, &format!("daily:{provider}:{account}"))?;
+        accounts.push(json!({"account": account, "spend": spend, "tokens": tokens,
+            "days": days, "updated": updated}));
     }
 
     // Claude's list prices overstate a discounted bill: when they add up to
@@ -630,19 +679,25 @@ fn provider_month(
         .collect::<rusqlite::Result<_>>()?;
 
     let mut rows = db.prepare(
-        "SELECT COALESCE(a.title, ''), COALESCE(a.repo, ''), COUNT(DISTINCT t.agent),
-            SUM(t.input + t.cached + t.cache_write + t.output), SUM(t.cost)
-        FROM tokens t LEFT JOIN agents a ON a.provider = t.provider AND a.agent = t.agent
-        WHERE t.provider = ?1 AND t.day LIKE ?2 GROUP BY 1, 2
+        "WITH usage AS (
+            SELECT agent, input + cached + cache_write + output AS n, cost
+            FROM tokens WHERE provider = ?1 AND day LIKE ?2
+            UNION ALL SELECT agent, tokens, NULL FROM codex_task_days WHERE ?1 = 'codex' AND day LIKE ?2
+        )
+        SELECT COALESCE(a.title, ''), COALESCE(a.repo, ''), COUNT(DISTINCT t.agent),
+            SUM(t.n), COALESCE(SUM(t.cost), 0), COUNT(t.cost) = COUNT(*)
+        FROM usage t LEFT JOIN agents a ON a.provider = ?1 AND a.agent = t.agent
+        GROUP BY 1, 2
         ORDER BY 5 DESC, 4 DESC LIMIT 5",
     )?;
     let tasks: Vec<Value> = rows
         .query_map(rusqlite::params![provider, pattern], |r| {
             let cost: i64 = r.get(4)?;
+            let priced: bool = r.get(5)?;
             Ok(json!({
                 "title": r.get::<_, String>(0)?, "repo": r.get::<_, String>(1)?,
                 "sessions": r.get::<_, i64>(2)?, "tokens": r.get::<_, i64>(3)?,
-                "cost": cost, "usd": usd(cost),
+                "cost": cost, "usd": usd(cost).filter(|_| priced), "unpriced": !priced,
             }))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -663,7 +718,7 @@ fn provider_month(
 /// The months with any history, newest first.
 fn months(db: &Connection) -> Result<Vec<String>> {
     let mut found: Vec<String> = db
-        .prepare("SELECT DISTINCT substr(day, 1, 7) FROM tokens")?
+        .prepare("SELECT substr(day, 1, 7) FROM tokens UNION SELECT substr(day, 1, 7) FROM account_days UNION SELECT substr(day, 1, 7) FROM codex_task_days")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let starts: Vec<i64> = db
@@ -755,6 +810,44 @@ mod tests {
             delta(&previous, &[(key("a"), t(10, 0, 0, 0))]),
             vec![(key("a"), t(0, 0, 0, 0))]
         );
+    }
+
+    #[test]
+    fn task_counters_count_once_and_do_not_invent_model_or_cost() {
+        let root = tempfile::tempdir().unwrap();
+        let db = store::open(root.path()).unwrap();
+        let day = "2031-01-02";
+        store::name_agent(&db, "codex", "t", "Example", "repo").unwrap();
+        save_task_total(&db, "t", 100, day, true, 1).unwrap();
+        for n in [300, 300, 250, 350] {
+            save_task_total(&db, "t", n, day, true, 2).unwrap();
+        }
+        let m = provider_month(&db, "codex", "2031-01", Some(1.0)).unwrap();
+        assert_eq!(m["tasks"][0]["tokens"], 250);
+        assert_eq!(m["tasks"][0]["unpriced"], true);
+        assert_eq!(m["tasks"][0]["usd"], Value::Null);
+        assert_eq!(m["models"], json!([]));
+        assert_eq!(m["days"], json!([]));
+        for n in [350, 370] {
+            save_thread(&db, "t", &[(key("m"), t(n, 0, 0, 0))], Some(("a", day)), 3).unwrap();
+        }
+        let m = provider_month(&db, "codex", "2031-01", None).unwrap();
+        assert_eq!(m["tasks"][0]["tokens"], 270);
+        assert_eq!(m["tasks"][0]["sessions"], 1);
+    }
+
+    #[test]
+    fn account_only_month_has_daily_history_without_session_details() {
+        let root = tempfile::tempdir().unwrap();
+        let db = store::open(root.path()).unwrap();
+        store::account_day(&db, "codex", "a", "2031-01-02", 50).unwrap();
+        store::account_day(&db, "codex", "a", "2031-01-02", 75).unwrap();
+        let history = month(root.path(), "2031-01", None).unwrap();
+        assert_eq!(history["months"], json!(["2031-01"]));
+        let codex = &history["providers"][0];
+        assert_eq!(codex["days"], json!([]));
+        assert_eq!(codex["accounts"][0]["days"], json!({"2031-01-02":75}));
+        assert_eq!(codex["accounts"][0]["tokens"], 75);
     }
 
     #[test]

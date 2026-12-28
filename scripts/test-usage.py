@@ -10,6 +10,7 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,6 @@ CLAUDE_SESSION = "00000000-0000-4000-8000-0000000c1a0d"
 
 def collie_sessions(state):
     """Record one Codex and one Claude session as Collie's own."""
-    import sqlite3
     db = sqlite3.connect(state / "attention.sqlite3")
     for provider, agent, title in (("codex", THREAD, "Fixture task"), ("claude", CLAUDE_SESSION, "Fixture review")):
         db.execute(
@@ -130,20 +130,32 @@ for line in sys.stdin:
         elif used == -1:
             usage.write_text("44")
             sys.exit(1)
+        if used == 42:
+            reply(request, {{"rateLimits": {{"secondary": {{
+                "usedPercent": used, "windowDurationMins": 10080, "resetsAt": {weekly}
+            }}}}}})
+            continue
         reply(request, {{"rateLimits": {{
             "primary": {{"usedPercent": used, "windowDurationMins": 300, "resetsAt": {reset}}},
             "secondary": {{"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": {expired}}},
             "individualLimit": {{"unit": "credit", "limit": "2000", "used": "500", "resetsAt": {credits_reset}}},
         }}}})
+    elif method == "account/read":
+        plan = "business" if (here / "turns").exists() else "prolite"
+        reply(request, {{"account": {{"planType": plan}}}})
     elif method == "account/usage/read":
         thread = (request.get("params") or {{}}).get("threadId")
         if thread is None:
             today = time.strftime("%Y-%m-%d")
-            reply(request, {{"summary": {{}}, "dailyUsageBuckets": [{{"startDate": today, "tokens": 5000000}}]}})
+            total = 5000000 if (here / "turns").exists() else 4000000
+            reply(request, {{"summary": {{}}, "dailyUsageBuckets": [{{"startDate": today, "tokens": total}}]}})
             continue
         # Codex reports a thread's usage so far; it grows with each turn.
         turns = here / "turns"
-        n = int(turns.read_text()) if turns.exists() else 1
+        if not turns.exists():
+            reply(request, {{"threadUsage": None}})
+            continue
+        n = int(turns.read_text())
         reply(request, {{"summary": {{}}, "threadUsage": {{
             "threadId": thread, "estimatedUsageCreditsMicros": n * 2_000_000, "groups": [{{
                 "model": "gpt-fixture", "reasoningEffort": "high", "speed": "standard",
@@ -246,7 +258,15 @@ for line in sys.stdin:
                 assert json.load(response)["accounts"][0]["windows"][0]["used"] == 41
             request.add_header("Cache-Control", "no-cache")
             with urlopen(request, timeout=10) as response:
-                assert json.load(response)["accounts"][0]["windows"][0]["used"] == 42, "Refresh served stale usage"
+                refreshed = json.load(response)
+                assert refreshed["accounts"][0]["windows"][0]["used"] == 42, "Refresh served stale usage"
+                personal = refreshed["history"]["providers"][0]
+                assert not personal["days"] and not personal["tasks"], personal
+                assert personal["accounts"][0]["days"] == {time.strftime("%Y-%m-%d"): 4_000_000}, personal
+            subprocess.run([str(binary), "--proof", str(output)], env=dict(
+                env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="personal",
+                COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+            ), check=True, timeout=30)
             # That refresh began counting this host's Collie sessions. Replies
             # from then on are counted; one written as two records counts once.
             time.sleep(1.1)
@@ -292,6 +312,7 @@ for line in sys.stdin:
             assert abs(codex_history["models"][0]["usd"] - 1.0) < 1e-9, codex_history["models"]
             assert codex_history["tasks"][0]["title"] == "Fixture task" and codex_history["tasks"][0]["repo"] == "web-app"
             assert codex_history["accounts"][0]["tokens"] == 5_000_000, codex_history["accounts"]
+            assert codex_history["accounts"][0]["days"] == {today: 5_000_000}, "Refresh served stale daily tokens"
             spend = codex_history["accounts"][0]["spend"][0]
             assert (spend["used"], spend["limit"], spend["unit"], spend["usd"]) == (500.0, 2000.0, "credits", 125.0), spend
             assert claude_history["days"] == [{"day": today, "input": 2400, "cached": 80000, "cache_write": 1600, "output": 400}], claude_history
@@ -302,8 +323,8 @@ for line in sys.stdin:
             text = json.dumps(data)
             for private in ("private reply text", "fixture-account", "/fixture/web-app", str(config)):
                 assert private not in text, private
-            stored = subprocess.run(["sqlite3", str(root / "state" / "collie-hq" / "usage.sqlite3"), ".dump"],
-                                    capture_output=True, text=True, check=True).stdout
+            with sqlite3.connect(root / "state" / "collie-hq" / "usage.sqlite3") as history_db:
+                stored = "\n".join(history_db.iterdump())
             assert "private reply text" not in stored and "fixture-account" not in stored
             print("PASS HQ counts what Collie's own sessions used, by day, model and task, and keeps only numbers")
             # A Claude Code release that changes its session format stops the
@@ -341,6 +362,21 @@ for line in sys.stdin:
             assert "Claude is limiting usage checks" in again["message"], again
             assert calls.count("/api/oauth/usage") == asked, "Refresh ignored Claude's rate limit"
             print("PASS HQ keeps the last Claude reading and backs off when the account API limits it")
+            # A change to a personal plan must not count the previous billed
+            # tokens twice. Only the increase in the local counter is new.
+            (root / "turns").unlink()
+            with sqlite3.connect(codex_home / "state_5.sqlite") as index:
+                index.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, tokens_used INTEGER)")
+                index.execute("INSERT INTO threads VALUES (?, 6200)", (THREAD,))
+            for offset, total in enumerate((6200, 7100, 7100), start=10):
+                with sqlite3.connect(codex_home / "state_5.sqlite") as index:
+                    index.execute("UPDATE threads SET tokens_used = ?", (total,))
+                os.utime(rollout, (time.time() + offset, time.time() + offset))
+                with urlopen(request, timeout=20) as response:
+                    personal = json.load(response)["history"]["providers"][0]
+                assert personal["tasks"][0]["tokens"] == total, personal
+            assert personal["tasks"][0]["unpriced"] and personal["tasks"][0]["usd"] is None
+            print("PASS personal task totals use only new tokens from the local thread index")
         finally:
             service.terminate()
             service.wait(timeout=5)

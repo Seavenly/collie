@@ -76,6 +76,9 @@ pub struct AccountHistory {
     /// The account's own token total for the month, where the provider
     /// reports one.
     pub tokens: Option<u64>,
+    #[serde(default)]
+    pub days: std::collections::BTreeMap<String, u64>,
+    pub updated: Option<u64>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -141,6 +144,8 @@ pub struct TaskUse {
     pub title: String,
     pub repo: String,
     pub sessions: u64,
+    #[serde(default)]
+    pub unpriced: bool,
     pub tokens: u64,
     #[serde(default)]
     pub cost: u64,

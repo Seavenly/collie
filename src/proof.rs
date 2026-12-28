@@ -1911,6 +1911,24 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let loading = rt.presented("usage-close").context("Usage loading action")?.0;
     capture_presented(rt, &dir.join("folded-usage-loading.png"))?;
     let deadline = Instant::now() + Duration::from_secs(5);
+    if std::env::var("COLLIE_USAGE_UI_PROOF").as_deref() == Ok("personal") {
+        loop {
+            step(rt);
+            let tree = rt.accessibility_json().to_string();
+            if tree.contains("Account tokens this month") {
+                for expected in ["4.0M", "Tokens by day", "No per-session breakdown"] {
+                    ensure!(tree.contains(expected), "Missing personal usage detail {expected}");
+                }
+                ensure!(!tree.contains("Tokens appear here") && !tree.contains("Outside Collie"),
+                    "Unattributed account tokens treated as missing or outside Collie");
+                screenshot(rt, &dir.join("personal-agent-usage.png"))?;
+                println!("PASS personal Codex account chart without thread estimates");
+                return Ok(());
+            }
+            ensure!(Instant::now() < deadline, "Personal account history did not render");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     loop {
         step(rt);
         let tree = rt.accessibility_json().to_string();

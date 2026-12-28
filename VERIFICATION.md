@@ -427,7 +427,11 @@ from Tasks to Commands and two notification searches.
 - Build Collie Server, then run
   `python3 scripts/test-usage.py target/debug/collie artifacts/usage`.
   Loopback fixtures stand in for Claude's usage API and ChatGPT's thread
-  estimates, with throwaway logins and sample allowances. The proof checks
+  estimates, with throwaway logins and sample allowances. The personal
+  Codex fixture shows the account chart with no session estimates in
+  `personal-agent-usage.png`. It checks that Refresh updates today's total
+  and that switching to the local thread counter counts each increase once.
+  The proof checks
   monthly spend in dollars and credits, a price read once and reused, an
   expired Claude login that never reaches the API, and that tokens and
   request IDs stay out of the response. The fixture serves a stale 99%

@@ -440,6 +440,34 @@ pub(super) struct Rollout {
     pub started: Option<i64>,
 }
 
+/// The local thread index has a cumulative token counter even on personal
+/// plans. Query only tracked IDs. Older or incompatible indexes are optional.
+pub(super) fn task_totals(
+    threads: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, i64> {
+    let mut totals = std::collections::HashMap::new();
+    let Ok(home) = codex_home() else {
+        return totals;
+    };
+    let Ok(db) = rusqlite::Connection::open_with_flags(
+        home.join("state_5.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    ) else {
+        return totals;
+    };
+    let Ok(mut query) =
+        db.prepare("SELECT tokens_used FROM threads WHERE id = ? AND tokens_used > 0")
+    else {
+        return totals;
+    };
+    for thread in threads {
+        if let Ok(total) = query.query_row([thread], |row| row.get(0)) {
+            totals.insert(thread.clone(), total);
+        }
+    }
+    totals
+}
+
 /// Rollout files for the given threads, found by walking Codex's sessions.
 pub(super) fn rollouts(
     threads: &std::collections::HashSet<String>,
