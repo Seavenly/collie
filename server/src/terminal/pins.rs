@@ -1,8 +1,7 @@
-use super::{Action, Ask, Note};
+use super::{Action, Ask, Note, decisions::Details};
 use crate::{commands, database, projection};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::json;
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -61,64 +60,6 @@ fn valid_key(key: &Option<String>) -> bool {
         .is_none_or(|k| !k.trim().is_empty() && k.chars().count() <= 512)
 }
 
-pub(super) fn choice_groups(
-    items: &[String],
-    recommend: Option<&str>,
-) -> Result<serde_json::Value> {
-    ensure!(items.len() <= 8, "Use at most eight question options.");
-    let mut labels = HashSet::new();
-    let mut options = Vec::new();
-    for item in items {
-        let (label, text) = item.split_once('=').unwrap_or_default();
-        let text = text.trim();
-        ensure!(
-            (1..=12).contains(&label.len())
-                && label.as_bytes()[0].is_ascii_alphanumeric()
-                && label
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-                && !text.is_empty()
-                && text.chars().count() <= 320
-                && labels.insert(label),
-            "Use unique KEY=TEXT options with keys of 1–12 and text of 1–320 characters."
-        );
-        options.push(json!({"label":label,"text":text,"recommended":recommend==Some(label)}));
-    }
-    ensure!(
-        recommend.is_none_or(|k| labels.contains(k)),
-        "Recommend one of the supplied option keys."
-    );
-    Ok(if options.is_empty() {
-        json!([])
-    } else {
-        json!([{"heading":"","options":options}])
-    })
-}
-
-fn details(ask: &Ask) -> Result<Option<String>> {
-    let context = ask.context.trim();
-    ensure!(
-        context.chars().count() <= 2048,
-        "Keep the question context to 2,048 characters."
-    );
-    let groups = choice_groups(&ask.option, ask.recommend.as_deref())?;
-    if ask.decision {
-        ensure!(
-            !context.is_empty(),
-            "Explain why the decision matters with --context."
-        );
-    }
-    if context.is_empty() && ask.option.is_empty() {
-        return Ok(None);
-    }
-    let mut details = json!({"context":context,"groups":groups});
-    if ask.decision {
-        details["decision"] =
-            json!({"revision":1,"state":"open","messages":[],"blocking":ask.blocking});
-    }
-    Ok(Some(details.to_string()))
-}
-
 fn focus(ask: &Ask) -> Result<Option<String>> {
     if ask.review.is_none() && ask.file.is_none() && ask.find.is_none() {
         return Ok(None);
@@ -153,7 +94,7 @@ impl Pins<'_> {
             "Use a tracked conversation for decisions."
         );
         let review = focus(&ask)?;
-        let details = details(&ask)?;
+        let details = Details::for_ask(&ask)?;
         let Note { body, key } = ask.note;
         ensure!(
             !body.trim().is_empty() && body.chars().count() <= 8192 && valid_key(&key),
@@ -184,24 +125,14 @@ impl Pins<'_> {
             Uuid::new_v4().simple().to_string()
         };
         let (id, inserted) = self.insert(&key, &body, "question", None)?;
-        if !inserted && ask.decision {
-            ensure!(self.db.prepare("SELECT 1 FROM questions q JOIN question_details d ON q.id=d.question
-                WHERE q.id=? AND q.body=? AND q.resolved IS NULL AND json_extract(d.value,'$.decision') IS NOT NULL
-                AND json_extract(d.value,'$.context')=json_extract(?3,'$.context') AND json_extract(d.value,'$.groups')=json_extract(?3,'$.groups')
-                AND json_extract(d.value,'$.decision.blocking')=json_extract(?3,'$.decision.blocking')")?.exists(params![id,body,details])?,
-                "Decision key already used. Check pins before asking again.");
+        if let Some(details) = details {
+            details.create_or_verify(self.db, &id, &body, inserted)?;
         }
         if inserted {
             if let Some(pr) = review {
                 self.db.execute(
                     "INSERT INTO question_review VALUES (?,?,?,?)",
                     params![id, pr, ask.file, ask.find],
-                )?;
-            }
-            if let Some(details) = details {
-                self.db.execute(
-                    "INSERT INTO question_details VALUES (?,?)",
-                    params![id, details],
                 )?;
             }
             if ask.notify {

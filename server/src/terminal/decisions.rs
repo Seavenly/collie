@@ -1,7 +1,9 @@
 //! An explicit decision belongs to one conversation. The existing question row
 //! carries its identity and lifetime. Its details carry a revisioned dialogue.
+mod details;
 use super::active_agent;
 use anyhow::{Context, Result, ensure};
+pub(super) use details::Details;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -80,7 +82,7 @@ impl Edits {
         }
         let mut groups = row["groups"].clone();
         if self.free_text || !self.option.is_empty() {
-            groups = super::pins::choice_groups(&self.option, self.recommend.as_deref())?;
+            groups = details::choice_groups(&self.option, self.recommend.as_deref())?;
         } else if let Some(key) = &self.recommend {
             let options = groups
                 .pointer_mut("/0/options")
@@ -144,23 +146,47 @@ fn message(text: &str) -> Result<&str> {
     Ok(text)
 }
 
+/// The transport chooses the permitted commands. Only replies can edit
+/// a question, and acknowledging always uses the saved answer.
+#[derive(Clone, Copy)]
+enum Action<'a> {
+    Ask(&'a str),
+    Send(&'a str),
+    Reply(&'a str, &'a Edits),
+    Answer(&'a str),
+    Ack,
+    Withdraw,
+    Supersede,
+    Dismiss,
+    Notify,
+}
+
+impl Action<'_> {
+    fn next(self, state: &str) -> Result<&'static str> {
+        Ok(match (self, state) {
+            (Self::Ask(_), "open") => "follow_up",
+            (Self::Send(_), "open") => "answered",
+            (Self::Reply(..), "follow_up" | "open") => "open",
+            (Self::Ack, "answered") | (Self::Answer(_), "open" | "follow_up") => "accepted",
+            (Self::Withdraw, "open" | "follow_up") => "withdrawn",
+            (Self::Supersede, "open" | "follow_up") => "superseded",
+            (Self::Dismiss, "open") => "dismissed",
+            _ => anyhow::bail!(
+                "A response is pending or this decision has closed. Refresh before continuing."
+            ),
+        })
+    }
+}
+
 // All callers hold an immediate transaction. A delayed click can never decide
 // a newer question, acknowledge an unread message, or overwrite a chat answer.
-fn change(
-    db: &Connection,
-    id: &str,
-    agent: &str,
-    revision: u64,
-    action: &str,
-    text: &str,
-    edits: &Edits,
-) -> Result<()> {
+fn apply(db: &Connection, id: &str, agent: &str, revision: u64, action: Action<'_>) -> Result<()> {
     let mut row = read(db, id, agent)?;
     ensure!(
         row["closed"] == false && row["decision"]["revision"] == revision,
         "This decision changed. Read it again."
     );
-    if action == "notify" {
+    if matches!(action, Action::Notify) {
         ensure!(
             matches!(
                 row["decision"]["state"].as_str(),
@@ -179,34 +205,28 @@ fn change(
         )?;
         return Ok(());
     }
-    let changes = edits.apply(&mut row)?;
-    let thread = &mut row["decision"];
-    let current = thread["state"].as_str().unwrap_or_default().to_owned();
-    let state = current.as_str();
-    let next = match (action, state) {
-        ("ask", "open") => "follow_up",
-        ("send", "open") => "answered",
-        ("reply", "follow_up" | "open") => "open",
-        ("ack", "answered") | ("answer", "open" | "follow_up") => "accepted",
-        ("withdraw", "open" | "follow_up") => "withdrawn",
-        ("supersede", "open" | "follow_up") => "superseded",
-        ("dismiss", "open") => "dismissed",
-        _ => anyhow::bail!(
-            "A response is pending or this decision has closed. Refresh before continuing."
-        ),
+    let changes = match action {
+        Action::Reply(_, edits) => edits.apply(&mut row)?,
+        _ => Vec::new(),
     };
+    let thread = &mut row["decision"];
+    let follow_up = thread["state"] == "follow_up";
+    let next = action.next(thread["state"].as_str().unwrap_or_default())?;
     let now = jiff::Timestamp::now().as_second();
     let history = thread["messages"]
         .as_array_mut()
         .context("Invalid discussion")?;
-    if matches!(action, "ask" | "send" | "reply" | "answer") {
+    if let Action::Ask(text) | Action::Send(text) | Action::Reply(text, _) | Action::Answer(text) =
+        action
+    {
         let body = message(text)?;
         ensure!(
-            history.len() < 60 || matches!(action, "send" | "answer") || state == "follow_up",
+            history.len() < 60
+                || matches!(action, Action::Send(_) | Action::Answer(_))
+                || follow_up,
             "Continue this discussion in the terminal."
         );
-        let mut entry =
-            json!({"role":if action=="reply" {"agent"} else {"user"},"text":body,"at":now});
+        let mut entry = json!({"role":if matches!(action, Action::Reply(..)) {"agent"} else {"user"},"text":body,"at":now});
         if !changes.is_empty() {
             entry["changes"] = json!(changes);
         }
@@ -228,7 +248,7 @@ fn change(
             params![now, id],
         )?;
     }
-    if matches!(action, "ask" | "send") {
+    if matches!(action, Action::Ask(_) | Action::Send(_)) {
         thread["delivery"] = "queued".into();
     } else {
         thread.as_object_mut().unwrap().remove("delivery");
@@ -262,7 +282,7 @@ pub(super) fn workflow_answer(
     let revision = thread["revision"].as_u64().context("Missing revision")?;
     match thread["state"].as_str() {
         Some("open" | "follow_up") if closing => {
-            change(db, id, owner, revision, "withdraw", "", &Edits::default())?;
+            apply(db, id, owner, revision, Action::Withdraw)?;
             Ok(None)
         }
         Some("open" | "follow_up") => Ok(None),
@@ -279,7 +299,7 @@ pub(super) fn workflow_answer(
                 _ => anyhow::bail!("Unrecognized workflow choice. Check the conversation."),
             };
             if thread["state"] == "answered" {
-                change(db, id, owner, revision, "ack", "", &Edits::default())?;
+                apply(db, id, owner, revision, Action::Ack)?;
             }
             Ok(Some(choice))
         }
@@ -289,52 +309,80 @@ pub(super) fn workflow_answer(
 }
 
 pub(crate) fn submit(db: &Connection, id: &str, data: &Value) -> Result<()> {
-    let kind = data["action"].as_str().unwrap_or_default();
-    ensure!(
-        matches!(kind, "send" | "ask" | "dismiss" | "notify"),
-        "Unsupported decision action."
-    );
-    change(
+    let text = data["text"].as_str().unwrap_or_default();
+    let action = match data["action"].as_str() {
+        Some("ask") => Action::Ask(text),
+        Some("send") => Action::Send(text),
+        Some("dismiss") => Action::Dismiss,
+        Some("notify") => Action::Notify,
+        _ => anyhow::bail!("Unsupported decision action."),
+    };
+    apply(
         db,
         id,
         data["agent"].as_str().context("Missing agent")?,
         data["revision"].as_u64().context("Missing revision")?,
-        kind,
-        data["text"].as_str().unwrap_or_default(),
-        &Edits::default(),
+        action,
     )
+}
+
+/// Reserve before writing to Rex. Only a failure before the write may
+/// requeue a batch. A later update must leave newer revisions untouched.
+pub(crate) enum Delivery {
+    Reserve,
+    CancelBeforeSend,
+    Notified,
+}
+
+pub(crate) fn delivery(
+    db: &Connection,
+    requests: &[(String, i64)],
+    update: Delivery,
+) -> Result<()> {
+    let (from, to) = match update {
+        Delivery::Reserve => ("queued", "uncertain"),
+        Delivery::CancelBeforeSend => ("uncertain", "queued"),
+        Delivery::Notified => ("uncertain", "notified"),
+    };
+    let mut statement = db.prepare(
+        "UPDATE question_details SET value=json_set(value,'$.decision.delivery',?1)
+         WHERE question=?2 AND json_extract(value,'$.decision.revision')=?3
+         AND json_extract(value,'$.decision.delivery')=?4",
+    )?;
+    for (id, revision) in requests {
+        statement.execute(params![to, id, revision, from])?;
+    }
+    Ok(())
 }
 
 pub(super) async fn run(db: &mut Connection, address: [String; 2], args: Decision) -> Result<()> {
     let owner = || "This terminal has no active conversation.";
     let agent = active_agent(db, &address[0], &address[1])?.with_context(owner)?;
-    let update = if let Some(reply) = args.reply {
-        Some(("reply", reply))
-    } else if let Some(answer) = args.answer {
-        Some(("answer", answer))
+    let update = if let Some(reply) = &args.reply {
+        Some(Action::Reply(reply, &args.edits))
+    } else if let Some(answer) = &args.answer {
+        Some(Action::Answer(answer))
     } else if args.ack {
-        Some(("ack", String::new()))
+        Some(Action::Ack)
     } else if args.withdraw {
-        Some(("withdraw", String::new()))
+        Some(Action::Withdraw)
     } else if args.supersede {
-        Some(("supersede", String::new()))
+        Some(Action::Supersede)
     } else {
         None
     };
-    if let Some((kind, text)) = update {
+    if let Some(action) = update {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
             active_agent(&tx, &address[0], &address[1])?.as_ref() == Some(&agent),
             "Conversation changed."
         );
-        change(
+        apply(
             &tx,
             &args.id,
             &agent,
             args.revision.context("Supply --revision")?,
-            kind,
-            &text,
-            &args.edits,
+            action,
         )?;
         tx.commit()?;
     }
@@ -417,4 +465,58 @@ pub(super) fn dependency(
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_transitions() {
+        let edits = Edits::default();
+        // Expected destinations by current state. Notify only changes
+        // delivery metadata and never advances a decision revision.
+        let states = ["open", "follow_up", "answered", "accepted"];
+        for (action, expected) in [
+            (Action::Ask("?"), ["follow_up", "", "", ""]),
+            (Action::Send("A"), ["answered", "", "", ""]),
+            (Action::Reply("R", &edits), ["open", "open", "", ""]),
+            (Action::Answer("A"), ["accepted", "accepted", "", ""]),
+            (Action::Ack, ["", "", "accepted", ""]),
+            (Action::Withdraw, ["withdrawn", "withdrawn", "", ""]),
+            (Action::Supersede, ["superseded", "superseded", "", ""]),
+            (Action::Dismiss, ["dismissed", "", "", ""]),
+        ] {
+            for (state, next) in states.into_iter().zip(expected) {
+                assert_eq!(action.next(state).unwrap_or_default(), next, "from {state}");
+            }
+        }
+    }
+
+    #[test]
+    fn delivery_only_changes_the_reserved_revision() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../schema.sql"))?;
+        let queued = json!({"decision":{"revision":2,"delivery":"queued"}});
+        db.execute(
+            "INSERT INTO question_details VALUES ('q',?)",
+            [queued.to_string()],
+        )?;
+        let marker = || {
+            db.query_row(
+            "SELECT json_extract(value,'$.decision.delivery') FROM question_details WHERE question='q'",
+            [], |r| r.get::<_, String>(0))
+        };
+        let batch = [("q".into(), 2)];
+        delivery(&db, &batch, Delivery::Reserve)?;
+        delivery(&db, &[("q".into(), 1)], Delivery::Notified)?;
+        assert_eq!(marker()?, "uncertain");
+        delivery(&db, &batch, Delivery::CancelBeforeSend)?;
+        assert_eq!(marker()?, "queued");
+        delivery(&db, &batch, Delivery::Reserve)?;
+        delivery(&db, &batch, Delivery::Notified)?;
+        delivery(&db, &batch, Delivery::CancelBeforeSend)?;
+        assert_eq!(marker()?, "notified");
+        Ok(())
+    }
 }

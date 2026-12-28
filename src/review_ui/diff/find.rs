@@ -8,7 +8,7 @@ use crate::{
     State,
     review_ui::{Detail, ReviewState, context_gaps::Cursor, patch_toolbar},
     theme,
-    ui::{chrome_button, color, font, form_field, label},
+    ui::{LiteralQuery, chrome_button, color, font, form_field, label},
 };
 
 pub(in crate::review_ui) struct Finder {
@@ -171,62 +171,12 @@ impl Finder {
     }
 }
 
-fn source_match_range(source: &str, lowercase: &str) -> Option<Range<usize>> {
-    let start = source.to_lowercase().find(lowercase)?;
-    let end = start + lowercase.len();
-    if source.is_ascii() {
-        return Some(start..end);
-    }
-    let mut lowered = 0;
-    let mut source_start = None;
-    for (byte, character) in source.char_indices() {
-        lowered += character.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if lowered > start {
-            let from = *source_start.get_or_insert(byte);
-            if lowered >= end {
-                return Some(from..byte + character.len_utf8());
-            }
-        }
-    }
-    None
-}
-
-struct Query {
-    needle: String,
-    needle_ascii: bool,
-    ascii: String,
-}
-
-impl Query {
-    fn new(text: &str) -> Self {
-        let needle = text.to_lowercase();
-        Self {
-            needle_ascii: needle.is_ascii(),
-            needle,
-            ascii: String::new(),
-        }
-    }
-
-    fn matches(&mut self, source: &str) -> bool {
-        if !source.is_ascii() {
-            return source.to_lowercase().contains(&self.needle);
-        }
-        if !self.needle_ascii {
-            return false;
-        }
-        self.ascii.clear();
-        self.ascii.push_str(source);
-        self.ascii.make_ascii_lowercase();
-        self.ascii.contains(&self.needle)
-    }
-}
-
 fn append_patch_matches(
     matches: &mut Vec<Match>,
     file: usize,
     rows: &[Line],
     first: usize,
-    query: &mut Query,
+    query: &mut LiteralQuery,
 ) {
     matches.extend(rows.iter().enumerate().filter_map(|(offset, change)| {
         (!matches!(change.kind, Kind::Hunk | Kind::Note) && query.matches(change.source_text()))
@@ -242,7 +192,7 @@ fn append_file_matches(
     review: &ReviewState,
     file: usize,
     patch: &FileDiff,
-    query: &mut Query,
+    query: &mut LiteralQuery,
 ) {
     if let Some(hunks) = review
         .patch_hunk_scope(file)
@@ -322,8 +272,8 @@ impl ReviewState {
         }
         let scope = (!self.finder.all_files).then_some(self.file);
         let rescanning = !self.finder.current(self);
+        let mut query = LiteralQuery::new(wanted);
         if rescanning {
-            let mut query = Query::new(wanted);
             let Detail::Diff(diff) = &self.detail else {
                 return;
             };
@@ -374,8 +324,7 @@ impl ReviewState {
         };
         let found = matches[self.finder.index];
         self.finder.marked = found.line(self).and_then(|line| {
-            let source =
-                source_match_range(line.source_text(), &self.finder.applied.to_lowercase())?;
+            let source = query.first_range(line.source_text())?;
             let range = line.display_range(source)?;
             let end = range
                 .end
@@ -639,48 +588,16 @@ pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, Query, source_match_range};
-
-    #[test]
-    fn patch_find_keeps_unicode_case_matching_without_copying_ascii_misses() {
-        let mut accented = Query::new("CAFÉ");
-        assert!(!accented.matches("cafe"));
-        assert!(accented.ascii.is_empty());
-        assert!(accented.matches("served in the café"));
-        assert!(Query::new("K").matches("K changes"));
-        assert!(Query::new("patch").matches("PATCH 01"));
-    }
+    use super::{Line, LiteralQuery};
 
     #[test]
     fn active_match_maps_lowercase_expansion_to_its_displayed_bytes() {
         let source = "let\tİzmir = café;";
         let line = Line::unchanged(4, 4, source);
-        let range = source_match_range(source, "i\u{307}z").unwrap();
+        let range = LiteralQuery::new("i\u{307}z").first_range(source).unwrap();
         assert_eq!(&source[range.clone()], "İz");
         assert_eq!(&line.text[line.display_range(range).unwrap()], "İz");
-        assert_eq!(&source[source_match_range(source, "café").unwrap()], "café");
-        assert_eq!(source_match_range("ΟΣ", "ος"), Some(0..4));
-    }
-
-    #[test]
-    fn reused_search_buffer_preserves_case_folding_and_literal_whitespace() {
-        for pattern in ["token_", "τελος", "İST", "résumé", "  a", "\t"] {
-            let mut query = Query::new(pattern);
-            for source in [
-                "TOKEN_42",
-                "ΤΕΛΟΣ",
-                "İstanbul",
-                "SYS Résumé",
-                "   a",
-                "\ta",
-                "empty",
-            ] {
-                assert_eq!(
-                    query.matches(source),
-                    source.to_lowercase().contains(&pattern.to_lowercase()),
-                    "{pattern:?} in {source:?}"
-                );
-            }
-        }
+        assert_eq!(&source[LiteralQuery::new("café").first_range(source).unwrap()], "café");
+        assert_eq!(LiteralQuery::new("ος").first_range("ΟΣ"), Some(0..4));
     }
 }

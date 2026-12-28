@@ -10,6 +10,8 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
+pub(crate) mod data;
+
 pub(crate) const API_REVISION: u64 = 24;
 
 #[cfg(feature = "embedded-ssh")]

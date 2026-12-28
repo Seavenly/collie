@@ -1,9 +1,16 @@
 //! The user message lives in SQLite. Rex only ever receives a fixed notice.
 //! Reserve the batch before I/O: after an ambiguous write, never submit twice.
 use super::{Agent, deferred, restart, wait};
-use crate::{attention::Feed, database, rex, terminal::hooks};
+use crate::{
+    attention::Feed,
+    database, rex,
+    terminal::{
+        decisions::{self, Delivery},
+        hooks,
+    },
+};
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params_from_iter};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -23,8 +30,9 @@ struct Batch {
     requests: Vec<(String, i64)>,
 }
 
-fn pending(db: &Connection) -> Result<BTreeMap<String, Batch>> {
-    let mut stmt=db.prepare("SELECT a.id,p.revision,a.session,a.block,a.agent_id,q.id,json_extract(d.value,'$.decision.revision')
+// Keep discovery and the claim's recheck identical. The latter must bind
+// q.agent directly so SQLite can seek questions_agent under the writer lock.
+const ELIGIBLE: &str = "SELECT a.id,p.revision,a.session,a.block,a.agent_id,q.id,json_extract(d.value,'$.decision.revision')
         FROM active_questions q JOIN question_details d ON d.question=q.id
         JOIN agent_sessions a ON a.id=q.agent JOIN agent_activity p ON p.agent=a.id
         WHERE q.resolved IS NULL AND q.kind='question'
@@ -34,9 +42,17 @@ fn pending(db: &Connection) -> Result<BTreeMap<String, Batch>> {
         AND a.provider IN ('claude','codex')
         AND NOT EXISTS (SELECT 1 FROM codex_subagents WHERE conversation=a.agent_id AND returned=0)
         AND NOT EXISTS (SELECT 1 FROM agent_sessions other WHERE other.archived_at IS NULL
-            AND other.block=a.block AND other.id<>a.id)
-        ORDER BY a.id,q.created,q.id")?;
-    let mut rows = stmt.query([])?;
+            AND other.block=a.block AND other.id<>a.id)";
+
+fn pending(db: &Connection, agent: Option<&str>) -> Result<BTreeMap<String, Batch>> {
+    let filter = if agent.is_some() {
+        "AND q.agent=?1"
+    } else {
+        ""
+    };
+    let sql = format!("{ELIGIBLE} {filter} ORDER BY a.id,q.created,q.id");
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(agent))?;
     let mut batches = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let batch = batches.entry(row.get::<_, String>(0)?).or_insert(Batch {
@@ -51,23 +67,14 @@ fn pending(db: &Connection) -> Result<BTreeMap<String, Batch>> {
     Ok(batches)
 }
 
-fn mark(db: &Connection, batch: &Batch, from: &str, to: &str) -> Result<()> {
-    for (id, revision) in &batch.requests {
-        db.execute(
-            "UPDATE question_details SET value=json_set(value,'$.decision.delivery',?1)
-            WHERE question=?2 AND json_extract(value,'$.decision.revision')=?3
-            AND json_extract(value,'$.decision.delivery')=?4",
-            params![to, id, revision, from],
-        )?;
-    }
-    Ok(())
-}
-
 fn claim(db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    ensure!(pending(&tx)?.get(id) == Some(batch), "Inbox changed");
+    ensure!(
+        pending(&tx, Some(id))?.get(id) == Some(batch),
+        "Inbox changed"
+    );
     let row = restart::idle(&tx, id)?;
-    mark(&tx, batch, "queued", "uncertain")?;
+    decisions::delivery(&tx, &batch.requests, Delivery::Reserve)?;
     tx.commit()?;
     Ok(row)
 }
@@ -89,11 +96,11 @@ fn deliver(db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
     let row = claim(db, id, batch)?;
     // Check again after reserving, in case the user started typing.
     if let Err(e) = deferred::prompt(&row) {
-        mark(db, batch, "uncertain", "queued")?;
+        decisions::delivery(db, &batch.requests, Delivery::CancelBeforeSend)?;
         return Err(e);
     }
     wait(send_notice(&row.address))?;
-    mark(db, batch, "uncertain", "notified")
+    decisions::delivery(db, &batch.requests, Delivery::Notified)
 }
 
 async fn send_notice(address: &[String; 2]) -> Result<()> {
@@ -122,7 +129,7 @@ fn tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Res
     }
     let mut db = database::open(root, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     database::check(&db)?;
-    let batches = pending(&db)?;
+    let batches = pending(&db, None)?;
     for (id, batch) in &batches {
         // Two observations coalesce rapid replies and avoid interrupting a new turn.
         if previous.get(id) == Some(batch) && deliver(&mut db, id, batch).is_ok() {
@@ -210,7 +217,7 @@ mod tests {
             INSERT INTO question_details VALUES
             ('q','{\"decision\":{\"revision\":2,\"state\":\"answered\",\"delivery\":\"queued\"}}'),
             ('r','{\"decision\":{\"revision\":4,\"state\":\"follow_up\",\"delivery\":\"queued\"}}');")?;
-        let batch = pending(&db)?.remove("a").unwrap();
+        let batch = pending(&db, None)?.remove("a").unwrap();
         assert_eq!(batch.requests.len(), 2);
         for sql in [
             "UPDATE agent_activity SET phase='working'",
@@ -223,14 +230,42 @@ mod tests {
         ] {
             db.execute_batch("SAVEPOINT test")?;
             db.execute_batch(sql)?;
-            assert_ne!(pending(&db)?.get("a"), Some(&batch));
+            assert_ne!(pending(&db, Some("a"))?.get("a"), Some(&batch));
             db.execute_batch("ROLLBACK TO test; RELEASE test")?;
         }
+        db.execute_batch(r#"
+            INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title)
+                VALUES('b','claude','another','s','other','/','other');
+            INSERT INTO agent_activity VALUES('b','done','x',1,1);
+            INSERT INTO questions(id,session,block,event_key,body,created,agent)
+                VALUES('other','s','other','new','other',1,'b');
+            INSERT INTO question_details SELECT 'other',value FROM question_details WHERE question='q';
+        "#)?;
+        let other = pending(&db, None)?.remove("b").unwrap();
+        let scoped = pending(&db, Some("a"))?;
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped.get("a"), Some(&batch));
+        // A reply arriving after discovery invalidates the whole batch.
+        db.execute_batch("INSERT INTO questions(id,session,block,event_key,body,created,agent)
+            VALUES('added','s','b','new','added',2,'a');
+            INSERT INTO question_details SELECT 'added',value FROM question_details WHERE question='q';")?;
+        assert!(claim(&mut db, "a", &batch).is_err());
+        let batch = pending(&db, Some("a"))?.remove("a").unwrap();
+        assert_eq!(
+            batch.requests,
+            [("q".into(), 2), ("added".into(), 2), ("r".into(), 4)]
+        );
+        db.execute("UPDATE agent_activity SET revision=2 WHERE agent='a'", [])?;
+        assert!(claim(&mut db, "a", &batch).is_err());
+        let batch = pending(&db, Some("a"))?.remove("a").unwrap();
         claim(&mut db, "a", &batch)?;
         assert!(claim(&mut db, "a", &batch).is_err());
-        assert!(pending(&db)?.is_empty());
-        mark(&db, &batch, "uncertain", "notified")?;
-        assert!(pending(&db)?.is_empty());
+        assert!(pending(&db, Some("a"))?.is_empty());
+        decisions::delivery(&db, &batch.requests, Delivery::Notified)?;
+        assert!(pending(&db, Some("a"))?.is_empty());
+        assert_eq!(pending(&db, None)?.get("b"), Some(&other));
+        claim(&mut db, "b", &other)?;
+        assert!(pending(&db, None)?.is_empty());
         Ok(())
     }
 }

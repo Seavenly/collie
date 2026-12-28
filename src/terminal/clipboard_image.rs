@@ -1,7 +1,8 @@
 use collie::hq::ImageDestination;
-use image::{DynamicImage, ImageDecoder, ImageFormat, codecs::jpeg::JpegDecoder};
+use crate::image_processing::{self, Thumbnail};
+use image::ImageFormat;
 use rune::{Tx, Waker, clipboard::ClipboardImage};
-use std::io::{Cursor, Read};
+use std::io::Read;
 use tokio::sync::oneshot;
 
 use super::{follow_clipboard, paste_event, routes::RoutedTerminal};
@@ -12,8 +13,6 @@ pub(crate) struct Paste {
     wake: Option<Waker>,
     pending: Option<Pending>,
 }
-
-type Thumbnail = (u32, u32, Vec<u8>);
 
 struct SavedImage {
     path: String,
@@ -160,53 +159,13 @@ fn read_image(file: rune::FileHandle) -> Result<ClipboardImage, String> {
         Ok(ImageFormat::Png) => {
             ClipboardImage::from_png(bytes).ok_or_else(|| "Could not read the PNG image.".into())
         }
-        Ok(ImageFormat::Jpeg) => convert_jpeg(bytes),
+        Ok(ImageFormat::Jpeg) => {
+            let png = image_processing::picked_jpeg(&bytes)
+                .map_err(|error| error.to_string())?;
+            ClipboardImage::from_png(png).ok_or_else(|| "Could not prepare the JPEG for upload.".into())
+        }
         _ => Err("Choose a PNG or JPEG image.".into()),
     }
-}
-
-fn convert_jpeg(bytes: Vec<u8>) -> Result<ClipboardImage, String> {
-    const MAX_DECODE_PIXELS: u64 = 16 * 1024 * 1024;
-    const FIT_SIDE: u32 = 2000;
-
-    let mut decoder = JpegDecoder::new(Cursor::new(bytes))
-        .map_err(|error| format!("Could not read the JPEG image. {error}"))?;
-    let (width, height) = decoder.dimensions();
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_DECODE_PIXELS {
-        return Err("The selected JPEG has unsupported dimensions.".into());
-    }
-    let orientation = decoder
-        .orientation()
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder)
-        .map_err(|error| format!("Could not decode the JPEG image. {error}"))?;
-    image.apply_orientation(orientation);
-    let mut png = encode_png(&image)?;
-    if png.len() > ImageDestination::MAX_BYTES {
-        png = encode_png(&image.thumbnail(FIT_SIDE, FIT_SIDE))?;
-    }
-    if png.len() > ImageDestination::MAX_BYTES {
-        return Err("The converted image is larger than 16 MiB.".into());
-    }
-    ClipboardImage::from_png(png).ok_or_else(|| "Could not prepare the JPEG for upload.".into())
-}
-
-fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
-    let mut buffer = Cursor::new(Vec::new());
-    image
-        .write_to(&mut buffer, ImageFormat::Png)
-        .map_err(|error| format!("Could not convert the image to PNG. {error}"))?;
-    Ok(buffer.into_inner())
-}
-
-fn thumbnail(png: &[u8]) -> Option<Thumbnail> {
-    let crate::worker::download::Content::Image { width, height, rgba } =
-        crate::worker::download::decode(png).ok()? else {
-        return None;
-    };
-    let image = image::RgbaImage::from_raw(width, height, rgba)?;
-    let small = DynamicImage::ImageRgba8(image).thumbnail(160, 160).into_rgba8();
-    Some((small.width(), small.height(), small.into_raw()))
 }
 
 fn stage_images(
@@ -242,7 +201,11 @@ fn stage_images(
             let count = images.len();
             let save = |image: ClipboardImage| {
                 let path = destination.save(&target, image.png()).map_err(|e| e.to_string())?;
-                let thumbnail = if preview { thumbnail(image.png()) } else { None };
+                let thumbnail = if preview {
+                    image_processing::clipboard_thumbnail(image.png()).ok()
+                } else {
+                    None
+                };
                 Ok(SavedImage { path, thumbnail })
             };
             let saved = images

@@ -966,7 +966,8 @@ fn picks(s: &State, triage: &today::Triage, mut content: El, compact: bool, touc
 
 pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show_hints: bool, single_reading: bool) -> El {
     let compact = width <= if touch { 440.0 } else { 410.0 };
-    let browsing = s.today.browsing_inbox();
+    let inbox = s.today.inbox_results();
+    let browsing = inbox.is_some();
     let mut header = row()
         .w_full()
         .min_h(target_size(s.compact_layout, 28.0))
@@ -1001,8 +1002,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
             // Keep Undo in the same header after the notification expires.
             // This also keeps it reachable when the footer scrolls off screen.
             let undo = s.compact_layout.then(|| last_undo(s, triage, touch)).flatten();
-            let tally = if browsing {
-                inbox_view::count(&s.today)
+            let tally = if let Some(results) = &inbox {
+                Some(results.tally())
             } else {
                 (count > 0).then(|| format!("{count} to look at"))
             };
@@ -1032,8 +1033,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
                 .children(switch)
                 .children(undo);
         }
-        if browsing {
-            filters = inbox_view::filters(s, width, touch);
+        if let Some(results) = &inbox {
+            filters = Some(inbox_view::filters(s, results, width, touch));
         }
         if let Some(issue) = &triage.issue {
             content = content.child(warning(issue).key("today-triage-issue"));
@@ -1049,9 +1050,9 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
         if s.today.show_history && !triage.history.is_empty() {
             content = content.child(recent_actions(&triage.history, touch));
         }
-        if let Some(rows) = s.today.inbox_rows().filter(|_| browsing) {
-            content = content.children(inbox_view::empty(s));
-            for entry in rows {
+        if let Some(results) = inbox {
+            content = content.children(results.empty());
+            for entry in results.rows {
                 content = content.child(triage_item(s, &entry.item, Some(entry), compact, touch));
             }
         } else if count == 0 && triage.issue.is_none() {

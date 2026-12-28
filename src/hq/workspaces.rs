@@ -67,6 +67,104 @@ impl Drop for Subscription {
     }
 }
 
+/// A paused reader still processes explicit actions. Historical views use
+/// the timer alone because live notifications describe the current snapshot.
+pub(crate) enum ReadMode {
+    Paused,
+    Timed(Duration),
+    Subscribed(Duration),
+}
+
+pub(crate) trait ReadAction: Send + 'static {
+    fn revalidate() -> Self;
+    fn is_revalidation(&self) -> bool;
+}
+
+/// Keep the sender weak so dropping a workspace disconnects its worker.
+/// The subscription owns the dirty bit even when the action queue is full.
+pub(crate) struct Reader<'a, A> {
+    client: &'a super::Client,
+    workspace: Workspace,
+    signal: Weak<mpsc::SyncSender<A>>,
+    actions: mpsc::Receiver<A>,
+    subscription: Option<Subscription>,
+    retry: crate::polling::WorkspaceRetry,
+}
+
+impl<'a, A: ReadAction> Reader<'a, A> {
+    pub(crate) fn new(
+        client: &'a super::Client,
+        workspace: Workspace,
+        signal: Weak<mpsc::SyncSender<A>>,
+        actions: mpsc::Receiver<A>,
+    ) -> Self {
+        Self {
+            client,
+            workspace,
+            signal,
+            actions,
+            subscription: None,
+            retry: Default::default(),
+        }
+    }
+
+    pub(crate) fn record(&mut self, healthy: bool) {
+        self.retry.record(healthy);
+    }
+
+    pub(crate) fn next(&mut self, mode: ReadMode) -> Option<A> {
+        if !matches!(mode, ReadMode::Subscribed(_)) {
+            self.subscription = None;
+        }
+        loop {
+            let interval = match mode {
+                ReadMode::Paused => {
+                    let action = self.actions.recv().ok()?;
+                    if action.is_revalidation() {
+                        continue;
+                    }
+                    return Some(action);
+                }
+                ReadMode::Subscribed(interval) => {
+                    self.subscription.get_or_insert_with(|| {
+                        self.client
+                            .watch(self.workspace, self.signal.clone(), A::revalidate)
+                    });
+                    interval
+                }
+                ReadMode::Timed(interval) => interval,
+            };
+            let delay = self
+                .retry
+                .delay(crate::polling::current().workspace(interval));
+            let delay = self
+                .subscription
+                .as_ref()
+                .map_or(delay, |watch| watch.delay(delay, self.retry.healthy()));
+            match super::passive_read(&self.actions, delay, None) {
+                Ok(action) if !action.is_revalidation() => return Some(action),
+                Ok(_) => {
+                    // A queued wake can outlive the subscription or a timer read.
+                    if self
+                        .subscription
+                        .as_ref()
+                        .is_some_and(Subscription::take_change)
+                    {
+                        return Some(A::revalidate());
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(watch) = &self.subscription {
+                        watch.take_change();
+                    }
+                    return Some(A::revalidate());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+}
+
 impl Topics {
     fn listeners(&self, workspace: Workspace) -> &Mutex<Topic> {
         match workspace {

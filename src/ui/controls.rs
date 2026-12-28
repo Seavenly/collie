@@ -75,6 +75,41 @@ pub(crate) fn target_size(touch: bool, desktop: f32) -> f32 {
     if touch { desktop.max(44.0) } else { desktop }
 }
 
+/// Decode before collecting picker results so typing never rebuilds the list here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PickerKey {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Enter,
+    RepeatEnter,
+}
+
+impl PickerKey {
+    pub fn from_event(event: &rune::KeyEvent, repeat: bool) -> Option<Self> {
+        if event.mods != Default::default() {
+            return None;
+        }
+        match event.key {
+            rune::Key::Up => Some(Self::Up),
+            rune::Key::Down => Some(Self::Down),
+            rune::Key::PageUp => Some(Self::PageUp),
+            rune::Key::PageDown => Some(Self::PageDown),
+            rune::Key::Enter if repeat => Some(Self::RepeatEnter),
+            rune::Key::Enter => Some(Self::Enter),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PickerAction {
+    Move(usize),
+    Activate(usize),
+    Consumed,
+}
+
 /// The scroll viewport can change without rebuilding the search field
 /// (keyboard, fold, pane resize). Read it at the time of the key press.
 #[derive(Default)]
@@ -114,14 +149,22 @@ impl ListViewport {
         ((height * count as f32 / extent).floor() as usize).max(1)
     }
 
-    /// Arrow keys cycle through matches. Page keys stop at the ends.
-    pub fn next(&self, key: &rune::Key, down: bool, current: usize, count: usize) -> usize {
-        debug_assert!(current < count);
+    /// Arrow keys cycle, page keys stop at the ends. If the current
+    /// identity disappeared, only a movement key can pick another match.
+    pub fn navigate(&self, key: PickerKey, current: Option<usize>, count: usize) -> PickerAction {
+        use PickerAction::{Activate, Consumed, Move};
+        use PickerKey::{Down, Enter, PageDown, PageUp, RepeatEnter, Up};
+        if count == 0 {
+            return Consumed;
+        }
+        let current = current.filter(|&i| i < count);
         match key {
-            rune::Key::PageDown => current.saturating_add(self.page(count)).min(count - 1),
-            rune::Key::PageUp => current.saturating_sub(self.page(count)),
-            _ if down => (current + 1) % count,
-            _ => (current + count - 1) % count,
+            Enter => current.map_or(Consumed, Activate),
+            RepeatEnter => Consumed,
+            Down => Move(current.map_or(0, |i| (i + 1) % count)),
+            Up => Move(current.map_or(count - 1, |i| if i == 0 { count - 1 } else { i - 1 })),
+            PageDown => Move(current.map_or(0, |i| i.saturating_add(self.page(count)).min(count - 1))),
+            PageUp => Move(current.map_or(count - 1, |i| i.saturating_sub(self.page(count)))),
         }
     }
 }
@@ -982,6 +1025,49 @@ pub(crate) fn header_title(title: impl Into<String>) -> El {
 mod tests {
     use super::*;
     use crate::theme;
+
+    #[test]
+    fn cyclic_pickers_keep_activation_bound_to_the_current_result() {
+        use PickerAction::{Activate, Consumed, Move};
+        use PickerKey::{Down, Enter, PageDown, PageUp, RepeatEnter, Up};
+        let list = ListViewport::default();
+        for key in [Up, Down, PageUp, PageDown, Enter, RepeatEnter] {
+            assert_eq!(list.navigate(key, None, 0), Consumed);
+        }
+        assert_eq!(list.navigate(Enter, None, 4), Consumed);
+        assert_eq!(list.navigate(Enter, Some(4), 4), Consumed);
+        assert_eq!(list.navigate(Enter, Some(2), 4), Activate(2));
+        let enter = rune::KeyEvent::from(rune::Key::Enter);
+        let repeated = PickerKey::from_event(&enter, true).unwrap();
+        assert_eq!(list.navigate(repeated, Some(2), 4), Consumed);
+        for key in [Up, PageUp] {
+            assert_eq!(list.navigate(key, None, 4), Move(3));
+        }
+        for key in [Down, PageDown] {
+            assert_eq!(list.navigate(key, None, 4), Move(0));
+        }
+        assert_eq!(list.navigate(Up, Some(0), 4), Move(3));
+        assert_eq!(list.navigate(Down, Some(3), 4), Move(0));
+    }
+
+    #[test]
+    fn cyclic_picker_pages_follow_the_current_viewport_and_clamp() {
+        use PickerAction::Move;
+        use PickerKey::{PageDown, PageUp};
+        let list = ListViewport::default();
+        let resize = list.observe();
+        for height in [40., 80.] {
+            let mut position = rune::ScrollPos::default();
+            position.viewport = [200., height];
+            position.max = [0., 200. - height];
+            resize(position);
+            let page = (height / 20.) as usize;
+            assert_eq!(list.navigate(PageDown, Some(2), 10), Move(2 + page));
+            assert_eq!(list.navigate(PageUp, Some(6), 10), Move(6 - page));
+            assert_eq!(list.navigate(PageDown, Some(8), 10), Move(9));
+            assert_eq!(list.navigate(PageUp, Some(1), 10), Move(0));
+        }
+    }
 
     #[test]
     fn count_badge_reads_on_every_surface_it_sits_on() {

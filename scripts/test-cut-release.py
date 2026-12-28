@@ -217,10 +217,54 @@ class CutRelease(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             cut.packages(root, "server", commit)
 
-    def test_preview_never_updates_feed(self):
+    def android_manifest(self):
         Path("android").mkdir()
         cut.ANDROID.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
                                'android:versionName="1.0.0" android:versionCode="12"/>')
+
+    def test_hosted_android_verifies_after_removing_credentials(self):
+        self.android_manifest()
+        root = Path.cwd()
+        apk = root / "collie-android-1.0.0-arm64-v8a.apk"
+        config = root / ".config/collie"
+
+        def sign(*args):
+            self.assertEqual(args[-1], apk)
+            self.assertTrue((config / "android-signing/key.p12").exists())
+            apk.write_bytes(b"signed")
+
+        def inspect(path, tools, pin, *, app):
+            self.assertTrue(app)
+            self.assertEqual((path, pin), (apk, "test"))
+            self.assertFalse((config / "android-signing/key.p12").exists())
+            self.assertFalse((config / "android-signing/password").exists())
+            return 12, "1.0.0", cut.digest(path)
+
+        with patch.dict(os.environ, ANDROID_KEY_B64="dGVzdA==", ANDROID_PASSWORD_B64="dGVzdA==",
+                        ANDROID_CERT_SHA256="test"), patch.object(Path, "home", return_value=root), \
+                patch.object(cut, "run", side_effect=sign), \
+                patch.object(cut.runpy, "run_path", return_value={"signed_build": inspect}):
+            hosted.sign_android(root)
+        self.assertEqual(cut.android_apk(root), apk)
+
+    def test_android_rejects_manifest_mismatch_and_visual_changes(self):
+        self.android_manifest()
+        apk = cut.android_apk(Path.cwd())
+        apk.write_bytes(b"signed")
+        sha = cut.digest(apk)
+        inspect = Mock()
+        publisher = {"signed_build": inspect, "verify_visuals": lambda _: apk.write_bytes(b"changed")}
+        with patch.object(cut.runpy, "run_path", return_value=publisher):
+            for code, label in [(13, "1.0.0"), (12, "1.0.1")]:
+                inspect.return_value = (code, label, sha)
+                with self.assertRaisesRegex(ValueError, "manifest"):
+                    cut.verify_android(apk, "tools", "pin")
+            inspect.return_value = (12, "1.0.0", sha)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                cut.verify_android(apk, "tools", "pin", visuals=True)
+
+    def test_preview_never_updates_feed(self):
+        self.android_manifest()
         Path("io.github.seavenly.collie-arm64-v8a.apk").write_bytes(b"signed")
         sha = cut.digest(Path("io.github.seavenly.collie-arm64-v8a.apk"))
         live, visuals = Mock(), Mock()

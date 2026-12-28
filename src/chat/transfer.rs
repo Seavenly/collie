@@ -2,6 +2,7 @@
 //! server, owner and terminal are checked again after asynchronous uploads.
 use super::*;
 use crate::{
+    image_processing::{self, Thumbnail},
     theme,
     ui::{self, chrome_button, color, controls, type_scale},
 };
@@ -14,7 +15,7 @@ pub(crate) struct File {
     pub bytes: Arc<[u8]>,
 }
 
-type Uploaded = Vec<(String, Option<(u32, u32, Vec<u8>)>)>;
+type Uploaded = Vec<(String, Option<Thumbnail>)>;
 #[derive(Default)]
 pub(crate) struct Transfer {
     pub body: String,
@@ -126,7 +127,7 @@ fn choose(s: &mut State, a: &hq::Agent, tx: &mut Tx) {
                     image::guess_format(&bytes),
                     Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)
                 ) {
-                    let (png, thumb) = super::markup::prepare(&bytes)?;
+                    let (png, thumb) = image_processing::prepare_attachment(&bytes)?;
                     results.push((destination.save(&target, &png)?, Some(thumb)));
                 } else {
                     results.push((destination.save_file(&target, &name, &bytes)?, None));

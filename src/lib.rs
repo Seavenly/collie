@@ -29,6 +29,8 @@ pub mod backend;
 pub mod epic;
 pub mod hq;
 pub mod legacy;
+#[cfg(feature = "client")]
+mod image_processing;
 mod polling;
 pub mod protocol;
 pub mod report_link;

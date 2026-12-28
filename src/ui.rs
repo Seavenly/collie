@@ -14,6 +14,8 @@ pub(crate) mod image_reader;
 pub(crate) mod brand;
 pub(crate) mod controls;
 pub(crate) mod command_header;
+mod literal_query;
+pub(crate) use literal_query::LiteralQuery;
 pub(crate) mod motion;
 pub(crate) mod markdown;
 pub(crate) mod type_scale;

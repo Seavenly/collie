@@ -11,12 +11,12 @@ use collie::{
     worker::{Command, Connection, ShellPlace},
 };
 use rune::{
-    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input,
+    El, GrowthSpec, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input,
 };
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};
-use crate::ui::controls::{self, target_size};
+use crate::ui::controls::{self, PickerAction, PickerKey, target_size};
 use crate::{
     State, theme,
     ui::{ActionAvailability, chrome_button, color, divider, font, label, picker_overlay},
@@ -548,35 +548,25 @@ fn active(dialog: &Dialog, results: &[Candidate]) -> usize {
 }
 
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.mods == Default::default() && matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter) {
-        let Some(dialog) = &s.command.repositories.dialog else {
-            return false;
-        };
-        let mut items = candidates(s, &dialog.query.text);
-        if !items.is_empty() {
-            let index = active(dialog, &items);
-            if matches!(event.key, Key::Enter) {
-                if !tx.key_repeat() {
-                    choose(s, items.swap_remove(index), tx);
-                }
-            } else {
-                let next = dialog.viewport.next(
-                    &event.key, matches!(event.key, Key::Down), index, items.len(),
-                );
-                let item = &items[next];
-                tx.scroll_into_view_in(RESULTS, item.key());
-                let dialog = s
-                    .command
-                    .repositories
-                    .dialog
-                    .as_mut()
-                    .expect("Repo picker is open");
-                dialog.selected = Some((dialog.query.text.clone(), item.path.clone()));
-            }
+    let Some(key) = PickerKey::from_event(event, tx.key_repeat()) else {
+        return false;
+    };
+    let Some(dialog) = &s.command.repositories.dialog else {
+        return false;
+    };
+    let mut items = candidates(s, &dialog.query.text);
+    let current = active(dialog, &items);
+    match dialog.viewport.navigate(key, Some(current), items.len()) {
+        PickerAction::Activate(index) => choose(s, items.swap_remove(index), tx),
+        PickerAction::Move(next) => {
+            let item = &items[next];
+            tx.scroll_into_view_in(RESULTS, item.key());
+            let dialog = s.command.repositories.dialog.as_mut().expect("Repo picker is open");
+            dialog.selected = Some((dialog.query.text.clone(), item.path.clone()));
         }
-        return true;
+        PickerAction::Consumed => {}
     }
-    false
+    true
 }
 
 fn candidate_row(

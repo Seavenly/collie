@@ -1,6 +1,7 @@
 //! Search one bounded window at a time. Replacing the receiver cancels
 //! delivery for an obsolete query or visit. Text never goes in a URL.
 use super::*;
+use crate::ui::LiteralQuery;
 use collie_protocol::chat::Kind;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -63,11 +64,15 @@ pub(super) fn hit_key((offset, index): (u64, u32)) -> String {
 
 // Rendering and keyboard navigation must agree on order, including in the
 // offline demo where entries stand in for a server-side scan.
-pub(super) fn hits<'a>(c: &'a Chat, demo: bool, mode: &str) -> Vec<&'a Entry> {
+pub(super) fn hits<'a>(
+    c: &'a Chat,
+    demo: bool,
+    mode: &str,
+    query: &mut LiteralQuery,
+) -> Vec<&'a Entry> {
     if !demo {
         return c.index.hits.iter().collect();
     }
-    let needle = c.query.text.trim().to_lowercase();
     c.entries
         .iter()
         .rev()
@@ -75,9 +80,7 @@ pub(super) fn hits<'a>(c: &'a Chat, demo: bool, mode: &str) -> Vec<&'a Entry> {
             "prompts" => e.kind == Kind::User,
             "changes" => e.kind == Kind::Patch,
             "agents" => e.kind == Kind::Agent,
-            _ => {
-                e.title.to_lowercase().contains(&needle) || e.text.to_lowercase().contains(&needle)
-            }
+            _ => query.matches(&e.title) || query.matches(&e.text),
         })
         .collect()
 }
@@ -96,7 +99,8 @@ pub(super) fn input_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> b
     let Some(c) = s.chat.as_mut().filter(|c| c.search) else {
         return false;
     };
-    let rows = hits(c, s.demo, c.mode().unwrap());
+    let mut query = LiteralQuery::new(c.query.text.trim());
+    let rows = hits(c, s.demo, c.mode().unwrap(), &mut query);
     if rows.is_empty() {
         // Never let Return during debounce reach the message composer.
         return true;

@@ -1,21 +1,5 @@
+use crate::image_processing::{self, Thumbnail};
 use anyhow::Result;
-pub(super) fn prepare(bytes: &[u8]) -> Result<(Vec<u8>, (u32, u32, Vec<u8>))> {
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-    let (w, h) = reader.into_dimensions()?;
-    anyhow::ensure!(
-        w.max(h) <= 16384 && w as u64 * h as u64 <= 16000000,
-        "Image is too large to edit"
-    );
-    let img = image::load_from_memory(bytes)?;
-    let thumb = img.thumbnail(192, 192).into_rgba8();
-    let mut data = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut data, image::ImageFormat::Png)?;
-    Ok((
-        data.into_inner(),
-        (thumb.width(), thumb.height(), thumb.into_raw()),
-    ))
-}
-
 use super::*;
 use crate::{
     theme,
@@ -82,7 +66,7 @@ impl Mark {
     }
 }
 
-type Saved = Result<(String, (u32, u32, Vec<u8>)), String>;
+type Saved = Result<(String, Thumbnail), String>;
 pub(crate) struct Editor {
     pixels: Pixels,
     owner: String,
@@ -126,7 +110,7 @@ pub(crate) fn edit_button(pixels: &Pixels, replace: Option<String>, touch: bool)
     )
 }
 
-fn export(mut img: image::RgbaImage, marks: &[Mark]) -> Result<Vec<u8>> {
+fn export(mut img: image::RgbaImage, marks: &[Mark]) -> Result<(Vec<u8>, Thumbnail)> {
     let (w, h) = img.dimensions();
     let radius = (w.min(h) as f32 * 0.004).ceil().max(1.) as i32;
     for m in marks {
@@ -151,9 +135,7 @@ fn export(mut img: image::RgbaImage, marks: &[Mark]) -> Result<Vec<u8>> {
             }
         });
     }
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut bytes, image::ImageFormat::Png)?;
-    Ok(bytes.into_inner())
+    image_processing::marked_attachment(img)
 }
 
 fn matches(s: &State, e: &Editor) -> bool {
@@ -185,8 +167,7 @@ fn finish(s: &mut State, tx: &mut Tx) {
         let save = || -> Result<_> {
             let img = image::RgbaImage::from_raw(w, h, rgba)
                 .ok_or_else(|| anyhow::anyhow!("Invalid screenshot"))?;
-            let bytes = export(img, &marks)?;
-            let (_, thumb) = prepare(&bytes)?;
+            let (bytes, thumb) = export(img, &marks)?;
             Ok((destination.save(&target, &bytes)?, thumb))
         };
         let _ = send.send(save().map_err(|e| e.to_string()));

@@ -898,8 +898,8 @@ impl Today {
 
     /// The rows Triage shows: today's list, or the inbox while it is open.
     fn visible_items(&self) -> Vec<&Item> {
-        if let Some(rows) = self.inbox_rows() {
-            return rows.into_iter().map(|entry| &entry.item).collect();
+        if let Some(results) = self.inbox_results() {
+            return results.rows.into_iter().map(|entry| &entry.item).collect();
         }
         let Some(triage) = self.triage() else {
             return Vec::new();

@@ -55,7 +55,9 @@ who is affected. Put independent facts or recommendations on separate
 lines starting with `- `. Put long paths and ID lists on a final reference
 line. Use the same structure for longer replies. Avoid compressed strings
 of numbered clauses. The inbox supplies its own headings and option keys.
-Use a stable key for retries and a new key for a new decision.
+Retry an unresolved decision with the same key, question, context, choices,
+recommendation and blocking flag. Check that the returned ID matches the
+original request. Use a new key for a new decision.
 
 ```sh
 collie-hq ask --decision --key retry-alert-window \

@@ -5,7 +5,7 @@ use collie::{
     worker::Connection,
 };
 use rune::{
-    Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
+    Chord, ChordKey, ChordMod, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
 };
 
 use super::{
@@ -13,6 +13,7 @@ use super::{
     navigation::{self, SearchOrigin},
     pane_sizes, rename, repositories, split,
 };
+use crate::ui::controls::{PickerAction, PickerKey};
 use crate::{
     State, theme,
     ui::{color, controls::toolbar_button, divider, label, search_overlay, terminal_for, theme_swatches},
@@ -1206,35 +1207,23 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if key(s, event, tx) || leader::consume_text_repeat(s, event, tx, b':') {
         return true;
     }
-    if event.mods != Default::default() || !matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter) {
+    let Some(key) = PickerKey::from_event(event, tx.key_repeat()) else {
         return false;
-    }
+    };
     let Some(palette) = s.command.palette.as_ref() else {
         return false;
     };
     let options = matches(s, palette);
-    if !options.is_empty() {
-        let current = palette.index(&options);
-        match event.key {
-            Key::Enter if !tx.key_repeat() => {
-                if let Some(current) = current {
-                    choose(s, options[current].id, tx);
-                }
+    match palette.viewport.navigate(key, palette.index(&options), options.len()) {
+        PickerAction::Activate(current) => choose(s, options[current].id, tx),
+        PickerAction::Move(index) => {
+            let next = options[index].id;
+            if let Some(palette) = &mut s.command.palette {
+                palette.active = Some(next);
             }
-            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
-                let down = matches!(event.key, Key::Down | Key::PageDown);
-                let next = current.map_or_else(
-                    || if down { 0 } else { options.len() - 1 },
-                    |index| palette.viewport.next(&event.key, down, index, options.len()),
-                );
-                let next = options[next].id;
-                if let Some(palette) = &mut s.command.palette {
-                    palette.active = Some(next);
-                }
-                tx.scroll_into_view_in(RESULTS, result_key(next));
-            }
-            _ => {}
+            tx.scroll_into_view_in(RESULTS, result_key(next));
         }
+        PickerAction::Consumed => {}
     }
     true
 }

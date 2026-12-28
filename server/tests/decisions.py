@@ -88,6 +88,9 @@ with tempfile.TemporaryDirectory() as folder:
             q = run(*ask)
             assert run(*ask) == q
             run(*ask[:-1], "Changed?", fail=True)
+            run(*(arg for arg in ask if arg != "--blocking"), fail=True)
+            run(*ask[:-2], "B", "When?", fail=True)
+            db.execute("UPDATE question_details SET value=json_set(value,'$.extension',42,'$.decision.extension',7) WHERE question=?", (q,))
             run("answer", q, "Early", fail=True)
             assert len(q) == 32, q
             def post(revision, action, text, owner=agent, status=200):
@@ -100,6 +103,8 @@ with tempfile.TemporaryDirectory() as folder:
                 except HTTPError as e:
                     assert e.code == status, (e.code, e.read())
             post(1, "ask", "Why?", "wrong", 409)
+            for action in ("reply", "answer", "withdraw", "supersede", "ack"):
+                post(1, action, "CLI only", status=409)
             watcher = subprocess.Popen([binary, "decision", q, "--wait", "5"], cwd=home,
                                        env=env, text=True, stdout=subprocess.PIPE)
             post(1, "ask", "Why?")
@@ -107,6 +112,8 @@ with tempfile.TemporaryDirectory() as folder:
             assert thread["state"] == "follow_up" and thread["messages"][-1]["text"] == "Why?"
             post(1, "send", "Late", status=409)
             assert thread["delivery"] == "queued"
+            assert run(*ask) == q
+            assert json.loads(run("decision", q))["decision"] == thread
             post(2, "notify", "", status=409)
             db.execute("UPDATE question_details SET value=json_remove(value,'$.decision.delivery') WHERE question=?", (q,))
             post(2, "notify", "")
@@ -128,6 +135,8 @@ with tempfile.TemporaryDirectory() as folder:
             run("decision", q, "--revision", "3", "--ack", fail=True)
             result = json.loads(run("decision", q, "--revision", "4", "--ack"))
             assert result["closed"] and result["decision"]["state"] == "accepted"
+            assert result["extension"] == 42 and result["decision"]["extension"] == 7
+            run(*ask, fail=True)
             post(4, "send", "Late", status=409)
             assert db.execute("SELECT body FROM question_answers WHERE question=?", (q,)).fetchone() == (answer,)
             q = run("ask", "--decision", "--context", "Review", "--option", "A=One", "Choose?")

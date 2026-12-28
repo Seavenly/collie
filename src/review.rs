@@ -1,6 +1,7 @@
 //! The authenticated Review connection runs independently of HQ attention.
 use crate::{
     backend::Target,
+    hq::workspaces::{ReadAction, ReadMode, Reader},
     hq::Client,
     review_diff::Diff,
     server_id::{local, qualify, server_of},
@@ -609,6 +610,16 @@ pub enum Action {
     },
 }
 
+impl ReadAction for Action {
+    fn revalidate() -> Self {
+        Self::Revalidate
+    }
+
+    fn is_revalidation(&self) -> bool {
+        matches!(self, Self::Revalidate)
+    }
+}
+
 pub enum Update {
     Feed(Result<Feed, String>),
     AgentReview(String, Result<Feed, String>),
@@ -740,56 +751,45 @@ impl Worker {
             .name("review-feed-client".into())
             .spawn(move || {
                 let mut interval = None;
-                let mut subscription = None;
                 let mut previous = None;
                 let mut validator = crate::hq::SnapshotValidator::default();
-                let mut retry = crate::polling::WorkspaceRetry::default();
-                loop {
-                    let action = if let Some(interval) = interval {
-                        let delay = retry.delay(crate::polling::current().workspace(interval));
-                        let watch = subscription.get_or_insert_with(|| {
-                            feed_client.watch(collie_protocol::Workspace::Review, signal.clone(), || Action::Revalidate)
-                        });
-                        crate::hq::passive_read(&feed_actions, watch.delay(delay, retry.healthy()), None)
-                    } else {
-                        feed_actions
-                            .recv()
-                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-                    };
+                let mut reader = Reader::new(
+                    &feed_client, collie_protocol::Workspace::Review, signal, feed_actions,
+                );
+                while let Some(action) =
+                    reader.next(interval.map_or(ReadMode::Paused, ReadMode::Subscribed))
+                {
                     // Changing between the sidebar and Review only adjusts the
                     // polling interval. Keep validating the same visible feed.
-                    if let Ok(request) = &action
-                        && !matches!(request, Action::Watch(Some(_)) | Action::Revalidate)
-                    {
+                    if !matches!(&action, Action::Watch(Some(_)) | Action::Revalidate) {
                         validator.reset();
                     }
                     let result = match action {
-                        Ok(Action::Watch(value)) => {
+                        Action::Watch(value) => {
                             interval = value;
                             if interval.is_none() {
-                                subscription = None;
-                                retry = Default::default();
+                                reader.record(true);
                                 previous = None;
                                 continue;
                             }
                             poll_feed(&feed_client, &mut validator)
                         }
-                        Ok(Action::Refresh) => refresh_feed(&feed_client).map(Some),
-                        Ok(Action::Snooze { key, duration }) => mutate_feed(
+                        Action::Refresh => refresh_feed(&feed_client).map(Some),
+                        Action::Snooze { key, duration } => mutate_feed(
                             &feed_client,
                             "snooze",
                             serde_json::json!({"key": key, "duration": duration}),
                         ).map(Some),
-                        Ok(Action::MarkSeen { key, clear }) => mutate_feed(
+                        Action::MarkSeen { key, clear } => mutate_feed(
                             &feed_client,
                             "seen",
                             serde_json::json!({"key": key, "clear": clear}),
                         ).map(Some),
-                        Ok(Action::AgentReview {
+                        Action::AgentReview {
                             slug,
                             revision,
                             operation,
-                        }) => {
+                        } => {
                             let result = mutate_feed(
                                 &feed_client,
                                 "agent-review",
@@ -797,7 +797,7 @@ impl Worker {
                             )
                             .map_err(message);
                             if let Ok(feed) = &result {
-                                retry.record(true);
+                                reader.record(true);
                                 previous = Some(Ok(feed.clone()));
                             }
                             if feed_deliver.send(Update::AgentReview(slug, result)).is_err() {
@@ -806,18 +806,10 @@ impl Worker {
                             feed_wake();
                             continue;
                         }
-                        Ok(Action::Revalidate) => {
-                            if !subscription.as_ref().is_some_and(|s| s.take_change()) { continue; }
-                            poll_feed(&feed_client, &mut validator)
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if let Some(watch) = &subscription { watch.take_change(); }
-                            poll_feed(&feed_client, &mut validator)
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Ok(_) => continue,
+                        Action::Revalidate => poll_feed(&feed_client, &mut validator),
+                        _ => continue,
                     };
-                    retry.record(result.is_ok());
+                    reader.record(result.is_ok());
                     let Some(result) = result.transpose() else { continue; };
                     let result = result.map_err(message);
                     if previous.as_ref() != Some(&result) {

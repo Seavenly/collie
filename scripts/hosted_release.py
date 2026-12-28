@@ -4,7 +4,6 @@ import base64
 import os
 from pathlib import Path
 import re
-import runpy
 import sys
 import tempfile
 
@@ -43,17 +42,13 @@ def sign_android(root):
         secret(key, "ANDROID_KEY_B64")
         secret(password, "ANDROID_PASSWORD_B64")
         pin.write_text(os.environ["ANDROID_CERT_SHA256"])
-        output = root / f"collie-android-{cut.version('android')}-arm64-v8a.apk"
+        output = cut.android_apk(root)
         cut.run(sys.executable, "scripts/sign-android.py", "release", tools / "apksigner",
                 root, root / "unsigned.apk", output)
     finally:
         key.unlink(missing_ok=True)
         password.unlink(missing_ok=True)
-    publisher = runpy.run_path("scripts/publish-android-update.py")
-    code, label, _ = publisher["signed_build"](output, tools, pin.read_text().strip(), app=True)
-    if label != cut.version("android") or code != int(cut.ElementTree.parse(cut.ANDROID).getroot().attrib[
-            "{http://schemas.android.com/apk/res/android}versionCode"]):
-        raise ValueError("Unexpected Android version")
+    cut.verify_android(output, tools, pin.read_text().strip())
 
 
 def main():
@@ -70,7 +65,7 @@ def main():
         sign_android(root)
     elif step == "publish":
         if component == "android":
-            assets = [root / "signed" / f"collie-android-{cut.version('android')}-arm64-v8a.apk"]
+            assets = [cut.android_apk(root / "signed")]
         else:
             assets = cut.packages(root, component, revision)
         key = Path.home() / ".config/collie/release-ed25519.pem"

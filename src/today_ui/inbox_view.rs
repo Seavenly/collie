@@ -1,6 +1,6 @@
 //! The whole open inbox inside Triage, with search, tag filters and each
 //! item's standing today. Its rows reuse the Triage row and actions.
-use collie::today::{InboxEntry, InboxState, Item};
+use collie::today::{InboxEntry, InboxState};
 use rune::{El, Key, KeyEvent, Tx, col, row};
 
 use super::Today;
@@ -64,13 +64,68 @@ pub(super) fn owns_focus(key: &str) -> bool {
     matches!(key, QUERY | OPEN | BACK | CLEAR) || key.starts_with(TAG)
 }
 
-/// Every whitespace-separated term appears in the title, text or source.
-fn matches_query(item: &Item, query: &str) -> bool {
-    let fields = [&item.title, &item.text, &item.source].map(|field| field.to_lowercase());
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|term| fields.iter().any(|field| field.contains(term)))
+/// One pass supplies the header, badges, list and empty state. Counts reflect
+/// the text search across every tag, even when a single tag is selected.
+pub(super) struct InboxResults<'a> {
+    pub(super) rows: Vec<&'a InboxEntry>,
+    total: usize,
+    counts: [usize; Tag::ALL.len()],
+}
+
+impl<'a> InboxResults<'a> {
+    fn new(entries: impl Iterator<Item = &'a InboxEntry>, query: &str, selected: Tag) -> Self {
+        let query = query.trim().to_lowercase();
+        let terms: Vec<_> = query.split_whitespace().collect();
+        let mut results = Self {
+            rows: Vec::new(),
+            total: 0,
+            counts: [0; Tag::ALL.len()],
+        };
+        for entry in entries {
+            results.total += 1;
+            let item = &entry.item;
+            if !terms.is_empty() {
+                let fields = [&item.title, &item.text, &item.source].map(|field| field.to_lowercase());
+                if !terms.iter().all(|&term| fields.iter().any(|field| field.contains(term))) {
+                    continue;
+                }
+            }
+            for tag in Tag::ALL {
+                if tag.includes(&item.tag) {
+                    results.counts[tag as usize] += 1;
+                }
+            }
+            if selected.includes(&item.tag) {
+                results.rows.push(entry);
+            }
+        }
+        results
+    }
+
+    pub(super) fn tally(&self) -> String {
+        let shown = self.rows.len();
+        if shown == self.total {
+            format!("{} open", self.total)
+        } else {
+            format!("{shown} of {}", self.total)
+        }
+    }
+
+    pub(super) fn empty(&self) -> Option<El> {
+        if !self.rows.is_empty() {
+            return None;
+        }
+        let message = if self.total == 0 {
+            "The inbox has no open items."
+        } else {
+            "No open inbox items match."
+        };
+        Some(
+            crate::ui::controls::Feedback::Empty
+                .row(message)
+                .key("today-inbox-empty"),
+        )
+    }
 }
 
 /// Where an item stands today: the row's caption, its full wording for
@@ -139,20 +194,15 @@ impl Today {
         self.inbox.open && self.inbox_entries().is_some()
     }
 
-    /// The rows the inbox shows with the current search and tag.
-    pub(super) fn inbox_rows(&self) -> Option<Vec<&InboxEntry>> {
+    pub(super) fn inbox_results(&self) -> Option<InboxResults<'_>> {
         if !self.inbox.open {
             return None;
         }
-        let query = &self.inbox.query.text;
-        Some(
-            self.inbox_entries()?
-                .iter()
-                .filter(|entry| {
-                    self.inbox.tag.includes(&entry.item.tag) && matches_query(&entry.item, query)
-                })
-                .collect(),
-        )
+        Some(InboxResults::new(
+            self.inbox_entries()?.iter(),
+            &self.inbox.query.text,
+            self.inbox.tag,
+        ))
     }
 
     /// A host without the full inbox, or a different notes scope, starts
@@ -324,21 +374,8 @@ pub(super) fn switch(
     )
 }
 
-/// The inbox heading's count, which names the filtered share when a
-/// search or tag narrows the list.
-pub(super) fn count(today: &Today) -> Option<String> {
-    let total = today.inbox_entries()?.len();
-    let shown = today.inbox_rows()?.len();
-    Some(if shown == total {
-        format!("{total} open")
-    } else {
-        format!("{shown} of {total}")
-    })
-}
-
 /// Search and tag filters. On a wide pane they share one row.
-pub(super) fn filters(s: &State, width: f32, touch: bool) -> Option<El> {
-    let entries = s.today.inbox_entries()?;
+pub(super) fn filters(s: &State, results: &InboxResults<'_>, width: f32, touch: bool) -> El {
     let browser = &s.today.inbox;
     let height = target_size(touch, 26.0);
     let query = crate::ui::controls::search_input(
@@ -370,19 +407,12 @@ pub(super) fn filters(s: &State, width: f32, touch: bool) -> Option<El> {
     let field = crate::ui::controls::search_field(query, clear, height, touch)
         .grow(1.0)
         .min_w(0.0);
-    let matching: Vec<_> = entries
-        .iter()
-        .filter(|entry| matches_query(&entry.item, &browser.query.text))
-        .collect();
     let narrow = width < 300.0;
     let tags = crate::ui::controls::segmented_group("Filter the inbox by tag")
         .key("today-inbox-tags")
         .flex_wrap()
         .children(Tag::ALL.into_iter().map(|tag| {
-            let count = matching
-                .iter()
-                .filter(|entry| tag.includes(&entry.item.tag))
-                .count();
+            let count = results.counts[tag as usize];
             let selected = browser.tag == tag;
             crate::ui::controls::segment("today-inbox-tags", &tag.key(), tag.caption(), selected, touch, move |s, tx| {
                 s.today.inbox.tag = tag;
@@ -412,30 +442,13 @@ pub(super) fn filters(s: &State, width: f32, touch: bool) -> Option<El> {
             .child(row().w_full().child(field))
             .child(tags)
     };
-    Some(content.key("today-inbox-filters").pb(2.0))
-}
-
-/// The message for an inbox, or a filtered share of it, with no rows.
-pub(super) fn empty(s: &State) -> Option<El> {
-    let rows = s.today.inbox_rows()?;
-    if !rows.is_empty() {
-        return None;
-    }
-    let message = if s.today.inbox_entries().is_some_and(<[_]>::is_empty) {
-        "The inbox has no open items."
-    } else {
-        "No open inbox items match."
-    };
-    Some(
-        crate::ui::controls::Feedback::Empty
-            .row(message)
-            .key("today-inbox-empty"),
-    )
+    content.key("today-inbox-filters").pb(2.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use collie::today::Item;
 
     fn item(title: &str, text: &str, source: &str) -> Item {
         serde_json::from_value(serde_json::json!({
@@ -445,17 +458,41 @@ mod tests {
         .expect("item")
     }
 
+    fn entry(tag: &str, text: &str) -> InboxEntry {
+        let mut item = item("Renew the staging certificate", text, "Ops sync");
+        item.tag = tag.into();
+        InboxEntry { item, state: InboxState::Open, snooze_until: None }
+    }
+
     #[test]
     fn search_matches_every_term_across_title_notes_and_source() {
-        let item = item(
-            "Renew the staging certificate",
-            "Expires Friday",
-            "Ops sync",
-        );
-        assert!(matches_query(&item, ""));
-        assert!(matches_query(&item, "  STAGING  friday "));
-        assert!(matches_query(&item, "ops"));
-        assert!(!matches_query(&item, "staging dns"));
+        let entries = [entry("mine", "Expires Friday")];
+        for (query, shown) in [("", 1), ("  STAGING  friday ", 1), ("ops", 1), ("staging dns", 0)] {
+            assert_eq!(InboxResults::new(entries.iter(), query, Tag::All).rows.len(), shown);
+        }
+    }
+
+    #[test]
+    fn inbox_counts_and_rows_share_one_scan() {
+        let entries = [
+            entry("mine", "Friday"),
+            entry("waiting", "Friday"),
+            entry("fyi", "Monday"),
+            entry("other", "Friday"),
+        ];
+        for (query, counts) in [
+            ("   ", [4096, 1024, 1024, 1024]),
+            ("ops FRIDAY", [3072, 1024, 1024, 0]),
+        ] {
+            let mut visits = 0;
+            let input = entries.iter().cycle().take(4096).inspect(|_| visits += 1);
+            let results = InboxResults::new(input, query, Tag::Mine);
+            assert_eq!(results.tally(), "1024 of 4096");
+            assert_eq!(results.counts, counts);
+            assert!(results.rows.iter().all(|entry| entry.item.tag == "mine"));
+            assert!(results.empty().is_none());
+            assert_eq!(visits, 4096);
+        }
     }
 
     #[test]

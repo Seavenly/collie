@@ -2,10 +2,9 @@
 use super::UploadStatus;
 use crate::{
     backend::{Backend, Target},
-    protocol::{Endpoint, Socket, connect_socket},
+    protocol::{Endpoint, Socket, data},
 };
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use rune::FileHandle;
 use serde_json::json;
@@ -17,7 +16,6 @@ use std::{
 use tokio::io::AsyncReadExt;
 use tokio_tungstenite::tungstenite::{Message, protocol::frame::coding::CloseCode};
 
-const PROTOCOL: &str = "rex.data.bytes.v1";
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 fn upload_error(message: &str) -> String {
@@ -80,29 +78,12 @@ async fn upload_one(
             Some(message) => anyhow::Error::msg(upload_error(message)),
             None => error,
         })?;
-    let ticket = URL_SAFE_NO_PAD.decode(
-        response["ticket"]
-            .as_str()
-            .context("Rex omitted the upload ticket")?,
-    )?;
-    ensure!(ticket.len() == 16, "Invalid Rex upload ticket");
-    let wire = tokio::time::timeout(Duration::from_secs(10), async {
-        let mut wire = connect_socket(endpoint, "/api/data", PROTOCOL).await?;
-        let mut hello = vec![1];
-        hello.extend(ticket);
-        wire.send(Message::Binary(hello.into())).await?;
-        loop {
-            match wire.next().await {
-                Some(Ok(Message::Binary(reply))) if reply.len() == 32 && reply[0] == 0x81 => {
-                    return Ok(wire);
-                }
-                Some(Ok(Message::Ping(_))) => wire.flush().await?,
-                _ => bail!("Rex rejected the file upload connection"),
-            }
-        }
-    })
-    .await
-    .context("Opening the Rex upload stream timed out")??;
+    let ticket = response["ticket"]
+        .as_str()
+        .context("Rex omitted the upload ticket")?;
+    let wire = tokio::time::timeout(Duration::from_secs(10), data::open_bytes(endpoint, ticket))
+        .await
+        .context("Opening the Rex upload stream timed out")??;
     let keep_control_alive = async {
         loop {
             backend.control.service_idle().await?;

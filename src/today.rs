@@ -1,6 +1,7 @@
 //! Client for the host-owned Today workspace.
 use crate::{
     backend::Target,
+    hq::workspaces::{ReadAction, ReadMode, Reader},
     hq::{Client, decode},
 };
 use anyhow::{Context, Result, ensure};
@@ -346,6 +347,16 @@ enum Action {
     Hide,
 }
 
+impl ReadAction for Action {
+    fn revalidate() -> Self {
+        Self::Revalidate
+    }
+
+    fn is_revalidation(&self) -> bool {
+        matches!(self, Self::Revalidate)
+    }
+}
+
 pub struct Update {
     pub request: u64,
     pub result: std::result::Result<Snapshot, String>,
@@ -438,47 +449,38 @@ impl Worker {
             .name("today-connection".into())
             .spawn(move || {
                 let mut validator = crate::hq::SnapshotValidator::default();
-                let mut retry = crate::polling::WorkspaceRetry::default();
+                let mut reader = Reader::new(
+                    &client, collie_protocol::Workspace::Today, signal, actions,
+                );
                 let mut watching = None;
-                let mut subscription = None;
                 let mut day = None;
                 let mut request = 0;
                 let mut previous: Option<(u64, Result<Snapshot, String>)> = None;
                 loop {
-                    let action = if watching == Some(current_visit.load(Ordering::Relaxed)) {
-                        let delay = retry.delay(crate::polling::current().workspace(interval));
-                        let delay = if day.is_none() {
-                            let watch = subscription.get_or_insert_with(|| {
-                                client.watch(collie_protocol::Workspace::Today, signal.clone(), || Action::Revalidate)
-                            });
-                            watch.delay(delay, retry.healthy())
-                        } else {
-                            subscription = None;
-                            delay
-                        };
-                        crate::hq::passive_read(&actions, delay, None)
+                    let mode = if watching != Some(current_visit.load(Ordering::Relaxed)) {
+                        ReadMode::Paused
+                    } else if day.is_some() {
+                        ReadMode::Timed(interval)
                     } else {
-                        subscription = None;
-                        actions
-                            .recv()
-                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                        ReadMode::Subscribed(interval)
                     };
+                    let Some(action) = reader.next(mode) else { break };
                     let mut decision = None;
                     let result = match action {
-                        Ok(Action::Read(id, date, visit)) => {
+                        Action::Read(id, date, visit) => {
                             if visit != current_visit.load(Ordering::Relaxed) {
                                 continue;
                             }
                             // Explicit reads and writes need a full response. Side requests
                             // such as Engineering Brief do not change the Today baseline.
                             validator.reset();
-                            retry = Default::default();
+                            reader.record(true);
                             request = id;
                             day = date;
                             watching = Some(visit);
                             client.today(day.as_deref(), None, &mut validator)
                         }
-                        Ok(Action::Change(id, change)) => {
+                        Action::Change(id, change) => {
                             validator.reset();
                             request = id;
                             day = change.date.clone();
@@ -488,7 +490,7 @@ impl Worker {
                             });
                             client.today(day.as_deref(), Some(change), &mut validator)
                         }
-                        Ok(Action::Source(request, item, scope, kind, visit)) => {
+                        Action::Source(request, item, scope, kind, visit) => {
                             if visit != current_visit.load(Ordering::Relaxed) {
                                 continue;
                             }
@@ -504,7 +506,7 @@ impl Worker {
                             wake();
                             continue;
                         }
-                        Ok(Action::Generate(request, scope)) => {
+                        Action::Generate(request, scope) => {
                             let result = client
                                 .generate_brief(&scope)
                                 .map_err(|error| error.to_string());
@@ -514,7 +516,7 @@ impl Worker {
                             wake();
                             continue;
                         }
-                        Ok(Action::OpenEditor(request, choice)) => {
+                        Action::OpenEditor(request, choice) => {
                             // Dispatch after earlier inbox writes, then keep reading while
                             // Rex creates the editor split.
                             if queue_editor.try_send((request, choice)).is_err() {
@@ -530,7 +532,7 @@ impl Worker {
                             }
                             continue;
                         }
-                        Ok(Action::Engineering(data, reply)) => {
+                        Action::Engineering(data, reply) => {
                             // Leaving the reader drops the receiver. Only abandon
                             // reads. Saves, votes and generation must still run.
                             if reply.is_closed()
@@ -544,31 +546,19 @@ impl Worker {
                             wake();
                             continue;
                         }
-                        Ok(Action::Hide) => {
+                        Action::Hide => {
                             watching = None;
                             previous = None;
                             continue;
                         }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Ok(Action::Revalidate) => {
-                            if watching != Some(current_visit.load(Ordering::Relaxed))
-                                || !subscription.as_ref().is_some_and(|s| s.take_change())
-                            {
-                                continue;
-                            }
-                            client.today(day.as_deref(), None, &mut validator)
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if let Some(watch) = &subscription {
-                                watch.take_change();
-                            }
+                        Action::Revalidate => {
                             if watching != Some(current_visit.load(Ordering::Relaxed)) {
                                 continue;
                             }
                             client.today(day.as_deref(), None, &mut validator)
                         }
                     };
-                    retry.record(result.is_ok());
+                    reader.record(result.is_ok());
                     let Some(result) = result.transpose() else {
                         continue;
                     };

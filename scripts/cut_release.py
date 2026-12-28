@@ -125,23 +125,37 @@ def local_native(name, commit, folder):
     return [folder / f"collie-{name}-{commit[:12]}-{target}.tar.gz"]
 
 
+def android_apk(folder):
+    return folder / f"collie-android-{version('android')}-arm64-v8a.apk"
+
+
+def android_version_code():
+    return int(ElementTree.parse(ANDROID).getroot().attrib[
+        "{http://schemas.android.com/apk/res/android}versionCode"])
+
+
+def verify_android(apk, tools, pin, *, visuals=False):
+    publisher = runpy.run_path("scripts/publish-android-update.py")
+    code, label, sha = publisher["signed_build"](apk, tools, pin, app=True)
+    if (label, code) != (version("android"), android_version_code()):
+        raise ValueError("APK does not match the release manifest")
+    if visuals:
+        publisher["verify_visuals"](label)
+        if digest(apk) != sha:
+            raise ValueError("APK changed during verification")
+    return code, label, sha
+
+
 def android(folder, preview, resume=False):
     tools = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"]) / "build-tools/35.0.0"
     pin = (Path.home() / ".config/collie/android-signing.sha256").read_text().strip()
-    publisher = runpy.run_path("scripts/publish-android-update.py")
     run(sys.executable, "scripts/test-android-feed.py")
     run("scripts/test-android-update.sh")
-    apk = folder / f"collie-android-{version('android')}-arm64-v8a.apk"
+    apk = android_apk(folder)
     subprocess.run(["scripts/build-android.sh", "--release"], check=True,
                    env=dict(os.environ, COLLIE_ANDROID_OUTPUT_DIR=str(folder)))
     (folder / "io.github.seavenly.collie-arm64-v8a.apk").rename(apk)
-    code, label, sha = publisher["signed_build"](apk, tools, pin, app=True)
-    expected = ElementTree.parse(ANDROID).getroot().attrib["{http://schemas.android.com/apk/res/android}versionCode"]
-    if (label, code) != (version("android"), int(expected)):
-        raise ValueError("APK does not match the release manifest")
-    publisher["verify_visuals"](label)
-    if digest(apk) != sha:
-        raise ValueError("APK changed during verification")
+    verify_android(apk, tools, pin, visuals=True)
     return [apk]
 
 
@@ -151,8 +165,7 @@ def sign_catalog(tag, commit, assets, folder):
     data = dict(schema=1, tag=tag, commit=commit, assets=[
         dict(name=p.name, bytes=p.stat().st_size, sha256=digest(p)) for p in assets])
     if tag.startswith("android-"):
-        data["versionCode"] = int(ElementTree.parse(ANDROID).getroot().attrib[
-            "{http://schemas.android.com/apk/res/android}versionCode"])
+        data["versionCode"] = android_version_code()
     manifest.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n")
     key = Path.home() / ".config/collie/release-ed25519.pem"
     if not key.is_file() or key.stat().st_mode & 0o077:

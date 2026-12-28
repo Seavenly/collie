@@ -1,13 +1,10 @@
 //! Preview bounded content or save an explicitly selected file from Rex.
 use super::*;
-use crate::protocol::connect_socket;
-use anyhow::{bail, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{SinkExt, StreamExt};
-use image::{ImageFormat, ImageReader};
+use crate::protocol::data;
+use anyhow::ensure;
+use image::ImageFormat;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::AsyncWriteExt;
-use tokio_tungstenite::tungstenite::Message;
 
 mod saved;
 pub use saved::Saved;
@@ -44,27 +41,14 @@ pub struct Request {
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Content> {
     if matches!(
-        image::guess_format(&bytes),
+        image::guess_format(bytes),
         Ok(ImageFormat::Png | ImageFormat::Jpeg)
     ) {
-        let reader = || ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format();
-        let (w, h) = reader()?.into_dimensions()?;
-        ensure!(
-            w > 0 && h > 0 && w <= 16384 && h <= 16384 && u64::from(w) * u64::from(h) <= 12_000_000,
-            "Image dimensions exceed the preview limit."
-        );
-        let mut source = reader()?;
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(96 * 1024 * 1024);
-        source.limits(limits);
-        let mut img = source.decode()?;
-        if w.max(h) > 2048 {
-            img = img.thumbnail(2048, 2048);
-        }
+        let img = crate::image_processing::preview(bytes)?;
         Ok(Content::Image {
             width: img.width(),
             height: img.height(),
-            rgba: img.into_rgba8().into_raw(),
+            rgba: img.into_raw(),
         })
     } else {
         ensure!(
@@ -86,51 +70,28 @@ async fn transfer(
     size: u64,
     mut output: Option<(&mut tokio::fs::File, &AtomicU64)>,
 ) -> Result<Vec<u8>> {
-    let ticket = URL_SAFE_NO_PAD.decode(ticket)?;
-    ensure!(ticket.len() == 16, "Invalid ticket.");
-    let mut socket = connect_socket(endpoint, "/api/data", "rex.data.bytes.v1").await?;
-    let mut hello = vec![1];
-    hello.extend(ticket);
-    socket.send(Message::Binary(hello.into())).await?;
+    let mut socket = data::open_bytes(endpoint, ticket).await?;
     let mut data = if output.is_none() {
         Vec::with_capacity(size as usize)
     } else {
         Vec::new()
     };
     let mut received = 0u64;
-    let mut welcome = false;
-    while let Some(frame) = socket.next().await {
-        match frame? {
-            Message::Ping(_) => socket.flush().await?,
-            Message::Pong(_) => (),
-            Message::Binary(msg) if !welcome => {
-                ensure!(
-                    msg.len() == 32 && msg[0] == 0x81,
-                    "Rex declined the download."
-                );
-                welcome = true;
-            }
-            Message::Binary(msg) if msg.is_empty() => {
-                ensure!(received == size, "File changed during download.");
-                return Ok(data);
-            }
-            Message::Binary(msg) => {
-                ensure!(
-                    msg.len() as u64 <= size - received,
-                    "File grew during download."
-                );
-                received += msg.len() as u64;
-                if let Some((file, progress)) = &mut output {
-                    file.write_all(&msg).await?;
-                    progress.store(received, Ordering::Relaxed);
-                } else {
-                    data.extend_from_slice(&msg);
-                }
-            }
-            _ => bail!("Incomplete download."),
+    loop {
+        let msg = data::read_data(&mut socket).await?;
+        if msg.is_empty() {
+            ensure!(received == size, "File changed during download.");
+            return Ok(data);
+        }
+        ensure!(msg.len() as u64 <= size - received, "File grew during download.");
+        received += msg.len() as u64;
+        if let Some((file, progress)) = &mut output {
+            file.write_all(&msg).await?;
+            progress.store(received, Ordering::Relaxed);
+        } else {
+            data.extend_from_slice(&msg);
         }
     }
-    bail!("Connection closed during download.")
 }
 
 fn previewable(path: &str, size: u64) -> bool {

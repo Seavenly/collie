@@ -8990,11 +8990,9 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
             .any(|element| { element.focused && element.key.as_deref() == Some("show-repos") }),
         "Opening Sidebar options from the keyboard should focus Browse repositories"
     );
-    visible_controls(rt, &["show-repos"])?;
-    ensure!(
-        rt.find("group-agents").is_none(),
-        "A workspace with only a shell has no agents to group"
-    );
+    // The repository fixture connects to HQ, so the agent sidebar and
+    // its grouping choice are available even before the first agent starts.
+    visible_controls(rt, &["show-repos", "group-agents"])?;
     screenshot(rt, &dir.join("command-sidebar-options-125.png"))?;
     rt.key(Key::Enter.into());
     step(rt);
@@ -9098,7 +9096,8 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
         .context("Project terminal")?;
     verify_workspace_directory(rt, path)
         .context("Workspace shell did not start in the selected worktree")?;
-    tap(rt, &format!("block/{}", original.block))?;
+    tap(rt, "show-finder")?;
+    tap(rt, &format!("finder-result/{}", original.block))?;
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(&original))?;
     tap_sidebar_option(rt, "show-repos")?;
     rt.paste(path);

@@ -7,6 +7,7 @@ use collie_protocol::chat::Page;
 use std::{sync::mpsc, time::Duration};
 
 pub type Pending<T = Page> = mpsc::Receiver<Result<T, String>>;
+#[cfg(feature = "client")]
 pub struct AttachmentImage {
     pub original: std::sync::Arc<[u8]>,
     pub extension: &'static str,

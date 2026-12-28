@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     theme,
-    ui::{self, chrome_button, color, controls, type_scale},
+    ui::{self, LiteralQuery, chrome_button, color, controls, type_scale},
 };
 use collie::worktree::DiffScope;
 use collie_protocol::chat::Kind;
@@ -304,9 +304,9 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
         Panel::None => {}
     }
     if let Some(mode) = c.mode() {
-        let needle = c.query.text.trim().to_lowercase();
+        let mut query = LiteralQuery::new(c.query.text.trim());
         let idx = &c.index;
-        let hits = index::hits(c, s.demo, mode);
+        let hits = index::hits(c, s.demo, mode, &mut query);
         if mode == "changes" {
             items = items.child(changes::summary(&hits, a, c.archive, h));
         }
@@ -365,7 +365,7 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 } else {
                     theme::SELECTED
                 };
-                let (excerpt, highlight) = search_excerpt(c, e, &needle);
+                let (excerpt, highlight) = search_excerpt(c, e, &mut query);
                 let spans = highlight
                     .map(|range| {
                         rune::Span::new(range.start, range.end).bg(color(highlight_bg), 2.)
@@ -495,15 +495,15 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
 
 // Keep enough context to recognize a result, while leaving room for the
 // match on a narrow cover screen. The server may have matched the tool title.
-fn search_excerpt(c: &Chat, e: &Entry, needle: &str) -> (String, Option<std::ops::Range<usize>>) {
+fn search_excerpt(c: &Chat, e: &Entry, query: &mut LiteralQuery) -> (String, Option<std::ops::Range<usize>>) {
     let mut excerpt = preview(c, e);
-    if needle.is_empty() {
+    if query.is_empty() {
         return (excerpt, None);
     }
-    if e.title.to_lowercase().contains(needle) {
+    if query.matches(&e.title) {
         excerpt = format!("{} · {excerpt}", e.title);
     }
-    let Some(range) = match_range(&excerpt, needle) else {
+    let Some(range) = query.first_range(&excerpt) else {
         return (excerpt, None);
     };
     let Some((start, _)) = excerpt[..range.start].char_indices().rev().nth(19) else {
@@ -519,43 +519,4 @@ fn search_excerpt(c: &Chat, e: &Entry, needle: &str) -> (String, Option<std::ops
         format!("{prefix}{}", &excerpt[start..]),
         Some(shift(range.start)..shift(range.end)),
     )
-}
-
-// Rune spans refer to source bytes. Lowercase can change a character's
-// byte length or expand a single character into several code points.
-fn match_range(text: &str, needle: &str) -> Option<std::ops::Range<usize>> {
-    let start = text.to_lowercase().find(needle)?;
-    let end = start + needle.len();
-    if text.is_ascii() {
-        return Some(start..end);
-    }
-    let mut folded = 0;
-    let mut first = None;
-    for (i, ch) in text.char_indices() {
-        folded += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if folded > start {
-            first.get_or_insert(i);
-        }
-        if folded >= end {
-            return Some(first?..i + ch.len_utf8());
-        }
-    }
-    None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn folded_matches_refer_to_original_utf8_bytes() {
-        for (text, query, expected) in [
-            ("İstanbul test", "test", "test"),
-            ("Kelvin", "kelvin", "Kelvin"),
-            ("hello İ", "i", "İ"),
-            ("👋 Café", "café", "Café"),
-        ] {
-            assert_eq!(&text[match_range(text, query).unwrap()], expected);
-        }
-    }
 }

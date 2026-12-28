@@ -6,6 +6,7 @@ use collie::hq::{Agent, Provider, archive::Archive};
 use rune::{El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
 use super::{Catalog, Group, Tab, navigation::SearchOrigin};
+use crate::ui::controls::{PickerAction, PickerKey};
 use crate::{
     State, theme,
     ui::{color, controls::toolbar_button, divider, font, label, relative_age, search_overlay, unix_time},
@@ -786,27 +787,22 @@ fn query_changed(s: &mut State, tx: &mut Tx) {
 }
 
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let step = if event.mods.ctrl && !event.mods.alt && !event.mods.logo && !event.mods.shift {
+    let key = if event.mods.ctrl && !event.mods.alt && !event.mods.logo && !event.mods.shift {
         match event.key {
-            Key::Command('n') => Some(true),
-            Key::Command('p') => Some(false),
+            Key::Command('n') => PickerKey::Down,
+            Key::Command('p') => PickerKey::Up,
             _ => return false,
         }
-    } else if event.mods == Default::default() {
-        match event.key {
-            Key::Down | Key::PageDown => Some(true),
-            Key::Up | Key::PageUp => Some(false),
-            Key::Enter => None,
-            _ => return false,
-        }
+    } else if let Some(key) = PickerKey::from_event(event, tx.key_repeat()) {
+        key
     } else {
         return false;
     };
     let Some(finder) = &s.command.finder else {
         return false;
     };
-    if step.is_none() && finder.archive_search.pending() {
-        if !tx.key_repeat() {
+    if matches!(key, PickerKey::Enter | PickerKey::RepeatEnter) && finder.archive_search.pending() {
+        if key == PickerKey::Enter {
             s.command
                 .finder
                 .as_mut()
@@ -819,27 +815,23 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let catalog = Catalog::new(s);
     let options = matches(s, &catalog, finder);
-    if options.is_empty() {
-        if step.is_none() && !tx.key_repeat() && can_search_commands(s, finder) {
-            search_commands(s, tx);
+    match finder.viewport.navigate(key, finder.active(&options), options.len()) {
+        PickerAction::Move(next) => {
+            let choice = options[next].choice();
+            tx.scroll_into_view_in(RESULTS, options[next].key());
+            let finder = s.command.finder.as_mut().expect("Finder is open");
+            finder.selected = Some(choice);
+            finder.archive_search.submit_when_ready = false;
         }
-        return true;
-    }
-    let current = finder.active(&options);
-    if let Some(down) = step {
-        let next = match current {
-            Some(index) => finder.viewport.next(&event.key, down, index, options.len()),
-            None if down => 0,
-            None => options.len() - 1,
-        };
-        let choice = options[next].choice();
-        tx.scroll_into_view_in(RESULTS, options[next].key());
-        let finder = s.command.finder.as_mut().expect("Finder is open");
-        finder.selected = Some(choice);
-        finder.archive_search.submit_when_ready = false;
-    } else if let Some(current) = current && !tx.key_repeat() {
-        let choice = options[current].choice();
-        choose(s, tx, &choice);
+        PickerAction::Activate(current) => {
+            let choice = options[current].choice();
+            choose(s, tx, &choice);
+        }
+        PickerAction::Consumed => {
+            if options.is_empty() && key == PickerKey::Enter && can_search_commands(s, finder) {
+                search_commands(s, tx);
+            }
+        }
     }
     true
 }

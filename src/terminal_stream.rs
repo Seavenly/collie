@@ -1,13 +1,11 @@
 use crate::{
     backend::{Backend, Target},
-    protocol::{Endpoint, Socket, connect_socket},
+    protocol::{Endpoint, Socket, data},
 };
-use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{SinkExt, StreamExt};
+use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::time::Duration;
-use tokio_tungstenite::tungstenite::{Bytes, Message};
+use tokio_tungstenite::tungstenite::Bytes;
 
 const PROTOCOL: &str = "rex.data.terminal.v1";
 const SNAPSHOT_HEADER: &[u8] = b"GHOSTSNP\x01\x00";
@@ -36,8 +34,6 @@ impl TerminalStream {
         backend: &mut Backend,
         target: &Target,
     ) -> Result<Self> {
-        // The WebSocket upgrade needs no ticket. Overlap it with the two
-        // control requests, but never send any data until both succeed.
         let authorize = async {
             backend.attach(&target.session).await?;
             let response = backend
@@ -52,39 +48,19 @@ impl TerminalStream {
                     }),
                 )
                 .await?;
-            let ticket = response["ticket"]
+            response["ticket"]
                 .as_str()
-                .context("Rex omitted the data ticket")?;
-            let ticket = URL_SAFE_NO_PAD
-                .decode(ticket)
-                .context("Invalid Rex data ticket")?;
-            ensure!(ticket.len() == 16, "Invalid Rex data ticket length");
-            Ok(ticket)
+                .map(str::to_owned)
+                .context("Rex omitted the data ticket")
         };
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let (ticket, mut socket) =
-                tokio::try_join!(authorize, connect_socket(endpoint, "/api/data", PROTOCOL))?;
-            let mut hello = vec![1];
-            hello.extend(ticket);
-            socket.send(Message::Binary(hello.into())).await?;
-            let mut stream = Self { socket, nonce: 0 };
-            let welcome = stream.read().await?;
-            if welcome.first() == Some(&0x82) {
-                bail!(
-                    "Rex rejected terminal data connection: {:?}",
-                    welcome.get(1)
-                );
-            }
-            ensure!(
-                welcome.len() == 32 && welcome[0] == 0x81,
-                "Invalid Rex data welcome"
-            );
-            stream.nonce = u64::from_le_bytes(welcome[24..32].try_into()?);
-            ensure!(stream.nonce != 0, "Missing Rex terminal stream nonce");
-            Ok(stream)
-        })
+        let (socket, nonce) = tokio::time::timeout(
+            Duration::from_secs(10),
+            data::open_data(endpoint, PROTOCOL, authorize),
+        )
         .await
-        .context("Rex terminal data handshake timed out")?
+        .context("Rex terminal data handshake timed out")??;
+        ensure!(nonce != 0, "Missing Rex terminal stream nonce");
+        Ok(Self { socket, nonce })
     }
 
     pub async fn initial_snapshot(&mut self) -> Result<InitialSnapshot> {
@@ -133,15 +109,6 @@ impl TerminalStream {
     }
 
     pub async fn read(&mut self) -> Result<Bytes> {
-        loop {
-            match self.socket.next().await {
-                Some(Ok(Message::Binary(bytes))) => return Ok(bytes),
-                Some(Ok(Message::Ping(_))) => self.socket.flush().await?,
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_))) | None => bail!("Rex terminal stream closed"),
-                Some(Ok(_)) => bail!("Unexpected message on Rex terminal stream"),
-                Some(Err(error)) => return Err(error.into()),
-            }
-        }
+        data::read_data(&mut self.socket).await
     }
 }

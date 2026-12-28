@@ -4,6 +4,7 @@ use collie::review_diff::{Diff, FileDiff, escaped_path};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
 use super::{Detail, ReviewState, empty};
+use crate::ui::controls::{PickerAction, PickerKey};
 use crate::{
     State,
     command_ui::match_words,
@@ -414,30 +415,18 @@ fn input(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         close(s, tx);
         return true;
     }
-    if event.mods != Default::default()
-        || !matches!(
-            event.key,
-            Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter
-        )
-    {
+    let Some(input) = PickerKey::from_event(event, tx.key_repeat()) else {
         return false;
-    }
+    };
     let Some(picker) = &s.review.file_picker else {
         return false;
     };
     let choice = Choice::current(&s.review, picker.scope);
     let items = picker.options(&s.review);
-    if !items.is_empty() {
-        let position = picker.active(&items, picker.scope.current(&s.review));
-        if event.key == Key::Enter {
-            if !tx.key_repeat() {
-                choice.open(s, items[position], tx);
-            }
-        } else {
-            let next =
-                picker
-                    .viewport
-                    .next(&event.key, event.key == Key::Down, position, items.len());
+    let position = picker.active(&items, picker.scope.current(&s.review));
+    match picker.viewport.navigate(input, Some(position), items.len()) {
+        PickerAction::Activate(index) => choice.open(s, items[index], tx),
+        PickerAction::Move(next) => {
             if next == position {
                 tx.live_only();
                 return true;
@@ -446,6 +435,7 @@ fn input(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             picker.selected = Some(next);
             tx.scroll_into_view_in(RESULTS, key(picker.scope, items[next]));
         }
+        PickerAction::Consumed => {}
     }
     true
 }
