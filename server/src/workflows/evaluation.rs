@@ -85,8 +85,13 @@ pub(super) fn summary(run: &V) -> V {
 fn findings(run: &V) -> BTreeMap<(String, i64), Vec<V>> {
     let mut result = BTreeMap::new();
     let report = run["report"].get("audited").unwrap_or(&run["report"]);
-    for group in ["findings", "contested", "missed"] {
-        for f in report[group].as_array().into_iter().flatten() {
+    for (group, items) in [
+        ("findings", &report["findings"]),
+        ("contested", &report["contested"]),
+        ("missed", &report["missed"]),
+        ("page observation", &run["report"]["page_check"]["findings"]),
+    ] {
+        for f in items.as_array().into_iter().flatten() {
             let key = (
                 f["path"].as_str().unwrap_or("?").to_owned(),
                 f["line"].as_i64().unwrap_or_default(),
@@ -98,15 +103,53 @@ fn findings(run: &V) -> BTreeMap<(String, i64), Vec<V>> {
             });
             result.entry(key).or_insert_with(Vec::new).push(json!({
                 "group":group,"tier":f["tier"],"before":f["original_tier"],
-                "body":f["body"],"evidence":f["evidence"],"audit":audit
+                "body":f["body"],"evidence":f["evidence"],"audit":audit,
+                    "resolution":f["resolution"],"pre_existing":f["pre_existing"]
             }));
         }
+    }
+    // Old-side lines live in a separate namespace from new-side findings.
+    for entry in run["report"]["ledger"]["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let key = (
+            format!("Old side · {}", entry["path"].as_str().unwrap_or("?")),
+            entry["old_line"].as_i64().unwrap_or_default(),
+        );
+        result.entry(key).or_default().push(json!({
+            "group":"ledger","tier":entry["status"],"body":entry["guarantee"],
+            "evidence":entry["evidence"],"declared":entry["declared"],"next_check":entry["next_check"]
+        }));
     }
     for rows in result.values_mut() {
         rows.sort_by_cached_key(V::to_string)
     }
     result
 }
+fn assessment(run: &V) -> Result<V> {
+    let mut result = summary(run);
+    if !run["input"]["review"].is_object() {
+        return Ok(result);
+    }
+    let view = review::rendered(run)?;
+    let page = &view["page_check"];
+    let notes = page["annotations"].as_array().into_iter().flatten();
+    let count = |state: &str| notes.clone().filter(|n| n["state"] == state).count();
+    result["assessment"] = json!({
+        "posture":view["posture"],"audit":view["audit_status"],
+        "draft_total":view["draft_total"],"draft_blockers":view["draft_blockers"],
+        "candidates":view["candidate_total"],"traced":view["entries"].as_array().map(Vec::len),
+        "unverified":view["entries"].as_array().into_iter().flatten().filter(|e|e["status"]=="unverified").count(),
+        "page_status":view["page_status"],"missing":page["missing"],"open":count("open"),
+        "changed":count("changed"),"kept":count("kept"),
+        "page_observations":page["findings"].as_array().map_or(0,Vec::len),
+        "disputes":view["votes"]["contested"]
+    });
+    Ok(result)
+}
+
 pub(super) fn compare(c: &Connection, id: &str, other: &str) -> Result<V> {
     let a = read(c, id)?;
     let b = read(c, other)?;
@@ -152,7 +195,7 @@ pub(super) fn compare(c: &Connection, id: &str, other: &str) -> Result<V> {
         rows.push(json!({"location":location,"status":status,"left":x,"right":y}));
     }
     Ok(
-        json!({"comparison":rows,"left":summary(&a),"right":summary(&b),"digest":a["snapshot"]["digest"]}),
+        json!({"comparison":rows,"left":assessment(&a)?,"right":assessment(&b)?,"digest":a["snapshot"]["digest"]}),
     )
 }
 

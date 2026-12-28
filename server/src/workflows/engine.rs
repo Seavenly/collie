@@ -191,7 +191,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
             )?;
         }
         active(root, id, |v| {
-            v["snapshot"] = json!({"base":evidence["base"],"head":evidence["head"],"digest":hash(&evidence),"gaps":evidence["gaps"],"census":evidence["census"],"ci_annotations":evidence["ci_annotations"],"title":evidence["title"]});
+            v["snapshot"] = json!({"diff_base":evidence["diff_base"],"candidate_total":evidence["removed_candidates"]["total"],"base":evidence["base"],"head":evidence["head"],"digest":hash(&evidence),"gaps":evidence["gaps"],"census":evidence["census"],"ci_annotations":evidence["ci_annotations"],"title":evidence["title"]});
 
             Ok(())
         })?;

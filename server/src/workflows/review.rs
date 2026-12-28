@@ -8,7 +8,7 @@ mod report;
 pub(super) mod structure;
 
 pub(super) use options::{configure, roles};
-pub(super) use report::{handle, publish};
+pub(super) use report::{handle, publish, rendered};
 
 /// Only the two exported files belong to this store. Task reports have
 /// their own lifetime, and unrelated files in a run folder are never swept.

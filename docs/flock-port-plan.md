@@ -6,6 +6,11 @@ in dotfiles at `524de26a`, including their workflow bodies, scripts and
 agent instructions. Use those files as behavior references and test oracles.
 Keep installed dotfiles, provider defaults and personal data out of the distribution.
 
+Review also follows the stage-boundary fixes in dotfiles `1514eb3c`.
+Flock uses a typed ledger, server-owned claim digests and the immutable
+auditor result. Its renderer accepts structured text only. Keep the
+offline paired controls in VERIFICATION.md separate from live evaluations.
+
 ## First trial
 
 Use a Flock-capable client and task host together. Open a tracked Claude

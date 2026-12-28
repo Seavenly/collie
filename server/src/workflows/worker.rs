@@ -199,7 +199,7 @@ pub(super) async fn call(
         }
     }
     let structured = matches!(run["program"].as_str(), Some("quick" | "full"))
-        && run["input"]["review_plan"]["format"] == 2;
+        && run["input"]["review_plan"]["format"] == 3;
     let mut shape = schema();
     if structured {
         review::structure::schema(&mut shape, job);

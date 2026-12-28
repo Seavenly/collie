@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<()> {
     let items = v["items"].as_array().context("Missing overview items")?;
     section(md, html, "What changed", text(&v["overview"]))?;
+    annotation(v, md, html, "takeaway")?;
     let effort = text(&v["effort"]);
     writeln!(md, "\n**Review effort** {}", literal(effort))?;
     write!(
@@ -11,6 +12,7 @@ pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<
         r#"<p class="effort"><b>Review effort</b> {}</p>"#,
         esc(effort)
     )?;
+    annotation(v, md, html, "effort")?;
     html.push_str(r#"<nav aria-label="Key changes"><ol class="topics">"#);
     for (i, item) in items.iter().take(4).enumerate() {
         write!(
@@ -100,9 +102,19 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
                 html.push_str("</div>");
             }
         }
-        if let Some(note) = notes.and_then(|list| list.iter().find(|n| n["id"] == item["id"])) {
+        if let Some(note) = notes.and_then(|list| {
+            list.iter().find(|n| {
+                n["id"] == format!("item.{}", text(&item["id"]))
+                    || (n["state"].is_null() && n["id"] == item["id"])
+            })
+        }) {
             let verdict = text(&note["verdict"]);
-            let state = if item["corrected"] == true {
+            let state = if note["state"] == "kept" {
+                format!(
+                    "Overview check · {verdict} · kept because {}",
+                    text(&note["reason"])
+                )
+            } else if item["corrected"] == true {
                 format!("Revised after check · originally {verdict} · not rechecked")
             } else {
                 format!("Overview check · {verdict}")
@@ -137,5 +149,106 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
         html.push_str("</article>");
     }
     html.push_str("</section>");
+    Ok(())
+}
+
+pub(super) fn ledger(v: &V, md: &mut String, html: &mut String) -> Result<()> {
+    let entries = v["entries"].as_array().context("Missing entries")?;
+    let total = v["candidate_total"]
+        .as_u64()
+        .unwrap_or(entries.len() as u64);
+    let title = if v["ledger_corrected"] == true {
+        "Behavior ledger · revised"
+    } else {
+        "Behavior ledger"
+    };
+    let count = if total == 1 && entries.len() == 1 {
+        "1 removal candidate traced".to_owned()
+    } else {
+        format!("{} of {total} removal candidates traced", entries.len())
+    };
+    section(md, html, title, &count)?;
+    for (label, statuses) in [
+        ("Changed or lost guarantees", &["changed", "lost"][..]),
+        ("Unverified guarantees", &["unverified"][..]),
+        ("Retained or inapplicable", &["kept", "moot", "noise"][..]),
+    ] {
+        let mut group = entries
+            .iter()
+            .filter(|e| statuses.contains(&text(&e["status"])))
+            .peekable();
+        if group.peek().is_none() {
+            continue;
+        }
+        writeln!(md, "\n### {label}")?;
+        write!(html, "<h3>{label}</h3>")?;
+        for entry in group {
+            let path = text(&entry["path"]);
+            let line = entry["old_line"].as_u64().unwrap_or_default();
+            let file = format!("{path}:{line}");
+            let status = format!("{} · {}", text(&entry["status"]), text(&entry["declared"]));
+            html.push_str("<article>");
+            if let Ok(url) = blob(v, &v["diff_base"], path, line) {
+                write!(html, r#"<a href="{}">{}</a>"#, esc(&url), esc(&file))?;
+                writeln!(md, "\n[{}](<{url}>) · {status}", literal(&file))?;
+            } else {
+                write!(html, "<code>{}</code>", esc(&file))?;
+                writeln!(md, "\n{} · {status}", literal(&file))?;
+            }
+            let mut detail = format!(
+                "{}\n{}",
+                text(&entry["guarantee"]),
+                text(&entry["evidence"])
+            );
+            if entry["status"] == "unverified" {
+                write!(detail, "\nTo verify: {}", text(&entry["next_check"]))?;
+            }
+            write!(html, " · {}<p>{}</p>", esc(&status), esc(&detail))?;
+            writeln!(md, "\n{}", literal(&detail))?;
+            annotation(v, md, html, &format!("ledger.{}", text(&entry["id"])))?;
+            html.push_str("</article>");
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn checks(v: &V, md: &mut String, html: &mut String) -> Result<()> {
+    for a in v["absences"].as_array().into_iter().flatten() {
+        section(
+            md,
+            html,
+            "Absence check",
+            &format!("{}\n{}", text(&a["claim"]), text(&a["evidence"])),
+        )?;
+        annotation(v, md, html, &format!("absence.{}", text(&a["id"])))?;
+    }
+    Ok(())
+}
+
+fn annotation(v: &V, md: &mut String, html: &mut String, key: &str) -> Result<()> {
+    let Some(note) = v["page_check"]["annotations"]
+        .as_array()
+        .and_then(|notes| notes.iter().find(|n| n["id"] == key))
+    else {
+        return Ok(());
+    };
+    let status = match text(&note["state"]) {
+        "kept" => format!("Kept · {}", text(&note["reason"])),
+        "changed" => "Revised after check · not rechecked".to_string(),
+        "open" => "Open".to_string(),
+        _ => return Ok(()),
+    };
+    let class = if note["state"] == "open" {
+        "attention"
+    } else {
+        "note"
+    };
+    let detail = format!(
+        "{status} · Originally {} · {}",
+        text(&note["verdict"]),
+        text(&note["evidence"])
+    );
+    write!(html, r#"<p class="{class}">{}</p>"#, esc(&detail))?;
+    writeln!(md, "\n{}", literal(&detail))?;
     Ok(())
 }

@@ -25,20 +25,25 @@ fn literal(text: &str) -> String {
     out
 }
 
-fn reference(view: &V, f: &V, pinned: bool) -> Result<String> {
+fn blob(view: &V, revision: &V, path: &str, line: u64) -> Result<String> {
     let (repo, _) = coordinate(view["target"].as_str().context("Missing target")?)?;
-    let head = sha(&view["head"])?;
+    let commit = sha(revision)?;
+    ensure!(valid_path(path) && line > 0, "Invalid file reference");
+    let mut url = url::Url::parse(&format!("https://github.com/{repo}/blob/{commit}/"))?;
+    url.path_segments_mut()
+        .unwrap()
+        .pop_if_empty()
+        .extend(path.split('/'));
+    url.set_fragment(Some(&format!("L{line}")));
+    Ok(url.to_string())
+}
+
+fn reference(view: &V, f: &V, pinned: bool) -> Result<String> {
     let path = f["path"].as_str().context("Missing path")?;
     ensure!(valid_path(path), "Invalid file reference");
     let line = f["line"].as_u64().context("Invalid line")?;
     if pinned || view["replay"] == true {
-        let mut url = url::Url::parse(&format!("https://github.com/{repo}/blob/{head}/"))?;
-        url.path_segments_mut()
-            .unwrap()
-            .pop_if_empty()
-            .extend(path.split('/'));
-        url.set_fragment(Some(&format!("L{line}")));
-        return Ok(url.to_string());
+        return blob(view, &view["head"], path, line);
     }
     let enc = |s: &str| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
     let mut url = format!(
@@ -125,23 +130,38 @@ fn overview(v: &V, md: &mut String, html: &mut String) -> Result<()> {
     } else {
         walkthrough(md, html, text(&v["overview"]))?;
     }
-    let ledger_title = if v["ledger_corrected"] == true {
-        "Behavior ledger · revised"
+    if v["entries"].is_array() {
+        items::ledger(v, md, html)?;
     } else {
-        "Behavior ledger"
-    };
-    section(md, html, ledger_title, text(&v["ledger"]))?;
+        let ledger_title = if v["ledger_corrected"] == true {
+            "Behavior ledger · revised"
+        } else {
+            "Behavior ledger"
+        };
+        section(md, html, ledger_title, text(&v["ledger"]))?;
+    }
+    items::checks(v, md, html)?;
     section(
         md,
         html,
-        if v["corrected"] == true {
+        if v["page_check"]["status"] == "partial" {
+            "Overview check · partial"
+        } else if v["corrected"] == true {
             "Overview check · correction applied"
+        } else if v["page_check"]["annotations"].as_array().is_some_and(|a| {
+            a.iter().any(|n| n["state"] == "kept") && !a.iter().any(|n| n["state"] == "open")
+        }) {
+            "Overview check · retained with reasons"
         } else if v["page_check"]["escalate"] == true {
             "Overview check · unresolved"
         } else {
             "Overview check"
         },
-        text(&v["page_check"]["summary"]),
+        if v["page_check"].is_object() && text(&v["page_check"]["summary"]).trim().is_empty() {
+            "See individual claim checks."
+        } else {
+            text(&v["page_check"]["summary"])
+        },
     )?;
     for f in v["page_check"]["findings"].as_array().into_iter().flatten() {
         section(
@@ -238,7 +258,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         "Full diff"
     };
     let title = format!("{target} · {}", text(&v["posture"]));
-    let info = format!(
+    let mut info = format!(
         "{} review · {} · {scope} · {:.10} → {:.10}",
         if v["program"] == "full" {
             "Full"
@@ -249,6 +269,11 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         comparison,
         head
     );
+    if let Some(base) = v["diff_base"].as_str()
+        && base != comparison
+    {
+        write!(info, " · Diff base {base:.10}")?;
+    }
     let mut md = format!("# {}\n\n{}\n", literal(&title), literal(&info));
     let mut html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{}</title><style>{}</style></head><body><main><header><div class="brand">Collie · Flock Review · {}</div><h1>{}</h1><div class="meta">{}</div><h2>{}</h2></header>"#,
@@ -299,6 +324,22 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
             &mut html,
             "Escalation",
             "A reviewer recommends closer inspection before landing this change.",
+        )?;
+    }
+    if v["audit_status"] == "stale" {
+        section(
+            &mut md,
+            &mut html,
+            "Audit predates edits",
+            "Edited Quick findings need a fresh audit before inclusion in a draft.",
+        )?;
+    }
+    if v["ledger_requested"] == true && !v["entries"].is_array() && !v["ledger"].is_string() {
+        section(
+            &mut md,
+            &mut html,
+            "Behavior ledger unavailable",
+            "Removed guarantees have not been traced.",
         )?;
     }
     let structured = v["items"].is_array();
@@ -417,7 +458,14 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         )?;
         for (name, value) in [
             ("Evidence", &f["evidence"]),
-            ("Audit", &f["audit"]["evidence"]),
+            (
+                if f["audit_stale"] == true {
+                    "Prior audit · before edits"
+                } else {
+                    "Audit"
+                },
+                &f["audit"]["evidence"],
+            ),
             ("Resolution", &f["resolution"]),
         ] {
             if let Some(message) = value.as_str() {
@@ -543,14 +591,24 @@ pub(super) fn save(root: &Path, run: &V, view: &V) -> Result<()> {
         return Ok(());
     }
     atomic(&dir.join("review.md"), text(&view["markdown"]).as_bytes())?;
-    if view["html"].is_null() {
+    let failure;
+    let page_html = if view["html"].is_null() {
         let page = dir.join("overview.html");
         if page.symlink_metadata().is_ok_and(|m| m.is_file()) {
             fs::remove_file(page)?;
         }
-        bail!("{}", text(&view["warning"]));
-    }
-    atomic(&dir.join("overview.html"), text(&view["html"]).as_bytes())?;
+        failure = format!(
+            "<!doctype html><meta charset=utf-8><title>Review unavailable</title><h1>Review unavailable</h1><p>{} · revision {}</p><p>{}</p><p>Open the findings in Flock. Draft creation is blocked.</p>",
+            esc(text(&view["target"])),
+            view["revision"],
+            esc(text(&view["warning"]))
+        );
+        &failure
+    } else {
+        let html = text(&view["html"]);
+        atomic(&dir.join("overview.html"), html.as_bytes())?;
+        html
+    };
     let Some(owner) = run["owner"].as_str().filter(|_| view["replay"] != true) else {
         return Ok(());
     };
@@ -572,7 +630,7 @@ pub(super) fn save(root: &Path, run: &V, view: &V) -> Result<()> {
     {
         bail!("{reason}");
     }
-    atomic(&dest.join("index.html"), text(&view["html"]).as_bytes())?;
+    atomic(&dest.join("index.html"), page_html.as_bytes())?;
     tx.commit()?;
     Ok(())
 }

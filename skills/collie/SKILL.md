@@ -126,6 +126,11 @@ to approve it in Flock. Do not start or approve generated work, publish
 a review, move a remote branch, update Jira or waive a condition on the
 user's behalf.
 
+For Flock Review, inspect the current review report after edits. Flag
+unverified guarantees, open or missing overview checks, stale audits
+and draft blockers. Keep page observations local. A pending review
+always requires the user to confirm it in Collie.
+
 ## Run a Collie workflow
 
 For a Collie workflow or an investigation with independent branches and

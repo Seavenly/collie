@@ -26,5 +26,10 @@ Report the proposal ID and stop for approval in Collie. Use
 `collie-hq workflow proposal` with the id after approval, then inspect or
 wait with the resulting run id. Check `collie-hq workflow review_report`
 with the run id for coverage, disputed findings and draft blockers.
+Separate unverified ledger entries from established regressions. Report
+missing checks and open corrections. A changed claim has not been rechecked.
+Keep page observations local. Editing a Quick finding's text, tier or
+evidence makes its audit stale. Restore the audited content, exclude the
+finding or propose a new review before including it in a draft.
 A request to prepare a draft leaves posting to the user in Collie.
 Never overwrite an existing review or submit findings automatically.

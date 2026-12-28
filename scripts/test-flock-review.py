@@ -67,7 +67,7 @@ def fake_github(home, pins, args):
                 dict(filename="merged-from-main.rs", status="added", patch="@@ -0,0 +1 @@\n+unrelated")
             ])
         assert key.endswith(base + "..." + head)
-        return dict(status="ahead", files=[
+        return dict(status="diverged", merge_base_commit=dict(sha=(home / "ancestor").read_text()), files=[
             dict(filename="src/auth.rs", status="modified",
                  patch="@@ -1,2 +1 @@\n-// Never allow anonymous access\n-pub fn allowed(valid: bool) -> bool { valid }\n+pub fn allowed(valid: bool) -> bool { !valid }"),
             dict(filename="AGENTS.md", status="modified",
@@ -96,29 +96,31 @@ def fake_provider(tool, home, pins):
         sys.exit(1)
     prompt = json.load(sys.stdin)
     evidence, job = prompt["evidence"], prompt["job"]
-    assert evidence["head"] == pins[1]
-    if (home / "offline").exists():
-        assert evidence["checkout"] is None and evidence["rules"] == {"AGENTS.md": "Require authentication\n"}
-    else:
-        assert evidence["checkout"] == pins[1]
-        assert evidence["rules"] == {"AGENTS.md": "Require authentication\n", "src/CLAUDE.md": "Test protected routes\n"}
-        assert "!valid" in evidence["changed_file_context"]["src/auth.rs"]
-        assert "AGENTS.md" not in evidence["changed_file_context"]
-    if (home / "delta").exists():
-        assert evidence["comparison"] == LAST_REVIEW and len(evidence["delta"]) == 1
-        assert "#[cfg(test)]" in evidence["delta"][0]["patch"]
-    assert evidence["census"]["observed"] == 2
-    if not (home / "offline").exists():
-        assert evidence["ci_annotations"][0]["line"] == 1
-    if (home / "verbose-ci").exists():
-        assert len(evidence["ci"]) == 4 and evidence["ci"][0]["conclusion"] == "failure"
-        assert not any(c["summary"] for c in evidence["ci"])
-    if evidence["replay"]:
-        assert evidence["prior"] is None
-    else:
-        assert evidence["prior"]["reviewThreads"]["nodes"][0]["isResolved"]
-    if evidence["removed_candidates"] is not None:
-        assert any(x["kind"] == "comment" for x in evidence["removed_candidates"]["items"])
+    control = (home / "controls").exists()
+    if not control:
+        assert evidence["head"] == pins[1]
+        if (home / "offline").exists():
+            assert evidence["checkout"] is None and evidence["rules"] == {"AGENTS.md": "Require authentication\n"}
+        else:
+            assert evidence["checkout"] == pins[1]
+            assert evidence["rules"] == {"AGENTS.md": "Require authentication\n", "src/CLAUDE.md": "Test protected routes\n"}
+            assert "!valid" in evidence["changed_file_context"]["src/auth.rs"]
+            assert "AGENTS.md" not in evidence["changed_file_context"]
+        if (home / "delta").exists():
+            assert evidence["comparison"] == LAST_REVIEW and len(evidence["delta"]) == 1
+            assert "#[cfg(test)]" in evidence["delta"][0]["patch"]
+        assert evidence["census"]["observed"] == 2
+        if not (home / "offline").exists():
+            assert evidence["ci_annotations"][0]["line"] == 1
+        if (home / "verbose-ci").exists():
+            assert len(evidence["ci"]) == 4 and evidence["ci"][0]["conclusion"] == "failure"
+            assert not any(c["summary"] for c in evidence["ci"])
+        if evidence["replay"]:
+            assert evidence["prior"] is None
+        else:
+            assert evidence["prior"]["reviewThreads"]["nodes"][0]["isResolved"]
+        if evidence["removed_candidates"] is not None:
+            assert any(x["kind"] == "comment" for x in evidence["removed_candidates"]["items"])
     role = job["role"]
     assert tool == ("claude" if role == "auditor" else "codex")
     shape = (json.loads(Path("schema.json").read_text()) if tool == "codex"
@@ -129,7 +131,14 @@ def fake_provider(tool, home, pins):
                    evidence="Reviewer-only evidence <script>bad()</script>",
                    confidence=.96, cluster="The guard reverses the access contract")
     result = dict(summary="The access check changed.", findings=[], gaps=[], verdicts=[], escalate=False)
-    if role == "auditor":
+    if control:
+        assert evidence["replay"] and job["role"] in ("reviewer", "auditor")
+        if role == "auditor":
+            result["verdicts"] = [dict(id=f["id"], action="keep", evidence="Guest case confirmed")
+                                  for f in job["data"]["findings"]]
+        elif "user.is_none()" in evidence["changed_file_context"]["access.rs"]:
+            result["findings"] = [control_finding()]
+    elif role == "auditor":
         result["summary"] = "The access branch now accepts anonymous callers and rejects valid sessions."
         result["verdicts"] = [dict(id=f["id"], action="strike" if f["id"] == "access" else "keep",
                                    evidence="The branch is guarded upstream in one caller.")
@@ -138,21 +147,34 @@ def fake_provider(tool, home, pins):
                                    confidence=.71, cluster="")]
     elif role == "explainer":
         if job["task"].startswith("Trace observable"):
-            result["summary"] = "The previous guard required authentication."
+            old = evidence["old_file_context"]["src/auth.rs"]
+            assert old.startswith("// Different" if evidence["replay"] else "// Never")
+            result["entries"] = [dict(id=c["id"], status="lost", declared="undeclared",
+                                      guarantee="The previous guard required authentication.",
+                                      evidence="src/auth.rs:1 required a valid session", next_check="")
+                                 for c in evidence["removed_candidates"]["items"]]
         elif job.get("lens") == "correction":
             assert job["data"]["corrections"]["annotations"][0]["verdict"] == "misleading"
             items = job["data"]["items"]
             for item in items:
                 item.pop("anchored")
             items[0]["after"] = "A valid session is rejected. An anonymous caller gains access."
+            if (home / "unrelated").exists():
+                items[0]["after"] = "Anonymous visitors can enter."
+                items[1]["title"] += " (updated)"
             if (home / "bad-correction").exists():
                 items.pop()
             result.update(summary="Corrected walkthrough. The new guard reverses access for both audiences.",
                           items=items, effort="Deep", reason="Authentication changed.",
-                          ledger="src/auth.rs:1 now violates the previous authentication requirement."
-                          if job["data"]["ledger"] else "")
+                          entries=job["data"]["entries"], responses=[],
+                          absences=job["data"]["absences"])
+            for entry in result["entries"]:
+                entry.pop("path")
+                entry.pop("old_line")
+                entry.update(status="unverified", next_check="Check the upstream caller.")
+            result["responses"] = [dict(id="absence.flag", reason="The only branch uses valid directly.")]
         elif job.get("lens") == "walkthrough":
-            assert not job.get("data") or set(job["data"]) == {"ledger"}
+            assert not job.get("data") or set(job["data"]) == {"entries"}
             items = [
                 dict(id="sessions", title="Who can enter a protected page?", path="src/auth.rs", line=1,
                      before="Only signed-in visitors could enter.", after="Anonymous visitors can enter.",
@@ -166,6 +188,7 @@ def fake_provider(tool, home, pins):
             if (home / "offline").exists():
                 items[1].update(line=999, title="Unknown <script>claim</script>")
             result.update(summary="The guard grants anonymous access.", items=items,
+                          absences=[dict(id="flag", claim="No local flag", evidence="src/auth.rs:1")],
                           effort="Deep", reason="Authentication changed.")
         else:
             result["summary"] = "Check that signed-out visitors cannot open the protected route."
@@ -173,10 +196,18 @@ def fake_provider(tool, home, pins):
         assert len(job["data"]["items"]) == 2
         result["summary"] = "Describe the effect on valid sessions as well."
         result["annotations"] = [
-            dict(id="sessions", verdict="misleading", evidence="The original explanation omitted valid callers.",
+            dict(id="item.sessions", verdict="misleading", evidence="The original explanation omitted valid callers.",
                  finding="access"),
-            dict(id="rules", verdict="supported", evidence="The base rule is explicit.", finding=""),
+            dict(id="item.rules", verdict="supported", evidence="The base rule is explicit.", finding=""),
         ]
+        result["annotations"].extend([
+            dict(id="takeaway", verdict="misleading", evidence="Missing valid callers", finding=""),
+            dict(id="effort", verdict="supported", evidence="Security boundary", finding=""),
+            dict(id="absence.flag", verdict="unsupported", evidence="Verify flag", finding=""),
+        ])
+        result["annotations"].extend(dict(id="ledger." + entry["id"], verdict="unsupported",
+                                          evidence="Check upstream", finding="")
+                                     for entry in job["data"]["entries"])
         # A negative verdict must trigger correction even with the flag off.
         result["escalate"] = False
         result["findings"] = [dict(finding, id="overview", body="Private page note")]
@@ -207,7 +238,8 @@ def tool_main(tool):
             args[args.index(url)] = str(home / "repo")
         assert all("://" not in arg for arg in args)
         os.environ["GIT_ALLOW_PROTOCOL"] = "file"
-        os.execv(str(home / "real-git"), ["git", *args])
+        real = str((home / "real-git").resolve())
+        os.execv(real, [real, *args])
     if tool == "gh":
         if "/contents/AGENTS.md" in sys.argv[-1]:
             assert sys.argv[-1].endswith("?ref=" + pins[0])
@@ -242,8 +274,68 @@ def snapshot(home, env):
     (project / "src/auth.rs").write_text("pub fn allowed(valid: bool) -> bool { !valid }\n")
     git("commit", "-qam", "Head")
     head = git("rev-parse", "HEAD")
+    (home / "ancestor").write_text(base)
+    git("checkout", "--quiet", "--detach", base)
+    (project / "src/auth.rs").write_text("// Different target comment\npub fn allowed(valid: bool) -> bool { valid }\n")
+    git("commit", "-qam", "Target branch moves independently")
+    base = git("rev-parse", "HEAD")
     (home / "pins").write_text(json.dumps([base, head]))
     return base, head
+
+
+def paired_controls(home, env, launch, preview, op, api):
+    """Exercise frozen Git pairs without provider credentials or network access."""
+    project = home / "repo"
+    def git(*args):
+        return subprocess.check_output([shutil.which("git"), *args], cwd=project, env=env, text=True).strip()
+
+    (home / "controls").touch()
+    (project / "access.rs").write_text("fn allowed(user: Option<User>) -> bool { user.is_some() }\n")
+    (project / "AGENTS.md").write_text("Never grant anonymous access.\n")
+    git("add", ".")
+    git("commit", "-qm", "Control base")
+    base = git("rev-parse", "HEAD")
+    cases = {}
+    for name in ("defect", "repaired", "clean"):
+        git("checkout", "-q", "--detach", base)
+        patch = Path(__file__).resolve().parents[1] / "workflows" / (name + ".diff")
+        git("apply", str(patch))
+        git("add", ".")
+        git("commit", "-qm", name)
+        head = git("rev-parse", "HEAD")
+        run = launch(preview("quick", at_base=base, at_head=head, urgency="hotfix"))
+        doc = op("report", run)
+        cases[name] = run["id"]
+        expected = int(name == "defect")
+        assert doc["head"] == head and doc["diff_base"] == base and doc["replay"]
+        assert doc["counts"][0] == expected and doc["draft_total"] == expected
+        assert "Replay is local only" in doc["draft_blockers"] and doc["audit_status"] == "applied"
+        assert (doc["posture"] == "Changes requested") == bool(expected)
+        # Optional independent renderer, supplied explicitly by the developer.
+        # Feed both renderers the same deterministic worker contract and Git pair.
+        if reference := os.environ.get("FLOCK_REVIEW_REFERENCE"):
+            directory = home / name
+            out = directory / "out"
+            out.mkdir(parents=True)
+            (directory / "brief.md").write_text(
+                f"---\ntype: review\npr_number: 7\nrepo: demo/engine\nhead_sha: {head}\n"
+                f"base_sha: {base}\ndiff_base_sha: {base}\nconfig:\n  urgency: hotfix\n  depth: quick\n---\n")
+            (directory / "diff.patch").write_bytes(patch.read_bytes())
+            rows = [dict(control_finding(), side="RIGHT", lens="correctness", pre_existing=False)] if expected else []
+            (out / "comments.json").write_text(json.dumps(dict(
+                depth="quick", urgency="hotfix", posture="merge_ready_with_followups",
+                inline=rows, general=[], decisions=[])))
+            subprocess.run(["node", reference, str(directory)], check=True, stdout=subprocess.PIPE)
+            block = json.loads((out / "review-block.json").read_text())
+            assert block["pr"]["head_sha"] == head and block["counts"]["critical"] == doc["counts"][0]
+            assert (block["verdict"]["posture"] == "do_not_merge") == bool(expected)
+        print(f"PASS {name} {base[:8]}..{head[:8]} · {expected} critical · {run['snapshot']['digest'][:10]}")
+    assert "error" in api("compare", id=cases["defect"], other=cases["repaired"])
+
+
+def control_finding():
+    return dict(id="guest", path="access.rs", line=1, body="Anonymous access is allowed.",
+                tier="critical", evidence="is_none() accepts guests.", confidence=.99, cluster="")
 
 
 def exercise(home, server, artifacts):
@@ -326,6 +418,10 @@ def exercise(home, server, artifacts):
         assert doc["draft_blockers"] and doc["draft_total"] == 1
         assert doc["title"] == "Simplify access checks"
         assert [item["corrected"] for item in doc["items"]] == [True, False]
+        assert doc["diff_base"] == (home / "ancestor").read_text() != base
+        assert "Unverified guarantees" in doc["html"] and "Changed or lost guarantees" not in doc["html"]
+        assert "Check the upstream caller." in doc["html"] and "Kept" in doc["html"]
+        assert f"/blob/{doc['diff_base']}/src/auth.rs#L1" in doc["html"]
         assert doc["ledger_corrected"] and not doc["cluster"]
         assert 'href="#finding-1"' in doc["html"] and 'id="finding-1"' in doc["html"]
         for rendered in [doc["html"], doc["markdown"]]:
@@ -369,8 +465,18 @@ def exercise(home, server, artifacts):
                             input=dict(review=dict(at_base=base, at_head=head))))
         assert replay["pin"]["replay"] and replay["report"]["corrected"]
         replay_doc = op("report", replay)
+        assert replay_doc["diff_base"] == base
         assert "#collie-review" not in replay_doc["html"] and replay_doc["escalate"]
         assert "error" in op("preview_draft", replay) and page.read_bytes() == start_page
+        repeated = launch(api("preview", program="quick", owner=owner, target="demo/engine#7", profile="Work",
+                              evaluate=replay["id"], input=dict(review=dict(at_base=base, at_head=head))))
+        compared = api("compare", id=replay["id"], other=repeated["id"])
+        assert compared["left"]["assessment"] == compared["right"]["assessment"]
+        metrics = compared["left"]["assessment"]
+        assert metrics["open"] == 0 and metrics["changed"] == 3 and metrics["kept"] == 1
+        assert metrics["unverified"] == 1 and metrics["page_observations"] == 1
+        assert "Replay is local only" in metrics["draft_blockers"]
+        assert {"ledger", "page observation"} <= {f["group"] for row in compared["comparison"] for f in row["left"]}
         (home / "replay").unlink()
         assert "error" in preview("quick")
         closed = launch(preview("quick", allow_closed=True, urgency="hotfix"))
@@ -385,6 +491,12 @@ def exercise(home, server, artifacts):
         assert "Overview check · unresolved" in uncorrected["markdown"] and len(uncorrected["items"]) == 2
         (home / "bad-correction").unlink()
         print("PASS legacy walkthrough and incomplete correction retain original claims and verdicts")
+        (home / "unrelated").touch()
+        other = op("report", launch(preview("quick", no_ledger=True)))
+        assert "Overview check · unresolved" in other["markdown"] and not other["corrected"]
+        assert "correction applied" not in other["html"]
+        (home / "unrelated").unlink()
+        print("PASS unrelated edits cannot resolve a disputed claim")
         (home / "delta").touch()
         incremental = launch(api("preview", program="quick", target="demo/engine#7", profile="Work",
                                  delta=True, input=dict(review=dict(urgency="hotfix"))))
@@ -392,6 +504,10 @@ def exercise(home, server, artifacts):
         delta_view = op("edit", incremental, finding="access", resolution="restore", urgency="fast")
         delta_payload = op("preview_draft", delta_view)["payload"]
         assert delta_payload["comments"][0]["line"] == 1
+        rewritten = op("edit", delta_view, finding="access", body="An entirely different claim.")
+        assert rewritten["audit_status"] == "stale" and "error" in op("preview_draft", rewritten)
+        reverted = op("edit", rewritten, finding="access", body=delta_payload["comments"][0]["body"].split("\n\n")[1])
+        assert reverted["audit_status"] == "applied" and "payload" in op("preview_draft", reverted)
         (home / "delta").unlink()
         (home / "verbose-ci").touch()
         verbose = launch(preview("quick", urgency="hotfix"))
@@ -472,6 +588,15 @@ def exercise(home, server, artifacts):
         assert not (expired / "review.md").exists() and not (expired / "overview.html").exists()
         assert (expired / "keep.txt").read_text() == "Other file" and (folder / "overview.html").is_file()
         print("PASS retention removes expired exports and preserves unrelated files")
+        # Corrupt a disposable run's comparison to exercise the renderer fallback
+        # after a previous task publication without changing the pinned PR.
+        with sqlite3.connect(state / "workflows.sqlite3") as db:
+            db.execute("UPDATE runs SET body=json_set(body,'$.pin.comparison','bad') WHERE id=?", [full["id"]])
+        broken = op("edit", op("report", full), max_comments=9)
+        assert broken["html"] is None and "Could not render" in broken["markdown"]
+        assert "Review unavailable" in page.read_text() and not (folder / "overview.html").exists()
+        print("PASS failed render replaces prior task publication")
+        paired_controls(home, env, launch, preview, op, api)
     finally:
         stop()
 

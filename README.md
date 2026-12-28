@@ -3108,6 +3108,20 @@ comparison. Draft preparation stays local until you explicitly confirm
 creating a pending GitHub review. Check the report for skipped evidence
 and disputed claims. Submission stays with you.
 
+The behavior ledger traces removed promises against the PR merge base or
+the explicit replay base. Repository rules come from the pinned target.
+An unverified entry includes the next check needed. A partial overview
+check lists missing claims. Revisions retain the original verdict, with
+open disputes and reasons for keeping a claim shown beside the claim.
+The correction pass does not recheck revised claims.
+
+Quick drafts require the selected text, evidence and severity to match the
+independent audit. Restore the original content, exclude the edited finding
+or run another review. Changing urgency, selecting comments and resolving
+disputes leave the audit intact. In a comparison, page observations stay
+local. The workflow compare response includes an assessment on each side
+with correction counts, ledger coverage and draft blockers.
+
 **Feature** accepts a brief or `--story DEV-42`. Add `--grill` for
 questions and `--gated` to approve the plan before building. Open
 **Checks and constraints** to edit context files, exclusions, and the

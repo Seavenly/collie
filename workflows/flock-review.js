@@ -2,18 +2,18 @@
 // approval, reserves the optional correction, and owns all publication.
 const plan = ctx.input.data.review_plan;
 const page = plan.overview && plan.page === "v2";
-const short = (value, length = 8000) => String(value ?? "").slice(0, length);
-const format = " Put a short takeaway in summary. Rank 1 to 10 items by consequence with stable unique short ids. Each needs a title, before and after behavior, decision or tradeoff, declaration status against PR intent, changed head path and added line, and proof naming a test run, assertion read, or evidence gap. Set raised_by to the prior commenter only if confirmed, otherwise empty. Rate effort Light, Standard or Deep with reason based on blast radius, reversibility, architecture and tests.";
+
+const format = " Put a short takeaway in summary. List every absence assertion in absences with a unique short id, claim and evidence (empty array if none). Rank 1 to 10 items by consequence with stable unique short ids. Each needs a title, before and after behavior, decision or tradeoff, declaration status against PR intent, changed head path and added line, and proof naming a test run, assertion read, or evidence gap. Set raised_by to the prior commenter only if confirmed, otherwise empty. Rate effort Light, Standard or Deep with reason based on blast radius, reversibility, architecture and tests.";
 const overviewJob = ledger => ({
   role: "explainer", lens: page ? "walkthrough" : "legacy",
   task: page
     ? "Independently explain the PR to a maintainer new to this subsystem. Describe the actual before and after behavior, public contracts, design choices, tradeoffs, risks, test evidence and questions. Trace each removed or weakened guarantee from the ledger, name deliberate changes and mark concerns already raised in prior threads. Cite paths and lines, qualify unsupported absence claims and give an effort estimate. Return no review verdict or findings." + format
     : "Write a concise walkthrough for a maintainer new to the code. Explain design decisions and tradeoffs with path and line references. Put the walkthrough in summary, not findings.",
-  data: ledger ? {ledger: short(ledger.summary)} : undefined
+  data: ledger ? {entries: ledger.entries} : undefined
 });
 const ledgerJob = {
-  role: "explainer",
-  task: "Trace observable promises from removed code and tests. Follow each supplied removed candidate into its replacement. List promise, independent obligation, path:line, replacement evidence, declared change or suspected loss and what was not checked. Write the ledger in summary. Never infer a requirement from deletion alone. Return no findings."
+  role: "explainer", lens: "ledger",
+  task: "Trace observable promises from removed code and tests. Follow each supplied removed candidate into its replacement. List promise, independent obligation, path:line, replacement evidence, declared change or suspected loss and what was not checked. Return one entry per removed_candidates.items id, including noise. Use old_file_context at diff_base for the old side and changed_file_context at head for the replacement. Cite path and line in evidence. Distinguish kept, changed, lost, moot, noise and unverified. Give the trigger and observable consequence in guarantee. If evidence is missing, mark unverified and specify what to check in next_check. Otherwise leave next_check empty. Never infer a requirement from deletion alone. Return no findings."
 };
 const scope = " For delta reviews, report only defects introduced by delta. Use the full patch for new-side comment locations. Write body for the author, explaining the consequence and a concrete correction. Keep review notes, reasoning, and citations in evidence. Never quote credentials. Give each finding confidence between 0 and 1. For findings with the same root cause repeat one short explanatory phrase in cluster, otherwise leave cluster empty.";
 const lenses = {
@@ -96,30 +96,37 @@ let pageCheck = null;
 let corrected = false;
 if (plan.check && overview) {
   ctx.phase("Check the overview");
+  const original = {
+    items: overview.items, takeaway: overview.summary, absences: overview.absences,
+    effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? []
+  };
   [pageCheck] = ctx.parallel([{
     role: "verifier", lens: "overview",
-    task: "Check the overview and ledger against the diff and audit. Identify wrong or unsupported claims, unproven absence claims, contradictions and omissions. Set escalate true only when corrections are necessary and explain exactly what to correct in summary. For every item return exactly one annotation with its id, verdict and concise evidence. Set finding to the related audited finding id or an empty string. Check the stated proof, declarations and prior attribution. Give confidence between 0 and 1 and empty cluster for any new finding. Return only consequential outcomes missed by the review as findings. These are local observations.",
-    data: {items: overview.items, overview: short(overview.summary, 24000), effort: overview.effort, reason: overview.reason, ledger: short(ledger?.summary), audited}
+    task: "Check the overview against the diff and audit. Return one annotation with verdict and evidence for every key: takeaway, effort (including reason), item.<id> for each item, absence.<id> for each absence, ledger.<id> for every entry. Check proof, declaration, prior attribution and contradictions. Treat unproven absence as unsupported. Set finding to the related audited id or empty. Return only consequential missed outcomes in findings, local only.",
+    data: {...original, audited}
   }]);
-  if (pageCheck?.escalate) {
+  if (pageCheck?.annotations.some(note => note.verdict !== "supported")) {
     ctx.phase("Correct the overview");
     const [replacement] = ctx.parallel([{
       role: "explainer", lens: "correction",
-      task: "Check each correction against the code. Keep every original item id and leave unaffected items unchanged. Return the complete corrected ledger text in ledger, unchanged if warranted and empty if absent. Keep citations, avoid unsupported claims, return no findings." + format,
-      data: {items: overview.items, overview: short(overview.summary, 24000), effort: overview.effort, reason: overview.reason, ledger: short(ledger?.summary), corrections: pageCheck}
+      task: "Check each disputed key against the code. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. For disputed claims you keep unchanged, give a response with the annotation id and evidence-based reason in responses. Return no findings." + format,
+      data: {...original, corrections: pageCheck}
     }]);
     if (replacement) {
+      pageCheck.annotations = replacement.checked;
+      delete replacement.checked;
       for (const item of replacement.items) {
-        const original = overview.items.find(old => old.id === item.id);
-        item.corrected = Object.keys(original).some(key => original[key] !== item[key]);
+        item.corrected = pageCheck.annotations.some(n => n.id === "item." + item.id && n.state === "changed");
       }
-      if (ledger && replacement.ledger.trim() && ledger.summary !== replacement.ledger) {
-        ledger = {...ledger, summary: replacement.ledger, corrected: true};
+      if (ledger) {
+        ledger.entries = replacement.entries;
+        delete ledger.summary;
+        ledger.corrected = pageCheck.annotations.some(n => n.id.startsWith("ledger.") && n.state === "changed");
       }
-      corrected = replacement.items.some(item => item.corrected) || !!ledger?.corrected ||
-        overview.summary !== replacement.summary || overview.effort !== replacement.effort ||
-        overview.reason !== replacement.reason;
+      delete replacement.entries;
       overview = replacement;
+      corrected = pageCheck.status === "applied" && pageCheck.annotations.some(n => n.state === "changed") &&
+        !pageCheck.annotations.some(n => n.state === "open");
     }
   }
 }

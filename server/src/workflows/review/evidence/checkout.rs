@@ -99,7 +99,7 @@ impl Checkout {
 
     /// Replay compares the literal pair of revisions. A live review always
     /// compares the PR's merge base to the head, including when gh is down.
-    pub(super) async fn local_diff(&self, replay: bool) -> Result<Vec<V>> {
+    pub(super) async fn local_diff(&self, replay: bool) -> Result<(Vec<V>, Option<String>)> {
         let here = self.dir.path();
         let from = if replay {
             self.base.clone()
@@ -163,7 +163,7 @@ impl Checkout {
             patch.push(json!({"path":path,"old_path":old,"status":status,"patch":data}));
         }
         ensure!(!patch.is_empty(), "Nothing changed between these revisions");
-        Ok(patch)
+        Ok((patch, Some(from)))
     }
 
     pub(super) async fn rules(&self, paths: &BTreeSet<&str>) -> Result<V> {
@@ -204,7 +204,7 @@ impl Checkout {
 
     // Read objects, never follow a symlink checked out from the PR. A
     // changed rule file can be inspected in the diff, never as policy.
-    pub(super) async fn context(&self, paths: &BTreeSet<&str>) -> V {
+    pub(super) async fn context(&self, revision: &str, paths: &BTreeSet<&str>) -> V {
         let mut context = json!({});
         let mut remaining = 48000;
         for path in paths.iter().take(24) {
@@ -216,7 +216,7 @@ impl Checkout {
             }
             if let Ok(body) = git(
                 self.dir.path(),
-                &["cat-file", "blob", &format!("{}:{path}", self.head)],
+                &["cat-file", "blob", &format!("{revision}:{path}")],
                 16000,
             )
             .await

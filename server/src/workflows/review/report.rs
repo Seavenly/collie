@@ -129,6 +129,18 @@ fn effort(overview: &V) -> Option<&str> {
     None
 }
 
+// Selection and explicit human adjudication do not rewrite the audited claim.
+fn content(f: &V) -> String {
+    hash(&json!([
+        f["id"],
+        f["path"],
+        f["line"],
+        f["tier"],
+        f["body"],
+        f["evidence"]
+    ]))
+}
+
 pub(super) fn project(v: &V) -> V {
     let report = &v["report"];
     let audit = report.get("audited").unwrap_or(report);
@@ -153,6 +165,34 @@ pub(super) fn project(v: &V) -> V {
     }
     if v["stale"] != false {
         blockers.push("PR changed or freshness unknown");
+    }
+    let mut stale_audit = false;
+    if v["program"] == "quick" && audit["audit_status"] == "applied" {
+        // The successful auditor step is immutable, even on reports edited
+        // by older clients. Never learn a baseline from the editable copy.
+        let original = v["steps"].as_array().and_then(|steps| {
+            steps
+                .iter()
+                .rev()
+                .find(|step| step["role"] == "auditor" && step["state"] == "complete")
+        });
+        for f in &mut rows {
+            if f["group"] == "missed" {
+                continue;
+            }
+            let changed = original
+                .and_then(|step| step["output"][f["group"].as_str()?].as_array())
+                .and_then(|group| group.iter().find(|item| item["id"] == f["id"]))
+                .is_none_or(|audited| content(audited) != content(f));
+            f["audit_stale"] = json!(changed);
+            stale_audit |= changed;
+        }
+        if rows
+            .iter()
+            .any(|f| f["audit_stale"] == true && f["in_draft"] == true)
+        {
+            blockers.push("Quick finding changed after audit. Restore the audited content, exclude it or run a new review");
+        }
     }
     if v["program"] == "quick" && audit["audit_status"] != "applied" {
         blockers.push("Quick review needs a completed independent audit");
@@ -244,7 +284,7 @@ pub(super) fn project(v: &V) -> V {
         "effort":effort,"coverage":coverage,
         "votes":{"kept":tally("keep"),"strengthened":tally("strengthen"),"lowered":tally("down_tier"),
             "contested":tally("strike"),"raised":audit["missed"].as_array().map_or(0,Vec::len)},
-        "audit_status":audit["audit_status"],"verified":report["verified"],"auditor":v["routes"]["auditor"],
+        "audit_status":if stale_audit {json!("stale")} else {audit["audit_status"].clone()},"verified":report["verified"],"auditor":v["routes"]["auditor"],
         "reviewer":v["routes"]["reviewer"],"overview":report["overview"]["summary"],
         "ledger":report["ledger"]["summary"],"page_check":report["page_check"],"corrected":report["corrected"],
         "page":v["input"]["review_plan"]["page"],"usage":summary,"findings":rows,
@@ -252,11 +292,26 @@ pub(super) fn project(v: &V) -> V {
         "draft_total":total,"draft_blockers":blockers,"delivery":v["review_delivery"],
         "findings_edited":v["findings_edited"]==true
     });
+    view["diff_base"] = v["snapshot"]["diff_base"].clone();
+    view["candidate_total"] = v["snapshot"]["candidate_total"].clone();
+    view["entries"] = report["ledger"]["entries"].clone();
+    view["absences"] = overview["absences"].clone();
     view["items"] = overview["items"].clone();
     view["cluster"] = json!(themes);
     view["counts"] = json!(counts);
     view["ledger_corrected"] = json!(report["ledger"]["corrected"] == true);
     let plan = &v["input"]["review_plan"];
+    view["ledger_requested"] = json!(plan["ledger"] == true);
+    view["page_status"] = if plan["check"] != true {
+        json!("disabled")
+    } else if !report["page_check"].is_object() {
+        json!("failed")
+    } else {
+        report["page_check"]
+            .get("status")
+            .cloned()
+            .unwrap_or(json!("items only"))
+    };
     view["check_requested"] = json!(plan["check"] == true);
     view["overview_requested"] = json!(plan["overview"] == true);
     if let Err(e) = draft::payload(&view) {
@@ -360,7 +415,7 @@ fn edit(v: &mut V, q: &V) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rendered(v: &V) -> Result<V> {
+pub(in crate::workflows) fn rendered(v: &V) -> Result<V> {
     let mut view = project(v);
     let reason = match render::report(&view) {
         Ok((md, html)) => {
@@ -471,6 +526,7 @@ mod tests {
             "program":"quick","input":{"review":{"urgency":"hotfix"}},
             "report":{"audit_status":"applied","findings":[{"id":"hot","tier":"critical","body":"Fix","path":"a","line":1}],
                 "contested":[{"id":"one","tier":"important","path":"a","line":1,"body":"Question"}]}});
+        v["steps"] = json!([{"state":"complete","role":"auditor","output":v["report"]}]);
         assert_eq!(project(&v)["draft_blockers"].as_array().unwrap().len(), 1);
         edit(&mut v, &json!({"revision":1,"finding":"one","tier":"nit"})).unwrap();
         assert_eq!(project(&v)["draft_blockers"].as_array().unwrap().len(), 1);

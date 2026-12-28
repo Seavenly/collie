@@ -884,6 +884,15 @@ collie-build-safe python3 scripts/test-review.py "$client"
 collie-build-safe python3 scripts/test-hq-sessions.py "$client"
 ```
 
+The Review fixture uses disposable Git commits and fake providers. It
+checks diverged history, literal replays, invalid corrections, edited
+Quick findings, failed task publication and comparison on retained evidence.
+The defect, repaired and clean controls check the output of deterministic
+workers. To compare verdicts and counts with the Claude renderer too, set
+`FLOCK_REVIEW_REFERENCE` to the absolute path of a trusted local
+`render-review.js` before running the Review fixture. This exercises
+rendering and selection policy without measuring live model quality.
+
 The Chat fixture opens the command under each provider. On a dynamic host
 it submits a draft from each tracked CLI and changes profiles in the client.
 Check that the receipt changes while source and deadline stay fixed. The

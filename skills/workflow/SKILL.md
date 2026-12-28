@@ -127,7 +127,10 @@ profile, preview the same built-in review with evaluate set to the
 original run ID and change only the profile. The host starts new workers on the saved
 evidence. Repeat evaluate on a rerun to preserve that evidence. Check data sharing and call limits again before starting.
 Use compare with id and other for matching completed reports. Findings
-are grouped by location. Read the explanations before inferring agreement.
+are grouped by location. Flock comparisons include local page observations
+and old-side ledger entries. Check each side's assessment for incomplete
+coverage, unresolved corrections, draft blockers and unverified behavior.
+Read the explanations before inferring agreement.
 
 Profile phases use a batch number, role and optional model or effort.
 Fallback is off unless a user names a preset explicitly. Only an exhausted

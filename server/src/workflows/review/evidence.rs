@@ -96,6 +96,8 @@ async fn checks(repo: &str, head: &str) -> (V, V, bool) {
     (V::Array(ci), V::Array(annotations), partial)
 }
 
+const CANDIDATE_LIMIT: usize = 48;
+
 fn removed(patches: &[V]) -> V {
     let mut rows = vec![];
     for file in patches {
@@ -163,15 +165,20 @@ fn removed(patches: &[V]) -> V {
             } else {
                 continue;
             };
-            rows.push(json!({"path":file.get("old_path").filter(|v|v.is_string()).unwrap_or(&file["path"]),"old_line":line,"kind":kind,"text":text.chars().take(300).collect::<String>()}));
+            rows.push(json!({"id":format!("r{}",rows.len()+1),"path":file.get("old_path").filter(|v|v.is_string()).unwrap_or(&file["path"]),"old_line":line,"kind":kind,"text":text.chars().take(300).collect::<String>()}));
         }
     }
     let count = rows.len();
-    rows.truncate(48);
+    rows.truncate(CANDIDATE_LIMIT);
     json!({"total":count,"items":rows})
 }
 
-async fn github_diff(repo: &str, from: &str, head: &str, delta: bool) -> Result<Vec<V>> {
+async fn github_diff(
+    repo: &str,
+    from: &str,
+    head: &str,
+    delta: bool,
+) -> Result<(Vec<V>, Option<String>)> {
     let full = get(&format!("repos/{repo}/compare/{from}...{head}")).await?;
     ensure!(
         !delta || full["status"] == "ahead",
@@ -179,13 +186,16 @@ async fn github_diff(repo: &str, from: &str, head: &str, delta: bool) -> Result<
     );
     let files = full["files"].as_array().context("Missing comparison")?;
     ensure!(!files.is_empty(), "No changed files in this comparison");
-    Ok(files
-        .iter()
-        .map(|file| {
-            json!({"path":file["filename"],"old_path":file["previous_filename"],
+    Ok((
+        files
+            .iter()
+            .map(|file| {
+                json!({"path":file["filename"],"old_path":file["previous_filename"],
         "status":file["status"],"patch":file["patch"]})
-        })
-        .collect())
+            })
+            .collect(),
+        sha(&full["merge_base_commit"]["sha"]).ok(),
+    ))
 }
 
 pub(super) async fn collect(run: &V) -> Result<V> {
@@ -219,7 +229,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         checks(repo, &head),
         async {
             if replay {
-                Ok(Vec::new())
+                Ok((Vec::new(), None))
             } else {
                 github_diff(repo, &base, &head, false).await
             }
@@ -230,7 +240,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     if checkout.is_none() {
         gaps.push("Pinned checkout unavailable. Absence and replacement claims are based only on the diff.");
     }
-    let patch = if replay {
+    let (patch, diff_base) = if replay {
         checkout
             .as_ref()
             .context("Replay requires a checkout of both approved revisions")?
@@ -266,7 +276,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     let census = json!({"reported":if replay {json!(patch.len())}else{pr["changed_files"].clone()},
         "observed":patch.len(),"unreviewable":missing});
     let delta = if run["delta"] == true {
-        let mut files = github_diff(repo, &comparison, &head, true).await?;
+        let (mut files, _) = github_diff(repo, &comparison, &head, true).await?;
         if files.len() >= 300 || files.iter().any(|f| !f["patch"].is_string()) {
             gaps.push("Delta incomplete")
         }
@@ -335,7 +345,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         }
     }
     let (rules, context) = if let Some(tree) = &checkout {
-        let (rules, context) = tokio::join!(tree.rules(&paths), tree.context(&paths));
+        let (rules, context) = tokio::join!(tree.rules(&paths), tree.context(&head, &paths));
         (rules.unwrap_or_default(), context)
     } else {
         let rules = provider::read(
@@ -369,7 +379,29 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     } else {
         V::Null
     };
+    if diff_base.is_none() {
+        gaps.push("Comparison merge base unavailable. Old-side references cannot be verified");
+    }
+    if candidates["total"].as_u64().unwrap_or_default() > CANDIDATE_LIMIT as u64 {
+        gaps.push("Behavior ledger candidate list truncated");
+    }
+    let old_context = match (&checkout, &diff_base, candidates["items"].as_array()) {
+        (Some(tree), Some(base), Some(rows)) => {
+            let names = rows
+                .iter()
+                .filter_map(|r| r["path"].as_str())
+                .filter(|s| valid_path(s))
+                .collect::<BTreeSet<_>>();
+            let context = tree.context(base, &names).await;
+            if names.iter().any(|name| !context[*name].is_string()) {
+                gaps.push("Some old-side candidate files unavailable. Check the removed lines in the patch");
+            }
+            context
+        }
+        _ => V::Null,
+    };
     let mut evidence = json!({
+        "diff_base":diff_base,"old_file_context":old_context,
         "base":base,"head":head,"comparison":comparison,"replay":replay,"title":pr["title"],"intent":pr["body"],
         "prior":prior,"ci":ci,"ci_annotations":annotations,"rules":rules,"patch":patch,"delta":delta,
         "checkout":checkout.as_ref().map(|c|&c.head),"changed_file_context":context,"census":census,"removed_candidates":candidates
@@ -387,6 +419,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         }
     }
     for field in [
+        "old_file_context",
         "changed_file_context",
         "prior",
         "ci",
@@ -397,8 +430,13 @@ pub(super) async fn collect(run: &V) -> Result<V> {
             break;
         }
         if !evidence[field].is_null() {
-            evidence[field] = V::Null;
+            if field == "removed_candidates" {
+                evidence[field]["items"] = json!([]);
+            } else {
+                evidence[field] = V::Null;
+            }
             gaps.push(match field {
+                "old_file_context" => "Old-side context omitted for size",
                 "changed_file_context" => "Context files omitted for size",
                 "prior" => "Prior discussion omitted for size",
                 "ci" => "CI details omitted for size",
@@ -424,6 +462,23 @@ fn trim_body(item: &mut V) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn candidate_limit_keeps_original_total_and_unique_ids() {
+        let result = removed(&[
+            json!({"path":"a","patch":format!("@@ -1,53 +0,0 @@\n{}", "-// invariant\n".repeat(53))}),
+        ]);
+        assert_eq!(result["total"], 53);
+        let items = result["items"].as_array().unwrap();
+        assert_eq!(items.len(), CANDIDATE_LIMIT);
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i["id"].as_str().unwrap())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            items.len()
+        );
+    }
     #[test]
     fn removal_candidates_use_old_side_and_ignore_readded_guards() {
         let patch = json!({"path":"src/lib.rs","old_path":"lib.rs","patch":"@@ -10,4 +10,2 @@\n unchanged\n-if allowed() {\n-// signed in only\n-assert!(denied);\n+if allowed() {"});
