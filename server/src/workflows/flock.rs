@@ -125,6 +125,16 @@ pub(super) fn profile(root: &Path, q: &V) -> Result<V> {
             || p["roles"]["auditor"]["provider"] != p["roles"]["reviewer"]["provider"],
         "A different audit provider is required"
     );
+    // A pinned run replays its approved table. Epic children launched later
+    // keep the parent's models even after a newer release.
+    let resolved = if pinned {
+        q["execution"]["models"].clone()
+    } else {
+        models::table(&p, models::codex_catalog)?
+    };
+    if resolved.as_object().is_some_and(|t| !t.is_empty()) {
+        p["models"] = resolved;
+    }
     let calls = p["calls"].clone();
     if p["feature_calls"].is_null() {
         p["feature_calls"] = calls
@@ -284,4 +294,45 @@ pub(super) fn admitted(c: &Connection, receipt: &str) -> Result<()> {
         [receipt],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_runs_replay_their_approved_models() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        initialize(root)?;
+        let route = |provider, model| json!({"provider":provider,"model":model,"effort":"high"});
+        let p = json!({"allowed":["claude","codex"],"calls":8,"parallel":2,"seconds":60,
+            "roles":{"reviewer":route("claude","opus-latest"),"auditor":route("codex","astra-latest")}});
+        let cfg = json!({"profiles":{"Default":p},"default":"Default","projects":{},"programs":{}});
+        db(root)?.execute(
+            "INSERT OR REPLACE INTO settings VALUES('config',?)",
+            [cfg.to_string()],
+        )?;
+        let repo = root.join("repo");
+        fs::create_dir(&repo)?;
+        let git = std::process::Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .arg(&repo)
+            .status()?;
+        ensure!(git.success());
+        // The table approved with the parent, before a newer Astra shipped.
+        let approved =
+            json!({"claude/opus-latest/high":"opus","codex/astra-latest/high":"gpt-6.2-astra"});
+        let q = json!({"repo":repo,"parent":"epic","dry_run":true,"execution":{"models":approved}});
+        let child = profile(root, &q)?;
+        assert_eq!(child["models"], approved);
+        let auditor = models::concrete(&child["models"], &child["roles"]["auditor"])?;
+        assert_eq!(auditor["model"], "gpt-6.2-astra");
+        // An approval without a table cannot launch a FAMILY-latest route.
+        let q = json!({"repo":repo,"parent":"epic","dry_run":true,"execution":{}});
+        let child = profile(root, &q)?;
+        assert!(models::concrete(&child["models"], &child["roles"]["auditor"]).is_err());
+        Ok(())
+    }
 }

@@ -62,7 +62,9 @@ pub(super) fn check(p: &V) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn effective(run: &V, batch: &V, role: &str) -> V {
+/// The route a step launches, with `FAMILY-latest` resolved from the run's
+/// approved table.
+pub(super) fn effective(run: &V, batch: &V, role: &str) -> Result<V> {
     let mut route = run["routes"][role].clone();
     if run["switched"][role].is_null() {
         for (k, v) in run["phases"][batch.to_string()][role]
@@ -73,7 +75,7 @@ pub(super) fn effective(run: &V, batch: &V, role: &str) -> V {
             route[k] = v.clone();
         }
     }
-    route
+    models::concrete(&run["models"], &route)
 }
 pub(crate) fn record_quota(root: &Path, accounts: &[(&str, V)]) -> Result<()> {
     if !root.join("workflows.sqlite3").is_file() {

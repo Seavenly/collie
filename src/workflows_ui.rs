@@ -78,6 +78,30 @@ pub(super) struct Dialog {
 fn value(x: &V) -> &str {
     x.as_str().unwrap_or("")
 }
+/// Names the release behind a `FAMILY-latest` route or a CLI alias. Claude
+/// Code resolves its alias per call, so its version appears in step usage.
+fn model_label(route: &V, models: &V, used: &V) -> String {
+    let model = value(&route["model"]);
+    let requested = route["requested"].as_str().unwrap_or(model);
+    let resolved = used.as_str().filter(|m| !m.is_empty()).or_else(|| {
+        if route["requested"].is_string() {
+            Some(model)
+        } else {
+            models[format!(
+                "{}/{model}/{}",
+                value(&route["provider"]),
+                value(&route["effort"])
+            )]
+            .as_str()
+        }
+    });
+    match resolved {
+        Some(m) if m != requested && requested.strip_suffix("-latest") != Some(m) => {
+            format!("{requested} → {m}")
+        }
+        _ => requested.to_owned(),
+    }
+}
 fn provider_name(id: &str) -> &str {
     match id {
         "codex" => "Codex",
@@ -796,7 +820,7 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 label(format!(
                     "{} / {} / {} · {usage}",
                     value(&route["provider"]),
-                    value(&route["model"]),
+                    model_label(route, &v["models"], &step["usage"]["model"]),
                     value(&route["effort"])
                 ))
                 .wrap(),
@@ -974,4 +998,45 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                 ),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_routes_name_the_release_they_use() {
+        let route = |provider, model| json!({"provider":provider,"model":model,"effort":"high"});
+        let table =
+            json!({"codex/astra-latest/high":"gpt-6.3-astra","claude/opus-latest/high":"opus"});
+        let none = V::Null;
+        let cases = [
+            (
+                route("codex", "astra-latest"),
+                &none,
+                "astra-latest → gpt-6.3-astra",
+            ),
+            (route("claude", "opus-latest"), &none, "opus-latest"),
+            (route("codex", "gpt-6.2-astra"), &none, "gpt-6.2-astra"),
+        ];
+        for (r, used, expected) in cases {
+            assert_eq!(model_label(&r, &table, used), expected);
+        }
+        let step =
+            json!({"provider":"claude","model":"opus","requested":"opus-latest","effort":"high"});
+        let used = json!("claude-opus-5-5");
+        assert_eq!(
+            model_label(&step, &V::Null, &used),
+            "opus-latest → claude-opus-5-5"
+        );
+        let pinned = json!({"provider":"codex","model":"gpt-6.3-astra","requested":"astra-latest","effort":"high"});
+        assert_eq!(
+            model_label(&pinned, &V::Null, &V::Null),
+            "astra-latest → gpt-6.3-astra"
+        );
+        assert_eq!(
+            model_label(&route("claude", "opus"), &V::Null, &used),
+            "opus → claude-opus-5-5"
+        );
+    }
 }

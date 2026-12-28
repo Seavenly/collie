@@ -71,6 +71,7 @@ pub(in crate::workflows) fn agent(
             "Project no longer allows {provider}"
         );
     }
+    let route = &models::concrete(&p["models"], route)?;
     let model = route["model"].as_str().context("Missing model")?;
     let effort = route["effort"].as_str().context("Missing effort")?;
     let exe = host::executable(provider)
@@ -184,6 +185,7 @@ pub(in crate::workflows) fn agent(
         std::thread::sleep(Duration::from_millis(150));
     };
     let mut usage = V::Null;
+    let mut reported = None;
     let result = (|| -> Result<String> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -205,6 +207,7 @@ pub(in crate::workflows) fn agent(
             let result: V = serde_json::from_slice(&bytes)?;
             ensure!(result["is_error"] != true, "Claude Code rejected {role}");
             usage = result["usage"].clone();
+            reported = models::reported(&result);
             result["result"]
                 .as_str()
                 .context("Missing Claude Code result")?
@@ -235,11 +238,12 @@ pub(in crate::workflows) fn agent(
         .zip(usage["output_tokens"].as_u64())
         .map(|(input, output)| json!({"input_tokens":input,"output_tokens":output}).to_string());
     db(root)?.execute(
-        "UPDATE flock_calls SET state=?,finished=?,usage=? WHERE seq=?",
+        "UPDATE flock_calls SET state=?,finished=?,usage=?,model=COALESCE(?,model) WHERE seq=?",
         params![
             if result.is_ok() { "complete" } else { "failed" },
             now(),
             stats,
+            reported,
             seq
         ],
     )?;

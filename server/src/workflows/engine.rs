@@ -504,10 +504,13 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
         let mut cached = vec![];
         for (i, job) in jobs.iter().enumerate() {
             let step = &prior["steps"][start + i];
+            // A newer FAMILY-latest release is a different worker.
+            let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap())?;
             cached.push(
                 (reusable
                     && step["state"] == "complete"
                     && step["input"] == hash(job)
+                    && step["route"] == route
                     && step["output"]["gaps"].as_array().is_some_and(Vec::is_empty))
                 .then(|| step["output"].clone()),
             );
@@ -523,7 +526,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
                 } else {
                     json!({"digest":hash(data),"omitted":true})
                 };
-                let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap());
+                let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap())?;
                 steps.push(json!({"batch":batch,"route":route,"role":job["role"],"lens":job["lens"],"task":job["task"],"data":input,
                     "input":hash(job),"state":"queued","reused":previous.is_some()}));
             }
@@ -579,7 +582,10 @@ async fn attempt(
                 let selected = &cfg["profiles"][run["profile"].as_str().unwrap()];
                 ensure!(
                     selected["fallback"] == alt
-                        && catalog::resolve(&cfg, alt)?["roles"][role] == *route,
+                        && models::concrete(
+                            &run["models"],
+                            &catalog::resolve(&cfg, alt)?["roles"][role]
+                        )? == *route,
                     "Fallback revoked"
                 );
             }

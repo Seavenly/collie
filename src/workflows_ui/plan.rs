@@ -239,7 +239,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             label(format!(
                 "{role}    {} / {} / {}",
                 provider_name(value(&route["provider"])),
-                value(&route["model"]),
+                model_label(route, &v["models"], &V::Null),
                 value(&route["effort"])
             ))
             .wrap(),

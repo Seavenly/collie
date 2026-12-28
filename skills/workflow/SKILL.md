@@ -83,7 +83,9 @@ A missing return or a returned Promise fails the run. Each worker
 receives pinned PR evidence and returns summary, findings, gaps, verdicts
 and escalate. Only reviewer, auditor, critic, verifier and explainer roles
 are available. No system access or external side effects are provided.
-Keep provider, model and effort in the profile. A parallel job accepts only
+Keep provider, model and effort in the profile. A model named
+FAMILY-latest, such as opus-latest or astra-latest, resolves to the newest
+release at preview and stays fixed for that run. A parallel job accepts only
 role, task, data and an optional lens. Use a nonempty task. The preview
 shows planned calls per provider for built-ins. Dynamic plans show caps.
 Check the pinned comparison for delta reviews. A missing or unrelated

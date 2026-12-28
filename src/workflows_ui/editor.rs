@@ -423,7 +423,7 @@ fn execution_rules(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
             form_field(&e.override_model)
                 .key("wf-override-model")
                 .label("Override model")
-                .placeholder("Model ID or leave unchanged", color(theme::MUTED))
+                .placeholder("Model, or leave unchanged", color(theme::MUTED))
                 .on_edit(|s: &mut State| &mut current(s).override_model),
         );
     let mut effort = buttons();
@@ -584,7 +584,7 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                 form_field(&e.models[i])
                     .key(format!("wf-model-{i}"))
                     .label(format!("{role} model"))
-                    .placeholder("Model ID", color(theme::MUTED))
+                    .placeholder("Model ID or opus-latest", color(theme::MUTED))
                     .h(h.max(34.))
                     .on_edit(move |s: &mut State| &mut current(s).models[i]),
             )

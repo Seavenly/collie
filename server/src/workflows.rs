@@ -9,6 +9,7 @@ mod routing;
 pub(crate) use routing::record_quota;
 mod evaluation;
 mod library;
+mod models;
 mod proposals;
 mod review;
 mod script;
@@ -112,6 +113,7 @@ fn validate_profile(p: &V) -> Result<()> {
                 .is_some_and(|m| valid(m) && !m.starts_with('-')),
             "Invalid model"
         );
+        models::check(provider, route["model"].as_str().unwrap())?;
         let e = route["effort"].as_str().unwrap_or("");
         ensure!(
             matches!(e, "low" | "medium" | "high" | "xhigh") || provider == "claude" && e == "max",
@@ -310,6 +312,20 @@ fn plan(config: &V, q: &V) -> Result<V> {
         "parallel":p["parallel"],"seconds":p["seconds"],"diverse":distinct,"delta":q["delta"]==true,"version":1});
     run["switched"] = switched;
     run["phases"] = p["phases"].clone();
+    let resolved = models::table(
+        &json!({"roles":run["routes"],"phases":run["phases"]}),
+        || {
+            // Tests supply a catalog. Hosts read the installed Codex CLI.
+            match &config["codex_models"] {
+                V::Null => models::codex_catalog(),
+                v => Ok(v.clone()),
+            }
+        },
+    )?;
+    // Omit an empty table so profiles with fixed model IDs keep their receipts.
+    if resolved.as_object().is_some_and(|t| !t.is_empty()) {
+        run["models"] = resolved;
+    }
     for field in ["proposal", "evaluate", "retry_of", "owner"] {
         ensure!(
             q[field].is_null() || q[field].as_str().is_some_and(valid),
@@ -1095,6 +1111,47 @@ mod tests {
         q["input"] = json!("a");
         q["source"] = json!("return false");
         assert_ne!(original["receipt"], plan(&cfg, &q)?["receipt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn latest_models_are_sealed_into_the_approval() -> Result<()> {
+        let route = |provider, model| json!({"provider":provider,"model":model,"effort":"high"});
+        let p = json!({"allowed":["claude","codex"],"calls":2,"parallel":1,"seconds":60,
+            "roles":{"reviewer":route("claude","opus-latest"),"auditor":route("codex","astra-latest")}});
+        let listed = |slug: &str| json!({"slug":slug,"visibility":"list"});
+        let mut cfg = json!({"profiles":{"Default":p},"default":"Default",
+            "codex_models":{"models":[listed("gpt-6.2-astra"),listed("gpt-6.3-astra")]}});
+        let q = json!({"program":"quick","target":"acme/widget#1"});
+        let run = plan(&cfg, &q)?;
+        assert_eq!(
+            run["models"],
+            json!({"claude/opus-latest/high":"opus","codex/astra-latest/high":"gpt-6.3-astra"})
+        );
+        assert_eq!(run["routes"]["auditor"]["model"], "astra-latest");
+        let step = routing::effective(&run, &json!(1), "auditor")?;
+        assert_eq!(
+            (&step["model"], &step["requested"]),
+            (&json!("gpt-6.3-astra"), &json!("astra-latest"))
+        );
+        // A newer release changes the receipt, so an older approval cannot start it.
+        cfg["codex_models"]["models"]
+            .as_array_mut()
+            .unwrap()
+            .push(listed("gpt-6.4-astra"));
+        let newer = plan(&cfg, &q)?;
+        assert_eq!(newer["models"]["codex/astra-latest/high"], "gpt-6.4-astra");
+        assert_ne!(run["receipt"], newer["receipt"]);
+        cfg["profiles"]["Default"]["roles"]["reviewer"]["model"] = json!("opal-latest");
+        assert!(plan(&cfg, &q).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_profiles_keep_their_receipts() -> Result<()> {
+        let cfg = json!({"profiles":{"sample":profile("Practice")},"default":"sample"});
+        let run = plan(&cfg, &json!({"program":"quick","target":"acme/widget#1"}))?;
+        assert!(run["models"].is_null());
         Ok(())
     }
 }

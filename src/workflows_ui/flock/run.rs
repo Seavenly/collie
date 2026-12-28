@@ -50,7 +50,7 @@ fn route_details(mut body: El, plan: &V) -> El {
         let text = format!(
             "{role} · {} / {} / {}",
             provider_name(value(&route["provider"])),
-            value(&route["model"]),
+            model_label(route, &p["models"], &V::Null),
             value(&route["effort"])
         );
         body = body.child(label(text).wrap());

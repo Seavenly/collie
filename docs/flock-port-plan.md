@@ -19,18 +19,20 @@ Review, Feature and Epic to see examples. Commands open locally. A
 terminal's provider-specific slash menu can differ. Older hosts retain
 the original Workflows view.
 
-1. Open **Library → New profile**. Name it Work, choose the allowed
-   providers and enter a model ID and effort for the reviewer. **Use
+1. Open **Library → New profile**. Choose the allowed providers and
+   enter a model and effort for the reviewer. Use `opus-latest` or
+   `astra-latest` to follow each family's newest release. **Use
    reviewer settings for every role** fills in the rest. Adjust individual
    roles as needed. If your profile requires an independent provider,
    assign the auditor to the other allowed provider.
 2. Under **Limits**, check the review, feature and epic budgets, provider
    caps and parallelism. An Epic spends from the parent budget for
    research and child builds. Pick a server or repository default under
-   **Defaults**, or specify `--profile Work` on each new run.
-3. Edit Work and change the name to Personal to save a copy. Check
-   the providers, models, effort, and limits before saving. A profile
-   selects routes. The host's existing CLI logins determine the accounts.
+   **Defaults** so runs need no `--profile`.
+3. Profiles belong to one Collie server, so a work host and a personal
+   host each keep their own default. A profile selects routes. The
+   host's existing CLI logins determine the accounts. Preview shows the
+   release each `FAMILY-latest` name resolved.
 4. Try the commands below on a small trusted project. A review can
    share PR evidence with the selected providers. A Feature can run
    repository commands with your account's access. Start Epic with a

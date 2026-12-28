@@ -294,6 +294,9 @@ pub(super) async fn call(
     } else {
         let resp: V = serde_json::from_slice(&bytes)?;
         *usage = counters(&resp["usage"]);
+        if let Some(model) = models::reported(&resp) {
+            usage["model"] = json!(model);
+        }
         ensure!(resp["is_error"] != true, "Claude rejected the request");
         if let Some(s) = resp["result"]
             .as_str()

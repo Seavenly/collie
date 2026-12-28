@@ -3093,8 +3093,9 @@ Use `/flock help` to copy an example for the selected tab. The
 [first trial guide](docs/flock-port-plan.md#first-trial) covers profiles,
 approval and how to compare the native commands with your usual runs.
 
-Use `--profile Work` or `--profile Personal` to override the default on
-that host. Configure these in **Library** before live use. For a trial,
+Configure a default profile in **Library** before live use. Each Collie
+server keeps its own profiles, so a work host and a personal host never
+share them. Use `--profile NAME` only to choose another profile on that host. For a trial,
 choose a small repository you trust and use a disposable remote. A review
 sends PR evidence to the selected providers. Feature and Epic can share
 repository files, story details and verification output with those
@@ -3163,14 +3164,19 @@ The dialog can close while the server continues. Reopen a recent run to
 inspect its steps, pinned lines, coverage, disputed findings and local report.
 
 For live work, open **Library** and create a named execution profile on the task host. Enter
-the exact installed CLI provider, model ID and effort for each role. Copy
+the installed CLI provider, model and effort for each role. A model ID such as
+`gpt-6.3-astra` stays fixed. `FAMILY-latest` follows the newest release:
+`opus-latest`, `sonnet-latest`, `haiku-latest` or `fable-latest` for Claude
+Code, and any Codex family such as `astra-latest` or `sol-latest`. Preview
+shows the release it resolved, and the run keeps it until it finishes. Copy
 the reviewer settings to all roles, then change individual roles as needed.
 **Limits** sets call caps, concurrency and time. **Overrides** controls
 fallback and per-phase changes. **Defaults** assigns a host or repository
 default. Changing the profile name saves a copy.
-A work profile can keep every call on Codex while a personal profile can
-use Claude Code for review and Codex for audit. A profile uses the host's
-existing CLI login. Choosing it leaves the interactive session unchanged.
+Settings belong to one Collie server, so one default profile usually covers
+a host. Add another only for different routes, such as a fallback or a
+Claude-only comparison. A profile uses the host's existing CLI login, which
+decides the account. Choosing it leaves the interactive session unchanged.
 Set a server default or assign a repository default and its provider
 allowlist. An explicit profile still has to satisfy that project's policy.
 To share model choices, select a parent profile and choose **Inherit** on
