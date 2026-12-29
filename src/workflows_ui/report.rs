@@ -119,6 +119,10 @@ fn alignment(f: &V) -> Option<String> {
         "strike" => "Struck · reviewer and auditor agree",
         "accepted" => "Raised by the auditor · reviewer agrees",
         "rejected" => "Withdrawn · reviewer and auditor agree",
+        _ if f["alignment"]["reviewer"]["stance"].is_null() => {
+            "Unresolved · the reviewer gave no valid position"
+        }
+        _ if f["alignment"]["auditor"].is_null() => "Unresolved · the auditor did not rule",
         _ => "Unresolved · reviewer and auditor disagree",
     };
     Some(if f["resolved_by"] == "user" {

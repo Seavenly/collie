@@ -468,6 +468,13 @@ fn dispute(f: &V) -> V {
             Some("rejected") => {
                 Some("Withdrawn · reviewer and auditor agree it is not a defect".to_owned())
             }
+            Some("open") if record["reviewer"]["stance"].is_null() => {
+                Some("Unresolved · the reviewer gave no valid position".to_owned())
+            }
+            Some("open") if record["auditor"].is_null() => Some(
+                "Unresolved · the auditor did not rule on the defence. The defence is below."
+                    .to_owned(),
+            ),
             Some("open") => Some(
                 "Unresolved · reviewer and auditor disagree. Both positions are below.".to_owned(),
             ),
@@ -790,6 +797,33 @@ mod tests {
                 .unwrap()
                 .contains("`a.rs:9` **[important]** caller")
         );
+    }
+
+    #[test]
+    fn an_unanswered_dispute_says_which_agent_gave_no_position() {
+        let open = |reviewer: V, auditor: V| {
+            dispute(
+                &json!({"group":"contested","alignment":{"outcome":"open","resolved":false,
+                "reviewer":reviewer,"auditor":auditor}}),
+            )
+        };
+        let silent = open(json!({"stance":null,"evidence":null}), V::Null);
+        assert_eq!(
+            silent["status"],
+            "Unresolved · the reviewer gave no valid position"
+        );
+        assert_eq!(silent["positions"], json!([]));
+        let unruled = open(
+            json!({"stance":"defend","evidence":"Still reachable at a.rs:4"}),
+            V::Null,
+        );
+        assert!(
+            unruled["status"]
+                .as_str()
+                .unwrap()
+                .starts_with("Unresolved · the auditor did not rule")
+        );
+        assert_eq!(unruled["positions"][0]["name"], "Reviewer defence");
     }
 
     fn aligned(outcome: &str, resolved: bool) -> V {

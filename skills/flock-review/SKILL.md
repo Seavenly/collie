@@ -30,13 +30,14 @@ The reviewer and auditor align disputed findings themselves. Report
 agreed outcomes as settled and only open disputes, with both positions,
 as needing the user. The reviewer moves a finding cited off the changed
 lines onto its changed line, or confirms it concerns unchanged code. A
-draft posts the latter in the review body. It is not a gap. Worker
+draft posts the latter in the review body. It is not a gap. A dispute
+without a valid agent position stays open and needs the user. Worker
 coverage notes and unavailable optional steps never make a review
-incomplete. Mention them without calling them
-gaps. Separate unverified ledger entries from established regressions.
-Report open overview claims. A claim marked not rechecked has had no
-second check. Keep page observations local. Editing a Quick finding's text, tier or
-evidence makes its audit stale. Restore the audited content, exclude the
-finding or propose a new review before including it in a draft.
-A request to prepare a draft leaves posting to the user in Collie.
-Never overwrite an existing review or submit findings automatically.
+incomplete. Mention them without calling them gaps. Separate unverified
+ledger entries from established regressions. Report open overview
+claims. A claim marked not rechecked has had no second check. Keep page
+observations local. Editing a Quick finding's text, tier or evidence
+makes its audit stale. Restore the audited content, exclude the finding
+or propose a new review before including it in a draft. A request to
+prepare a draft leaves posting to the user in Collie. Never overwrite an
+existing review or submit findings automatically.

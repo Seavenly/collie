@@ -172,6 +172,10 @@ def fake_provider(tool, home, pins):
         assert pending and all(n["state"] != "reverted" for n in pending)
         result["annotations"] = [dict(id=n["id"], verdict="supported", evidence="The claim now matches the diff.",
                                       finding="") for n in pending]
+        # Like a real verifier, also judge claims nobody disputed. The
+        # server ignores these instead of failing the recheck.
+        result["annotations"] += [dict(id=n["id"], verdict="wrong", evidence="Recheck everything.", finding="")
+                                  for n in job["data"]["annotations"] if n not in pending]
     elif role == "auditor":
         result["summary"] = "The access branch now accepts anonymous callers and rejects valid sessions."
         result["verdicts"] = [dict(id=f["id"], action="strike" if f["id"] == "access" else "keep",
