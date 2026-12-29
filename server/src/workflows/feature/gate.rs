@@ -3,6 +3,35 @@
 use super::*;
 use regex::Regex;
 
+const OXFMT: &str = "oxfmt --no-error-on-unmatched-pattern -- {files}";
+
+// Read the pinned configuration as data. Never execute repository scripts
+// during preview, infer a package download, or replace an explicit choice.
+pub(super) fn suggest_formatter(repo: &Path, base: &str, gate: &mut V) -> Result<()> {
+    if !gate["normalizeCmds"].is_null() {
+        return Ok(());
+    }
+    let names = git::read(
+        repo,
+        &[
+            "ls-tree",
+            "--name-only",
+            base,
+            "--",
+            ".oxfmtrc.json",
+            "lint-staged.config.mjs",
+        ],
+    )?;
+    if names.lines().count() == 2
+        && git::read(repo, &["show", &format!("{base}:lint-staged.config.mjs")])?
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == "oxfmt")
+    {
+        gate["normalizeCmds"] = json!([OXFMT]);
+    }
+    Ok(())
+}
+
 fn commands(v: &V) -> Result<Vec<String>> {
     let values = match v {
         V::Null => vec![],
@@ -229,7 +258,11 @@ fn record(run: &mut Run, label: &str, tree: &str, cwd: &Path, cmd: &str) -> Resu
     item["tree"] = json!(tree);
     item["at"] = json!(now());
     item["slice"] = run["slice"].clone();
-    item["head"] = run["head"].clone();
+    item["head"] = if run["pendingCommit"].is_object() {
+        json!(git::revision(&run.tree(), "HEAD")?)
+    } else {
+        run["head"].clone()
+    };
     increment(&mut run["runStats"]["gateRuns"]);
     push(&mut run["ledger"], item.clone());
     run.save()?;
@@ -290,7 +323,22 @@ pub(super) fn normalized(run: &mut Run, stage: &Path) -> Result<String> {
         .collect::<Vec<_>>();
     if !files.is_empty() {
         for template in commands(&run["gate"]["normalizeCmds"])? {
-            let r = record(run, "normalize", &tree, stage, &expand(&template, &files)?)?;
+            let mut cmd = expand(&template, &files)?;
+            if template == OXFMT {
+                // The exported candidate intentionally has no node_modules.
+                // Resolve only the installation in the controller's worktree.
+                let bin = wt.join("node_modules/.bin/oxfmt");
+                ensure!(
+                    bin.is_file(),
+                    "Missing worktree oxfmt. Check the approved dependency install."
+                );
+                cmd = cmd.replacen(
+                    "oxfmt",
+                    &format!("'{}'", bin.display().to_string().replace('\'', "'\\''")),
+                    1,
+                );
+            }
+            let r = record(run, "normalize", &tree, stage, &cmd)?;
             result(&r)?;
             tree = git::candidate(run, stage)?;
         }
@@ -466,12 +514,18 @@ fn red(run: &mut Run, spec: &V, tree: &str, handoff: &V) -> Result<()> {
 }
 
 pub(super) fn check_slice(run: &mut Run, spec: &V, tree: &str, handoff: &V) -> Result<()> {
-    let wt = run.tree();
     let head = text(run, "head")?.to_owned();
     let id = text(spec, "id")?;
     git::clean(run)?;
     red(run, spec, tree, handoff)?;
     git::switch(run, tree)?;
+    green(run, id, &head, tree, spec["verificationMode"] == "verify")
+}
+
+// The focused tests and suite must pass on the exact index we will accept.
+// A landed commit can be checked in place without moving HEAD back.
+pub(super) fn green(run: &mut Run, id: &str, head: &str, tree: &str, verify: bool) -> Result<()> {
+    let wt = run.tree();
     for entry in array(&run["red"][id]["commands"]).to_vec() {
         let cwd = wt
             .join(entry[0].as_str().context("Missing package")?)
@@ -487,7 +541,7 @@ pub(super) fn check_slice(run: &mut Run, spec: &V, tree: &str, handoff: &V) -> R
         git::verify_index(&wt, &head, tree, &run["gate"])?;
         result(&r)?;
     }
-    for cmd in checks(&run["gate"], spec["verificationMode"] == "verify")? {
+    for cmd in checks(&run["gate"], verify)? {
         let r = record(run, "slice", tree, &wt, &cmd)?;
         git::verify_index(&wt, &head, tree, &run["gate"])?;
         result(&r)?;

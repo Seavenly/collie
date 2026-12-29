@@ -266,6 +266,45 @@ fi"""
     assert len(restored["commits"]) == 1 and restored["runStats"]["builderAttempts"] == 2
     print("PASS Resume revalidates previously pending commits and routes hook failures to repair")
 
+    install(pre, "echo changed > answer.txt; git add answer.txt")
+    unexpected = wait(launch(), "failed")
+    assert unexpected["pendingCommit"] and not unexpected.get("commits")
+    assert "Unexpected commit edit" in unexpected["error"]
+    print("PASS successful hook cannot smuggle a code change into the verified tree")
+
+    # Simulate an older review repair that landed, then failed revalidation.
+    install(pre, 'if test -f notes.md; then echo "  Explained the answer." > notes.md; git add notes.md; fi')
+    check = 'python3 test_answer.py && (! test -f notes.md || ! grep -q "^  " notes.md || test -f "$HOME/allow-format")'
+    pending = wait(launch("repair", gate=dict(gate, suiteCmd=check), verify=["python3 test_answer.py"]), "failed")
+    assert pending["stage"] == "review" and pending["pendingCommit"]
+    landed = git("rev-parse", "HEAD", cwd=pending["worktree"])
+    assert pending["ledger"][-1]["exit"] != 0 and pending["ledger"][-1]["head"] == landed
+    (home / "allow-format").touch()
+    api("feature_resume", id=pending["id"], revision=pending["revision"])
+    recovered = wait(pending["id"])
+    commit = recovered["commits"][-1]
+    assert recovered["audit"]["clean"] and len(recovered["commits"]) == 2
+    assert commit["sha"] == landed and commit["originalTree"] == pending["pendingCommit"]["tree"]
+    assert commit["tree"] == git("rev-parse", "HEAD^{tree}", cwd=pending["worktree"])
+    assert any(r["label"] == "slice" and r["tree"] == commit["tree"] and r["exit"] == 0 for r in recovered["ledger"])
+    print("PASS Resume verifies the formatted review repair without another commit")
+
+    pre.unlink()
+    (repo / ".oxfmtrc.json").write_text("{}")
+    (repo / "lint-staged.config.mjs").write_text('export default {"*.md": "oxfmt"}')
+    (repo / ".gitignore").write_text("node_modules/\n")
+    git("add", ".")
+    git("commit", "-qm", "Configure formatting")
+    assert preview(gate=dict(gate, normalizeCmds=[]))["gate"]["normalizeCmds"] == []
+    prepare = 'mkdir -p node_modules/.bin && cp "$HOME/fixture-format" node_modules/.bin/oxfmt'
+    install(home / "fixture-format", 'if test -f notes.md; then echo "  Explained the answer." > notes.md; fi')
+    install(pre, 'if test -f notes.md; then grep -q "^  " notes.md || exit 1; fi')
+    formatted = wait(launch("repair", gate=dict(gate, install=prepare), verify=["python3 test_answer.py"]))
+    assert formatted["gate"]["normalizeCmds"] and formatted["audit"]["clean"]
+    assert any(r["label"] == "normalize" and "notes.md" in r["command"] for r in formatted["ledger"])
+    assert "originalTree" not in formatted["commits"][-1]
+    print("PASS pinned oxfmt preview formats before verification and respects explicit opt-out")
+
 
 def restart_checks():
     # A short in-flight check can finish, but no planner should start until relaunch.

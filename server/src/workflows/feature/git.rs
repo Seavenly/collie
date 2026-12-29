@@ -419,6 +419,45 @@ pub(super) fn commit(
     run.save()?;
     finish_commit(run, verified)
 }
+// Older approvals may lack a formatter. Permit only whitespace at the
+// margins of existing Markdown lines in files already changed by this slice.
+// Never infer safety from a passing suite or a whitespace-insensitive diff
+// of arbitrary code. Read blobs directly, without textconv or external diff.
+fn check_markdown_format(wt: &Path, parent: &str, before: &str, after: &str) -> Result<()> {
+    let paths = changed(wt, parent, before)?;
+    ensure!(
+        changed(wt, parent, after)? == paths,
+        "Commit changed the approved file list"
+    );
+    let delta = changed(wt, before, after)?;
+    ensure!(!delta.is_empty(), "Unknown commit tree change");
+    for path in delta {
+        ensure!(
+            paths.contains(&path) && path.ends_with(".md"),
+            "Unexpected commit edit in {path}"
+        );
+        let blob = |tree: &str| -> Result<String> {
+            let entry = read(wt, &["ls-tree", tree, "--", &path])?;
+            ensure!(
+                entry.starts_with("100644 blob "),
+                "Unexpected file mode in {path}"
+            );
+            let data = read(wt, &["cat-file", "blob", &format!("{tree}:{path}")])?;
+            ensure!(!data.contains('\0'), "Binary Markdown file");
+            Ok(data
+                .split('\n')
+                .map(|s| s.trim_matches([' ', '\t']))
+                .collect::<Vec<_>>()
+                .join("\n"))
+        };
+        ensure!(
+            blob(before)? == blob(after)?,
+            "Commit changed Markdown content in {path}"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
     let wt = run.tree();
     identity(run)?;
@@ -452,12 +491,31 @@ pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
     let head = revision(&wt, "HEAD")?;
     ensure!(
         read(&wt, &["show", "-s", "--format=%P", &head])? == parent
-            && tree_id(&wt, &head)? == tree
             && read(&wt, &["show", "-s", "--format=%s", &head])? == text(&p, "title")?,
         "Commit does not match the approved tree or message. Inspect the worktree."
     );
     identity(run)?;
-    verify_index(&wt, &head, tree, &run["gate"])?;
+    let actual = tree_id(&wt, &head)?;
+    verify_index(&wt, &head, &actual, &run["gate"])?;
+    if actual != tree {
+        let id = text(&p, "slice")?;
+        ensure!(
+            p["verified"] == true
+                && run["head"] == parent
+                && run["slice"] == id
+                && run["gateTree"] == tree
+                && run["attempts"][id]["candidate"] == tree
+                && run["attempts"][id]["parent"] == parent,
+            "Commit no longer matches the verified slice"
+        );
+        check_markdown_format(&wt, parent, tree, &actual)
+            .context("Commit differs from the approved tree. Inspect the worktree")?;
+        run.active()?;
+        gate::green(run, id, &head, &actual, true)?;
+        verify_index(&wt, &head, &actual, &run["gate"])?;
+        p["originalTree"] = p["tree"].clone();
+        p["tree"] = json!(actual);
+    }
     p["sha"] = json!(head);
     p["at"] = json!(now());
     let slice = text(&p, "slice")?.to_owned();
