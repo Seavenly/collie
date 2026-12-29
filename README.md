@@ -3233,6 +3233,25 @@ the full suite separately to run both. Read every proposed command.
 Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.
+
+Feature and Epic candidate checks share one verification slot per host
+state directory. Waiting for it does not consume the command timeout.
+Collie defaults `VITEST_MAX_WORKERS` and `NODE_TEST_CONCURRENCY` to three
+unless already set. Builders and reviewers can still work concurrently.
+
+Use suite and static commands for repeatable checks of repository content.
+Collie runs the baseline and can reuse a validated pass within the same
+run and review cycle when the Git tree, command and approved gate match.
+Use `--verify` for checks that depend on external state or commit identity.
+These checks run fresh. A possible timeout or resource failure in a suite
+or static check gets one retry on the same tree. Two such failures stop
+the run for inspection. Resume can recheck the saved candidate.
+The check ledger records the original entry index in `reusedFrom` or
+`retryOf` (zero-based). A failed, cancelled or interrupted Feature has a
+**Partial report** step with recorded commits and unfinished work. For
+older failures, open **Run error** to see the report from saved evidence.
+This report does not grant approval or register a review.
+
 In a live Collie Chat, send a standalone message such as `Resume DEV-1001`,
 `Retry baseline for DEV-1001` or `Resume DEV-1001 and DEV-1002`. You can
 dictate the message. Chat acts on Send and delivers the message to the agent.

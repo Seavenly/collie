@@ -438,7 +438,8 @@ Diff:
     };
     let outcome = serde_json::to_string_pretty(&run["outcome"])?;
     run["report"] = json!(format!(
-        "{summary}\n\n## Recorded outcome\n\n```json\n{outcome}\n```\n"
+        "{summary}\n{}\n## Recorded outcome\n\n```json\n{outcome}\n```\n",
+        verification_summary(run)
     ));
     run["notes"] = json!(format!(
         "# Feature journal\n\n```json\n{}\n```\n",
@@ -448,4 +449,91 @@ Diff:
         }))?
     ));
     run.stage("register")
+}
+
+// A failure may precede setup or leave a pending commit. Use only saved
+// evidence, never Git, a provider, or the successful registration path.
+pub(in crate::workflows) fn partial_report(run: &V) -> String {
+    use std::fmt::Write;
+    let mut report = format!(
+        "# Partial feature report - {}\n\n{}\n\nStopped during {}. This report does not certify the final tree.\n\n{}\n",
+        run["state"].as_str().unwrap_or_default(),
+        run["goal"].as_str().unwrap_or_default(),
+        run["stage"].as_str().unwrap_or_default(),
+        run["error"].as_str().unwrap_or_default()
+    );
+    report.push_str("\n## Unfinished\n\n");
+    if run["baseline"] != true {
+        report.push_str("- Baseline has not passed.\n");
+    }
+    if run["pendingCommit"].is_object() {
+        report.push_str("- Pending commit needs reconciliation before continuing.\n");
+    }
+    for spec in array(&run["plannedSlices"])
+        .iter()
+        .chain(array(&run["review"]["repairs"]))
+        .chain(array(&run["final"]["repairs"]))
+    {
+        let id = spec["id"].as_str().unwrap_or_default();
+        if run["completed"][id].is_null() {
+            let _ = writeln!(
+                report,
+                "- {id} - {}",
+                spec["title"].as_str().unwrap_or_default()
+            );
+        }
+    }
+    if run["stage"] == "register" {
+        report
+            .push_str("- Review handoff is incomplete. Check registration and delivery history.\n");
+    } else {
+        report.push_str("- Final verification and review handoff are incomplete.\n");
+    }
+    report.push_str("\n## Recorded commits\n\n");
+    if array(&run["commits"]).is_empty() {
+        report.push_str("No confirmed commits.\n");
+    }
+    for commit in array(&run["commits"]) {
+        let _ = writeln!(
+            report,
+            "- {} - {} - {}",
+            if commit["verified"] == true {
+                "Verified"
+            } else {
+                "Unverified"
+            },
+            commit["sha"].as_str().unwrap_or_default(),
+            commit["title"].as_str().unwrap_or_default()
+        );
+    }
+    report.push_str(&verification_summary(run));
+    report
+}
+
+pub(super) fn save_partial(run: &mut Run) {
+    let report = partial_report(run);
+    let file = run
+        .dir()
+        .join("out")
+        .join(format!("partial-{}.md", run["revision"]));
+    // A disk error must not hide the original error or prevent saving the run.
+    run["partialReportPath"] = if save_file(&file, &report).is_ok() {
+        json!(file)
+    } else {
+        V::Null
+    };
+    run["partialReport"] = json!(report);
+}
+
+fn verification_summary(run: &V) -> String {
+    let ledger = array(&run["ledger"]);
+    let reused = ledger
+        .iter()
+        .filter(|v| v["reusedFrom"].is_number())
+        .count();
+    let retries = ledger.iter().filter(|v| v["retryOf"].is_number()).count();
+    format!(
+        "\n## Verification history\n\n{} commands executed, {reused} results reused, {retries} retries for possible timing or resource issues. See individual checks for evidence.\n",
+        ledger.len() - reused
+    )
 }

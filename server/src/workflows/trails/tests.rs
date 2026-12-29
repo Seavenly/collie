@@ -309,3 +309,33 @@ fn live_batches_are_parallel_and_do_not_advance_mutation_revisions() -> Result<(
     assert_ne!(query(&mut c, &q)?["cursor"], q["since"]);
     Ok(())
 }
+
+#[test]
+fn historic_feature_failure_renders_partial_evidence_without_rewriting_the_run() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut r = json!({"id":"feature-old", "goal":"Restore selection", "stage":"report",
+        "baseline":true,"state":"failed","error":"Check failed: test timed out",
+        "commits":[{"sha":"abc","title":"First change","verified":true}],
+        "plannedSlices":[{"id":"s2","title":"Keep scroll position"}]});
+    persist(&mut c, &mut r, Change::Start)?;
+    let evidence = query(
+        &mut c,
+        &json!({"action":"trails_evidence","id":"feature-old","key":"report"}),
+    )?;
+    let report = label(&evidence["text"]);
+    for expected in [
+        "Partial feature report",
+        "test timed out",
+        "Verified - abc",
+        "Keep scroll position",
+    ] {
+        assert!(report.contains(expected), "{report}");
+    }
+    let raw: String = c.query_row(
+        "SELECT body FROM feature_runs WHERE id='feature-old'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(serde_json::from_str::<V>(&raw)?, r);
+    Ok(())
+}

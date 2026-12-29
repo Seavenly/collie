@@ -1,4 +1,5 @@
 """Exercise Trails Feature via authenticated HTTP, real Git and disposable adapters."""
+import fcntl
 import json
 from pathlib import Path
 import shutil
@@ -459,6 +460,67 @@ def restart_checks():
     assert not (home / "stray-check").exists()
 
 
+def reliability_checks():
+    # Only the baseline and changed tree should run. Verification still runs at final.
+    suite = 'echo suite >> "$HOME/count" && python3 test_answer.py'
+    verify = 'echo verify >> "$HOME/verified"'
+    static = 'test "$NODE_TEST_CONCURRENCY" = 3 && test "$VITEST_MAX_WORKERS" = 3'
+    run = wait(launch(gate=dict(gate, suiteCmd=suite, staticCmds=[static]), verify=[verify]))
+    calls = (home / "count").read_text().splitlines()
+    assert len(calls) == 2, calls
+    assert len((home / "verified").read_text().splitlines()) == 2
+    reused = [r for r in run["ledger"] if r.get("reusedFrom") is not None]
+    assert [r["command"] for r in reused] == [static, suite]
+    for item in reused:
+        source = run["ledger"][item["reusedFrom"]]
+        assert source["tree"] == item["tree"] and source["head"] != item["head"]
+        assert item["label"] == "final" and item["durationMs"] == 0
+    print("PASS same-tree suite reuse and fresh external verification")
+
+    transient = ('if grep -q 42 answer.txt && ! test -e "$HOME/once"; then touch "$HOME/once"; '
+                 'echo "Error: Test timed out in 30000ms."; exit 1; fi; python3 test_answer.py')
+    run = wait(launch(gate=dict(gate, suiteCmd=transient)))
+    checks = [r for r in run["ledger"] if r["label"] == "slice"]
+    assert [r["exit"] for r in checks] == [1, 0] and checks[0]["tree"] == checks[1]["tree"]
+    assert run["ledger"][checks[1]["retryOf"]] == checks[0]
+    assert run["attempts"]["s1"]["number"] == 1 and run["agentApproved"]
+    print("PASS transient failure retries the check without another builder")
+
+    persistent = 'if grep -q 42 answer.txt && ! test -e "$HOME/recovered"; then echo "Error: Test timed out in 30000ms."; exit 1; fi'
+    run = wait(launch(gate=dict(gate, suiteCmd=persistent)), "failed")
+    assert len([r for r in run["ledger"] if r["label"] == "slice"]) == 2
+    assert run["attempts"]["s1"]["number"] == 1 and not run["agentApproved"]
+    assert run["recheck"] == "s1" and not run.get("commits")
+    partial = Path(run["partialReportPath"])
+    assert "Return 42" in partial.read_text()
+    (home / "recovered").touch()
+    api("feature_resume", id=run["id"], revision=run["revision"])
+    recovered = wait(run["id"])
+    assert recovered["attempts"]["s1"]["number"] == 1 and recovered["agentApproved"]
+    assert partial.is_file() and not recovered.get("partialReport")
+    print("PASS repeated timeouts stop and resume the same candidate")
+
+    external = 'if grep -q 42 answer.txt; then echo "ENOTEMPTY: directory not empty"; exit 1; fi'
+    run = wait(launch(verify=[external]), "failed")
+    assert run["stage"] == "report" and not run.get("localReviewId") and not run["agentApproved"]
+    assert len([r for r in run["ledger"] if r["command"] == external]) == 2
+    report = api("trails_evidence", id=run["id"], key="report")["text"]
+    assert report == Path(run["partialReportPath"]).read_text()
+    assert "ENOTEMPTY" in report and run["commits"][0]["sha"] in report and "Unfinished" in report
+    print("PASS failed final verification keeps partial evidence without registration")
+
+    exclusive = 'mkdir "$HOME/slot" || exit 1; sleep 1; rmdir "$HOME/slot"'
+    # Force both runs to reach the same checkpoint before releasing the slot.
+    with (state / "verification.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        keys = [launch(gated=True, gate=dict(gate, suiteCmd=exclusive)) for _ in range(2)]
+        until(lambda: all(api("feature_inspect", id=k).get("checking") == "baseline" for k in keys))
+        assert not (home / "slot").exists()
+    for key in keys:
+        wait(key, "waiting")
+    print("PASS concurrent baselines share the host check slot")
+
+
 def exercise():
     revision = None
     for name, primary, auditor in [("Work", "codex", "codex"), ("Personal", "claude", "claude"),
@@ -469,6 +531,8 @@ def exercise():
                        allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--checks-only" in sys.argv:
+        return reliability_checks()
     if "--chat-resume-only" in sys.argv:
         return chat_resume_checks()
     if "--handoff-only" in sys.argv:

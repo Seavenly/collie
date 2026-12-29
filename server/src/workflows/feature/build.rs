@@ -316,6 +316,7 @@ pub(super) fn batch(run: &mut Run, items: &[V]) -> Result<()> {
                 }
                 Err(e) => {
                     if e.is::<shutdown::Paused>()
+                        || run["recheck"] == id
                         || run["failureKind"] == "provider"
                         || run["pendingCommit"].is_object()
                     {
