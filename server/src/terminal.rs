@@ -9,6 +9,7 @@ mod patch;
 mod pins;
 pub(crate) use pins::line as title_line;
 mod session;
+mod inspect;
 mod tasks;
 pub(crate) mod workflow_gate;
 use crate::{database, host, publish, rex};
@@ -116,6 +117,8 @@ enum Action {
     ReportDir,
     /// Build a review link for a pull request or local patch
     ReportPatchLink(patch::Patch),
+    /// Read the entity named by a host-qualified Collie URL as JSON
+    Inspect { reference: String },
     /// Describe a session by ID, unique prefix or conversation ID
     Session {
         reference: String,
@@ -422,6 +425,11 @@ async fn execute(action: Action) -> Result<()> {
         } => {
             let result = crate::launch::resume::deferred::cli(&mut db, &conversation, cancel)?;
             println!("{result}");
+            return Ok(());
+        }
+        Action::Inspect { reference } => {
+            let result = inspect::read(&root, &mut db, &reference).await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }
         Action::Session { reference, json } => {

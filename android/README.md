@@ -298,9 +298,9 @@ command palette offers **Open last terminal link** for the focused
 terminal. Use **Copy link address** for file paths on Rex.
 Link to `http://collie.localhost/report` in a terminal message to open the
 report attached to that terminal. To refer to a specific report across
-terminals, use its portable `collie://report/…` address.
+terminals, use its portable `collie://<host>/report/…` address.
 Publish an HTML overview through HQ to read it on the phone. A copied
-`collie://report/…` link can open the published report from another Android app.
+`collie://<host>/report/…` link can open the published report from another Android app. Older `collie://report/…` links still work.
 Review links in a report open the focused patch. Tap the current filename
 at the bottom of a compact patch to jump to another changed file. Use Android
 Back or tap **Report** to return from a report-linked patch to the report.

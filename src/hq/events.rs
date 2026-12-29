@@ -43,6 +43,7 @@ async fn open(client: &Client) -> Result<(Socket, bool, bool, bool)> {
             .is_some_and(|h| h == SUBPROTOCOL),
         "Incompatible Collie Server version"
     );
+    client.topics.record_reference_host(response.headers());
     client.topics.trails.store(
         response
             .headers()

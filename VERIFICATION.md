@@ -858,6 +858,17 @@ It drives visible window coordinates through Rune's touch mapping at
 start at 110%, reset to 100%, and check scrolling and selection near the
 bottom edge. The proof uses the runtime without a physical touch panel.
 
+## Collie references
+
+Use the Chat and Trails proofs below. In `chat-references.png` check the
+wrapped link in a sent prompt and the named link in the reply. The live
+Chat fixtures tap a run link and return to the same task. In
+`trails-copy-reference.png`, check that the focused row differs from
+the open run and the header confirms the copy. The history fixture
+also verifies ambiguous hosts, step lookup on a previous page and
+reopening the copied step. The server workspace tests cover concurrent
+first publication, wrong-host rejection, agent lookup and decisions.
+
 ## Trails and built-in workflows
 
 In both Claude Code and Codex Chat, verify that `/trails` opens the

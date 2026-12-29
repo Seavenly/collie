@@ -1557,9 +1557,8 @@ back, on the page you were reading. The last report you left keeps its place on
 the page. A task you returned to its terminal opens on the terminal.
 Use **Copy report link** in the command palette to copy a portable address for
 the page you are reading. Nested HTML pages use
-`collie://report/<report-id>/<encoded-relative-path>`.
-Open the address from the linked conversation or from another app on
-macOS or Android to return to that page.
+`collie://<host>/report/<report-id>/<encoded-relative-path>`.
+Open the address in Collie to return to that page.
 Close **Alerts** or **Rex connection** to resume the same report page.
 The native WKWebView displays HTML, CSS, and images within the report's origin
 and path with JavaScript disabled. Use **Open local HTML** in the command
@@ -1584,14 +1583,39 @@ supported link on the current terminal screen, including in scrollback.
 Open a task report link from the linked agent terminal to read it within
 Review. Ordinary web links still open in the Browser in Flock.
 
-### Share a session
+### Share a Collie reference
 
-Use **Copy session reference** for an agent or **Copy session link** for a
-shell. Open the link inside Collie or paste it into Finder on another device
-connected to that server. Pick the matching task or shell. Resumable archived
-agents can also appear. A link carries IDs only and grants no access. Run the
-reference's HQ command on the originating server. These links work inside
-Collie and have no operating-system URL registration.
+Highlight a session in Flock or a run in Trails and press **Y**. Paste the
+link into Chat alongside your question. Click it in a sent message or an
+agent reply, or paste it into Finder and press **Enter**. A live agent opens
+in Flock. An archived agent opens for reading without restarting it.
+In the execution graph **Y** copies the focused step. The same key copies
+an epic in the Epic graph, a request in Activity, or a report in its viewer.
+Text fields keep normal typing. A decision option bound to Y takes priority.
+
+References use `collie://<host>/<type>/<id>`. Each server generates a
+four-character lowercase alphanumeric tag in its state directory
+(`reference-host`). Preserve that file when migrating the same server.
+The tag is independent of connection names and carries no credentials.
+Collie resolves links against connected servers and refuses ambiguous
+matches. A host tag grants no access. Legacy session and report links
+remain readable. Older hosts can still supply their original copy formats.
+
+| Type | Path after the host |
+| --- | --- |
+| Agent conversation | `agent/<full-agent-id>` |
+| Rex terminal | `terminal/<session-uuid>/<block-uuid>` |
+| Workflow | `trail/<run-id>` |
+| Recorded step | `trail/<run-id>/step/<encoded-step-key>` |
+| Decision or request | `decision/<question-id>` |
+| Epic | `epic/<issue-key>` |
+| Published report | `report/<report-id>[/<page>][#<section>]` |
+
+On the originating server, inspect a link with
+`collie-hq inspect 'collie://k7m2/agent/0f3c9a1e5b7d4c2a8e6f1b0d9c4a7e2f'`.
+Replace the example URL with the one you copied. The JSON includes
+`reference`, `type`, `data` and `related`. Follow a step reference for its
+evidence. The CLI reads local state and rejects another host’s tag.
 
 ### Inspect a remote terminal
 
@@ -2431,19 +2455,15 @@ pages from a remote Rex host don't open here.
 
 ### Session references
 
-To point another agent at a session, copy its reference: **Copy session
-reference** in the terminal's **Actions** or the command palette, or **Y** on
-its row in the sidebar. It copies the session's name and a command:
+Use **Copy session reference** in terminal **Actions** or the command
+palette, or press **Y** on an agent in the sidebar. See
+[Share a Collie reference](#share-a-collie-reference) for the link syntax.
 
-```text
-Collie session "Cache expiry"
-collie-hq session 0f3c9a1e5b7d4c2a8e6f1b0d9c4a7e2f
-```
-
-`collie-hq session` takes that ID, six or more of its first characters, or the
-Claude or Codex conversation ID, and prints the session's conversation and
-transcript, folder, Rex terminal, pull requests, links, epic, wait, where it
-stands, open requests and recent notes (`--json` for the same as data).
+The existing `collie-hq session` command accepts the full local ID, six
+or more leading characters, or the Claude or Codex conversation ID.
+It prints the session’s conversation and transcript, folder, Rex terminal,
+pull requests, links, epic, wait, standing, open requests and recent notes
+(`--json` for the same information as data).
 With the [Collie Server](#install-collie-server), you can also use
 `collie-server session` with the same arguments while the service is offline.
 If local transcripts disagree about the provider or original folder, the
@@ -3087,6 +3107,12 @@ Use the layers icon on a running workflow to jump to that exact execution.
 **Decision** opens the current question and its confirmation controls, even
 when you are inspecting a previous attempt. Select an Epic story, then
 choose **Open child feature** in Details. Back returns to the story.
+
+To share a run with an agent, highlight it in the run list and press **Y**.
+The [reference](#share-a-collie-reference) identifies that exact run on its
+host and leaves the open run and step in place. To share a specific step,
+focus it in the execution graph and press **Y**. Opening a step reference
+loads its history even if newer steps have filled the first page.
 
 Choose **New trail** to start a workflow on the selected host. Use the
 filter icon beside search to change hosts or narrow the list by workflow,

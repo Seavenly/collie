@@ -455,3 +455,17 @@ pub(crate) async fn revision(service: &Service, reader: Arc<database::Reader>) -
         Ok(format!("{:x}",hash.finalize()))
     }).await?
 }
+
+pub(crate) fn inspect(db: &rusqlite::Connection, key: &str) -> Result<Value> {
+    let agents = projection::rows(
+        db,
+        "SELECT id,agent_id,session,block,title,provider FROM agent_sessions WHERE archived_at IS NULL",
+        [],
+    )?;
+    let record = runs::records(&root()?, &agents)
+        .remove(key)
+        .context("Unknown epic")?;
+    Ok(
+        json!({"summary":record.summary,"stories":model::recorded(&record.data),"trail":record.data["flock"]}),
+    )
+}

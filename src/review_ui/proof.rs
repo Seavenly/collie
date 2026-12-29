@@ -13175,11 +13175,11 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         clipboard.text().is_some_and(|text| text.as_str()
-            == crate::command_ui::session_ref::text(&agent)),
+            == crate::command_ui::session_ref::text(&rt.state, &agent)),
         "Y on an agent row should copy its session reference, got {:?}",
         clipboard.text()
     );
-    println!("PASS Y on an agent row copies a session reference that collie-hq session expands");
+    println!("PASS Y on an agent row copies its session reference");
     Ok(())
 }
 

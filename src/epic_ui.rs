@@ -193,6 +193,9 @@ impl State {
         }
         self.epic.panels_open = false;
         if self.epic.open {
+            if let Some(key) = key {
+                self.choose_epic(key, tx);
+            }
             tx.focus(FOCUS, false);
             return;
         }
@@ -853,6 +856,17 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "n" => |s, tx| {
                 if let Some(key) = s.epic.model().and_then(|m| m.actions.first()).cloned() {
                     s.select_story(&key, tx);
+                }
+            },
+            "y" => |s, tx| {
+                if let (Some(worker), Some(key)) = (&s.epic.worker, s.epic.chosen.clone()) {
+                    let host = worker.server().to_owned();
+                    crate::command_ui::references::copy(
+                        s,
+                        tx,
+                        &host,
+                        collie_protocol::reference::Entity::Epic(&key),
+                    );
                 }
             },
             "g" => State::refresh_epic_evidence,

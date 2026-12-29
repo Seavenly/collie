@@ -68,7 +68,7 @@ pub async fn http(
             StatusCode::SERVICE_UNAVAILABLE
         })?;
     let headers = headers.clone();
-    tokio::task::spawn_blocking(move || {
+    let mut reply = tokio::task::spawn_blocking(move || {
         response(
             snapshot.bytes,
             &headers,
@@ -81,7 +81,13 @@ pub async fn http(
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Some(host) = &service.reference_host {
+        reply
+            .headers_mut()
+            .insert(collie_protocol::HOST_HEADER, host.clone());
+    }
+    Ok(reply)
 }
 
 pub fn error(status: StatusCode, message: &str) -> Response {

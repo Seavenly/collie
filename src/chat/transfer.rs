@@ -31,7 +31,7 @@ pub(super) fn opinion(s: &mut State, source: hq::Agent, excerpt: &str, tx: &mut 
         .map(|l| format!("> {l}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let reference = command_ui::session_ref::text(&source);
+    let reference = command_ui::session_ref::text(s, &source);
     s.chat_transfer = Some(Transfer {
         source: Some(source),
         body: format!(

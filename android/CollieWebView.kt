@@ -355,6 +355,13 @@ internal class CollieWebView(
                 val url = request.url
                 val current = scope ?: return true
                 if (!request.isForMainFrame) return !current.allows(url) || !current.interactive(url)
+                if (url.scheme == "collie" && current.publishedReport && request.hasGesture() &&
+                    !request.isRedirect && url.toString().toByteArray().size <= 4096 &&
+                    committedDocument?.let { showsDocument(it) && current.allows(Uri.parse(it)) } == true
+                ) {
+                    openReviewLink(url.toString())
+                    return true
+                }
                 if (current.interactive(url)) return true
                 if (!current.allows(url)) {
                     if (current.report == null && status == "loading" && request.isRedirect) {

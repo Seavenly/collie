@@ -49,6 +49,21 @@ fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx, linear: bool) ->
     }
     let t = &mut s.trails;
     let Some(focus) = t.focus() else { return false };
+    if matches!(&event.key,Key::Text(k) if k=="y") {
+        let Some(address) = &t.location.address else {
+            return false;
+        };
+        let host = address.host.clone();
+        let id = address.id.clone();
+        let step = focus.key.clone();
+        crate::command_ui::references::copy(
+            s,
+            tx,
+            &host,
+            collie_protocol::reference::Entity::Trail(&id, Some(step)),
+        );
+        return true;
+    }
     if event.key == Key::Enter {
         if !tx.key_repeat() {
             let key = focus.key.clone();

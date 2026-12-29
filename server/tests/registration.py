@@ -239,6 +239,7 @@ def handoffs(home):
         settings.write_text('{"agent_handoffs":true,"enabled":false,"decision_inbox":false}')
         response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
         assert response["hookEventName"] == "SessionStart"
+        assert "collie-hq inspect" in response["additionalContext"]
         assert "collie-hq workflow skill" in response["additionalContext"]
         for kind in ("review", "feature", "epic"):
             assert f"trail-{kind}" in response["additionalContext"]

@@ -1686,6 +1686,7 @@ impl Client {
                 "Unexpected Collie Server attention status {}",
                 response.status()
             );
+            self.topics.record_reference_host(response.headers());
             Ok(response.body_mut().read_json()?)
         })
     }

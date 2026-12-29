@@ -416,7 +416,11 @@ pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
     if s.show_review_diff(tx) {
         return;
     }
+    let report = s.html.task_binding().map(|b| b.id.clone());
     s.hide_report();
+    if report.is_some_and(|id| crate::chat::return_link(s, &id, tx)) {
+        return;
+    }
     #[cfg(target_os = "android")]
     if s.android.editing {
         return;
@@ -448,6 +452,13 @@ fn leave_page(s: &mut State, tx: &mut Tx, history_first: bool) {
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.html.open() || covered(s) {
         return false;
+    }
+    if s.html.task_binding().is_some()
+        && event.mods == Default::default()
+        && matches!(&event.key,rune::Key::Text(k) if k=="y")
+    {
+        copy_link(s, tx);
+        return true;
     }
     let system_back = crate::system_back::is_back(event);
     if s.html.in_review() && !system_back && s.focused_review_agent(tx).is_some() {
@@ -797,7 +808,13 @@ pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
                     .and_then(|_| bookmarked_section(current_page.as_deref()))
                     .and_then(|section| link.with_section(section))
                     .unwrap_or(link);
-                crate::command_ui::navigation::copy_and_announce(tx, link.address(), "Report link copied");
+                let address = crate::command_ui::references::url(
+                    s,
+                    collie::server_id::server_of(&report.binding.id),
+                    collie_protocol::reference::Entity::Report(link),
+                )
+                .unwrap_or_else(|| link.address());
+                crate::command_ui::navigation::copy_and_announce(tx, address, "Report link copied");
             }
         }
         Mode::Rex(page) => {
@@ -1054,7 +1071,21 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         .take()
         .expect("Queued report address");
     let link = ReportLink::parse(&address).expect("Validated report address");
-    let Some(binding) = reports::resolve_link(s, link.id) else {
+    let binding = if let Some(reference) = collie_protocol::reference::Reference::parse(&address) {
+        s.hq_worker
+            .as_ref()
+            .and_then(|w| w.reference_server(reference.host).ok())
+            .and_then(|server| {
+                let id = collie::server_id::qualify(server, link.id);
+                Some(Binding {
+                    target: reports::live_report_target(s, &id)?.clone(),
+                    id,
+                })
+            })
+    } else {
+        reports::resolve_link(s, link.id)
+    };
+    let Some(binding) = binding else {
         let message = if s.hq_expected() {
             "This report is unavailable in the current connection."
         } else {
@@ -1063,6 +1094,8 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         crate::command_ui::navigation::set_feedback(s, message.into(), tx);
         return true;
     };
+    crate::chat::remember_link(s, &binding.id);
+    crate::chat::remember(s);
     s.show_command(tx);
     s.compact_drawer = None;
     if !s.preview_terminal(&binding.target, tx) {
@@ -1708,6 +1741,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(link) = native::take_review_link()
         && let Mode::Task(report) = &s.html.mode
     {
+        if link.starts_with("collie://") {
+            if report.binding.current(s) {
+                crate::command_ui::references::open(s, &link, tx);
+            }
+            return true;
+        }
         let binding = report.binding.clone();
         let workspace = if s.html.in_review() {
             PatchWorkspace::Review

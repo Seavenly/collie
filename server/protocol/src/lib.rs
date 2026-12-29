@@ -85,3 +85,7 @@ mod tests {
         assert_eq!(attention_revision("\"gzip-zzz\""), None);
     }
 }
+
+pub mod reference;
+pub mod report_link;
+pub const HOST_HEADER: &str = "collie-reference-host";

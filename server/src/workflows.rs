@@ -570,6 +570,21 @@ fn seal(c: &Connection, draft: &mut V, pin: &V, expires: i64) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn inspect_reference(
+    root: &Path,
+    id: &str,
+    step: Option<&str>,
+    evidence: bool,
+) -> Result<V> {
+    let mut c = db(root)?;
+    let request = if evidence {
+        json!({"action":"trails_evidence","id":id,"key":step})
+    } else {
+        json!({"action":"trails_inspect","id":id,"step":step})
+    };
+    trails::query(&mut c, &request)
+}
+
 fn command(root: &Path, mut q: V) -> Result<V> {
     let mut c = db(root)?;
     ensure!(within_depth(&q, 32), "Request exceeds nesting limit");

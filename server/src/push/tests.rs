@@ -60,6 +60,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
     };
     let auth = "Bearer test";
     let service = Service {
+        reference_host: None,
         default_space: Default::default(),
         root: Arc::new(root.path().to_owned()),
         github: Default::default(),

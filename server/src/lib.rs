@@ -46,6 +46,7 @@ use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 struct Service {
+    reference_host: Option<HeaderValue>,
     default_space: Arc<std::sync::OnceLock<String>>,
     root: Arc<PathBuf>,
     github: Arc<review::feed::Poller>,
@@ -77,6 +78,10 @@ pub fn router(root: PathBuf) -> Result<Router> {
     let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))?;
     authorization.set_sensitive(true);
     let service = Service {
+        reference_host: host::reference_id(&root)
+            .map_err(|e| eprintln!("Cannot load Collie reference host: {e:#}"))
+            .ok()
+            .and_then(|id| id.parse().ok()),
         default_space: Default::default(),
         github: Arc::new(review::feed::Poller::restore(&root)),
         root: Arc::new(root.clone()),

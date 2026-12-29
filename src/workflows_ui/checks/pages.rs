@@ -1,6 +1,6 @@
 use super::*;
 use crate::proof::{focused, screenshot, step, tap, visible_controls, wait};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
 pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &str) -> Result<()> {
@@ -12,11 +12,46 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
             .as_ref()
             .is_some_and(|t| t.run.id == "history-139")
     })?;
+    let worker = rt.state.hq_worker.as_ref().context("Missing host")?;
+    let host = worker.reference_host("").context("Missing host ID")?;
+    let duplicate = collie::hq::Worker::combine(
+        vec![
+            ("one".into(), worker.clone()),
+            ("two".into(), worker.clone()),
+        ],
+        "one",
+    )?;
+    ensure!(
+        duplicate.reference_server(&host).is_err(),
+        "Ambiguous reference resolved to one host"
+    );
     tap(rt, "trail-runs")?;
     let older = "trail-page--true";
     let newer = "trail-page--false";
     visible_controls(rt, &[older])?;
     screenshot(rt, &dir.join("trails-long-list.png"))?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(rt, "trails-query")?;
+    for _ in 0..2 {
+        rt.key(rune::Key::Down.into());
+        step(rt);
+    }
+    rt.key(rune::Key::Text("y".into()).into());
+    step(rt);
+    let reference = clipboard.text().context("Missing trail reference")?;
+    ensure!(
+        reference.as_str() == format!("collie://{host}/trail/history-138")
+            && focused(rt, "trail-run-history-138")
+            && rt
+                .state
+                .trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.id == "history-139"),
+        "Copying the focused run changed selection or copied the wrong reference"
+    );
+    screenshot(rt, &dir.join("trails-copy-reference.png"))?;
     crate::trails_ui::verify_history_anchor(rt)?;
     rt.set_viewport((1100., 780.), 1.);
     for _ in 0..16 {
@@ -105,6 +140,34 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
         step(rt);
     }
     ensure!(focused(rt, "trail-graph"));
+    rt.key(rune::Key::Text("y".into()).into());
+    step(rt);
+    let url = clipboard.text().context("Missing step URL")?.to_string();
+    ensure!(
+        url.ends_with("/trail/history-139/step/step-75"),
+        "Wrong step reference {url}"
+    );
+    rt.update(|s, tx| crate::trails_ui::open(s, tx, "", Some("history-138")));
+    for _ in 0..6 {
+        step(rt);
+    }
+    tap(rt, "show-finder")?;
+    rt.paste(&url);
+    for _ in 0..6 {
+        step(rt);
+    }
+    visible_controls(rt, &["finder-reference"])?;
+    screenshot(rt, &dir.join("trails-finder-reference.png"))?;
+    rt.key(rune::Key::Enter.into());
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| {
+            t.run.id == "history-139" && t.nodes.last().is_some_and(|n| n.key == "step-75")
+        })
+    })?;
+    ensure!(crate::trails_ui::resume(&rt.state)["location"]["node"] == "step-75");
+    for _ in 0..12 {
+        step(rt);
+    }
     screenshot(rt, &dir.join("trails-older-steps.png"))?;
     crate::proof::laptop_scale(rt, true);
     rt.set_viewport((256., 360.), 1.);

@@ -131,6 +131,13 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
                            "VALUES(?,'complete',1,1,0,?,'[]')", (replacement["id"], json.dumps(replacement)))
                 db.execute("INSERT INTO trail_nodes(run,key,body) VALUES('history-139','step-139',?)",
                            (json.dumps(dict(node, title="Replacement step")),))
+            host = (secondary / "reference-host").read_text()
+            reference = f"collie://{host}/trail/history-139"
+            def inspect(url):
+                return json.loads(subprocess.check_output([server, "inspect", url],
+                    env=dict(env, COLLIE_HQ_STATE=str(secondary))))
+            assert inspect(reference)["data"]["run"]["target"] == "Check workspace 139"
+            assert inspect(reference + "/step/step-1")["data"]["step"]["title"] == "Verify change 1"
             pages = dict(ui, COLLIE_HQ_URL=second_url, COLLIE_HQ_TOKEN_FILE=str(secondary / "token"),
                          COLLIE_FLOCK_PROOF=json.dumps(dict(pages=True, replacement=url)))
             subprocess.run([client, "--proof", artifacts], cwd=root, env=pages, timeout=60, check=True)

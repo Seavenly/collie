@@ -65,7 +65,20 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .context("Unknown trail")?;
-    let before = q["before"].as_i64().unwrap_or(i64::MAX);
+    // A shared step may be older than the latest page. Include it as the newest
+    // row on a stable page, returning the cursor for normal page navigation.
+    let anchor = q["step"]
+        .as_str()
+        .map(|key| {
+            c.query_row(
+                "SELECT seq+1 FROM trail_nodes WHERE run=? AND key=?",
+                params![id, key],
+                |r| r.get::<_, i64>(0),
+            )
+            .context("Unknown trail step")
+        })
+        .transpose()?;
+    let before = anchor.or_else(|| q["before"].as_i64()).unwrap_or(i64::MAX);
     let cursor = format!("{stream}:{id}:{before}:{version}");
     if q["since"] == cursor {
         return Ok(json!({"id":id,"cursor":cursor,"unchanged":true}));
@@ -90,7 +103,9 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
     let mut rows = statement.query(params![id, before, PAGE + 1])?;
     let (mut events, next) = page(&mut rows, true)?;
     events.reverse();
-    Ok(json!({"id":id,"run":run,"events":events,"next":next,"cursor":cursor,"legacy":legacy}))
+    Ok(
+        json!({"id":id,"run":run,"events":events,"anchor":anchor,"next":next,"cursor":cursor,"legacy":legacy}),
+    )
 }
 
 fn page(rows: &mut rusqlite::Rows<'_>, events: bool) -> Result<(Vec<V>, Option<i64>)> {

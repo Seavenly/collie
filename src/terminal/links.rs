@@ -42,7 +42,10 @@ impl Visit {
 
     pub(crate) fn can_open(&self, s: &State) -> bool {
         can_open_on_client(s, self.terminal.target(), &self.link)
-            && (self.link.is_session() || self.link.opens_outside() || context_menu::can_preview(s, &self.terminal))
+            && (self.link.is_reference()
+                || self.link.is_session()
+                || self.link.opens_outside()
+                || context_menu::can_preview(s, &self.terminal))
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -122,9 +125,19 @@ pub(crate) fn chat_text(run: &str) -> Vec<rune_kit::TextLink> {
         .collect()
 }
 
+pub(crate) fn reference_text(run: &str) -> Vec<rune_kit::TextLink> {
+    collie::terminal_screen::prose_links(run)
+        .into_iter()
+        .filter(|(_, link)| link.is_reference())
+        .map(|(range, link)| rune_kit::TextLink::new(range, link.url))
+        .collect()
+}
+
 /// Chat renders the same links as a terminal. Carry the selected visit through
 /// the normal report, localhost, session and remote-file checks.
 pub(crate) fn open_chat(s: &mut State, url: &str, tx: &mut Tx) {
+    if (crate::chat::visible(s) || crate::chat::archive_visible(s))
+        && crate::command_ui::references::open(s, url, tx) { return; }
     let Some(target) = s.snapshot.selected.clone().filter(|_| crate::chat::visible(s)) else { return };
     if !crate::chat::ready(s) && input_target(s).is_none() {
         navigation::set_feedback(s, "Reconnect to open this link.".into(), tx);
@@ -163,6 +176,9 @@ pub(super) fn open_default(
     if !can_open_on_client(s, terminal.target(), link) || !current_link(s, terminal) {
         return false;
     }
+    if crate::command_ui::references::open(s, &link.url, tx) {
+        return true;
+    }
     if link.is_session() {
         crate::command_ui::finder::open_session(s, &link.url, tx);
         return true;
@@ -200,6 +216,9 @@ pub(super) fn open_default(
 /// Open a link outside Collie: a web page in the system browser, and a file, which the
 /// browser opener refuses, in its default app, so a page that needs scripts can run them.
 pub(crate) fn open_outside(link: &WebLink, tx: &mut Tx) -> Result<(), String> {
+    if link.is_reference() {
+        return Err("Open this reference in Collie.".into());
+    }
     if cfg!(target_os = "android") && link.is_file() {
         return Err(REMOTE_FILE.into());
     }

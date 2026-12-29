@@ -50,6 +50,19 @@ fn when(stamp: &Value) -> Result<Value> {
 }
 
 pub(super) fn show(root: &Path, db: &mut Connection, reference: &str, raw: bool) -> Result<()> {
+    let info = inspect(root, db, reference)?;
+    println!(
+        "{}",
+        if raw {
+            serde_json::to_string_pretty(&info)?
+        } else {
+            markdown(&info)
+        }
+    );
+    Ok(())
+}
+
+pub(super) fn inspect(root: &Path, db: &mut Connection, reference: &str) -> Result<Value> {
     let tx = db.transaction()?;
     let mut info = resolve(&tx, reference)?;
     let agent = info["id"].as_str().unwrap().to_owned();
@@ -134,15 +147,7 @@ pub(super) fn show(root: &Path, db: &mut Connection, reference: &str, raw: bool)
     info["transcripts"] = serde_json::to_value(
         transcript::lookup::find(text(&info["conversation"])).unwrap_or_default(),
     )?;
-    println!(
-        "{}",
-        if raw {
-            serde_json::to_string_pretty(&info)?
-        } else {
-            markdown(&info)
-        }
-    );
-    Ok(())
+    Ok(info)
 }
 
 fn text(value: &Value) -> &str {

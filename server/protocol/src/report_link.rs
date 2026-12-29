@@ -74,6 +74,11 @@ impl<'a> ReportLink<'a> {
         }
         let suffix = address
             .strip_prefix(PREFIX)
+            .or_else(|| {
+                let (host, path) = address.strip_prefix("collie://")?.split_once('/')?;
+                crate::reference::valid_host(host).then_some(())?;
+                path.strip_prefix("report/")
+            })
             .or_else(|| address.strip_prefix(LEGACY_PREFIX))?;
         let (location, section) = suffix
             .split_once('#')

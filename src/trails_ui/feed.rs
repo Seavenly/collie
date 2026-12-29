@@ -482,6 +482,7 @@ impl Trails {
                     "action":"trails_inspect",
                     "id":a.id,
                     "before":self.location.pages.last(),
+                    "step":if self.location.locate_step {self.location.node.as_deref()} else {None},
                     "since":self.trace.as_ref().and_then(|t|t.cursor.as_ref())
                 })
             } else {
@@ -522,7 +523,15 @@ impl Trails {
         {
             tx.scroll_center_in_instant("trail-graph", self.reveal_key(&node.key));
         }
+        self.location.locate_step = false;
+        if let Some(anchor) = v["anchor"].as_i64() {
+            self.location.pages.push(anchor);
+        }
+        let reveal = self.trace.is_none() && self.location.node.is_some();
         self.replace_trace(trace);
+        if reveal {
+            self.reveal(tx);
+        }
         true
     }
 

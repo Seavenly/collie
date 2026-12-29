@@ -2,7 +2,8 @@ package android.net
 
 import java.net.URI
 
-class Uri private constructor(private val parsed: URI) {
+class Uri private constructor(private val parsed: URI) : Comparable<Uri> {
+    override fun compareTo(other: Uri): Int = toString().compareTo(other.toString())
     val scheme: String? get() = parsed.scheme
     val host: String? get() = parsed.host
     val port: Int get() = parsed.port

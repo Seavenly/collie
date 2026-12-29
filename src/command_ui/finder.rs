@@ -786,6 +786,25 @@ fn query_changed(s: &mut State, tx: &mut Tx) {
     }
 }
 
+fn reference(finder: &Finder) -> Option<&str> {
+    let url = finder.query.text.split_whitespace().last()?;
+    collie_protocol::reference::Reference::parse(url)?;
+    Some(url)
+}
+
+fn open_reference(s: &mut State, tx: &mut Tx) {
+    if let Some(url) = s
+        .command
+        .finder
+        .as_ref()
+        .and_then(reference)
+        .map(str::to_owned)
+    {
+        cancel(s, tx);
+        super::references::open(s, &url, tx);
+    }
+}
+
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let key = if event.mods.ctrl && !event.mods.alt && !event.mods.logo && !event.mods.shift {
         match event.key {
@@ -801,6 +820,10 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(finder) = &s.command.finder else {
         return false;
     };
+    if key == PickerKey::Enter && reference(finder).is_some() {
+        open_reference(s, tx);
+        return true;
+    }
     if matches!(key, PickerKey::Enter | PickerKey::RepeatEnter) && finder.archive_search.pending() {
         if key == PickerKey::Enter {
             s.command
@@ -949,8 +972,11 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
         Some(Entry::Archived(..)) => "Resume",
         _ => "Open",
     };
-    let try_commands = options.is_empty() && can_search_commands(s, finder);
-    let footer = if try_commands {
+    let reference = reference(finder);
+    let try_commands = reference.is_none() && options.is_empty() && can_search_commands(s, finder);
+    let footer = if reference.is_some() {
+        "Return Open     Esc Close".to_owned()
+    } else if try_commands {
         "Return Search commands     Esc Close".to_owned()
     } else if options.is_empty() {
         "Esc Close".to_owned()
@@ -964,7 +990,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
     let short = touch && bounds[3] < 235.0;
     let show_filters = bounds[3] >= if touch { 180.0 } else { 235.0 }
         && (finder.scope != Scope::All || catalog.all().any(|tab| tab.group.is_some()));
-    let count = if missing {
+    let count = if reference.is_some() {
+        "Collie reference".to_owned()
+    } else if missing {
         "Selected task no longer matches".to_owned()
     } else if finder.archive_search.pending() {
         "Searching archive…".to_owned()
@@ -985,7 +1013,21 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
         viewport_height(options.len())
     };
     let mut results = col().w_full().px(7.0).py(6.0);
-    if try_commands {
+    if let Some(url) = reference {
+        results = results.child(
+            crate::ui::controls::search_result(true, row_height)
+                .key("finder-reference")
+                .label(format!("Open {url}"))
+                .on_press_tx(open_reference)
+                .preserve_focus_on_press(true)
+                .child(
+                    text("Open in Collie")
+                        .font(crate::ui::type_scale::result_title())
+                        .color(color(theme::TEXT))
+                        .truncate(),
+                ),
+        );
+    } else if try_commands {
         results = results.child(
             crate::ui::controls::search_result(true, row_height)
                 .key(TRY_COMMANDS)
@@ -1105,6 +1147,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
     .on_input_key(input_key);
     if let Some(index) = active {
         query = query.active_descendant(options[index].key());
+    } else if reference.is_some() {
+        query = query.active_descendant("finder-reference");
     } else if try_commands {
         query = query.active_descendant(TRY_COMMANDS);
     }

@@ -317,6 +317,26 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         c.entries[1].text = "### Upload recovery\n\n**Resume from the confirmed byte.** The *only change* lives in `src/worker/upload.rs`. Run `cargo test upload` to verify it.\n\n```rust\nfn resume(bytes: u64) -> u64 {\n    // Skip the saved prefix\n    bytes.max(0)\n}\n```\n\n```diff\n-let start = 0;\n+let start = confirmed;\n```\n\nSee the [recovery notes](https://example.com/recovery) for details.".into();
         tx.scroll_to_bottom_instant(LOG);
     });
+    let messages = rt.state.chat.as_ref().unwrap().entries.clone();
+    let trail = "collie://k7m2/trail/feature-7b5ab5cb-14f0-4340-afa6-607919d342bf";
+    let session = "collie://k7m2/agent/0f3c9a1e5b7d4c2a8e6f1b0d9c4a7e2f";
+    rt.update(move |s, tx| {
+        let chat = s.chat.as_mut().unwrap();
+        chat.entries[0].text = format!("Why did this run retry?\n{trail}");
+        chat.entries[1].text = format!(
+            "The first check timed out. See [the agent session]({session}) for the retry log."
+        );
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..6 {
+        step(&mut rt);
+    }
+    ensure!(
+        rt.find(trail).is_some() && rt.find(session).is_some(),
+        "References should link in both prompts and replies"
+    );
+    screenshot(&mut rt, &dir.join("chat-references.png"))?;
+    rt.update(move |s, _| s.chat.as_mut().unwrap().entries = messages);
     for appearance in crate::theme::Theme::ALL {
         rt.update(|s, tx| command_ui::CommandView::set_interface_theme(s, appearance, tx));
         for _ in 0..5 {
@@ -1835,6 +1855,31 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     wait(rt, |s| !s.trails.open && s.chat.is_some()).context("Return from Trails to Chat")?;
     ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
     ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
+    let host = rt
+        .state
+        .hq_worker
+        .as_ref()
+        .context("Chat host")?
+        .reference_host(collie::server_id::server_of(&target.session))
+        .context("Chat reference host")?;
+    let link = format!("collie://{host}/trail/fixture-123");
+    let prompt = link.clone();
+    rt.update(move |s, tx| {
+        let c = s.chat.as_mut().unwrap();
+        let mut entry = c.entries.last().unwrap().clone();
+        entry.kind = Kind::User;
+        entry.offset = c.end + 1;
+        entry.images = 0;
+        entry.text = format!("Check this run {prompt}");
+        c.entries.push(entry);
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..8 {step(rt);}
+    tap(rt,&link)?;
+    wait(rt,|s|s.trails.open && crate::trails_ui::resume(s)["location"]["address"]["id"]=="fixture-123")?;
+    crate::proof::android_back(rt);
+    wait(rt, |s| !s.trails.open && visible(s))?;
+    ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
     println!(

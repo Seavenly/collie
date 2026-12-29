@@ -22,6 +22,7 @@ use tokio::{
 
 #[derive(Clone)]
 pub struct Feed {
+    reference_host: Option<HeaderValue>,
     auth: HeaderValue,
     review: workspace::Observer,
     epic: workspace::Observer,
@@ -73,6 +74,7 @@ impl Feed {
         let (refresh, mut requests) = mpsc::channel(1);
         let updates = state.clone();
         let auth = service.authorization.clone();
+        let reference_host = service.reference_host.clone();
         let review = workspace::Observer::start(service.clone(), workspace::Observed::Review);
         let epic = workspace::Observer::start(service.clone(), workspace::Observed::Epic);
         let today = workspace::Observer::start(service.clone(), workspace::Observed::Today);
@@ -139,6 +141,7 @@ impl Feed {
             }
         });
         Self {
+            reference_host,
             auth,
             epic,
             review,
@@ -165,9 +168,15 @@ pub async fn upgrade(
     if ws.selected_protocol().is_none() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let reference_host = feed.reference_host.clone();
     let mut response = ws.on_upgrade(move |socket| async move {
         let _ = stream(socket, feed).await;
     });
+    if let Some(host) = reference_host {
+        response
+            .headers_mut()
+            .insert(collie_protocol::HOST_HEADER, host);
+    }
     response.headers_mut().insert(
         collie_protocol::WORKSPACES_HEADER,
         HeaderValue::from_static(collie_protocol::WORKSPACES_VERSION),
