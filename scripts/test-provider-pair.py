@@ -114,10 +114,13 @@ supports_websockets = false
                stdout=subprocess.PIPE, stderr=errors) as process:
         api = AppServer(process)
         api.initialize()
-        hooks = api.hooks(cwd)
-        assert hooks and all(hook["source"] == "sessionFlags" for hook in hooks)
+        # A machine can add its own managed hooks (source "system"); those are its policy, so
+        # the fixture checks and trusts only the hooks it passed as session flags.
+        own = lambda hooks: [hook for hook in hooks if hook["source"] == "sessionFlags"]
+        hooks = own(api.hooks(cwd))
+        assert hooks
         api.trust(hooks)
-        assert all(hook["trustStatus"] == "trusted" for hook in api.hooks(cwd))
+        assert all(hook["trustStatus"] == "trusted" for hook in own(api.hooks(cwd)))
 
 
 def run(binary, captures, root):

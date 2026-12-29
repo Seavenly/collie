@@ -119,14 +119,9 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     open_sessions(rt)?;
     screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     let entries = rt.elements();
-    let claude_signal = format!("task-attention/{}", claude.target.block);
     ensure!(
-        entries.iter().any(|node| {
-            node.key.as_deref() == Some(&claude_signal)
-                && node.text.as_deref() == Some("New reply")
-                && node.visible[3] > 0.0
-        }),
-        "The Claude terminal should visibly show its own unread reply. Rex reports: {:?}, HQ closed requests: {:?}",
+        unread_reply(&entries, &claude.target.block),
+        "The Claude terminal should show its own unread reply under Done. Rex reports: {:?}, HQ closed requests: {:?}",
         crate::ui::terminal_for(&rt.state, &claude.target).map(|block| &block.statuses),
         rt.state.active_terminal_agent(&claude.target).map(|agent| &agent.closed_requests),
     );
@@ -156,16 +151,12 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     })
     .context("HQ did not record the finished Codex turn and closed approval")?;
     open_sessions(rt)?;
+    let entries = rt.elements();
     let signal = format!("task-attention/{}", codex.target.block);
-    let status = rt
-        .elements()
-        .into_iter()
-        .find(|node| node.key.as_deref() == Some(&signal))
-        .and_then(|node| node.text)
-        .context("Completed Codex sidebar state")?;
+    let status = entries.iter().find(|node| node.key.as_deref() == Some(&signal)).and_then(|node| node.text.clone());
     ensure!(
-        status == "New reply",
-        "The completed Codex approval left the sidebar asking for input: {status}"
+        unread_reply(&entries, &codex.target.block),
+        "The completed Codex approval left the sidebar asking for input: {status:?}"
     );
     screenshot(rt, &dir.join("codex-after-approval.png"))?;
     if fixture.compact {
@@ -353,4 +344,17 @@ fn answer(
         );
     }
     Ok(())
+}
+
+/// A task with an unread reply sits under Done with no line repeating it; its row's description
+/// still says so.
+fn unread_reply(entries: &[rune::ElementInfo], block: &str) -> bool {
+    let row = format!("block/{block}");
+    let line = format!("task-attention/{block}");
+    entries.iter().any(|node| {
+        node.key.as_deref() == Some(&row)
+            // The desktop row says it in its help, a touch card in its label.
+            && [&node.label, &node.help].into_iter().flatten().any(|text| text.contains(", New reply"))
+            && node.visible[3] > 0.0
+    }) && !entries.iter().any(|node| node.key.as_deref() == Some(&line) && node.visible[3] > 0.0)
 }

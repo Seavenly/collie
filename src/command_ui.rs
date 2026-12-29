@@ -1127,6 +1127,10 @@ impl Tab<'_> {
         }
         match self.group {
             Some(Group::Settled) => "Idle",
+            // What the Done heading says, for a row read on its own.
+            Some(Group::Done) if self.agent.is_some_and(|a| a.phase == hq::AgentPhase::Done) => {
+                "New reply"
+            }
             Some(group) => group.name(),
             None => self.block.activity(),
         }
@@ -1318,7 +1322,8 @@ impl<'a> Catalog<'a> {
                 } else if background == Some(hq::BackgroundPhase::Idle) {
                     (Some(Group::Waiting), "Background idle")
                 } else if phase == hq::AgentPhase::Done {
-                    (Some(Group::Done), "New reply")
+                    // Done already means an unread reply, so the row has no line saying so.
+                    (Some(Group::Done), "")
                 } else {
                     // Rex keeps a terminal "done" after its reply has been read. HQ
                     // knows whether it has: a tracked agent is Done only while its
