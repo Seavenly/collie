@@ -109,28 +109,79 @@ fn stage_group<'a>(cols: &[Column<'a>]) -> Option<(&'a Node, usize, Bounds)> {
     Some((stage, span, Bounds::stack(lanes, true)))
 }
 
-struct Layout<'a> {
+struct Band<'a> {
+    start: usize,
     bounds: Bounds,
     headings: Vec<Option<(&'a Node, usize, Bounds)>>,
 }
 
-fn layout<'a>(cols: &[Column<'a>]) -> Layout<'a> {
-    let mut headings = Vec::with_capacity(cols.len());
-    let mut total = Bounds::stack(1, false);
-    for (i, col) in cols.iter().enumerate() {
-        let group = stage_group(&cols[i..]);
-        headings.push(group);
-        let local = group.map_or_else(
-            || Bounds::stack(col.workers.len(), false),
-            |(_, _, bounds)| bounds,
-        );
-        total.above = total.above.max(local.above);
-        total.below = total.below.max(local.below);
+// Pack complete stages where possible. A wide stage can continue on the
+// next row, but a recorded parallel batch always occupies one column.
+fn bands<'a>(cols: &[Column<'a>], capacity: usize) -> Vec<Band<'a>> {
+    let mut rows = Vec::new();
+    let mut i = 0;
+    let mut continuation = None;
+    while i < cols.len() {
+        let mut band = Band {
+            start: i,
+            bounds: Bounds::stack(1, false),
+            headings: vec![],
+        };
+        while i < cols.len() && band.headings.len() < capacity {
+            let remaining = capacity - band.headings.len();
+            let group = continuation
+                .take()
+                .or_else(|| stage_group(&cols[i..]).map(|(s, n, _)| (s, n)));
+            let (span, heading, local) = if let Some((stage, n)) = group {
+                if n > remaining && (n <= capacity || remaining == 1) && !band.headings.is_empty() {
+                    break;
+                }
+                let span = n.min(remaining);
+                if span < n {
+                    continuation = Some((stage, n - span));
+                }
+                let lanes = cols[i..i + span]
+                    .iter()
+                    .map(|c| c.workers.len())
+                    .max()
+                    .unwrap_or(1);
+                let local = Bounds::stack(lanes, true);
+                (span, Some((stage, span, local)), local)
+            } else {
+                (1, None, Bounds::stack(cols[i].workers.len(), false))
+            };
+            band.headings.push(heading);
+            band.headings.resize(band.headings.len() + span - 1, None);
+            band.bounds.above = band.bounds.above.max(local.above);
+            band.bounds.below = band.bounds.below.max(local.below);
+            i += span;
+        }
+        rows.push(band);
     }
-    Layout {
-        bounds: total,
-        headings,
-    }
+    rows
+}
+
+const ROW_GAP: f32 = 40.;
+// Route through the empty gutter between rows and around both card edges.
+fn turn(shape: Shape, [x, y]: [f32; 2], [left, next]: [f32; 2], mid: f32) -> Shape {
+    let r = 12.;
+    let path = Path::new()
+        .move_to([x, y])
+        .cubic_to([x + r, y], [x + r, y], [x + r, y + r])
+        .line_to([x + r, mid - r])
+        .cubic_to([x + r, mid], [x + r, mid], [x, mid])
+        .line_to([left, mid])
+        .cubic_to([left - r, mid], [left - r, mid], [left - r, mid + r])
+        .line_to([left - r, next - r])
+        .cubic_to([left - r, next], [left - r, next], [left, next]);
+    let tone = color(theme::MUTED).alpha(0.75);
+    let arrow = Path::new()
+        .move_to([left - 5., next - 4.])
+        .line_to([left, next])
+        .line_to([left - 5., next + 4.]);
+    shape
+        .stroke_path(&path, 1.8, LineCap::Round, tone)
+        .stroke_path(&arrow, 1.8, LineCap::Round, tone)
 }
 
 fn curve(shape: Shape, a: [f32; 2], b: [f32; 2], tone: rune::Color) -> Shape {
@@ -280,173 +331,181 @@ pub(super) fn margin(viewport: f32) -> f32 {
     (stride - card) / 2.
 }
 
-// On resize the prior pixel offset can bisect both edge columns, even
-// when the selected card is fully visible. Keep the closest whole set of
-// columns containing the selection. Direct pans are never quantized.
-fn aligned_offset(viewport: f32, count: usize, selected: usize, offset: f32) -> f32 {
-    let (stride, _) = spacing(viewport, count);
-    let slots = (viewport / stride).round().max(1.) as usize;
-    let first = (selected + 1).saturating_sub(slots);
-    let last = selected.min(count.saturating_sub(slots));
-    // In a two-column map, keep the next group beside the selected one.
-    // The last group still has its predecessor for context.
-    if slots == 2 {
-        return last as f32 * stride;
-    }
-    (offset / stride).round().clamp(first as f32, last as f32) * stride
-}
-
-pub(super) fn align(t: &Trails, key: &str, tx: &mut Tx) {
-    let Some(trace) = &t.trace else { return };
-    let cols = columns(&trace.nodes, &t.location.folded);
-    if let Some(i) = cols.iter().position(|col| {
-        col.stage.is_some_and(|s| s.key == key) || col.workers.iter().any(|n| n.key == key)
-    }) {
-        tx.scroll_to_x(
-            "trail-graph",
-            aligned_offset(t.map_size[0], cols.len(), i, t.location.pan_x.get()),
-        );
-    }
-}
-
-pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> (El, bool) {
+pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
     let cols = columns(&trace.nodes, &t.location.folded);
     let parents: BTreeSet<_> = trace.nodes.iter().map(|n| n.parent.as_str()).collect();
     let [vw, vh] = t.map_size;
-    // Keep whole groups in view on common widths. Never squeeze the fork
-    // to fit a long run: scroll to the next set of columns instead.
-    let (stride, card_width) = spacing(vw, cols.len());
+    let width = vw.max(MAP_MIN);
+    let (stride, card_width) = spacing(width, cols.len());
     let gap = stride - card_width;
-    let span = cols.len() as f32 * stride;
-    let width = vw.max(span);
-    let layout = layout(&cols);
-    let height = vh.max(layout.bounds.height() + 2. * MARGIN);
-    let center = layout.bounds.route(height);
+    let capacity = (width / stride).round().max(1.) as usize;
+    let rows = bands(&cols, capacity);
+    let used = rows.iter().map(|row| row.bounds.height()).sum::<f32>()
+        + rows.len().saturating_sub(1) as f32 * ROW_GAP;
+    let height = vh.max(used + 2. * MARGIN);
+    let mut top = (height - used) * 0.5;
     let mut shape = terrain(width, height);
     let focus = t.focus().map(|f| &f.key);
-    let mut previous = None;
     let mut cards = vec![];
-    for (i, c) in cols.iter().enumerate() {
-        let x = (width - span) * 0.5 + i as f32 * stride + gap * 0.5;
-        let left = [x - gap * 0.5 + if i == 0 { 8. } else { 0. }, center];
-        let right = [
-            x + card_width + gap * 0.5 - if i + 1 == cols.len() { 8. } else { 0. },
-            center,
-        ];
-        if let Some((stage, span, local)) = layout.headings[i] {
-            let header_y = center - local.above;
-            shape = shape.rounded_rect(
-                [
-                    x - gap * 0.5 + 8.,
-                    header_y,
-                    span as f32 * stride - 16.,
-                    local.height(),
-                ],
-                8.,
-                color(theme::MUTED).alpha(0.055),
-            );
-            let header = card(
-                t,
-                stage,
-                stride - 16.,
-                Placement::Heading,
-                touch,
-                focus == Some(&stage.key),
-            );
-            cards.push(if span == 1 {
-                header.absolute(x - gap * 0.5 + 8., header_y)
-            } else {
-                row()
-                    .key(format!("trail-stage-{}", stage.key))
-                    .size(span as f32 * stride - 16., CARD_HEIGHT)
-                    .absolute(x - gap * 0.5 + 8., header_y)
-                    .child(header.sticky_left(8.))
-            });
-        }
-        if c.workers.len() > 1 {
-            let done = c
-                .workers
-                .iter()
-                .filter(|n| {
-                    !matches!(
-                        n.state.as_str(),
-                        "queued" | "running" | "waiting" | "planned"
-                    )
-                })
-                .count();
-            let count_y = center - Bounds::stack(c.workers.len(), false).above + 7.;
-            cards.push(
-                label(format!("{done} of {} finished", c.workers.len()))
-                    .key(format!("trail-count-{}", c.workers[0].key))
-                    .absolute(x + 8., count_y),
-            );
-        }
-        let single;
-        let group = if c.workers.is_empty() {
-            single = [c.stage.expect("empty columns represent stages")];
-            &single[..]
+    let mut tail = None;
+    for band in &rows {
+        let center = if rows.len() == 1 {
+            band.bounds.route(height)
         } else {
-            &c.workers[..]
+            top + band.bounds.above
         };
-        let parallel = group.len() > 1;
-        for (j, n) in group.iter().enumerate() {
-            let y = center + (j as f32 - (group.len() - 1) as f32 * 0.5) * PITCH;
-            let selected = focus == Some(&n.key);
-            let tone = color(if selected {
-                theme::ACCENT
-            } else {
-                ink(&n.state)
-            })
-            .alpha(if selected { 1. } else { 0.72 });
-            let start = if parallel {
-                left
-            } else {
-                previous.unwrap_or(left)
-            };
-            shape = curve(shape, start, [x, y], tone);
-            let pending = matches!(
-                n.state.as_str(),
-                "running" | "waiting" | "queued" | "planned"
-            );
-            let end = [x + card_width, y];
-            if parallel || i + 1 == cols.len() || cols[i + 1].workers.len() > 1 {
-                shape = curve(
-                    shape,
-                    end,
-                    right,
-                    if pending { color(theme::BORDER) } else { tone },
-                );
-                previous = Some(right);
-            } else {
-                previous = Some(end);
+        let origin = if rows.len() == 1 {
+            (width - cols.len() as f32 * stride) * 0.5
+        } else {
+            0.
+        };
+        let mut previous = None;
+        for (slot, heading) in band.headings.iter().enumerate() {
+            let i = band.start + slot;
+            let c = &cols[i];
+            let last = slot + 1 == band.headings.len();
+            let x = origin + slot as f32 * stride + gap * 0.5;
+            let left = [x - gap * 0.5 + if slot == 0 { 18. } else { 0. }, center];
+            let right = [
+                x + card_width + gap * 0.5 - if last { 18. } else { 0. },
+                center,
+            ];
+            if slot == 0
+                && let Some(end) = tail.take()
+            {
+                shape = turn(shape, end, left, top - ROW_GAP / 2.);
             }
-            cards.push(
-                card(
-                    t,
-                    n,
-                    card_width,
-                    if parents.contains(n.key.as_str()) {
-                        Placement::Foldable
+            if last {
+                tail = Some(right);
+            }
+            if let Some((stage, span, local)) = *heading {
+                let header_y = center - local.above;
+                shape = shape.rounded_rect(
+                    [
+                        x - gap * 0.5 + 8.,
+                        header_y,
+                        span as f32 * stride - 16.,
+                        local.height(),
+                    ],
+                    8.,
+                    color(theme::MUTED).alpha(0.055),
+                );
+                if c.stage.is_none() {
+                    cards.push(
+                        label(format!("{} · continued", step_title(stage)))
+                            .w(stride - 40.)
+                            .truncate()
+                            .absolute(x, header_y + 24.),
+                    );
+                } else {
+                    let header = card(
+                        t,
+                        stage,
+                        stride - 16.,
+                        Placement::Heading,
+                        touch,
+                        focus == Some(&stage.key),
+                    );
+                    cards.push(if span == 1 {
+                        header.absolute(x - gap * 0.5 + 8., header_y)
                     } else {
-                        Placement::Step
-                    },
-                    touch,
-                    selected,
-                )
-                .absolute(x, y - CARD_HEIGHT / 2.),
-            );
+                        row()
+                            .key(format!("trail-stage-{}", stage.key))
+                            .size(span as f32 * stride - 16., CARD_HEIGHT)
+                            .absolute(x - gap * 0.5 + 8., header_y)
+                            .child(header.sticky_left(8.))
+                    });
+                }
+            }
+            if c.workers.len() > 1 {
+                let done = c
+                    .workers
+                    .iter()
+                    .filter(|n| {
+                        !matches!(
+                            n.state.as_str(),
+                            "queued" | "running" | "waiting" | "planned"
+                        )
+                    })
+                    .count();
+                let count_y = center - Bounds::stack(c.workers.len(), false).above + 7.;
+                cards.push(
+                    label(format!("{done} of {} finished", c.workers.len()))
+                        .key(format!("trail-count-{}", c.workers[0].key))
+                        .absolute(x + 8., count_y),
+                );
+            }
+            let single;
+            let group = if c.workers.is_empty() {
+                single = [c.stage.expect("empty columns represent stages")];
+                &single[..]
+            } else {
+                &c.workers[..]
+            };
+            let parallel = group.len() > 1;
+            for (j, n) in group.iter().enumerate() {
+                let y = center + (j as f32 - (group.len() - 1) as f32 * 0.5) * PITCH;
+                let selected = focus == Some(&n.key);
+                let tone = color(if selected {
+                    theme::ACCENT
+                } else {
+                    ink(&n.state)
+                })
+                .alpha(if selected { 1. } else { 0.72 });
+                let start = if parallel {
+                    left
+                } else {
+                    previous.unwrap_or(left)
+                };
+                shape = curve(shape, start, [x, y], tone);
+                let pending = matches!(
+                    n.state.as_str(),
+                    "running" | "waiting" | "queued" | "planned"
+                );
+                let end = [x + card_width, y];
+                if parallel || last || cols[i + 1].workers.len() > 1 {
+                    shape = curve(
+                        shape,
+                        end,
+                        right,
+                        if pending { color(theme::BORDER) } else { tone },
+                    );
+                    previous = Some(right);
+                } else {
+                    previous = Some(end);
+                }
+                cards.push(
+                    card(
+                        t,
+                        n,
+                        card_width,
+                        if parents.contains(n.key.as_str()) {
+                            Placement::Foldable
+                        } else {
+                            Placement::Step
+                        },
+                        touch,
+                        selected,
+                    )
+                    .absolute(x, y - CARD_HEIGHT / 2.),
+                );
+            }
+            if i == 0 || parallel {
+                shape = shape.rounded_rect(
+                    [left[0] - 4., center - 4., 8., 8.],
+                    4.,
+                    color(theme::MUTED),
+                );
+            }
+            if i + 1 == cols.len() || parallel {
+                shape = shape.rounded_rect(
+                    [right[0] - 4., center - 4., 8., 8.],
+                    4.,
+                    color(theme::MUTED),
+                );
+            }
         }
-        if i == 0 || parallel {
-            shape =
-                shape.rounded_rect([left[0] - 4., center - 4., 8., 8.], 4., color(theme::MUTED));
-        }
-        if i + 1 == cols.len() || parallel {
-            shape = shape.rounded_rect(
-                [right[0] - 4., center - 4., 8., 8.],
-                4.,
-                color(theme::MUTED),
-            );
-        }
+        top += band.bounds.height() + ROW_GAP;
     }
     let map = col()
         .key("trail-canvas")
@@ -460,7 +519,7 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> (El, bool) {
                 .a11y_hidden(),
         )
         .children(cards);
-    (map, height <= vh)
+    map
 }
 
 pub(super) fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
@@ -539,7 +598,7 @@ mod tests {
         let cols = columns(&nodes, &BTreeSet::new());
         assert_eq!(cols[0].stage.unwrap().key, "review");
         assert_eq!(stage_group(&cols).unwrap().1, 5);
-        let layout = layout(&cols).bounds;
+        let layout = bands(&cols, cols.len())[0].bounds;
         assert_eq!(
             layout.height(),
             CARD_HEIGHT * 2. + PITCH + COUNT_SPACE + MARGIN
@@ -554,13 +613,30 @@ mod tests {
     }
 
     #[test]
-    fn resizing_frames_whole_columns_without_losing_the_selected_card() {
-        assert_eq!(aligned_offset(1038., 10, 1, 240.), 259.5);
-        assert_eq!(aligned_offset(1430., 10, 1, 240.), 286.);
-        assert_eq!(aligned_offset(526., 10, 9, 0.), 2104.);
-        assert_eq!(aligned_offset(527., 10, 1, 0.), 263.5);
-        assert_eq!(aligned_offset(700., 2, 1, 240.), 0.);
-        assert_eq!(aligned_offset(480., 10, 0, 240.), 0.);
+    fn wraps_at_stage_boundaries_and_keeps_parallel_work_together() {
+        let nodes = [
+            step("a", "", None),
+            step("one", "a", None),
+            step("two", "a", None),
+            step("b", "", None),
+            step("three", "b", Some(1)),
+            step("four", "b", Some(1)),
+            step("five", "b", None),
+            step("c", "", None),
+            step("six", "c", None),
+            step("seven", "c", None),
+            step("eight", "c", None),
+            step("nine", "c", None),
+        ];
+        let cols = columns(&nodes, &BTreeSet::new());
+        let rows = bands(&cols, 3);
+        assert_eq!(
+            rows.iter().map(|r| r.start).collect::<Vec<_>>(),
+            [0, 2, 4, 7]
+        );
+        assert_eq!(rows[1].bounds.height(), Bounds::stack(2, true).height());
+        assert_eq!(rows[3].headings[0].unwrap().0.key, "c");
+        assert_eq!(bands(&cols, 8).len(), 1);
     }
 
     #[test]
@@ -610,6 +686,6 @@ mod tests {
         assert_eq!(cols.len(), 2);
         assert!(cols.iter().all(|c| c.workers.is_empty()));
         assert_eq!(cols[1].stage.unwrap().key, "report");
-        assert_eq!(layout(&cols).bounds.height(), CARD_HEIGHT);
+        assert_eq!(bands(&cols, cols.len())[0].bounds.height(), CARD_HEIGHT);
     }
 }

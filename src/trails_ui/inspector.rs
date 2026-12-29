@@ -192,6 +192,19 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     };
     let r = &trace.run;
     let height = if touch { 44. } else { 32. };
+    if !r.original_review.is_empty() {
+        let host = a.host.clone();
+        let source = r.original_review.clone();
+        body = body.child(controls::settings_link(
+            "trail-original",
+            "Open original review",
+            "",
+            height,
+            move |s, tx| {
+                open_reference(s, tx, &host, &source, Some("report".into()));
+            },
+        ));
+    }
     let node = t.focus();
     if let Some(n) = node {
         body = body
@@ -235,6 +248,60 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                         |s, tx| report_action(s, tx, true),
                     )),
             );
+        }
+        if n.key == "report" && !r.report_history.is_empty() {
+            body = body
+                .child(divider())
+                .child(heading("Report history").key("trail-report-history"));
+            for attempt in &r.report_history {
+                let host = a.host.clone();
+                let id = attempt.id.clone();
+                let stamp = time::OffsetDateTime::from_unix_timestamp(attempt.created)
+                    .ok()
+                    .map(|utc| {
+                        let local = utc.to_offset(
+                            time::UtcOffset::local_offset_at(utc).unwrap_or(time::UtcOffset::UTC),
+                        );
+                        format!(
+                            "{} {:02} · {:02}:{:02}",
+                            &local.month().to_string()[..3],
+                            local.day(),
+                            local.hour(),
+                            local.minute()
+                        )
+                    })
+                    .unwrap_or_default();
+                let title = match attempt.state.as_str() {
+                    "complete" => "Updated report",
+                    "original" => "Original report",
+                    "running" => "Regenerating",
+                    other => labels::name(other),
+                };
+                let version = matches!(attempt.state.as_str(), "complete" | "original");
+                body = body.child(controls::settings_link(
+                    &format!("trail-history-{id}"),
+                    title,
+                    &stamp,
+                    height,
+                    move |s, tx| {
+                        if version {
+                            report_version(s, tx, &host, &id, false);
+                        } else {
+                            s.trails.select(
+                                Address {
+                                    host: host.clone(),
+                                    id: id.clone(),
+                                },
+                                true,
+                            );
+                            s.trails.pane(Pane::Execution, tx);
+                        }
+                    },
+                ));
+                if !attempt.error.is_empty() {
+                    body = body.child(label(&attempt.error).wrap_anywhere().selectable(true));
+                }
+            }
         }
         body = field(body, "Result", &n.summary);
         body = field(body, "Blocked by", &n.blocked_by.join(", "));

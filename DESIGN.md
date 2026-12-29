@@ -594,7 +594,14 @@ selected host until the user chooses All hosts. Reserve a full touch row
 for results on short screens. Remove group headings and trim toolbar
 padding before moving paging controls into the scrollable list.
 
-Read the execution map from left to right. Label stages above their steps.
+Keep report regeneration on the original review in Runs. Show progress,
+versions and failure details on its Report step. Keep the last successful
+report available during updates.
+
+Read each row of the execution map from left to right. Center short runs.
+Wrap long runs down the viewport, preferring stage boundaries. Connect each
+row to the left edge of the next through a clear gutter. Label stages above
+their steps and mark continuations without duplicating controls.
 Fork vertically only for workers in the same recorded batch under one parent.
 Bring paths together before the next group. Keep the contour backdrop quiet
 and use the active theme for cards, paths and selection. The map shows

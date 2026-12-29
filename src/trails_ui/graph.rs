@@ -177,7 +177,6 @@ fn tile(n: &Node, selected: bool, linear: bool) -> El {
 fn page(t: &mut Trails, older: bool, tx: &mut Tx) {
     tx.focus("trail-graph", tx.by_keys());
     tx.scroll_to_instant("trail-graph", 0., 0.);
-    t.location.pan_x.set(0.);
     t.location.panned.set(false);
     if older {
         t.location
@@ -416,13 +415,12 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
     }
     // A single-pane inspector unmounts the map. On return its dimensions
     // may be unchanged, so the resize callback alone cannot restore a pan.
-    let x = if linear { 0. } else { t.location.pan_x.get() };
     let y = t.location.execution.offset();
     let mut body = scroll("trail-graph")
         .on_mount(move |s: &mut State, tx| {
             let t = &s.trails;
             if t.paused {
-                tx.scroll_to_instant("trail-graph", x, y);
+                tx.scroll_to_instant("trail-graph", 0., y);
             } else if let Some(n) = t.focus() {
                 tx.scroll_center_unless_visible_in_instant("trail-graph", t.reveal_key(&n.key));
             }
@@ -434,12 +432,8 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
                 tx.live_only();
                 return;
             }
-            let resized = size[0] != t.map_size[0];
             t.map_size = size;
             if let Some(n) = t.focus() {
-                if resized && !linear {
-                    map::align(t, &n.key, tx);
-                }
                 tx.scroll_center_unless_visible_in_instant("trail-graph", t.reveal_key(&n.key));
             }
         })
@@ -449,15 +443,9 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
         .on_scroll_offset({
             let observe = t.location.execution.observe();
             let panned = t.location.panned.clone();
-            let x = t.location.pan_x.clone();
             move |pos| {
-                // A temporary list layout has no horizontal offset. Keep the
-                // previous map position for the return across the breakpoint.
-                if !linear {
-                    x.set(pos.offset[0]);
-                    if pos.source == rune::ScrollSource::Direct {
-                        panned.set(true);
-                    }
+                if !linear && pos.source == rune::ScrollSource::Direct {
+                    panned.set(true);
                 }
                 observe(pos);
             }
@@ -569,12 +557,7 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
                 body = body.child(line.child(tile(n, focus.is_some_and(|f| f.key == n.key), true)));
             }
         } else {
-            let (canvas, fits) = map::draw(t, trace, touch);
-            body = if fits {
-                body.scroll_x().scroll_x_wheel(true)
-            } else {
-                body.scroll_xy()
-            };
+            let canvas = map::draw(t, trace, touch);
             body = body.child(canvas);
         }
     } else if !t.location.pages.is_empty() {

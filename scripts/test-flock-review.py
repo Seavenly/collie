@@ -229,6 +229,11 @@ def fake_provider(tool, home, pins):
                 item("rules", "Which rules govern this review?", "AGENTS.md",
                      "The new file removes the rule.", "Review the policy separately from the guard."),
             ]
+            if (home / "repair-page").exists():
+                if job["data"].get("validation"):
+                    assert "No test" in job["data"]["validation"]
+                else:
+                    items[0]["why"] = "No test covers this."
             items[0]["ledger_ids"] = [e["id"] for e in entries]
             items[0]["figure"] = dict(html='<svg viewBox="0 0 300 40"><text x="8" y="24">Anonymous → Enter</text></svg>',
                                      caption="An anonymous caller reaches the protected page.")
@@ -568,11 +573,20 @@ def exercise(home, server, artifacts):
         # Neither planning nor running a regeneration may consult a live PR.
         (home / "gh").rename(home / "gh-disabled")
         plan = api("preview", regenerate=source)
-        assert plan.get("expected_calls") == 4 and set(plan["routes"]) == {"explainer", "verifier"}, plan
+        assert plan.get("expected_calls") == 5 and set(plan["routes"]) == {"explainer", "verifier"}, plan
         stale = api("preview", regenerate=source)
+        (home / "repair-page").touch()
         refreshed = launch(plan)
+        (home / "repair-page").unlink()
         assert refreshed["snapshot"]["digest"] == before["snapshot"]["digest"]
-        assert [s["lens"] for s in refreshed["steps"]] == ["walkthrough", "overview", "correction", "recheck"]
+        assert [s["lens"] for s in refreshed["steps"]] == ["walkthrough", "walkthrough", "overview", "correction", "recheck"]
+        assert refreshed["steps"][0]["pageRejected"] and refreshed["steps"][1]["state"] == "complete"
+        trace = api("trails_inspect", id=source, groupReports=True)
+        versions = trace["run"]["reportHistory"]
+        assert versions[0]["id"] == refreshed["id"] and versions[1]["state"] == "original"
+        assert api("trails_report", id=versions[1]["id"])["html"] == legacy["html"]
+        grouped = api("trails_list", groupReports=True)["runs"]
+        assert source in [r["id"] for r in grouped] and refreshed["id"] not in [r["id"] for r in grouped]
         assert "error" in api("start", **dict(stale, key=str(uuid.uuid4())))
         assert "error" in op("preview_draft", refreshed)
         assert "error" in api("preview", regenerate=refreshed["id"])
@@ -585,6 +599,9 @@ def exercise(home, server, artifacts):
         for run_id in (source, refreshed["id"]):
             assert api("trails_report", id=run_id)["html"] == current["html"]
         cancelled = api("start", **dict(api("preview", regenerate=source), key=str(uuid.uuid4())))
+        active = api("trails_list", groupReports=True, filter="active")["runs"]
+        assert [r["id"] for r in active] == [source] and active[0]["stage"] == "Regenerating report"
+        assert "error" in api("preview", regenerate=source)
         api("cancel", id=cancelled["id"])
         for _ in range(100):
             cancelled = api("inspect", id=cancelled["id"])
@@ -605,6 +622,10 @@ def exercise(home, server, artifacts):
         assert failed["state"] == "failed" and "Report step failed" in failed["error"], failed
         assert api("inspect", id=source)["revision"] == after["revision"]
         assert api("trails_report", id=source)["html"] == current["html"]
+        history = api("trails_inspect", id=source, groupReports=True, since=trace["cursor"])
+        assert [item["state"] for item in history["run"]["reportHistory"]] == ["failed","cancelled","complete","original"]
+        assert history["run"]["state"] == "complete"
+        assert any(n["key"]=="report" and n["state"]=="failed" for n in history["events"])
         uncorrected = op("report", launch(preview("quick", no_ledger=True)))
         assert not uncorrected["corrected"] and "Overview check · misleading" in uncorrected["html"]
         assert "Overview check · unresolved" in uncorrected["markdown"] and len(uncorrected["items"]) == 2
@@ -725,6 +746,8 @@ def exercise(home, server, artifacts):
         report = trail + "/report"
         assert report in inspect(trail)["related"]
         assert inspect(trail + "/step/report")["data"]["run"]["report"] == report
+        archived = inspect(f"collie://{host}/trail/{versions[1]['id']}/report")
+        assert archived["data"]["run"] == source and archived["related"] == [f"collie://{host}/trail/{source}"]
         saved = inspect(report)
         assert saved["related"] == [trail] and saved["type"] == "report"
         assert Path(saved["data"]["path"]).read_text() == api("trails_report", id=quick["id"])["html"]

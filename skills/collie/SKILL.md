@@ -171,7 +171,9 @@ always requires the user to confirm it in Collie.
 
 To refresh a finished Trails Review, direct the user to **Run actions →
 Regenerate report**. It uses retained evidence, keeps findings and audit
-intact and requires approval in Collie. Share the original trail report
+intact and requires approval in Collie. Check **Report history** on the
+original Trail for progress and failures. A failed update preserves the
+previous report. Share the original trail report
 link after completion. A past conversation export can be older.
 
 ## Run a Collie workflow

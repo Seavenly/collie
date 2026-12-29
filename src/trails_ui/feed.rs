@@ -414,6 +414,7 @@ impl Trails {
                     q["repo"] = json!(self.repo.text.trim());
                     q["profile"] = json!(self.profile.text.trim());
                     q["kind"] = json!(self.kind);
+                    q["groupReports"] = json!(true);
                 } else {
                     q["flock"] = json!(w.supports_flock(host));
                     if self.state == "active" {
@@ -471,7 +472,13 @@ impl Trails {
         {
             return false;
         }
-        let interval = if self.trace.as_ref().is_some_and(|t| t.run.group() == 2) {
+        let interval = if self.trace.as_ref().is_some_and(|t| {
+            t.run.group() == 2
+                && !t.nodes.iter().any(|n| {
+                    n.key == "report"
+                        && matches!(n.state.as_str(), "queued" | "running" | "cancelling")
+                })
+        }) {
             8
         } else {
             1
@@ -479,7 +486,7 @@ impl Trails {
         let response = self.detail.tick(w, &a.host, interval, || {
             if modern {
                 json!({
-                    "action":"trails_inspect",
+                    "action":"trails_inspect","groupReports":true,
                     "id":a.id,
                     "before":self.location.pages.last(),
                     "step":if self.location.locate_step {self.location.node.as_deref()} else {None},
@@ -622,6 +629,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             s.flow_watch
                 .seen(&a.host, &json!({"id":a.id,"revision":trace.run.revision}));
+            if let Some(latest) = trace.run.report_history.first()
+                && !matches!(
+                    latest.state.as_str(),
+                    "running" | "queued" | "cancelling" | "original"
+                )
+            {
+                s.flow_watch.seen(&a.host, &json!({"id":latest.id}));
+            }
         }
     }
     let busy = t.suspended.values().any(|h| h.probe.loading())

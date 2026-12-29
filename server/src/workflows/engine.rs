@@ -686,7 +686,16 @@ async fn attempt(
             }
             Err(e) => {
                 s["state"] = json!("failed");
-                s["error"] = json!(format!("{e:#}"))
+                s["error"] = json!(format!("{e:#}"));
+                // Only the approved report program receives validation feedback.
+                // Transport, quota and provider failures are never retried here.
+                if run["regenerate"].is_string()
+                    && job["lens"] == "walkthrough"
+                    && let Some(error) = e.downcast_ref::<review::structure::InvalidPage>()
+                {
+                    s["pageRejected"] = json!(true);
+                    value = json!({"invalidPage":error.0.chars().take(1800).collect::<String>()});
+                }
             }
         }
         Ok(())
