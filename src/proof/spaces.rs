@@ -29,10 +29,18 @@ pub(super) fn run(
         step(rt);
     }
     ensure!(rt.find(&home_pill).is_none() && rt.find(&remote_pill).is_some());
+    for (block, next) in [(agent, format!("task-title/{agent}")), (other, remote_pill.clone())] {
+        let icon = format!("task-provider/{block}");
+        super::visible_controls(rt, &[&icon])?;
+        let ([x, _, w, _], _) = rt.presented(&icon).context("Provider icon")?;
+        let ([left, ..], _) = rt.presented(&next).context("Space or title")?;
+        ensure!(x + w <= left, "Provider must precede the space and task title");
+    }
     screenshot(rt, &dir.join("phone-custom.png"))?;
     tap(rt, "close-compact-drawer")?;
     rt.set_viewport((1360., 840.), 1.);
     step(rt);
+    screenshot(rt, &dir.join("agents-desktop.png"))?;
     laptop_scale(rt, true);
     screenshot(rt, &dir.join("agents.png"))?;
     return_on(rt, "space-filter")?;
@@ -108,7 +116,16 @@ pub(super) fn run(
     rt.update(|s, tx| s.begin_launch(tx));
     step(rt);
     ensure!(rt.state.launch.session.as_ref() == Some(&design));
-    rt.update(|s, tx| s.cancel_launch(tx));
+    super::visible_controls(rt, &["choose-claude", "choose-codex"])?;
+    screenshot(rt, &dir.join("launch-providers.png"))?;
+    let saved = rt.state.command.interface_theme();
+    rt.update(|s, tx| crate::command_ui::CommandView::set_interface_theme(s, crate::theme::Theme::Paper, tx));
+    step(rt);
+    screenshot(rt, &dir.join("launch-providers-light.png"))?;
+    rt.update(|s, tx| {
+        crate::command_ui::CommandView::set_interface_theme(s, saved, tx);
+        s.cancel_launch(tx);
+    });
     step(rt);
     tap(rt, &format!("task-space/{other}"))?;
     rt.resolve_popup(Some(&format!("transfer/{design}")))?;
@@ -147,6 +164,7 @@ pub(super) fn run(
     .context("Open shell next to the agent")?;
     ensure!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|key|
         key.starts_with("terminal-tab-scroll/"))), "Wide shell view repeated the terminal list");
+    ensure!(rt.find(&format!("task-provider/{shell}")).is_none());
     screenshot(rt, &dir.join("wide-shell.png"))?;
     let split = rt.state.snapshot.selected.clone().unwrap();
     tap(rt, &format!("task-space/{agent}"))?;

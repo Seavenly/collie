@@ -149,6 +149,8 @@ palette! {
     CHROME: Chrome = ["#2a273f", "#232c2e", "#322925", "#eeece8", "#2b2b2d", "#222522", "#2a2a37", "#152139", "#302030", "#ebf1f8"];
     FIELD: Field = ["#1f1d30", "#171f21", "#241e1c", "#fffdf9", "#1a1a1b", "#121512", "#181820", "#0b1425", "#20131e", "#ffffff"];
     BORDER: Border = ["#393552", "#354346", "#483c36", "#d3cdd4", "#3b3b3e", "#343b34", "#414154", "#2b3b57", "#493242", "#c4d2e0"];
+    CLAUDE_ICON: ClaudeIcon = ["#ec906a", "#ec906a", "#ec906a", "#b74d25", "#ec906a", "#ec906a", "#ec906a", "#ec906a", "#ec906a", "#b74d25"];
+    CODEX_ICON: CodexIcon = ["#25c398", "#25c398", "#25c398", "#08785d", "#25c398", "#25c398", "#25c398", "#25c398", "#25c398", "#08785d"];
     OPTION_HOVER: OptionHover = ["#343149", "#2b3739", "#3d312c", "#e6e2e7", "#333335", "#29302a", "#30303e", "#1d2c48", "#3c293a", "#e0eaf4"];
     SELECTED: Selected = ["#44415a", "#334648", "#4c3c36", "#ded8e2", "#38383d", "#263928", "#35364a", "#243958", "#4c3041", "#d0e2f2"];
     PRIMARY: Primary = ["#514663", "#31524a", "#5d4438", "#ded2e7", "#3d4150", "#2c4831", "#354764", "#184660", "#663643", "#c4dff4"];
@@ -280,6 +282,14 @@ mod tests {
     fn distance(a: Role, b: Role, theme: Theme) -> f64 {
         let [a, b] = [oklab(a.in_theme(theme)), oklab(b.in_theme(theme))];
         a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
+    }
+
+    #[test]
+    fn provider_icons_stay_legible_on_every_session_and_launch_surface() {
+        for surface in [FIELD, PANEL, CHROME, SELECTED, OPTION_HOVER] {
+            check(CLAUDE_ICON, surface, 3.0);
+            check(CODEX_ICON, surface, 3.0);
+        }
     }
 
     #[test]

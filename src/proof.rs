@@ -9960,8 +9960,9 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
     switch_scope(rt)?;
-    tap(rt, &format!("block/{}", f.agent_only))?;
-    wait(rt, |s| live(s, &f.agent_only))?;
+    // The middle of this row can be the Space move button.
+    tap(rt, &format!("task-title/{}", f.agent_only))?;
+    wait(rt, |s| live(s, &f.agent_only)).context("Activate the agent-only Space by title")?;
     ensure!(
         rt.find("tab-scope").is_none()
             && rt.find("terminal-actions").is_some()
@@ -12651,13 +12652,13 @@ fn prove_compact_sidebar(
             && rt.find(&hidden_shell).is_some(),
         "Dragging the sidebar inward should leave a compact rail with real spaces",
     );
-    for provider in ["Cl", "Cx"] {
-        ensure!(
-            rt.elements()
-                .iter()
-                .any(|item| item.text.as_deref() == Some(provider) && item.visible[2] > 0.0),
-            "The compact rail did not identify provider {provider}",
-        );
+    let elements = rt.elements();
+    for provider in ["Claude", "Codex"] {
+        let icon = elements.iter().find(|item| {
+            item.key.as_deref().is_some_and(|key| key.starts_with("task-provider/"))
+                && item.help.as_deref() == Some(provider)
+        }).with_context(|| format!("Missing {provider} icon in the compact rail"))?;
+        ensure!(icon.visible[2] >= 15. && icon.visible[3] >= 15., "Clipped {provider} icon");
     }
     let shown = rt.state.snapshot.selected.clone();
     tap(rt, "collapse-spaces")?;
