@@ -205,7 +205,9 @@ pub struct ReviewLaunch {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct FeatureFailure {
+pub struct TrailIssue {
+    #[serde(default)]
+    pub interrupted: bool,
     pub id: String,
     pub revision: u64,
     pub title: String,
@@ -243,8 +245,8 @@ pub struct Agent {
     pub deferred_restart: Option<String>,
     #[serde(default)]
     pub workflow: Option<workflows::Progress>,
-    #[serde(default)]
-    pub feature_failure: Option<FeatureFailure>,
+    #[serde(default, alias = "feature_failure")]
+    pub trail_issue: Option<TrailIssue>,
     #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,

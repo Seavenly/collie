@@ -139,3 +139,10 @@ Fallback is off unless a user names a preset explicitly. Only an exhausted
 account-wide window observed within five minutes can switch providers.
 Model-specific limits and monthly spend meters do not trigger fallback. Inspect switched and planned at
 preview. An execution error never authorizes retry on another provider.
+
+After a server restart, inspect the existing run before proposing more
+work. Collie can resume a verified Feature checkpoint and rerun approved
+checks. A waiting decision still needs the user. If interrupted, explain
+the last step and any changed files or unresolved effects. Direct the user
+to the Trail icon in **Needs you** to inspect the run before resuming.
+Never recreate a run or replay a delivery to recover from a restart.

@@ -985,7 +985,7 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     if c.archive {
         return body;
     }
-    if let Some(action) = command_ui::trail_button(s, "chat-workflow", a) {
+    if let Some(action) = command_ui::trail_button("chat-workflow", a) {
         body = body.child(attention_bar("chat-workflow", action.h_full().grow(1.), Vec::new(), touch));
     }
     if !s.demo && c.error.is_none() && !c.generation.is_empty() && !ready(s) {

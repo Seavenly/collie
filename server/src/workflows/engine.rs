@@ -55,9 +55,8 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
     }
     let c = db(root)?;
     flock::recover(&c)?;
-    if let Err(e) = feature::recover(root) {
-        eprintln!("Trails Feature recovery: {e:#}");
-    }
+    // Prepare history before a recovered writer can checkpoint.
+    feature::store(root)?;
     if let Err(e) = epic::recover(root) {
         eprintln!("Trails Epic recovery: {e:#}");
     }
@@ -77,11 +76,14 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
             "Server restarted. Verify prior work before retrying.",
         )?;
     }
+    if let Err(e) = feature::recover(root) {
+        eprintln!("Trails Feature recovery: {e:#}");
+    }
     // A run waiting for an inbox decision consumes no worker permit. Admission
     // bounds the number of resident VMs independently from provider concurrency.
     let mut running = tokio::task::JoinSet::new();
     loop {
-        if running.len() < 8 {
+        if !shutdown::draining() && running.len() < 8 {
             let next: Option<String> = c
                 .query_row(
                     "SELECT id FROM runs WHERE state='queued' ORDER BY rowid LIMIT 1",
@@ -90,6 +92,10 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
                 )
                 .optional()?;
             if let Some(id) = next {
+                let work = shutdown::Work::track();
+                if shutdown::draining() {
+                    continue;
+                }
                 let claim = update(root, &id, |v| {
                     ensure!(v["state"] == "queued", "Not queued");
                     v["state"] = json!("running");
@@ -107,6 +113,7 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
                 };
                 let path = root.to_owned();
                 running.spawn(async move {
+                    let _work = work;
                     let outcome = futures_util::FutureExt::catch_unwind(
                         std::panic::AssertUnwindSafe(execute(&path, &id, run, &WORKERS)),
                     )
@@ -239,6 +246,12 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         stopped=stop=>stopped,
         _=sleep(Duration::from_secs(run["seconds"].as_u64().unwrap()))=>Err(anyhow::anyhow!("Run deadline exceeded"))
     };
+    if result
+        .as_ref()
+        .is_err_and(|error| error.is::<shutdown::Paused>())
+    {
+        return Ok(());
+    }
     close_gate(root, &run);
     if run["regenerate"].is_string() {
         if let Err(error) = result.and_then(|(out, _)| review::regenerate::finish(root, &run, out))
@@ -612,6 +625,11 @@ async fn attempt(
     } else {
         None
     };
+    // A VM may request its next phase while the service is draining.
+    // Leave the saved steps for startup reconciliation instead of dispatching.
+    if shutdown::draining() {
+        return Err(shutdown::Paused.into());
+    }
     if let Some(owner) = run["owner"].as_str() {
         owner_live(root, owner)?;
     }

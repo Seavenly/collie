@@ -157,6 +157,11 @@ fn attempt(run: &mut Run, spec: &V, prior: Option<&str>, number: u64) -> Result<
     }
     let tree = checked?;
     run["attempts"][id]["candidate"] = json!(tree);
+    verify(run, spec, &tree, handoff, number)
+}
+
+fn verify(run: &mut Run, spec: &V, tree: &str, handoff: V, number: u64) -> Result<V> {
+    let id = text(spec, "id")?;
     let mut item = json!({"slice":id,"attempt":number,"title":spec["title"],"handoff":handoff});
     if tree == git::tree_id(&run.tree(), "HEAD")? {
         ensure!(
@@ -166,8 +171,8 @@ fn attempt(run: &mut Run, spec: &V, prior: Option<&str>, number: u64) -> Result<
         item["noChange"] = json!(true);
         run["completed"][id] = item.clone();
     } else {
-        gate::check_slice(run, spec, &tree, &handoff)?;
-        git::commit(run, id, text(spec, "title")?, &tree, true)?;
+        gate::check_slice(run, spec, tree, &handoff)?;
+        git::commit(run, id, text(spec, "title")?, tree, true)?;
         item["sha"] = run["head"].clone();
     }
     Ok(item)
@@ -189,11 +194,43 @@ pub(super) fn batch(run: &mut Run, items: &[V]) -> Result<()> {
             continue;
         }
         run["slice"] = json!(id);
-        for i in 0..=cap {
+        let recheck = run["recheck"] == id;
+        let first = if recheck {
+            run["attempts"][id]["retry"].as_u64().unwrap_or(0)
+        } else {
+            0
+        };
+        for i in first..=cap {
             run.active()?;
             let prior = run["attempts"][id]["candidate"].as_str().map(str::to_owned);
-            let number = run["attempts"][id]["number"].as_u64().unwrap_or_default() + 1;
-            match attempt(run, spec, prior.as_deref(), number) {
+            let previous = run["attempts"][id]["number"].as_u64().unwrap_or_default();
+            let number = if recheck && i == first {
+                previous
+            } else {
+                previous + 1
+            };
+            run["attempts"][id]["retry"] = json!(i);
+            let outcome = if recheck && i == first {
+                run["recheck"] = V::Null;
+                run["checking"] = V::Null;
+                let handoff = run["attempts"][id]["handoff"].clone();
+                verify(
+                    run,
+                    spec,
+                    prior.as_deref().context("Missing saved candidate")?,
+                    handoff,
+                    number,
+                )
+            } else {
+                if shutdown::draining() {
+                    // A repair batch inside review has additional unsaved state.
+                    run["parked"] = json!(run["stage"] == "build");
+                    run.save()?;
+                    return Err(shutdown::Paused.into());
+                }
+                attempt(run, spec, prior.as_deref(), number)
+            };
+            match outcome {
                 Ok(item) => {
                     push(&mut run["journal"], item);
                     previous_failure = None;
@@ -201,7 +238,10 @@ pub(super) fn batch(run: &mut Run, items: &[V]) -> Result<()> {
                     break;
                 }
                 Err(e) => {
-                    if run["failureKind"] == "provider" || run["pendingCommit"].is_object() {
+                    if e.is::<shutdown::Paused>()
+                        || run["failureKind"] == "provider"
+                        || run["pendingCommit"].is_object()
+                    {
                         return Err(e);
                     }
                     let reason = format!("{e:#}");

@@ -180,9 +180,9 @@ static TRAIL_ICON: rune::Icon = rune::Icon {
     body: r#"<path d="M6 3.5h5.5a2.25 2.25 0 0 1 0 4.5h-7a2.25 2.25 0 0 0 0 4.5H10" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><circle cx="3.5" cy="3.5" r="2.25" fill="currentColor"/><circle cx="12.5" cy="12.5" r="2.25" fill="currentColor"/>"#,
 };
 
-fn trail_icon(size: f32, group: Group) -> El {
+fn trail_icon(size: f32, tone: theme::Role) -> El {
     rune::icon(&TRAIL_ICON, size)
-        .color(color(group.tone()))
+        .color(color(tone))
         .shrink_by(0.)
 }
 
@@ -462,26 +462,52 @@ pub(crate) fn question_icon(size: f32) -> El {
         .shrink_by(0.0)
 }
 
-pub(crate) fn trail_button(s: &State, key: &str, agent: &collie::hq::Agent) -> Option<El> {
+struct TrailAction<'a> {
+    id: &'a str,
+    label: &'a str,
+    tone: theme::Role,
+    issue: bool,
+    attention: bool,
+}
+
+fn trail_action(agent: &collie::hq::Agent) -> Option<TrailAction<'_>> {
+    if let Some(issue) = &agent.trail_issue {
+        return Some(TrailAction {
+            id: &issue.id,
+            label: &issue.title,
+            tone: if issue.interrupted { theme::WORKING } else { theme::ERROR_TEXT },
+            issue: true,
+            attention: true,
+        });
+    }
+    let progress = agent.workflow.as_ref()?;
+    let attention = progress.awaiting_approval();
+    Some(TrailAction {
+        id: &progress.id,
+        label: progress.action_label(),
+        tone: if attention { Group::NeedsYou } else { Group::Working }.tone(),
+        issue: false,
+        attention,
+    })
+}
+
+fn open_trail(agent: &collie::hq::Agent, action: &TrailAction<'_>) -> impl Fn(&mut State, &mut rune::Tx) + Clone + use<> {
     let owner = agent.id.clone();
-    let (id, label, group, failed) = if let Some(progress) = &agent.workflow {
-        let label = progress.action_label();
-        let group = if progress.awaiting_approval() { Group::NeedsYou } else { Group::Working };
-        (progress.id.clone(), label, group, false)
-    } else {
-        let failure = agent.feature_failure.as_ref()?;
-        if s.flow_watch.viewed_failure(collie::server_id::server_of(&owner), failure) {
-            return None;
-        }
-        (failure.id.clone(), failure.title.as_str(), Group::NeedsYou, true)
-    };
-    Some(crate::ui::chrome_button(key, "", false, move |s, tx| {
-        if failed {
+    let id = action.id.to_owned();
+    let issue = action.issue;
+    move |s, tx| {
+        if issue {
             crate::workflows_ui::run_actions(s, tx, collie::server_id::server_of(&owner), &id)
         } else {
             crate::workflows_ui::open_run(s, tx, &owner, &id)
         }
-    })
+    }
+}
+
+pub(crate) fn trail_button(key: &str, agent: &collie::hq::Agent) -> Option<El> {
+    let action = trail_action(agent)?;
+    let label = action.label;
+    Some(crate::ui::chrome_button(key, "", false, open_trail(agent, &action))
     .label(label)
     .min_w(0.)
     .px(12.)
@@ -489,12 +515,12 @@ pub(crate) fn trail_button(s: &State, key: &str, agent: &collie::hq::Agent) -> O
     .radius(9.)
     .items_center()
     .justify_start()
-    .child(trail_icon(16., group))
+    .child(trail_icon(16., action.tone))
     .child(
         text(label)
             .help_when_truncated(label)
             .font(crate::ui::type_scale::section())
-            .color(color(if failed { theme::ERROR_TEXT } else { theme::TEXT }))
+            .color(color(if action.issue { action.tone } else { theme::TEXT }))
             .truncate()
             .min_w(0.)
             .grow(1.),
@@ -504,18 +530,16 @@ pub(crate) fn trail_button(s: &State, key: &str, agent: &collie::hq::Agent) -> O
 
 fn trail_cue(tab: &Tab<'_>, size: f32) -> Option<El> {
     let agent = tab.agent?;
-    let progress = agent.workflow.as_ref().filter(|w| w.awaiting_approval())?;
-    let label = progress.action_label();
-    let owner = agent.id.clone();
-    let id = progress.id.clone();
+    let action = trail_action(agent).filter(|a| a.attention)?;
+    let label = action.label;
     Some(attention_control(
         format!("task-trail-plan/{}", tab.block.block_id),
         el().size(size + 4., size + 4.)
             .center()
-            .child(trail_icon(size, Group::NeedsYou)),
+            .child(trail_icon(size, action.tone)),
         label,
         label,
-        move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &id),
+        open_trail(agent, &action),
     ))
 }
 
@@ -539,11 +563,10 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
 fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&String>) -> String {
     let status = tab.status_label();
     let mut detail = format!("{}, {status}", tab.title());
-    if let Some(progress) = tab.agent.and_then(|a| a.workflow.as_ref())
-        .filter(|w| w.awaiting_approval())
+    if let Some(action) = tab.agent.and_then(trail_action).filter(|a| a.attention)
     {
         detail.push_str(", ");
-        detail.push_str(progress.action_label());
+        detail.push_str(action.label);
     }
     if tab.agent.is_some_and(|a| a.deferred_restart.is_some()) {
         detail.push_str(", will restart when idle");
@@ -1009,7 +1032,7 @@ pub(super) fn view(
             let marker = if workflows {
                 let noun = if count == 1 { "Trail" } else { "Trails" };
                 let description = format!("{noun} · {line}");
-                trail_icon(pt(13.), Group::Working)
+                trail_icon(pt(13.), Group::Working.tone())
                     .key(format!("task-trail-running/{}", tab.block.block_id))
                     .label(&description)
                     .help(description)

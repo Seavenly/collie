@@ -3410,5 +3410,15 @@ A new preview expires after 15 minutes for Feature and Epic. An approved
 run waiting for a decision survives that deadline.
 Creating `workflows.disabled` in the server state directory blocks new
 previews and starts. Inspect and cancel existing runs before downgrading.
-A restart marks interrupted work for explicit retry. Existing Review
-actions remain available independently.
+On a managed stop Collie closes admission and gives running Trails up to
+seven seconds to checkpoint. Short checks can finish. After four seconds
+a supervised Feature check can stop and release its worktree.
+On startup, standalone Features revalidate their owner, profile, approved
+checks, branch, commit and checkout. A safe baseline or staged verification
+can run again. A saved builder candidate does not need a second builder call.
+Clean checkpoints between stages can also continue. Waiting approvals stay
+pending. Changes to the checkout, an uncertain commit or delivery, an active
+provider call, and interrupted Epic or script execution require inspection.
+In **Needs you**, an amber Trail icon opens an interruption and a red icon
+opens a failure. Chat shows the latest issue until the run resumes or a
+newer run takes its place. Inspect the saved state before selecting **Resume**.

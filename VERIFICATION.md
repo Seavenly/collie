@@ -925,6 +925,8 @@ collie-build-safe python3 scripts/test-flock-review.py "$server" artifacts/flock
 # Includes replaced and stale feature approvals, Chat failures and pinned baseline retries.
 collie-build-safe python3 scripts/test-flock-proposals.py "$server"
 collie-build-safe python3 scripts/test-flock-feature.py "$server"
+# SIGTERM, hard stop, preserved approvals and refusal on changed files or checks.
+collie-build-safe python3 scripts/test-flock-feature.py "$server" --restart-only
 collie-build-safe python3 scripts/test-flock-epic.py "$server"
 collie-build-safe python3 scripts/test-flock-ui.py "$server" "$client" artifacts/flock
 collie-build-safe python3 scripts/test-workflows.py "$server" "$cases" "$client"

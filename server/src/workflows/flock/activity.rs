@@ -66,14 +66,22 @@ pub(in crate::workflows) fn progress(c: &Connection, snapshot: &mut V) -> Result
     Ok(())
 }
 
-// Only surface the newest feature for a conversation. A later successful
-// run must not uncover an earlier failure when it leaves the active list.
+// Keep an unresolved result visible after inspection and reconnect. A new
+// run replaces the old result, even when that newer run has already finished.
 pub(in crate::workflows) fn failures(c: &Connection, snapshot: &mut V) -> Result<()> {
     let mut query = c.prepare(
-        "SELECT id,revision,json_extract(body,'$.stage'),json_extract(body,'$.story'),
-        substr(json_extract(body,'$.error'),1,8192) FROM feature_runs WHERE id=(
-        SELECT id FROM flock_history WHERE owner=? AND program='Feature' ORDER BY seq DESC LIMIT 1)
-        AND state='failed' AND json_extract(body,'$.parent') IS NULL",
+        "SELECT h.id,h.state,coalesce(f.revision,e.revision,json_extract(r.body,'$.revision'),0),
+                json_extract(f.body,'$.stage'),json_extract(f.body,'$.story'),
+                substr(json_extract(f.body,'$.error'),1,8192)
+         FROM flock_history h
+         LEFT JOIN feature_runs f ON f.id=h.id
+         LEFT JOIN flock_epics e ON e.id=h.id
+         LEFT JOIN runs r ON r.id=h.id
+         WHERE h.seq=(SELECT latest.seq FROM flock_history latest
+              LEFT JOIN feature_runs child ON child.id=latest.id
+              WHERE latest.owner=? AND json_extract(child.body,'$.parent') IS NULL
+              ORDER BY latest.seq DESC LIMIT 1)
+           AND h.state IN ('failed','interrupted')",
     )?;
     for agent in snapshot["agents"]
         .as_array_mut()
@@ -83,14 +91,45 @@ pub(in crate::workflows) fn failures(c: &Connection, snapshot: &mut V) -> Result
     {
         let mut rows = query.query([agent["id"].as_str()])?;
         if let Some(row) = rows.next()? {
-            let stage: String = row.get(2)?;
-            let error: Option<String> = row.get(4)?;
-            let mut title = feature::failure_title(&stage, error.as_deref().unwrap_or_default());
-            if let Some(story) = row.get::<_, Option<String>>(3)?.filter(|s| !s.is_empty()) {
+            let id: String = row.get(0)?;
+            let interrupted = row.get::<_, String>(1)? == "interrupted";
+            let stage = row.get::<_, Option<String>>(3)?.unwrap_or_default();
+            let mut title = if interrupted {
+                let step = match stage.as_str() {
+                    "setup" => "Setup",
+                    "build" => "Build",
+                    "plan" => "Planning",
+                    "review" | "final-review" => "Review",
+                    _ if id.starts_with("epic-") => "Epic",
+                    _ => "Trail",
+                };
+                if id.starts_with("feature-") || id.starts_with("epic-") {
+                    format!("{step} interrupted · Review and resume")
+                } else {
+                    "Trail interrupted · Inspect run".into()
+                }
+            } else if id.starts_with("feature-") {
+                let error: Option<String> = row.get(5)?;
+                feature::failure_title(&stage, error.as_deref().unwrap_or_default())
+            } else if id.starts_with("epic-") {
+                "Epic failed · Inspect run".into()
+            } else {
+                "Trail failed · Inspect run".into()
+            };
+            if let Some(story) = row.get::<_, Option<String>>(4)?.filter(|s| !s.is_empty()) {
                 title = format!("{story} · {title}");
             }
-            agent["feature_failure"] =
-                json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,u64>(1)?,"title":title});
+            let mut issue = json!({"id":id,"revision":row.get::<_,u64>(2)?,"title":title});
+            if interrupted {
+                issue["interrupted"] = true.into();
+            }
+            // Older clients understand only the existing feature failure field.
+            let key = if !interrupted && id.starts_with("feature-") {
+                "feature_failure"
+            } else {
+                "trail_issue"
+            };
+            agent[key] = issue;
         }
     }
     Ok(())
@@ -99,13 +138,13 @@ pub(in crate::workflows) fn failures(c: &Connection, snapshot: &mut V) -> Result
 // Use a shared insertion sequence so page cursors stay stable when a long
 // running Feature or Epic receives new checkpoints. Never page over reports.
 fn history_index(c: &Connection) -> Result<()> {
-    let tx = c.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS flock_history(
         seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,state TEXT NOT NULL,
         program TEXT,target TEXT,profile TEXT,owner TEXT,created INTEGER,head TEXT);
         CREATE INDEX IF NOT EXISTS flock_history_state ON flock_history(state,seq);
-        CREATE INDEX IF NOT EXISTS flock_history_owner ON flock_history(owner,program,seq);",
+        CREATE INDEX IF NOT EXISTS flock_history_by_owner ON flock_history(owner,seq);",
     )?;
     let mut seed = Vec::new();
     for (table, head) in [
@@ -208,6 +247,59 @@ pub(in crate::workflows) fn history(c: &Connection, q: &V) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn latest_issues_survive_refresh_and_clear_after_recovery() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        initialize(root)?;
+        feature::store(root)?;
+        epic::recover(root)?;
+        let c = db(root)?;
+        install(&c)?;
+        for (id, owner, state) in [
+            ("feature-a", "a", "interrupted"),
+            ("feature-b", "b", "failed"),
+        ] {
+            let body =
+                json!({"owner":owner,"stage":"build","error":"private log","story":"TEST-1"});
+            c.execute(
+                "INSERT INTO feature_runs VALUES(?1,?1,?1,?2,7,?3,?4)",
+                params![id, state, now(), body.to_string()],
+            )?;
+        }
+        c.execute(
+            "INSERT INTO runs VALUES('generic','generic','','interrupted',1,?)",
+            [json!({"program":"quick","owner":"c"}).to_string()],
+        )?;
+        c.execute(
+            "INSERT INTO flock_epics VALUES('epic-demo','TEST-1','interrupted',1,'receipt',4,?)",
+            [json!({"owner":"d"}).to_string()],
+        )?;
+        let load = || -> Result<V> {
+            let mut snapshot = json!({"agents":[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}]});
+            failures(&c, &mut snapshot)?;
+            Ok(snapshot["agents"].take())
+        };
+        let rows = load()?;
+        assert_eq!(rows, load()?);
+        assert_eq!(rows[0]["trail_issue"]["interrupted"], true);
+        assert_eq!(rows[1]["feature_failure"]["id"], "feature-b");
+        assert_eq!(rows[2]["trail_issue"]["id"], "generic");
+        assert_eq!(rows[3]["trail_issue"]["id"], "epic-demo");
+        assert!(!rows.to_string().contains("private log"));
+        c.execute(
+            "UPDATE feature_runs SET state='running' WHERE id='feature-a'",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO feature_runs VALUES('feature-c','c','c','complete',1,3,?)",
+            [json!({"owner":"b"}).to_string()],
+        )?;
+        let after = load()?;
+        assert!(after[0]["trail_issue"].is_null() && after[1]["feature_failure"].is_null());
+        Ok(())
+    }
+
     #[test]
     fn upgrades_keep_waits_and_page_cursors_stable() -> Result<()> {
         let tmp = tempfile::tempdir()?;

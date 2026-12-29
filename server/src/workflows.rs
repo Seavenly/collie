@@ -13,6 +13,7 @@ mod models;
 mod proposals;
 mod review;
 mod script;
+pub(crate) mod shutdown;
 mod trails;
 mod worker;
 use crate::{Service, host, snapshot};
@@ -650,6 +651,8 @@ pub(crate) fn inspect_reference(
 }
 
 fn command(root: &Path, mut q: V) -> Result<V> {
+    let _request = shutdown::Work::track();
+    ensure!(!shutdown::draining(), "Server restarting. Reconnect to Trails.");
     let mut c = db(root)?;
     ensure!(within_depth(&q, 32), "Request exceeds nesting limit");
     if matches!(q["action"].as_str(), Some("preview" | "propose"))

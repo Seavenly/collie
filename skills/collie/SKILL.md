@@ -154,6 +154,13 @@ inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure.
 
+After a server restart, inspect the existing run before proposing more
+work. Collie can resume a verified Feature checkpoint and rerun approved
+checks. A waiting decision still needs the user. If interrupted, explain
+the last step and any changed files or unresolved effects. Direct the user
+to the Trail icon in **Needs you** to inspect the run before resuming.
+Never recreate a run or replay a delivery to recover from a restart.
+
 For Trails Review, inspect the current review report after edits. Flag
 unverified guarantees, open or missing overview checks, stale audits
 and draft blockers. Keep page observations local. A pending review

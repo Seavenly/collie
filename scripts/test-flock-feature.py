@@ -203,6 +203,63 @@ def wait(key, state="complete"):
     return until(poll)
 
 
+def restart_checks():
+    # A short in-flight check can finish, but no planner should start until relaunch.
+    short = 'touch "$HOME/in-baseline"; sleep 1; touch "$HOME/finished-baseline"; python3 test_answer.py'
+    key = launch(gated=True, gate=dict(gate, suiteCmd=short))
+    until((home / "in-baseline").exists)
+    process.terminate()
+    process.wait(timeout=12)
+    assert (home / "finished-baseline").exists() and not (home / "calls").exists()
+    start()
+    pending = wait(key, "waiting")
+    assert pending["restartCount"] == 1 and len(pending["ledger"]) == 1
+    process.terminate()
+    process.wait(timeout=12)
+    start()
+    assert wait(key, "waiting")["revision"] == pending["revision"]
+    print("PASS graceful drain lets a short check finish and preserves human approval")
+
+    # The suite is also the baseline. Block only with the builder's edits staged.
+    marker = home / "checking-slice"
+    check = """if grep -q 42 answer.txt && [ ! -e "$HOME/checking-slice" ]; then
+        touch "$HOME/checking-slice"
+        sleep 30
+        touch "$HOME/stray-check"
+    fi
+    python3 test_answer.py"""
+    for mode in ("terminate", "crash", "edited", "policy"):
+        changed = mode in ("edited", "policy")
+        marker.unlink(missing_ok=True)
+        key = launch(gate=dict(gate, suiteCmd=check, timeoutSec=60))
+        until(marker.exists)
+        run = api("feature_inspect", id=key)
+        assert run["step"] == "Check slice" and run["runStats"]["builderAttempts"] == 1
+        if mode == "terminate":
+            process.terminate()
+        else:
+            process.kill()
+        process.wait(timeout=12)
+        if mode == "policy":
+            path = Path(run["runDir"]) / "gate.json"
+        elif mode == "edited":
+            path = Path(run["worktree"]) / "answer.txt"
+        if changed:
+            path.write_text("user edit")
+        start()
+        if changed:
+            stopped = wait(key, "interrupted")
+            assert path.read_text() == "user edit"
+            assert stopped["runStats"]["builderAttempts"] == 1
+            print("PASS changed checkpoint pauses for inspection", mode)
+        else:
+            restored = wait(key)
+            assert restored["runStats"]["builderAttempts"] == 1 and len(restored["commits"]) == 1
+            assert restored["commits"][0]["tree"] == run["gateTree"]
+            print("PASS restart rechecks the saved candidate without invoking a second builder", mode)
+    assert not (home / "stray-check").exists()
+
+
 def exercise():
     revision = None
     for name, primary, auditor in [("Work", "codex", "codex"), ("Personal", "claude", "claude"),
@@ -213,6 +270,8 @@ def exercise():
                        allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--restart-only" in sys.argv:
+        return restart_checks()
     assert "error" in preview(gate={})
     assert "error" in preview(gate=dict(gate, normalizeCmds=["format-all"]))
     assert "error" in preview(context=["../mode"])
