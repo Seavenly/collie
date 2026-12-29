@@ -256,7 +256,7 @@ fn tile(s: &State, host: &str, r: &Run, compact: bool, fits: &mut impl FnMut(&st
         return button.h(44.).child(
             col()
                 .w_full()
-                .child(heading(&r.title).font(font(14., 600.)))
+                .child(heading(&run_name(r)).font(font(14., 600.)))
                 .child(
                     labels::status_label(
                         &r.state,
@@ -273,7 +273,7 @@ fn tile(s: &State, host: &str, r: &Run, compact: bool, fits: &mut impl FnMut(&st
         .items_start()
         .gap(6.)
         .child(
-            text(&r.title)
+            text(run_name(r))
                 .font(font(14., 600.))
                 .color(color(theme::TEXT))
                 .grow(1.)

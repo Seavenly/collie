@@ -196,6 +196,7 @@ fn live(s: &mut State, tx: &mut Tx) {
     t.location.panned.set(false);
     t.paused = false;
     t.location.folded.clear();
+    t.location.expanded.clear();
     if !t.location.pages.is_empty() {
         t.location.pages.clear();
         page(t, false, tx);
@@ -207,7 +208,7 @@ fn live(s: &mut State, tx: &mut Tx) {
     }
 }
 fn run_title(r: &Run, tight: bool) -> El {
-    let mut title = heading(&r.title);
+    let mut title = heading(&run_name(r)).help_when_truncated(&r.title);
     if r.kind == "review" {
         title = title.truncate_middle();
     }

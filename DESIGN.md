@@ -601,7 +601,11 @@ report available during updates.
 Read each row of the execution map from left to right. Center short runs.
 Wrap long runs down the viewport, preferring stage boundaries. Connect each
 row to the left edge of the next through a clear gutter. Label stages above
-their steps and mark continuations without duplicating controls.
+their steps and mark continuations without duplicating controls. Leave space
+outside the turns as well as between rows. On feature runs, fold past
+stages while keeping current work and inspected steps visible. Respect manual
+expansion across refreshes. Use a short story and goal label for feature
+runs and keep the full target in Details.
 Fork vertically only for workers in the same recorded batch under one parent.
 Bring paths together before the next group. Keep the contour backdrop quiet
 and use the active theme for cards, paths and selection. The map shows

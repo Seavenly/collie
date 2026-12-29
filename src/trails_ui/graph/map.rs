@@ -5,9 +5,9 @@ use rune::{LineCap, Path, Shape, canvas};
 use std::collections::BTreeSet;
 
 pub(super) const CARD_HEIGHT: f32 = 68.;
-const MIN_STRIDE: f32 = MAP_MIN / 2.;
-const PITCH: f32 = CARD_HEIGHT + 10.;
-const MARGIN: f32 = 12.;
+const MIN_STRIDE: f32 = 276.;
+const PITCH: f32 = CARD_HEIGHT + 18.;
+const MARGIN: f32 = 20.;
 
 const COUNT_SPACE: f32 = 32.;
 
@@ -23,7 +23,7 @@ impl Bounds {
         let gap = if lanes > 1 {
             COUNT_SPACE
         } else if heading {
-            8.
+            16.
         } else {
             0.
         };
@@ -47,6 +47,35 @@ impl Bounds {
 struct Column<'a> {
     stage: Option<&'a Node>,
     workers: Vec<&'a Node>,
+}
+
+// Derive defaults from the current page so a resumed stage reopens. Only
+// explicit choices persist across refreshes, resizing and navigation.
+fn visible_columns<'a>(trace: &'a Trace, location: &Location) -> Vec<Column<'a>> {
+    let mut folded = location.folded.clone();
+    if trace.run.kind == "feature" {
+        let mut keep = BTreeSet::new();
+        if let Some(key) = &location.node {
+            keep.extend(ancestors(trace, key));
+        }
+        if let Some(focus) = trace.focus() {
+            keep.insert(focus.key.as_str());
+            keep.extend(ancestors(trace, &focus.key));
+        }
+        for n in &trace.nodes {
+            if n.kind == "stage"
+                && matches!(
+                    n.state.as_str(),
+                    "complete" | "completed" | "failed" | "interrupted" | "skipped" | "cancelled"
+                )
+                && !location.expanded.contains(&n.key)
+                && !keep.contains(n.key.as_str())
+            {
+                folded.insert(n.key.clone());
+            }
+        }
+    }
+    columns(&trace.nodes, &folded)
 }
 
 fn columns<'a>(nodes: &'a [Node], folded: &BTreeSet<String>) -> Vec<Column<'a>> {
@@ -161,7 +190,7 @@ fn bands<'a>(cols: &[Column<'a>], capacity: usize) -> Vec<Band<'a>> {
     rows
 }
 
-const ROW_GAP: f32 = 40.;
+const ROW_GAP: f32 = 72.;
 // Route through the empty gutter between rows and around both card edges.
 fn turn(shape: Shape, [x, y]: [f32; 2], [left, next]: [f32; 2], mid: f32) -> Shape {
     let r = 12.;
@@ -274,7 +303,8 @@ fn card(t: &Trails, n: &Node, width: f32, placement: Placement, touch: bool, sel
         .child(tile(n, selected, false));
     if placement != Placement::Step {
         let key = n.key.clone();
-        let closed = t.location.folded.contains(&key);
+        let closed = (n.kind == "stage" && placement == Placement::Foldable)
+            || t.location.folded.contains(&key);
         frame = frame.child(
             controls::icon_button(
                 &format!("trail-fold-{key}"),
@@ -291,9 +321,11 @@ fn card(t: &Trails, n: &Node, width: f32, placement: Placement, touch: bool, sel
                 touch,
                 move |s, tx| {
                     let t = &mut s.trails;
-                    if t.location.folded.remove(&key) {
+                    if closed {
+                        t.location.expand(&key);
                         return;
                     }
+                    t.location.expanded.remove(&key);
                     t.location.folded.insert(key.clone());
                     if let (Some(trace), Some(current)) = (&t.trace, t.focus()) {
                         let current = current.key.clone();
@@ -318,27 +350,29 @@ fn card(t: &Trails, n: &Node, width: f32, placement: Placement, touch: bool, sel
 
 // Reveal whole columns, including fold controls. The margin is the gap
 // from a card to its column edge, rather than a fixed amount of panning.
-fn spacing(viewport: f32, count: usize) -> (f32, f32) {
-    let visible = (viewport / MIN_STRIDE)
-        .floor()
-        .clamp(1., count.max(1) as f32);
-    let stride = (viewport / visible).clamp(MIN_STRIDE, 340.);
-    (stride, (stride - 54.).clamp(178., 222.))
+fn spacing(viewport: f32, count: usize) -> (usize, f32, f32) {
+    let inset = (viewport * 0.04).min(32.);
+    let usable = viewport - 2. * inset;
+    let slots = ((usable / MIN_STRIDE).floor() as usize)
+        .max(2)
+        .min(count.max(1));
+    let stride = (usable / slots as f32).min(340.);
+    (slots, stride, (stride - 72.).clamp(168., 218.))
 }
 
 pub(super) fn margin(viewport: f32) -> f32 {
-    let (stride, card) = spacing(viewport, usize::MAX);
+    let (_, stride, card) = spacing(viewport, usize::MAX);
     (stride - card) / 2.
 }
 
 pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
-    let cols = columns(&trace.nodes, &t.location.folded);
+    let cols = visible_columns(trace, &t.location);
     let parents: BTreeSet<_> = trace.nodes.iter().map(|n| n.parent.as_str()).collect();
     let [vw, vh] = t.map_size;
     let width = vw.max(MAP_MIN);
-    let (stride, card_width) = spacing(width, cols.len());
+    let (capacity, stride, card_width) = spacing(width, cols.len());
     let gap = stride - card_width;
-    let capacity = (width / stride).round().max(1.) as usize;
+    let origin = (width - capacity as f32 * stride) * 0.5;
     let rows = bands(&cols, capacity);
     let used = rows.iter().map(|row| row.bounds.height()).sum::<f32>()
         + rows.len().saturating_sub(1) as f32 * ROW_GAP;
@@ -353,11 +387,6 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
             band.bounds.route(height)
         } else {
             top + band.bounds.above
-        };
-        let origin = if rows.len() == 1 {
-            (width - cols.len() as f32 * stride) * 0.5
-        } else {
-            0.
         };
         let mut previous = None;
         for (slot, heading) in band.headings.iter().enumerate() {
@@ -532,7 +561,7 @@ pub(super) fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bo
     let t = &mut s.trails;
     let Some(trace) = &t.trace else { return false };
     let Some(focus) = t.focus() else { return false };
-    let groups = columns(&trace.nodes, &t.location.folded);
+    let groups = visible_columns(trace, &t.location);
     let entries: Vec<Vec<_>> = groups
         .iter()
         .map(|group| {
@@ -580,6 +609,51 @@ mod tests {
             kind: if parent.is_empty() { "stage" } else { "step" }.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn history_follows_progress_and_preserves_inspection() {
+        let mut trace = Trace::default();
+        trace.run.kind = "feature".into();
+        for (i, state) in ["failed", "interrupted", "complete", "running", "waiting"]
+            .iter()
+            .enumerate()
+        {
+            let key = format!("stage-{i}");
+            let mut stage = step(&key, "", None);
+            stage.state = state.to_string();
+            trace.nodes.push(stage);
+            trace.nodes.push(step(&format!("worker-{i}"), &key, None));
+        }
+        let mut location = Location::default();
+        let open = |trace: &Trace, location: &Location| {
+            visible_columns(trace, location)
+                .into_iter()
+                .map(|c| !c.workers.is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(open(&trace, &location), [false, false, false, true, true]);
+        location.expand("stage-0");
+        location.node = Some("worker-1".into());
+        trace.nodes[6].state = "complete".into();
+        let restored = serde_json::from_value(json!(location)).unwrap();
+        assert_eq!(open(&trace, &restored), [true, true, false, false, true]);
+        trace.nodes[4].state = "running".into();
+        assert_eq!(open(&trace, &restored), [true, true, true, false, true]);
+    }
+
+    #[test]
+    fn feature_heading_keeps_story_and_shortens_the_goal_at_a_word() {
+        let mut run = Run::default();
+        run.kind = "feature".into();
+        run.story = "ABC-123".into();
+        run.title = "Add tests for the local stack using real sandbox accounts and data".into();
+        assert_eq!(
+            run_name(&run),
+            "ABC-123 · Add tests for the local stack using real…"
+        );
+        run.title = "ABC-123 · Short goal".into();
+        assert_eq!(run_name(&run), run.title);
     }
 
     #[test]
@@ -642,8 +716,10 @@ mod tests {
     #[test]
     fn the_narrowest_map_fits_two_complete_columns() {
         for width in [480., 481., 488., 526.] {
-            let (stride, card) = spacing(width, 6);
-            assert_eq!(stride * 2., width);
+            let (slots, stride, card) = spacing(width, 6);
+            assert_eq!(slots, 2);
+            assert!((width - stride * 2.) / 2. >= 18.);
+            assert!(card >= 168.);
             assert_eq!(margin(width) * 2. + card, stride);
         }
     }

@@ -161,7 +161,7 @@ pub(super) fn view(t: &Trails, trace: &Trace, width: f32, touch: bool) -> Option
         let description = labels::pair(&title, labels::name(&stage.state));
         let mut jump = chrome_button(&format!("trail-jump-{key}"), "", selected, move |s, tx| {
             let t = &mut s.trails;
-            t.location.folded.remove(&key);
+            t.location.expand(&key);
             if !selected {
                 select_step(t, &key, tx);
             }
