@@ -50,12 +50,14 @@ if '-o' not in args and '--output-format' not in args:
 request = json.load(sys.stdin)
 role = request['role']
 prompt = request['task']
+correcting = prompt.startswith('Correct the builder handoff')
+writable = role == 'builder' and not correcting
 with (home / 'calls').open('a') as f:
     print(name, role, file=f)
 if name == 'codex':
-    assert args[args.index('--sandbox')+1] == ('workspace-write' if role == 'builder' else 'read-only')
+    assert args[args.index('--sandbox')+1] == ('workspace-write' if writable else 'read-only')
 else:
-    assert ('Write' in args[args.index('--tools')+1]) == (role == 'builder')
+    assert ('Write' in args[args.index('--tools')+1]) == writable
 assert args[args.index('--model')+1] == 'fixture-' + name
 if role == 'researcher':
     result = dict(questions=['What must remain compatible?'])
@@ -63,7 +65,16 @@ elif role == 'planner':
     result = dict(slices=[dict(title='Return 42', behavior='Update the answer', criteria=['A1'], verificationMode='test')])
     if mode == 'multi-stuck':
         result['slices'].append(dict(title='Add documentation', behavior='Write notes', verificationMode='verify'))
+elif correcting:
+    assert role == 'builder'
+    assert ('notes.md' if mode == 'final-handoff' else 'test_answer.py') in prompt
+    assert Path('answer.txt').read_text() == '42\n'
+    if mode == 'handoff-mutated':
+        Path('answer.txt').write_text('changed\n')
+    result = dict(completed='Updated',testPaths=[] if mode == 'final-handoff' else ['test_answer.py'])
 elif role == 'builder':
+    if mode == 'builder-offline':
+        sys.exit(1)
     assert not Path('.git').exists()
     if mode == 'blocked':
         (home / 'worker-started').touch()
@@ -104,22 +115,28 @@ elif role == 'auditor':
     if mode == 'review-outage':
         sys.exit(1)
     result = dict(findings=[])
-    if mode == 'final-repair' and not Path('notes.md').exists():
+    if mode in ('final-repair', 'final-handoff') and not Path('notes.md').exists():
         result['findings'].append(dict(title='Explain the answer',severity='important',evidence='No notes'))
 elif role == 'verifier':
-    finding = 'final-1' if mode == 'final-repair' else 'review-1'
+    finding = 'final-1' if mode in ('final-repair', 'final-handoff') else 'review-1'
     result = dict(decisions=[dict(id=finding,verdict='fix',reason='Document the answer')],
                   fixSlices=[dict(title='Document',behavior='repair evidence',verificationMode='verify')])
 elif role == 'explainer':
     result = dict(reportContent='Review the answer')
 else:
     raise ValueError(role)
+reply = json.dumps(result)
+if mode == 'final-handoff' and writable and Path('notes.md').exists():
+    reply = 'Updated notes.md'
+if role == 'builder' and mode.startswith('handoff-'):
+    if not correcting or mode == 'handoff-invalid':
+        reply = '{}' if mode == 'handoff-missing' else 'Updated answer.txt and test_answer.py'
 usage = dict(input_tokens=20,output_tokens=8)
 if name == 'codex':
-    Path(args[args.index('-o')+1]).write_text(json.dumps(result))
+    Path(args[args.index('-o')+1]).write_text(reply)
     print(json.dumps(dict(type='turn.completed',usage=usage)))
 else:
-    print(json.dumps(dict(result=json.dumps(result),usage=usage)))
+    print(json.dumps(dict(result=reply,usage=usage)))
 '''
 
 
@@ -207,6 +224,85 @@ def wait(key, state="complete"):
             assert current.get("state") == state, (current.get("stage"), current.get("error"), current.get("outcome"))
             return current
     return until(poll)
+
+
+def chat_resume_checks():
+    conversation = uuid.uuid4().hex
+    with sqlite3.connect(state / "attention.sqlite3") as db:
+        db.execute("INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title) VALUES(?,?,?,?,?,?,?)",
+                   (conversation, "codex", uuid.uuid4().hex, "session:test", "block:test", str(repo), "Chat"))
+    host = (state / "reference-host").read_text().strip()
+    def prepare(*names, verb="resume", source=conversation, server=host):
+        return api("feature_chat_targets", names=names, verb=verb, host=server, conversation=source)
+    def resume(plan):
+        return api("feature_chat_resume", receipt=plan["receipt"])
+
+    ids = [wait(launch(gated=True, gate=dict(gate, suiteCmd='test -f "$HOME/pass-baseline"')), "failed")["id"]
+           for _ in range(2)]
+    def story(key, value):
+        with sqlite3.connect(state / "workflows.sqlite3") as db:
+            db.execute("UPDATE feature_runs SET body=json_set(body,'$.story',?) WHERE id=?", (value, key))
+    story(ids[0], "CHAT-1")
+    story(ids[1], "CHAT-1")
+    assert "error" in prepare("CHAT-1")
+    story(ids[1], "CHAT-2")
+    assert "error" in prepare(ids[0], "CHAT-1")
+    assert "error" in prepare(ids[0], server="other")
+    assert "error" in prepare(ids[0], source="inactive")
+    assert "error" in prepare(ids[0], verb="approve")
+    for action in ("feature_chat_targets", "feature_chat_resume", "feature_resume"):
+        result = subprocess.run([SERVER, "workflow", action, "{}"], env=env, capture_output=True, text=True)
+        assert result.returncode and "Approve Trails" in result.stderr
+    print("PASS Chat refuses ambiguous stories, duplicate targets, wrong host, inactive conversation and CLI requests")
+    expired = prepare(ids[0])
+    with sqlite3.connect(state / "workflows.sqlite3") as db:
+        db.execute("UPDATE feature_chat_receipts SET expires=0")
+    assert "error" in resume(expired)
+    stale = prepare(*ids)
+    with sqlite3.connect(state / "workflows.sqlite3") as db:
+        db.execute("UPDATE feature_runs SET body=json_set(body,'$.revision',revision+1),revision=revision+1 WHERE id=?", (ids[1],))
+    assert "error" in resume(stale)
+    assert all(api("feature_inspect", id=key)["state"] == "failed" for key in ids)
+    print("PASS stale pair and expired authorization start nothing")
+    retry = prepare("CHAT-1", verb="retry baseline")
+    assert resume(retry)["results"][0]["queued"]
+    wait(ids[0], "failed")
+    assert "error" in resume(retry)
+    print("PASS baseline retry is single-use even after a repeat failure")
+    (home / "pass-baseline").touch()
+    plan = prepare("CHAT-1", ids[1])
+    assert all(row["queued"] for row in resume(plan)["results"])
+    for key in ids:
+        run = wait(key, "waiting")
+        audit = run["chatResumes"][-1]
+        assert audit["conversation"] == conversation and audit["action"] == "resume"
+        assert audit["revision"] < run["revision"]
+        assert "error" in prepare(key)
+    assert "error" in resume(plan)
+    print("PASS Chat resumes two specific runs and leaves plan approvals pending")
+
+
+def handoff_checks():
+    for profile, mode in [("Work", "handoff-invalid-json"), ("Personal", "handoff-missing")]:
+        run = wait(launch(mode, profile=profile, max_retries=0))
+        assert run["audit"]["clean"] and len(run["commits"]) == 1
+        assert run["runStats"]["builderAttempts"] == run["runStats"]["handoffCorrections"] == 1
+        assert [r["label"] for r in run["ledger"] if r["label"] in ("red", "green", "slice")] == ["red", "green", "slice"]
+        print("PASS one read-only correction preserves edits and verification", profile)
+    repaired = wait(launch("final-handoff", verify=["python3 test_answer.py"]))
+    assert repaired["audit"]["clean"] and len(repaired["commits"]) == 2
+    assert repaired["runStats"]["handoffCorrections"] == 1
+    print("PASS correct a final-review repair handoff without repeating the repair")
+    offline = wait(launch("builder-offline"), "failed")
+    assert offline["failureKind"] == "provider" and not offline["runStats"].get("handoffCorrections")
+    print("PASS provider failures do not trigger handoff correction")
+    for mode in ("handoff-invalid", "handoff-mutated"):
+        run = wait(launch(mode), "failed")
+        assert not run.get("commits") and run["failureKind"] == "provider"
+        assert run["runStats"]["builderAttempts"] == run["runStats"]["handoffCorrections"] == 1
+        assert git("rev-parse", "HEAD", cwd=run["worktree"]) == run["baseSha"]
+        assert "correction" in run["error"].lower(), run["error"]
+        print("PASS fail closed after one correction", mode)
 
 
 def hook_checks():
@@ -373,6 +469,10 @@ def exercise():
                        allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--chat-resume-only" in sys.argv:
+        return chat_resume_checks()
+    if "--handoff-only" in sys.argv:
+        return handoff_checks()
     if "--hooks-only" in sys.argv:
         return hook_checks()
     if "--restart-only" in sys.argv:

@@ -140,6 +140,13 @@ account-wide window observed within five minutes can switch providers.
 Model-specific limits and monthly spend meters do not trigger fallback. Inspect switched and planned at
 preview. An execution error never authorizes retry on another provider.
 
+Collie Chat handles standalone user commands such as `Resume DEV-1001`,
+`Retry baseline for DEV-1001` and `Resume both` for two previously named
+Feature Trails. Check the current run and its `chatResumes` history before
+reporting success. Do not repeat the action. If the story is ambiguous,
+give the exact Trail link for the user to send with Resume. The CLI cannot
+authorize a resume. Plan approvals stay in Collie.
+
 After a server restart, inspect the existing run before proposing more
 work. Collie can resume a verified Feature checkpoint and rerun approved
 checks. A waiting decision still needs the user. If interrupted, explain

@@ -152,7 +152,13 @@ repository and story (or matching goal without a story). A changed
 repository or base invalidates an unstarted plan. If the baseline fails,
 inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
-a replacement just to retry a transient failure. Feature can repair an
+a replacement just to retry a transient failure.
+
+A malformed Feature builder handoff gets one read-only correction within
+the approved call budget. It does not repeat implementation or spend a
+slice retry. If correction fails, inspect the saved attempt before Resume.
+
+Feature can repair an
 unchanged candidate rejected by a pre-commit hook within its approved
 retry limit. Check the preview for inferred oxfmt formatting on changed
 files. Inspect any pending commit before recommending Resume. If only
@@ -160,6 +166,13 @@ Markdown line margins changed in the verified slice, Resume can rerun
 the approved checks against the landed commit without committing again.
 Other unexpected edits require inspection.
 Never bypass hooks or discard edits to unblock a run.
+
+Collie Chat handles standalone user commands such as `Resume DEV-1001`,
+`Retry baseline for DEV-1001` and `Resume both` for two previously named
+Feature Trails. Check the current run and its `chatResumes` history before
+reporting success. Do not repeat the action. If the story is ambiguous,
+give the exact Trail link for the user to send with Resume. The CLI cannot
+authorize a resume. Plan approvals stay in Collie.
 
 After a server restart, inspect the existing run before proposing more
 work. Collie can resume a verified Feature checkpoint and rerun approved

@@ -40,11 +40,23 @@ inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure.
 
+If a builder finishes with an invalid handoff, Collie requests a correction
+once with read-only tools. This counts against the provider budget. The
+candidate must remain unchanged and pass the usual checks. If correction
+fails, inspect the saved attempt before recommending Resume.
+
 A confirmed pre-commit rejection can return the unchanged candidate and
 diagnostics to the builder for repair and fresh verification within the
 approved retry limit. If a commit is still pending, inspect the hook output
 and worktree first. Resume can retry the commit to confirm the rejection.
 Never bypass a hook, reset the index or discard hook edits.
+
+Collie Chat handles standalone user commands such as `Resume DEV-1001`,
+`Retry baseline for DEV-1001` and `Resume both` for two previously named
+Feature Trails. Check the current run and its `chatResumes` history before
+reporting success. Do not repeat the action. If the story is ambiguous,
+give the exact Trail link for the user to send with Resume. The CLI cannot
+authorize a resume. Plan approvals stay in Collie.
 
 After a server restart, inspect the existing run before proposing more
 work. Collie can resume a verified Feature checkpoint and rerun approved
