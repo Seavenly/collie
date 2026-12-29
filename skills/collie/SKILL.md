@@ -154,7 +154,11 @@ inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure. Feature can repair an
 unchanged candidate rejected by a pre-commit hook within its approved
-retry limit. Inspect any pending commit before recommending Resume.
+retry limit. Check the preview for inferred oxfmt formatting on changed
+files. Inspect any pending commit before recommending Resume. If only
+Markdown line margins changed in the verified slice, Resume can rerun
+the approved checks against the landed commit without committing again.
+Other unexpected edits require inspection.
 Never bypass hooks or discard edits to unblock a run.
 
 After a server restart, inspect the existing run before proposing more

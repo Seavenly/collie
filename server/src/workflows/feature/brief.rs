@@ -212,7 +212,10 @@ pub(super) fn preview(root: &Path, q: &V) -> Result<V> {
     }
     let mut request = q.clone();
     request["repo"] = json!(repo);
-    let gate = gate::config(&request)?;
+    let mut gate = gate::config(&request)?;
+    if q["parent"].is_null() {
+        gate::suggest_formatter(&repo, text(&pin, "sha")?, &mut gate)?;
+    }
     let suggestion = section(description, "Verify");
     let id = format!("feature-{}", uuid::Uuid::new_v4());
     let dir = root.canonicalize()?.join("flock").join(&id);

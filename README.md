@@ -3236,8 +3236,13 @@ Rust owns worktree creation, commits, verification and review registration.
 Builders edit a staging copy. If Git confirms a pre-commit hook rejected
 an unchanged candidate, Collie returns that candidate and the diagnostics
 to the builder within the approved retry limit. It reruns verification
-and the hook before accepting the repair. Hook edits or uncertain Git
-failures leave the pending commit for inspection.
+and the hook before accepting the repair. For standalone Features with
+a pinned oxfmt configuration and a lint-staged rule using oxfmt, the preview
+includes changed-file formatting using the worktree installation. An explicit
+`normalizeCmds` list takes precedence, including an empty list.
+If a verified commit lands with only Markdown line indentation or trailing
+space changes, Collie reruns the checks on the committed tree. Other hook
+edits or uncertain Git failures leave the pending commit for inspection.
 Inspect failures and unverified work in the result.
 Use `/trail-feature --review-only feature-ID` to reopen a run and
 confirm a fresh review. Keep the worktree until review is complete.
