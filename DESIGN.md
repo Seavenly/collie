@@ -384,6 +384,8 @@ picker square. Omit pills under Space headings. Keep status and shortcuts
 aligned, with decisions and PR marks at the trailing edge. Use the same
 trailing Trail icon for proposals and runs awaiting input. Keep the specific
 action above the Chat composer and omit the extra sidebar line.
+Reserve the running Trail icon for Collie runs. Label Claude Code’s native
+background workflows `workflow` or `workflows` beside the running count.
 Use amber for interrupted Trails and error text color for failures. Keep
 the icon and Chat action available after inspection until the issue clears.
 Name the outcome in the accessible label and Chat, even when color is unavailable. Reserve second

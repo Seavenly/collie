@@ -1059,6 +1059,29 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             step(&mut rt);
         }
     }
+    // A Claude dynamic workflow can have the same count as a Trail.
+    // Only a Collie run should carry the Trail icon.
+    let previous = rt.state.snapshot.sessions[0].blocks[0].statuses.clone();
+    rt.update(|s, _| {
+        let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+        agent.workflow = None;
+        agent.provider = collie::hq::Provider::Claude;
+        Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses = serde_json::from_value(
+            serde_json::json!([{"app":"claude-code","state":"working","id":"wkx62ztyj",
+                "title":"Execution engine for /feature-flow"}])
+        ).unwrap();
+    });
+    for _ in 0..6 { step(&mut rt); }
+    screenshot(&mut rt, &dir.join("chat-claude-workflow.png"))?;
+    ensure!(rt.find(&format!("task-trail-running/{}", target.block)).is_none(),
+        "Claude workflows must not show a Trail icon");
+    ensure!(shown(&rt, "workflow") && shown(&rt, "1 running · Execution engine for /feature-flow"),
+        "Keep the Claude workflow label and progress");
+    rt.update(move |s, _| {
+        s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().provider =
+            collie::hq::Provider::Codex;
+        Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses = previous;
+    });
     for (width, id, state, title) in [
         (1380., "feature-demo", "waiting", "Feature · plan needs you"),
         (390., "epic-demo", "waiting", "Epic · wave needs you"),
