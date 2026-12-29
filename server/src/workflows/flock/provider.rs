@@ -11,10 +11,11 @@ pub(in crate::workflows) fn agent(
     task: &str,
     cwd: &Path,
     writable: bool,
+    story: Option<&str>,
 ) -> Result<String> {
     ensure!(
         !root.join("workflows.disabled").exists(),
-        "Flock is disabled"
+        "Trails is disabled"
     );
     ensure!(
         !writable || role == "builder",
@@ -153,7 +154,7 @@ pub(in crate::workflows) fn agent(
     let (seq, _permit) = loop {
         ensure!(
             !root.join("workflows.disabled").exists(),
-            "Flock is disabled"
+            "Trails is disabled"
         );
         if let Ok(permit) = engine::WORKERS.try_acquire() {
             if let Some(owner) = q["owner"].as_str() {
@@ -163,11 +164,11 @@ pub(in crate::workflows) fn agent(
                 profile(root, q)? == *p,
                 "Execution profile changed while waiting for a worker. Review the run."
             );
-            if let Some(seq) = budget::reserve(root, q, role, route)? {
+            if let Some(seq) = budget::reserve(root, q, role, route, story)? {
                 break (seq, permit);
             }
         } else {
-            ensure!(!budget::cancelled(&db(root)?, q)?, "Flock run cancelled");
+            ensure!(!budget::cancelled(&db(root)?, q)?, "Trails run cancelled");
         }
         ensure!(
             start.elapsed().as_secs() < seconds,

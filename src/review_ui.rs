@@ -402,6 +402,7 @@ pub struct ReviewState {
     report_files: Option<ReportFiles>,
     hunk_focus: Option<HunkFocus>,
     epic_origin: bool,
+    trails_origin: bool,
     epic_story: Option<crate::epic_ui::StoryReview>,
     today_origin: Option<crate::today_ui::ReviewReturn>,
     preferred_agent: Option<Target>,
@@ -541,6 +542,7 @@ impl Default for ReviewState {
             report_files: None,
             hunk_focus: None,
             epic_origin: false,
+            trails_origin: false,
             epic_story: None,
             today_origin: None,
             preferred_agent: None,
@@ -1861,7 +1863,9 @@ impl State {
         if !self.review.open {
             self.terminal_drag = None;
             self.review.epic_origin = self.epic.open;
+            self.review.trails_origin = self.trails.open;
         }
+        self.trails.open = false;
         self.epic.open = false;
         self.hide_report();
         if self.today.open {
@@ -1913,6 +1917,10 @@ impl State {
             self.back_to_today(tx);
             return true;
         }
+        if self.review.trails_origin {
+            self.restore_trails(tx);
+            return true;
+        }
         if self.review.came_from_epic() {
             self.show_epic(tx);
             return true;
@@ -1948,6 +1956,7 @@ impl State {
         self.review.open = false;
         self.review.query_open = false;
         self.review.epic_origin = false;
+        self.review.trails_origin = false;
         self.review.epic_story = None;
         self.review.today_origin = None;
         self.clear_review_report();
@@ -4101,6 +4110,14 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace
             "Back to Today",
             false,
             State::back_to_today,
+        ));
+    }
+    if r.trails_origin {
+        buttons = buttons.child(toolbar_button(
+            "review-back-to-trails",
+            "Back to Trails",
+            false,
+            State::restore_trails,
         ));
     }
     if r.came_from_epic() {

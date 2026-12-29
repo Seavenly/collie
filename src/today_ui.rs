@@ -229,6 +229,7 @@ impl State {
         if !self.today.open {
             self.terminal_drag = None;
         }
+        self.trails.open = false;
         self.epic.open = false;
         self.hide_report();
         if self.review.open {

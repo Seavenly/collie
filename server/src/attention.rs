@@ -185,6 +185,10 @@ pub async fn upgrade(
         HeaderValue::from_static("v1"),
     );
     response.headers_mut().insert(
+        collie_protocol::TRAILS_HEADER,
+        HeaderValue::from_static("v1"),
+    );
+    response.headers_mut().insert(
         collie_protocol::WORKFLOWS_HEADER,
         HeaderValue::from_static("v1"),
     );

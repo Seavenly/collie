@@ -9,11 +9,18 @@ use rune::Tx;
 use crate::{State, command_ui::Catalog};
 
 const LIMIT: usize = 20;
-const WORKSPACES: [Layout; 4] = [Layout::Command, Layout::Today, Layout::Review, Layout::Epic];
+const WORKSPACES: [Layout; 5] = [
+    Layout::Command,
+    Layout::Trails,
+    Layout::Today,
+    Layout::Review,
+    Layout::Epic,
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
     Command,
+    Trails,
     Today,
     Review,
     Epic,
@@ -21,7 +28,9 @@ pub(crate) enum Layout {
 
 impl Layout {
     pub(crate) fn shown(s: &State) -> Self {
-        if s.epic.open {
+        if s.trails.open {
+            Self::Trails
+        } else if s.epic.open {
             Self::Epic
         } else if s.today.open {
             Self::Today
@@ -35,6 +44,7 @@ impl Layout {
     fn available(self, s: &State) -> bool {
         match self {
             Self::Command => true,
+            Self::Trails => crate::trails_ui::available(s),
             Self::Today => s.today.worker.is_some(),
             Self::Review => s.review.worker.is_some(),
             Self::Epic => s.epic.worker.is_some(),
@@ -44,6 +54,7 @@ impl Layout {
     fn open(self, s: &mut State, tx: &mut Tx) {
         match self {
             Self::Command => super::command(s, tx),
+            Self::Trails => s.show_trails(tx),
             Self::Today => s.show_today(tx),
             Self::Review => s.show_review(tx),
             Self::Epic => s.show_epic(tx),

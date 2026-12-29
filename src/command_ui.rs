@@ -222,7 +222,7 @@ impl CommandView {
         else {
             return false;
         };
-        const PREFIX: &str = "Couldn't save Command settings yet. ";
+        const PREFIX: &str = "Couldn't save Flock settings yet. ";
         if let Some(error) = report.error {
             s.notice = format!("{PREFIX}Retrying: {error}");
             if report.pending_drafts > 0 {
@@ -841,7 +841,7 @@ impl CommandView {
         if let Some(writer) = &s.command.settings
             && !writer.enqueue(update, preferences::EditKind::Setting)
         {
-            s.notice = "Couldn't save Command settings. The settings writer stopped.".into();
+            s.notice = "Couldn't save Flock settings. The settings writer stopped.".into();
         }
     }
 
@@ -1283,7 +1283,7 @@ impl<'a> Catalog<'a> {
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
                 } else if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.awaiting_approval()) {
-                    (Some(Group::NeedsYou), if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.waiting) { "Flock needs you" } else { "Review workflow plan" })
+                    (Some(Group::NeedsYou), if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.waiting) { "Trail needs you" } else { "Review trail plan" })
                 } else if agent.is_some_and(|a| a.workflow.is_some()) {
                     (Some(Group::Working), "")
                 } else if background == Some(hq::BackgroundPhase::Working) {
@@ -2320,7 +2320,7 @@ pub(crate) fn finder_view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El
 }
 
 pub(crate) fn showing_shell_workspace(s: &State) -> bool {
-    !s.epic.open && !s.review.open && !workspace_overlay_open(s)
+    !s.trails.open && !s.epic.open && !s.review.open && !workspace_overlay_open(s)
 }
 
 pub(crate) fn workspace_overlay_open(s: &State) -> bool {
@@ -2333,7 +2333,7 @@ pub(crate) fn workspace_dialog_open(s: &State) -> bool {
 
 // Inline editors own typing shortcuts but still allow navigation inside Details.
 pub(crate) fn inspector_available(s: &State) -> bool {
-    !s.today.open && !s.epic.open && !s.review.open && !s.show_notifications
+    !s.today.open && !s.trails.open && !s.epic.open && !s.review.open && !s.show_notifications
         && !workspace_modal_open(s)
 }
 
@@ -2432,7 +2432,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if (event.is_command('u') || tx.key_base() == Some('u'))
             && !s.today.open
             && !s.review.open
-            && !s.epic.open
+            && !s.trails.open && !s.epic.open
             && !s.show_notifications
             && s.snapshot.selected.is_some()
         {
@@ -2646,7 +2646,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if s.epic.open || s.review.open || s.show_notifications {
+    if s.trails.open || s.epic.open || s.review.open || s.show_notifications {
         return false;
     }
     if event.is_command('t') || (!s.today.open && event.is_command('n')) {

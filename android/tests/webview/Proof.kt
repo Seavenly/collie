@@ -751,6 +751,7 @@ private fun verifyWorkspaceKeys() {
 
     for ((code, expected) in listOf(
         KeyEvent.KEYCODE_B to "command",
+        KeyEvent.KEYCODE_J to "trails",
         KeyEvent.KEYCODE_Y to "today",
         KeyEvent.KEYCODE_R to "review",
         KeyEvent.KEYCODE_E to "epic",

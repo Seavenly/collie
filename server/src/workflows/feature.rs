@@ -199,7 +199,11 @@ impl Run {
         Ok(f)
     }
     fn save(&mut self) -> Result<()> {
-        let c = db(&self.root)?;
+        self.persist(trails::Change::Save)
+    }
+    fn persist(&mut self, change: trails::Change) -> Result<()> {
+        let mut conn = db(&self.root)?;
+        let c = conn.transaction()?;
         let rev = self["revision"].as_i64().context("Missing run revision")?;
         let at = now();
         self["updated"] = json!(at);
@@ -210,6 +214,10 @@ impl Run {
             self["revision"] = json!(rev);
             changed?;
             bail!("Feature changed. Reopen the run.");
+        }
+        if let Err(e) = trails::record(&c, self, change).and_then(|_| Ok(c.commit()?)) {
+            self["revision"] = json!(rev);
+            return Err(e);
         }
         Ok(())
     }
@@ -223,12 +231,12 @@ impl Run {
     }
     fn checkpoint(&mut self, step: &str) -> Result<()> {
         self["step"] = json!(step);
-        self.save()
+        self.persist(trails::Change::Checkpoint)
     }
     fn active(&self) -> Result<()> {
         ensure!(
             !self.root.join("workflows.disabled").exists(),
-            "Flock is disabled"
+            "Trails is disabled"
         );
         let active: bool = db(&self.root)?.query_row(
             "SELECT state='running' FROM feature_runs WHERE id=?",
@@ -375,6 +383,7 @@ fn launch(root: &Path, q: &V) -> Result<V> {
         "INSERT INTO feature_runs VALUES(?,?,?,'queued',1,?,?)",
         params![run.id(), key, receipt, now(), run.value.to_string()],
     )?;
+    trails::record(&tx, &run, trails::Change::Start)?;
     flock::admitted(&tx, receipt)?;
     tx.commit()?;
     run.spawn(lock)

@@ -1566,7 +1566,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         rt.elements().iter().any(|node| {
             node.key.as_deref() == Some(older_request)
-                && node.label.as_deref() == Some("Open the oldest of 3 driver requests in Command")
+                && node.label.as_deref() == Some("Open the oldest of 3 driver requests in Flock")
         }) && rt.elements().iter().any(|node| {
             node.text.as_deref() == Some("Oldest of 3") && node.visible[3] >= node.rect[3] - 1.0
         }),

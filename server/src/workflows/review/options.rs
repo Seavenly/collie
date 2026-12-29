@@ -114,7 +114,7 @@ pub(in crate::workflows) fn roles(q: &V) -> Result<V> {
 pub(in crate::workflows) fn configure(run: &mut V, profile: &V) -> Result<()> {
     ensure!(
         run["fixture"] != true,
-        "Choose a pull request for Flock Review"
+        "Choose a pull request for Trails Review"
     );
     let plan = resolved(run)?;
     ensure!(
@@ -132,14 +132,14 @@ pub(in crate::workflows) fn configure(run: &mut V, profile: &V) -> Result<()> {
     }
     ensure!(
         total <= profile["calls"].as_u64().unwrap_or_default(),
-        "Flock Review needs up to {total} calls including any dispute alignment, page correction and recheck. Increase the limit or reduce the review scope."
+        "Trails Review needs up to {total} calls including any dispute alignment, page correction and recheck. Increase the limit or reduce the review scope."
     );
     for (provider, count) in &planned {
         ensure!(
             profile["provider_calls"][provider]
                 .as_u64()
                 .is_none_or(|cap| cap >= *count),
-            "Flock Review needs up to {count} {provider} calls. Check profile limits."
+            "Trails Review needs up to {count} {provider} calls. Check profile limits."
         );
     }
     run["input"]["review_plan"] = plan;

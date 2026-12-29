@@ -134,7 +134,7 @@ pub(super) fn view(
                 .px(5.0)
                 .justify_start()
                 .label(format!("Open {provider} agent {title}"))
-                .help(format!("Open {title} in Command (A)")),
+                .help(format!("Open {title} in Flock (A)")),
             );
         let requests: Vec<_> = holder_questions(s, agent).collect();
         let mut agent_block = col()
@@ -311,9 +311,9 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str, touc
             .h(target_size(touch, 21.0))
             .px(5.0)
             .label(format!(
-                "Open the oldest of {count} driver requests in Command"
+                "Open the oldest of {count} driver requests in Flock"
             ))
-            .help("Open the oldest driver request in Command.")
+            .help("Open the oldest driver request in Flock.")
         });
     let agent = agent.to_owned();
     let id = question.id.clone();
@@ -323,7 +323,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str, touc
         .items_center()
         .key(key)
         .role("button")
-        .label(format!("Open request in Command: {}", question.body))
+        .label(format!("Open request in Flock: {}", question.body))
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(3.0)

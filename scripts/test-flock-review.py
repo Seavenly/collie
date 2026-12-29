@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flock Review with actual Git objects, a disposable server and offline tools.
+"""Trails Review with actual Git objects, a disposable server and offline tools.
 
 Pass the server executable and, optionally, an artifact directory to keep
 the synthetic HTML, Markdown and author-facing payload for visual inspection.

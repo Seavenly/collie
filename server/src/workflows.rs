@@ -13,6 +13,7 @@ mod models;
 mod proposals;
 mod review;
 mod script;
+mod trails;
 mod worker;
 use crate::{Service, host, snapshot};
 use anyhow::{Context, Result, bail, ensure};
@@ -69,6 +70,7 @@ fn initialize(root: &Path) -> Result<()> {
     CREATE TABLE IF NOT EXISTS workflow_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,body TEXT);
     INSERT OR IGNORE INTO settings(id,body) VALUES('event_stream',lower(hex(randomblob(16))));
     PRAGMA user_version=1; COMMIT;")?;
+    trails::initialize(&c)?;
     Ok(())
 }
 fn settings(c: &Connection) -> Result<V> {
@@ -247,7 +249,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
     validate_profile(&p).context("Choose a configured workflow profile")?;
     let parity = q["input"]["review"].is_object() && matches!(name, "quick" | "full");
     let roles = if parity {
-        ensure!(!demo, "Choose a pull request for Flock Review");
+        ensure!(!demo, "Choose a pull request for Trails Review");
         review::roles(q)?
     } else {
         match name {
@@ -457,6 +459,7 @@ fn write(c: &Connection, run: &mut V) -> Result<()> {
     ensure!(within_depth(run, 64), "Run exceeds nesting limit");
     let body = run.to_string();
     ensure!(body.len() <= 2800000, "Run exceeds storage limit");
+    let tx = c.is_autocommit().then(|| c.unchecked_transaction()).transpose()?;
     c.execute(
         "UPDATE runs SET state=?,updated=?,body=? WHERE id=?",
         params![run["state"].as_str(), now(), body, run["id"].as_str()],
@@ -466,6 +469,10 @@ fn write(c: &Connection, run: &mut V) -> Result<()> {
         Some("complete" | "failed" | "cancelled" | "incomplete" | "interrupted")
     ) {
         library::finished(c, run)?;
+    }
+    trails::record(c, run, trails::Change::Save)?;
+    if let Some(tx) = tx {
+        tx.commit()?;
     }
     Ok(())
 }
@@ -477,7 +484,7 @@ pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
     c.busy_timeout(Duration::from_millis(20))?;
-    let mut stmt=c.prepare("SELECT json_extract(body,'$.owner'), json_extract(body,'$.program'),state, (SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='complete'),id,json_array_length(body,'$.steps'),(SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='running'),json_extract(body,'$.phase')='Waiting for verification choice' FROM runs WHERE json_valid(body) AND state IN ('running','queued','cancelling') ORDER BY state='running' DESC,rowid LIMIT 8")?;
+    let mut stmt=c.prepare("SELECT json_extract(body,'$.owner'), json_extract(body,'$.program'),state, (SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='complete'),id,json_array_length(body,'$.steps'),(SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='running'),json_extract(body,'$.pendingVerification')=1 FROM runs WHERE json_valid(body) AND state IN ('running','queued','cancelling') ORDER BY state='running' DESC,rowid LIMIT 8")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let Some(id) = row.get::<_, Option<String>>(0)? else {
@@ -591,6 +598,9 @@ fn command(root: &Path, mut q: V) -> Result<V> {
     }
     let action = q["action"].as_str().context("Missing action")?;
     let id = q["id"].as_str().unwrap_or("");
+    if action.starts_with("trails_") {
+        return trails::query(&mut c, &q);
+    }
     if action.starts_with("feature_")
         || action.starts_with("epic_")
         || action.starts_with("review_")
@@ -799,6 +809,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                     "INSERT INTO runs VALUES(?,?,?,'queued',?,?)",
                     params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
                 )?;
+                trails::record(&tx, &run, trails::Change::Start)?;
                 tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')
                     AND CASE WHEN json_valid(body) THEN coalesce(json_extract(body,'$.review_delivery.state'),'') NOT IN ('sending','unknown') ELSE 1 END",[now()-30*86400])?;
                 tx.execute("DELETE FROM workflow_proposals WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=workflow_proposals.run)",[])?;
@@ -833,7 +844,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
     if action == "start"
         && let Err(e) = review::prune(root, &c)
     {
-        eprintln!("Could not prune expired Flock reports: {e}");
+        eprintln!("Could not prune expired Trails reports: {e}");
     }
     Ok(out)
 }
@@ -851,7 +862,7 @@ pub(crate) fn attach(command: &mut std::process::Command, provider: &str, root: 
 /// Materialize only the version embedded in this server. A fresh directory
 /// avoids adopting unrelated plugin files or executing user-editable hooks.
 pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
-    let manifest = r#"{"name":"collie","version":"1.1.0","description":"Flock reviews, features and epics on Collie"}"#;
+    let manifest = r#"{"name":"collie","version":"1.2.0","description":"Trails reviews, features and epics on Collie"}"#;
     let skill = include_str!("../../skills/workflow/SKILL.md");
     let mut skills = flock::SKILLS.to_vec();
     skills.push(("workflow", skill));
@@ -944,7 +955,8 @@ pub(crate) async fn handle(service: &Service, request: Request) -> Result<Respon
 
 #[derive(clap::Args)]
 pub(crate) struct Cli {
-    /// list, history, search, propose, proposal, preview, start, inspect, wait, cancel, compare, configure, save or delete
+    /// skill, trail-review, trail-feature, trail-epic, list, history, search, propose,
+    /// proposal, preview, start, inspect, wait, cancel, compare, configure, save or delete
     action: String,
     /// JSON object, or - to read stdin
     #[arg(default_value = "{}")]
@@ -1004,7 +1016,7 @@ impl Cli {
                         | "review_report"
                         | "flock_usage"
                 ),
-                "Approve Flock actions in Collie"
+                "Approve Trails actions in Collie"
             );
             q["action"] = json!(self.action);
             let mut response = command(&root, q.clone())?;
@@ -1062,6 +1074,14 @@ mod tests {
             fs::read_to_string(plugin.join("skills/workflow/SKILL.md"))?,
             include_str!("../../skills/workflow/SKILL.md")
         );
+        for kind in ["review", "feature", "epic"] {
+            let name = format!("trail-{kind}");
+            let body = fs::read_to_string(plugin.join(format!("skills/{name}/SKILL.md")))?;
+            assert!(body.starts_with(&format!("---\nname: {name}\n")));
+            assert_eq!(flock::skill(&name), Some(body.as_str()));
+            assert!(flock::skill(&format!("flock-{kind}")).is_none());
+            assert!(!plugin.join(format!("skills/flock-{kind}")).exists());
+        }
         fs::write(plugin.join("hooks.json"), "{}")?;
         assert!(super::plugin(dir.path()).is_err());
         let mut codex = std::process::Command::new("codex");

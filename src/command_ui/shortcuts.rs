@@ -159,7 +159,7 @@ fn common(s: &State) -> Vec<Shortcut> {
             format!("{PRIMARY}{ALT}−, = or 0"),
         ),
     ];
-    if s.today.worker.is_some() || s.review.worker.is_some() || s.epic.worker.is_some() {
+    if crate::trails_ui::available(s) || s.today.worker.is_some() || s.review.worker.is_some() || s.epic.worker.is_some() {
         rows.push(shortcut(
             "Next workspace",
             super::navigation::NEXT_WORKSPACE_KEYS,
@@ -172,6 +172,7 @@ fn common(s: &State) -> Vec<Shortcut> {
         ));
     }
     for (available, title, key) in [
+        (crate::trails_ui::available(s), "Open Trails", 'J'),
         (s.today.worker.is_some(), "Open Today", 'Y'),
         (s.review.worker.is_some(), "Open Review", 'R'),
         (s.epic.worker.is_some(), "Open Epic", 'E'),
@@ -186,6 +187,7 @@ fn common(s: &State) -> Vec<Shortcut> {
 fn prefix(s: &State) -> Vec<Shortcut> {
     if !s.command.preferences.terminal_leader
         || s.show_notifications
+        || s.trails.open
         || s.epic.open
         || (s.review.open && s.review_agent_route().is_none() && s.review_tuicr_target().is_none())
     {
@@ -245,13 +247,14 @@ fn prefix(s: &State) -> Vec<Shortcut> {
         }
     }
     for (available, action, keys) in [
-        (true, "Open Command", "A"),
+        (true, "Open Flock", "A"),
         (
             s.review.open,
             "Open the review's task report (R returns to the patch)",
             "V",
         ),
         (s.review.worker.is_some(), "Open Review", "R"),
+        (crate::trails_ui::available(s), "Open Trails", "Shift-T"),
         (s.today.worker.is_some(), "Open Today", "T"),
         (s.epic.worker.is_some(), "Open Epic", "E"),
         (s.hq_worker.is_some(), "Hide on-screen toasts", "D"),
@@ -281,6 +284,16 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Dismiss the notification", "D or Delete"),
                 shortcut("Show or hide dismissed notifications", "U"),
                 shortcut("Switch between all notifications and requests", "A"),
+            ],
+        );
+    }
+    if s.trails.open {
+        return (
+            "Trails",
+            vec![
+                focus(),
+                shortcut("Go back", "Esc"),
+                shortcut("Open Flock", format!("{PRIMARY}B")),
             ],
         );
     }
@@ -327,7 +340,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             format!("{PRIMARY}+ / − / 0"),
         )
     };
-    let back = || shortcut("Back to Command", format!("{PRIMARY}B"));
+    let back = || shortcut("Back to Flock", format!("{PRIMARY}B"));
     if s.today.open {
         if crate::today_ui::history_focus(origin) {
             let open = s.today.recent_actions_open();
@@ -606,7 +619,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
         || origin.starts_with("inspector-pr-")
     {
         return (
-            "Command · Pull requests",
+            "Flock · Pull requests",
             vec![
                 shortcut("Move between pull requests", "↑ ↓ or J K"),
                 shortcut("Open the focused PR in Review", "Return"),
@@ -626,7 +639,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
         || origin.starts_with("wait-review/")
     {
         return (
-            "Command · Attention",
+            "Flock · Attention",
             vec![
                 shortcut("Move through requests, waits and updates", "↑ ↓ or J K"),
                 shortcut("Show the focused task", "Return"),
@@ -698,7 +711,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             format!("{PRIMARY}L"),
         ));
     }
-    ("Command", rows)
+    ("Flock", rows)
 }
 
 fn normalized(value: &str) -> String {

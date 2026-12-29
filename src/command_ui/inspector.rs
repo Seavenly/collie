@@ -1105,7 +1105,7 @@ pub(crate) fn show_git(s: &mut State, tx: &mut rune::Tx, target: &Target, focus:
 pub(super) fn showing_git(s: &State) -> bool {
     Pane::Inspector.visible(s)
         && active(s) == Panel::Git
-        && !s.epic.open
+        && !s.trails.open && !s.epic.open
         && !s.today.open
         && !s.review.open
         && !s.show_notifications

@@ -15,6 +15,7 @@ use tokio::sync::watch;
 pub(super) struct Topics {
     pub(super) workflows: AtomicBool,
     pub(super) flock: AtomicBool,
+    pub(super) trails: AtomicBool,
     review: Mutex<Topic>,
     today: Mutex<Topic>,
     engineering: Mutex<Topic>,

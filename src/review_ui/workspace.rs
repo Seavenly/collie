@@ -148,7 +148,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool, touch
             key,
             s.hq_worker.is_some() && matches!(s.snapshot.connection, Connection::Online(_)),
             s.hq_worker.as_ref().and_then(|w| {
-                w.supports_workflows(w.primary_server()).then(|| if w.supports_flock(w.primary_server()){"Flock"}else{"Workflows"})
+                w.supports_workflows(w.primary_server()).then(|| if w.supports_flock(w.primary_server()){"Trails"}else{"Workflows"})
             }),
             touch,
         )

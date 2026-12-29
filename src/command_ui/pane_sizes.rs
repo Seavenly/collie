@@ -24,7 +24,7 @@ pub(crate) enum Pane {
 
 impl Pane {
     fn drawer(self, s: &State) -> Option<Drawer> {
-        (s.compact_layout && !s.today.open && !s.review.open && !s.epic.open).then_some(
+        (s.compact_layout && !s.today.open && !s.review.open && !s.trails.open && !s.epic.open).then_some(
             match self {
                 Self::Sidebar => Drawer::Sessions,
                 Self::Inspector => Drawer::Details,

@@ -113,20 +113,20 @@ repeating the flag. Keep it around 60 words and skip unchanged updates.
 - For a real dependency use `collie-hq depends-on SESSION_ID --reason 'Needs migration'` and remove it with `collie-hq depends-on SESSION_ID --remove` when unblocked.
 - When intentionally parking a task, use `collie-hq wait-pr 'owner/repo#42' --for merge` or `collie-hq wait --until-cleared 'Waiting for staging'`. Check `show-wait` before changing a wait and use `clear-wait` when it ends.
 
-## Flock
+## Trails
 
-Use the task host's bundled instructions for a native Flock command.
-Read `collie-hq workflow flock-review`, `collie-hq workflow flock-feature`
-or `collie-hq workflow flock-epic` for the matching request. In Collie
-Chat the local commands are `/flock-review`, `/flock-feature` and
-`/flock-epic`. Preserve the user's existing Claude flow commands. Verify
-the repository, host, provider permissions, verification commands and
-budget before proposing. Report the proposal ID and wait for the user
-to approve it in Flock. Do not start or approve generated work, publish
+Use the task host's bundled instructions for a native Trails command.
+Read `collie-hq workflow trail-review`, `collie-hq workflow trail-feature`
+or `collie-hq workflow trail-epic` for the matching request. In Collie
+Chat, `/trails` opens the workspace. Prepare runs with `/trail-review`,
+`/trail-feature` and `/trail-epic`. Preserve the user's existing Claude
+flow commands. Verify the repository, host, provider permissions, checks
+and budget before proposing. Report the proposal ID and wait for the user
+to approve it in Trails. Do not start or approve generated work, publish
 a review, move a remote branch, update Jira or waive a condition on the
 user's behalf.
 
-For Flock Review, inspect the current review report after edits. Flag
+For Trails Review, inspect the current review report after edits. Flag
 unverified guarantees, open or missing overview checks, stale audits
 and draft blockers. Keep page observations local. A pending review
 always requires the user to confirm it in Collie.

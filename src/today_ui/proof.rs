@@ -784,12 +784,17 @@ fn prove_workspace_cycle(rt: &mut Runtime<State>) -> Result<()> {
     }
     let chosen = rt.state.snapshot.selected.clone();
     let selection = rt.state.selection_request;
+    let trails = crate::trails_ui::available(&rt.state);
     for (expected, name) in [
         (Layout::Review, "Review"),
         (Layout::Epic, "Epic"),
-        (Layout::Command, "Command"),
+        (Layout::Command, "Flock"),
+        (Layout::Trails, "Trails"),
         (Layout::Today, "Today"),
     ] {
+        if expected == Layout::Trails && !trails {
+            continue;
+        }
         rt.key(cycle.clone());
         step(rt);
         ensure!(
@@ -826,6 +831,11 @@ fn prove_workspace_cycle(rt: &mut Runtime<State>) -> Result<()> {
     );
     rt.key(cycle.clone());
     step(rt);
+    if trails {
+        rt.key(cycle.clone());
+        step(rt);
+        ensure!(Layout::shown(&rt.state) == Layout::Trails);
+    }
     rt.key(cycle);
     step(rt);
     ensure!(Layout::shown(&rt.state) == Layout::Today);

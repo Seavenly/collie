@@ -287,7 +287,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     }
     let mut md = format!("# {}\n\n{}\n", literal(&title), literal(&info));
     let mut html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{}</title><style>{}</style></head><body><main><header><div class="brand">Collie · Flock Review · {}</div><h1>{}</h1><div class="meta">{}</div><h2>{}</h2></header>"#,
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{}</title><style>{}</style></head><body><main><header><div class="brand">Collie · Trails Review · {}</div><h1>{}</h1><div class="meta">{}</div><h2>{}</h2></header>"#,
         esc(&title),
         include_str!("report.css"),
         esc(target),
@@ -610,7 +610,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     section(&mut md, &mut html, "Execution", &summary)?;
     write!(
         html,
-        "<footer>Flock Review · revision {}</footer></main></body></html>",
+        "<footer>Trails Review · revision {}</footer></main></body></html>",
         v["revision"]
     )?;
     Ok((md, html))

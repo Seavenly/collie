@@ -294,7 +294,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.inspecting_pulls()
         || s.review.open
         || s.today.open
-        || s.epic.open
+        || s.trails.open || s.epic.open
         || s.show_notifications
         || s.launch.open
         || s.review.worker.is_none()

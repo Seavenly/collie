@@ -445,7 +445,7 @@ fn follow_destination(
                 }
             };
             s.close_notifications(tx);
-            if s.epic.open || s.review.open {
+            if s.trails.open || s.epic.open || s.review.open {
                 s.show_command(tx);
             }
             s.follow_archive_resume(reply);

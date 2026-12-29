@@ -1,0 +1,311 @@
+use super::*;
+
+fn fixture() -> Result<(tempfile::TempDir, Connection)> {
+    let dir = tempfile::tempdir()?;
+    super::super::initialize(dir.path())?;
+    feature::recover(dir.path())?;
+    epic::recover(dir.path())?;
+    let c = db(dir.path())?;
+    Ok((dir, c))
+}
+
+fn persist(c: &mut Connection, r: &mut V, change: Change) -> Result<()> {
+    let tx = c.transaction()?;
+    r["revision"] = json!(r["revision"].as_i64().unwrap_or_default() + 1);
+    tx.execute(
+        "INSERT OR REPLACE INTO feature_runs VALUES(?1,?1,?1,?2,?3,?4,?5)",
+        params![
+            label(&r["id"]),
+            label(&r["state"]),
+            r["revision"].as_i64(),
+            now(),
+            r.to_string()
+        ],
+    )?;
+    record(&tx, r, change)?;
+    tx.commit()?;
+    Ok(())
+}
+
+#[test]
+fn attempts_checkpoints_and_decisions_survive_restart() -> Result<()> {
+    let (dir, mut c) = fixture()?;
+    let mut r = json!({"id":"feature-test","goal":"Selection","state":"running","stage":"plan",
+        "plannedSlices":[{"id":"S1","title":"Restore selection"}],"ledger":[],"journal":[]});
+    persist(&mut c, &mut r, Change::Start)?;
+    r["state"] = "waiting".into();
+    r["question"] = "Approve the plan?".into();
+    persist(&mut c, &mut r, Change::Save)?;
+    r["state"] = "queued".into();
+    r["stage"] = "build".into();
+    r["question"] = V::Null;
+    persist(&mut c, &mut r, Change::Save)?;
+    for i in 1..=2 {
+        r["state"] = "running".into();
+        r["step"] = "builder".into();
+        r["slice"] = "S1".into();
+        r["attempts"]["S1"]["number"] = json!(i);
+        persist(&mut c, &mut r, Change::Checkpoint)?;
+        let tx = c.transaction()?;
+        tx.execute("INSERT INTO flock_calls(run,role,provider,model,effort,started,state) VALUES('feature-test','builder','codex','model','high',1,'running')",[])?;
+        let seq = tx.last_insert_rowid();
+        reserve(&tx, &r, "builder", None, seq)?;
+        tx.commit()?;
+        r["step"] = "Check suite".into();
+        persist(&mut c, &mut r, Change::Checkpoint)?;
+        r["ledger"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"command":"make test","exit":2-i,"tail":"revealed only on demand"}));
+        persist(&mut c, &mut r, Change::Save)?;
+        let mut item = json!({"slice":"S1","attempt":i});
+        if i == 1 {
+            item["error"] = "first failure".into()
+        }
+        r["journal"].as_array_mut().unwrap().push(item);
+        persist(&mut c, &mut r, Change::Save)?;
+    }
+    drop(c);
+    let mut c = db(dir.path())?;
+    seed(&c)?;
+    let mut q = json!({"action":"trails_inspect","id":"feature-test"});
+    let view = query(&mut c, &q)?;
+    assert_eq!(view["legacy"], false);
+    assert!(!view.to_string().contains("revealed only"));
+    let nodes = array(&view["events"]);
+    let checks = nodes
+        .iter()
+        .filter(|n| n["kind"] == "check")
+        .collect::<Vec<_>>();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["state"], "failed");
+    assert_eq!(checks[1]["state"], "complete");
+    assert_ne!(checks[0]["parent"], checks[1]["parent"]);
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n["kind"] == "decision" && n["summary"] == "Approved")
+    );
+    let evidence = query(
+        &mut c,
+        &json!({"action":"trails_evidence","id":"feature-test","key":checks[0]["key"]}),
+    )?;
+    assert!(label(&evidence["text"]).contains("revealed only"));
+    q["since"] = view["cursor"].clone();
+    assert_eq!(query(&mut c, &q)?["unchanged"], true);
+    c.execute(
+        "UPDATE flock_calls SET usage=?,state='complete',finished=2 WHERE seq=2",
+        [json!({"input_tokens":13,"output_tokens":7}).to_string()],
+    )?;
+    let newer = query(&mut c, &q)?;
+    assert_eq!(newer["run"]["revision"], r["revision"]);
+    assert_ne!(newer["cursor"], q["since"]);
+    let call = array(&newer["events"])
+        .iter()
+        .find(|n| n["kind"] == "call" && n["attempt"] == 2)
+        .unwrap();
+    assert_eq!(call["input"], 13);
+    assert_eq!(call["output"], 7);
+    assert_eq!(call["provider"], "codex");
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n["key"] == call["parent"] && n["attempt"] == 2)
+    );
+    Ok(())
+}
+
+#[test]
+fn pages_and_filters_precede_client_merging() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let tx = c.transaction()?;
+    for i in 0..140 {
+        let r = json!({"id":format!("feature-{i}"),"state":if i<72{"waiting"}else{"complete"},
+            "repo":"org/repo","profile":"work","goal":format!("task {i}"),"stage":"plan","revision":1});
+        record(&tx, &r, Change::Start)?;
+    }
+    tx.commit()?;
+    let mut q = json!({"action":"trails_list","kind":"feature","profile":"work","repo":"org/repo"});
+    let first = query(&mut c, &q)?;
+    assert_eq!(first["waiting"], 72);
+    let notices = library::browse(&c, &json!({"action":"events"}))?;
+    assert_eq!(notices["waiting"], 72);
+    assert_eq!(notices["cursor"], 0);
+    assert_eq!(array(&first["runs"]).len(), 64);
+    assert!(
+        array(&first["runs"])
+            .iter()
+            .all(|r| r["state"] == "waiting")
+    );
+    q["before"] = first["next"].clone();
+    let second = query(&mut c, &q)?;
+    assert_eq!(second["waiting"], 72);
+    assert_eq!(
+        array(&second["runs"])
+            .iter()
+            .filter(|r| r["state"] == "waiting")
+            .count(),
+        8
+    );
+    q["query"] = "TASK 139".into();
+    assert_eq!(query(&mut c, &q)?["runs"][0]["id"], "feature-139");
+    q["kind"] = "epic".into();
+    assert_eq!(query(&mut c, &q)?["runs"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn partial_legacy_review_is_paged_without_new_timings_or_inputs() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let steps = (0..100)
+        .map(|i| {
+            json!({"batch":i/4+1,"role":"reviewer","state":"complete","lens":"長".repeat(512),
+        "data":"private input","task":"private prompt","output":"evidence".repeat(2000)})
+        })
+        .collect::<Vec<_>>();
+    let run = json!({"id":"review-test","program":"full","state":"incomplete","target":"owner/name#42",
+        "pin":{"head":"abc","base":"def"},"phase":"Audit","steps":steps});
+    c.execute(
+        "INSERT INTO runs VALUES('review-test','r','f','incomplete',1,?)",
+        [run.to_string()],
+    )?;
+    seed(&c)?;
+    let mut q = json!({"action":"trails_inspect","id":"review-test"});
+    let view = query(&mut c, &q)?;
+    assert_eq!(view["legacy"], true);
+    assert!(view["run"]["callsUsed"].is_null());
+    assert_eq!(view["run"]["head"], "abc");
+    assert_eq!(view["run"]["repo"], "owner/name");
+    assert!(view.to_string().len() < 100_000);
+    assert!(!view.to_string().contains("private"));
+    let latest = array(&view["events"]);
+    assert_eq!(latest.len(), 64);
+    assert!(latest.iter().all(|n| n["started"].is_null()));
+    q["before"] = view["next"].clone();
+    q["since"] = view["cursor"].clone();
+    let older = query(&mut c, &q)?;
+    assert_eq!(array(&older["events"]).len(), 37);
+    assert_eq!(older["next"], V::Null);
+    assert!(older["events"][36]["seq"].as_i64() < latest[0]["seq"].as_i64());
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM runs", [])?;
+    tx.rollback()?;
+    seed(&c)?;
+    assert_eq!(query(&mut c, &q)?, older);
+    c.execute("DELETE FROM runs", [])?;
+    assert!(query(&mut c, &q).is_err());
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM trail_nodes", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn epic_wave_links_children_and_counts_each_reservation_once() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut epic = json!({"id":"epic-run","epic":"ENG-1","revision":1,"stage":"wave","state":"waiting",
+        "stories":{"ENG-2":{"state":"ready","summary":"Build editor","blockedBy":["ENG-0"]}},
+        "wave":["ENG-2"],"decisions":[]});
+    record(&c, &epic, Change::Start)?;
+    let q = json!({"action":"trails_inspect","id":"epic-run"});
+    let wave = query(&mut c, &q)?;
+    let proposed = array(&wave["events"])
+        .iter()
+        .find(|n| n["kind"] == "story")
+        .unwrap();
+    assert_eq!(proposed["state"], "proposed");
+    assert_eq!(proposed["blockedBy"], json!(["ENG-0"]));
+    epic["decisions"] = json!([{"at":1,"wave":["ENG-2"],"approved":["ENG-2"]}]);
+    epic["wave"] = json!([]);
+    epic["stage"] = "dispatch".into();
+    epic["state"] = "running".into();
+    epic["revision"] = 2.into();
+    epic["stories"]["ENG-2"]["state"] = "running".into();
+    epic["stories"]["ENG-2"]["child"] = "feature-child".into();
+    record(&c, &epic, Change::Save)?;
+    let child = json!({"id":"feature-child","parent":"epic-run","stage":"plan","revision":1,"state":"running"});
+    record(&c, &child, Change::Start)?;
+    let baseline = query(&mut c, &q)?;
+    let tx = c.transaction()?;
+    tx.execute(
+        "INSERT INTO flock_calls(run,parent,role,provider,model,effort,started,state)
+        VALUES('feature-child','epic-run','planner','claude','model','high',10,'running')",
+        [],
+    )?;
+    reserve(&tx, &child, "planner", None, tx.last_insert_rowid())?;
+    tx.commit()?;
+    let current = query(&mut c, &q)?;
+    assert_ne!(current["cursor"], baseline["cursor"]);
+    assert_eq!(current["run"]["callsUsed"], 1);
+    let events = array(&current["events"]);
+    let story = events.iter().find(|n| n["key"] == proposed["key"]).unwrap();
+    assert_eq!(story["child"], "feature-child");
+    assert!(events.iter().all(|n| n["kind"] != "call"));
+    assert!(
+        events
+            .iter()
+            .any(|n| n["title"] == "Wave decision" && n["evidence"] == true)
+    );
+    let child_view = query(
+        &mut c,
+        &json!({"action":"trails_inspect","id":"feature-child"}),
+    )?;
+    assert_eq!(child_view["run"]["parent"], "epic-run");
+    assert_eq!(child_view["run"]["callsUsed"], 1);
+    assert_eq!(child_view["events"][1]["provider"], "claude");
+    Ok(())
+}
+
+#[test]
+fn live_batches_are_parallel_and_do_not_advance_mutation_revisions() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut r = json!({"id":"custom","revision":1,"state":"running","phase":"Compare","stage":"Compare","program":"adhoc",
+        "steps":[{"batch":1,"role":"reviewer","state":"queued"},{"batch":1,"role":"critic","state":"queued"}]});
+    c.execute(
+        "INSERT INTO runs VALUES('custom','r','f','running',1,?)",
+        [r.to_string()],
+    )?;
+    record(&c, &r, Change::Start)?;
+    let mut q = json!({"action":"trails_inspect","id":"custom"});
+    let initial = query(&mut c, &q)?;
+    q["since"] = initial["cursor"].clone();
+    for i in 0..2 {
+        r["phase"] = r["steps"][i]["role"].clone();
+        r["steps"][i]["state"] = "running".into();
+        r["steps"][i]["started"] = 1.into();
+        write(&c, &mut r)?;
+    }
+    let live = query(&mut c, &q)?;
+    assert_eq!(live["run"]["revision"], 3);
+    assert_eq!(array(&live["events"]).len(), 3);
+    for i in 1..=2 {
+        assert_eq!(live["events"][i]["key"], initial["events"][i]["key"]);
+        assert_eq!(live["events"][i]["state"], "running");
+        assert_eq!(live["events"][i]["parent"], initial["events"][0]["key"]);
+    }
+    r["phase"] = "Waiting for verification choice".into();
+    assert_eq!(summary(&r)["state"], "running");
+    r["pendingVerification"] = true.into();
+    write(&c, &mut r)?;
+    assert_eq!(query(&mut c, &q)?["run"]["state"], "waiting");
+    r["verification"] = false.into();
+    r["pendingVerification"] = false.into();
+    write(&c, &mut r)?;
+    let resolved = query(&mut c, &q)?;
+    assert_eq!(resolved["run"]["state"], "running");
+    assert!(
+        array(&resolved["events"])
+            .iter()
+            .any(|n| n["kind"] == "decision" && n["summary"] == "Verification skipped")
+    );
+    assert_eq!(super::super::read(&c, "custom")?["revision"], 5);
+    q["since"] = resolved["cursor"].clone();
+    c.execute(
+        "UPDATE settings SET body='replacement' WHERE id='event_stream'",
+        [],
+    )?;
+    assert_ne!(query(&mut c, &q)?["cursor"], q["since"]);
+    Ok(())
+}

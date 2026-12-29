@@ -40,7 +40,7 @@ fn unpin(s: &mut State, tx: &mut Tx) {
 }
 
 fn visible(s: &State) -> Option<&Target> {
-    if s.epic.open || s.today.open || s.review.open || super::split::visible(s) {
+    if s.trails.open || s.epic.open || s.today.open || s.review.open || super::split::visible(s) {
         return None;
     }
     #[cfg(collie_webview)]

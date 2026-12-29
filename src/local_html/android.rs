@@ -168,6 +168,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                     Some("previousComment") => Some(Shortcut::PreviousComment),
                     Some("nextWorkspace") => Some(Shortcut::Workspace(WorkspaceShortcut::Next)),
                     Some("command") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Command))),
+                    Some("trails") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Trails))),
                     Some("today") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Today))),
                     Some("review") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Review))),
                     Some("epic") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Epic))),

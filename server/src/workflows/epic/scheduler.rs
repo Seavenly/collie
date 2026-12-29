@@ -7,7 +7,7 @@ pub(super) fn active(root: &Path, run: &V) -> Result<()> {
     let id = text(run, "id")?;
     ensure!(
         !root.join("workflows.disabled").exists(),
-        "Flock is disabled"
+        "Trails is disabled"
     );
     let running: bool = db(root)?.query_row(
         "SELECT state='running' AND revision=? FROM flock_epics WHERE id=?",

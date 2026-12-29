@@ -43,12 +43,25 @@ async fn open(client: &Client) -> Result<(Socket, bool, bool, bool)> {
             .is_some_and(|h| h == SUBPROTOCOL),
         "Incompatible Collie Server version"
     );
+    client.topics.trails.store(
+        response
+            .headers()
+            .get(collie_protocol::TRAILS_HEADER)
+            .is_some_and(|v| v == "v1"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     client.topics.flock.store(
-        response.headers().get(collie_protocol::FLOCK_HEADER).is_some_and(|v| v == "v1"),
+        response
+            .headers()
+            .get(collie_protocol::FLOCK_HEADER)
+            .is_some_and(|v| v == "v1"),
         std::sync::atomic::Ordering::Relaxed,
     );
     client.topics.workflows.store(
-        response.headers().get(collie_protocol::WORKFLOWS_HEADER).is_some_and(|v| v == "v1"),
+        response
+            .headers()
+            .get(collie_protocol::WORKFLOWS_HEADER)
+            .is_some_and(|v| v == "v1"),
         std::sync::atomic::Ordering::Relaxed,
     );
     let supports_workspaces = response

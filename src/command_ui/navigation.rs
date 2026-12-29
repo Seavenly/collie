@@ -48,6 +48,7 @@ pub(crate) enum WorkspaceResume {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         git: Option<crate::review_ui::GitPatch>,
     },
+    Trails { selection: serde_json::Value },
     Epic { pane: crate::epic_ui::CompactPane },
 }
 
@@ -66,6 +67,7 @@ impl WorkspaceResume {
                 }
                 None
             }
+            Layout::Trails => Some(Self::Trails { selection: crate::trails_ui::resume(s) }),
             Layout::Today => Some(Self::Today {
                 day: s.today.day.clone(),
                 terminal: s.compact_today_terminal,
@@ -88,6 +90,10 @@ impl WorkspaceResume {
                 return crate::local_html::restore_command_bookmark(
                     s, &target, &link, section.as_deref(), reading.as_ref(), tx,
                 );
+            }
+            Self::Trails { selection } if crate::trails_ui::available(s) => {
+                s.show_trails(tx);
+                crate::trails_ui::restore(s, selection, tx);
             }
             Self::Today { day, terminal, pane } if s.today.worker.is_some() => {
                 s.today.set_day(day);
@@ -121,6 +127,21 @@ impl WorkspaceResume {
     }
 
     fn waiting_for_connection(&self, s: &State) -> bool {
+        // Workflow capabilities arrive after the first terminal snapshot.
+        // Keep the bookmark until its own host has had time to advertise them.
+        if let Self::Trails { selection } = self {
+            let host = selection["location"]["address"]["host"]
+                .as_str()
+                .or_else(|| selection["host"].as_str());
+            if let Some(host) = host
+                && crate::servers::multiple(s)
+                && crate::servers::is_enabled(s, host)
+                && !crate::servers::ready(s, host)
+            {
+                return true;
+            }
+            return s.hq_expected() && !crate::trails_ui::available(s);
+        }
         if crate::servers::multiple(s) {
             let owner = match self {
                 Self::CommandReport { target, .. } => crate::server_id::server_of(&target.session),
@@ -888,6 +909,8 @@ pub(super) fn cycle_workspace(s: &mut State, tx: &mut Tx) -> bool {
 pub(super) fn layout_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let layout = if event.is_command('b') {
         Layout::Command
+    } else if event.is_command('j') {
+        Layout::Trails
     } else if event.is_command('y') {
         Layout::Today
     } else if event.is_command('r') {
@@ -902,9 +925,10 @@ pub(super) fn layout_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn layout_shortcut(s: &mut State, layout: Layout, tx: &mut Tx) -> bool {
     let action = match layout {
-        Layout::Command if s.epic.open || s.review.open || s.today.open || s.show_notifications => {
+        Layout::Command if s.trails.open || s.epic.open || s.review.open || s.today.open || s.show_notifications => {
             command
         }
+        Layout::Trails if s.trails.open || crate::trails_ui::available(s) => trails,
         Layout::Today if s.today.worker.is_some() => today,
         Layout::Review if s.review.worker.is_some() => review,
         Layout::Epic if s.epic.worker.is_some() => epic,
@@ -948,9 +972,21 @@ pub(crate) fn command(s: &mut State, tx: &mut Tx) {
         .filter(|target| terminal_for(s, target).is_some())
     {
         s.show_task(&target, tx);
+        if crate::chat::visible(s) {
+            tx.focus_when_shown(crate::chat::LOG, tx.by_keys());
+        }
     } else {
         s.show_command(tx);
         tx.focus("show-finder", false);
+    }
+}
+
+fn trails(s: &mut State, tx: &mut Tx) {
+    s.set_notification_center_open(false);
+    if s.trails.open {
+        s.hide_trails(tx);
+    } else {
+        s.show_trails(tx);
     }
 }
 
@@ -997,7 +1033,9 @@ pub(super) fn cycle_workspace_focus(s: &mut State, tx: &mut Tx) -> bool {
     if s.review.open {
         return crate::review_ui::focus_next(s, tx);
     }
-    if s.epic.open {
+    if s.trails.open {
+        crate::trails_ui::cycle_focus(s, tx);
+    } else if s.epic.open {
         s.cycle_epic_focus(tx);
     } else if s.today.open {
         super::terminal_tools::reset(s);

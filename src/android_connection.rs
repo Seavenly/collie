@@ -183,6 +183,7 @@ fn start(
     if s.hq_worker.is_none() {
         s.today.open = false;
         s.review.open = false;
+        s.trails.open = false;
         s.epic.open = false;
     }
     s.android.editing = false;

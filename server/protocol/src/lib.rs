@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const WORKSPACES_HEADER: &str = "collie-workspaces";
 pub const WORKSPACES_VERSION: &str = "v1";
 pub const FLOCK_HEADER:&str="collie-flock";
+pub const TRAILS_HEADER: &str = "collie-trails";
 pub const WORKFLOWS_HEADER: &str = "collie-workflows";
 pub const EPIC_HEADER: &str = "collie-epic";
 pub const ENGINEERING_HEADER: &str = "collie-engineering";

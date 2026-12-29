@@ -58,11 +58,12 @@ pub(super) fn recent(c: &Connection) -> Result<V> {
 /// database restore, establish a baseline without replaying old notices.
 fn events(c: &Connection, q: &V) -> Result<V> {
     let after = q["after"].as_i64().unwrap_or(-1);
-    let (stream, latest): (String, i64) = c.query_row(
-        "SELECT body,(SELECT coalesce(max(seq),0) FROM workflow_events)
+    let (stream, latest, waiting): (String, i64, i64) = c.query_row(
+        "SELECT body,(SELECT coalesce(max(seq),0) FROM workflow_events),
+            (SELECT count(*) FROM trail_runs WHERE state='waiting')
          FROM settings WHERE id='event_stream'",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let mut seq = latest;
     let mut events = vec![];
@@ -75,7 +76,7 @@ fn events(c: &Connection, q: &V) -> Result<V> {
             events.push(serde_json::from_str::<V>(&r.get::<_, String>(1)?)?);
         }
     }
-    Ok(json!({"events":events,"cursor":seq,"stream":stream}))
+    Ok(json!({"events":events,"cursor":seq,"stream":stream,"waiting":waiting}))
 }
 
 pub(super) fn browse(c: &Connection, q: &V) -> Result<V> {
@@ -129,6 +130,7 @@ mod tests {
         initialize(root.path())?;
         let c = db(root.path())?;
         let start = events(&c, &V::Null)?;
+        assert_eq!(start["waiting"], 0);
         for n in 1..=43 {
             c.execute(
                 "INSERT INTO workflow_events(id,body) VALUES(?1,?2)",

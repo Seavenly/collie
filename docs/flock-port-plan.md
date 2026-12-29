@@ -1,6 +1,6 @@
-# Flock - native Review, Feature and Epic
+# Trails - native Review, Feature and Epic
 
-The entry point is `/flock`. The baseline is Collie commit
+The entry point is `/trails`. The baseline is Collie commit
 `b335817` and the three Claude commands under `config/claude/commands`
 in dotfiles at `524de26a`, including their workflow bodies, scripts and
 agent instructions. Use those files as behavior references and test oracles.
@@ -13,8 +13,8 @@ offline paired controls in VERIFICATION.md separate from live evaluations.
 
 ## First trial
 
-Use a Flock-capable client and task host together. Open a tracked Claude
-Code or Codex task in Collie Chat. Type `/flock help` and switch between
+Update the client and task host together. Open a tracked Claude
+Code or Codex task in Collie Chat. Type `/trails help` and switch between
 Review, Feature and Epic to see examples. Commands open locally. A
 terminal's provider-specific slash menu can differ. Older hosts retain
 the original Workflows view.
@@ -38,7 +38,7 @@ the original Workflows view.
    repository commands with your account's access. Start Epic with a
    dry run. Check Jira write options and each remote operation separately.
 5. Reopen waiting work in **History**. Copy the run ID under **Execution
-   details** for `/flock-feature --review-only feature-ID`. A preview
+   details** for `/trail-feature --review-only feature-ID`. A preview
    expires. An approved plan waiting for a decision persists across
    disconnects and restarts.
 
@@ -46,15 +46,16 @@ the original Workflows view.
 
 | Collie Chat command | First screen |
 | --- | --- |
-| `/flock` | Run, Library and History, including active and waiting runs |
-| `/flock-review acme/widget#42 --depth full` | Pinned comparison, scope, reviewer and auditor assignments, call estimate and draft policy |
-| `/flock-feature --story DEV-42 --gated` | Brief with missing acceptance criteria, repository, base, verification and plan approval |
-| `/flock-epic DEV-10 --dry-run` | Existing Epic graph with proposed wave, blocked work, drift and reasons for deferral |
+| `/trails` | Runs, execution stages and details |
+| `/collie-workflows` | Run, Library and History, including active and waiting runs |
+| `/trail-review acme/widget#42 --depth full` | Pinned comparison, scope, reviewer and auditor assignments, call estimate and draft policy |
+| `/trail-feature --story DEV-42 --gated` | Brief with missing acceptance criteria, repository, base, verification and plan approval |
+| `/trail-epic DEV-10 --dry-run` | Existing Epic graph with proposed wave, blocked work, drift and reasons for deferral |
 
 Keep the original Claude commands and Review shortcuts available for
-side-by-side trials. Keep `/collie-workflows` as an alias, the existing
+side-by-side trials. Keep `/collie-workflows` for the dialog, the existing
 `collie-hq workflow` API, SQLite history, stored programs and profile IDs.
-Use Flock in navigation and search, with Workflows as a search term.
+Use Trails in navigation and search, with Workflows as a search term.
 Only expose commands supported by the selected task host.
 
 In Collie Chat, route completion selection and direct text submission
@@ -76,7 +77,7 @@ can run up to six model workers at once. An Epic counts its own research
 and every child call. Limits bound attempts, including retries, across
 restores. Set dedicated Feature and Epic limits for larger plans.
 
-| Original option | Flock behavior |
+| Original option | Trails behavior |
 | --- | --- |
 | Review number and `--repo` | Use `owner/repo#42`, or a number with the repository. A bare number uses the task checkout's origin. |
 | `--depth`, `--focus`, `--urgency`, `--max-comments`, `--lenses` | Controls the pinned review, findings and draft. Quick and Full use the host's selected roles. |
@@ -94,7 +95,7 @@ restores. Set dedicated Feature and Epic limits for larger plans.
 ## Implementation and acceptance criteria
 
 The sections below describe the behavior each port targets. The
-[verification guide](../VERIFICATION.md#flock-and-built-in-workflows)
+[verification guide](../VERIFICATION.md#trails-and-built-in-workflows)
 contains the runnable checks and their prerequisites.
 
 ### 1. Freeze behavior and extend the host

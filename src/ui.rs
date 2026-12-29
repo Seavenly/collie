@@ -259,6 +259,7 @@ pub(super) fn poll_heading_focus(s: &mut State, tx: &mut Tx) -> bool {
     use crate::journal::{Panel, current_panel};
     let command_inspector = !s.today.open
         && !s.review.open
+        && !s.trails.open
         && !s.epic.open
         && crate::command_ui::pane_sizes::Pane::Inspector.visible(s)
         && crate::command_ui::showing_shell_workspace(s);
@@ -1280,10 +1281,11 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         && (width < LANDSCAPE_TOOLBAR_WIDTH || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT))
         && !s.today.open
         && !s.review.open
+        && !s.trails.open
         && !s.epic.open
         && s.snapshot.selected.is_some();
     let content_bounds = [left, top, width, height];
-    let feedback_anchor = if !s.epic.open
+    let feedback_anchor = if !s.trails.open && !s.epic.open
         && pane_tabs_replace_header(keyboard_open && height <= SHORT_WORKSPACE_HEIGHT, width)
     {
         if s.today.open {
@@ -1586,37 +1588,43 @@ pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) 
 #[derive(Clone, Copy, PartialEq)]
 enum TabSpace {
     Row { padding: f32, counts: bool },
-    Paired,
+    Grid(usize),
     Scroll,
 }
 
 impl TabSpace {
-    fn drawer(width: f32, height: f32) -> Self {
-        if width >= 208.0 {
-            // Split spare space between both sides of four tabs. Keep the
-            // labels at their natural widths and reserve room for two badges.
-            let counts = width >= 264.0;
-            let minimum = if counts { 264.0 } else { 208.0 };
-            Self::Row { padding: 2.0 + (width - minimum) / 8.0, counts }
+    fn drawer(s: &State, width: f32, height: f32) -> Self {
+        let destinations = 1 + usize::from(trails_tab(s)) + 3 * usize::from(s.hq_expected());
+        // Budget for the widest labels, the touch targets and up to three
+        // badges. A narrow portrait drawer can wrap before it needs to scroll.
+        let minimum = destinations as f32 * 50.0;
+        if width >= minimum {
+            let badges = 33.0 * destinations.saturating_sub(2) as f32;
+            let counts = width >= minimum + badges;
+            let spare = width - minimum - if counts { badges } else { 0.0 };
+            Self::Row { padding: 2.0 + spare / (2 * destinations) as f32, counts }
         } else if height > SHORT_WORKSPACE_HEIGHT && width >= 132.0 {
-            Self::Paired
+            Self::Grid(destinations.div_ceil(2).min((width / 64.0) as usize))
         } else {
             Self::Scroll
         }
     }
 }
 
-// Keep the route back to Command if HQ goes away in another workspace.
+fn trails_tab(s: &State) -> bool {
+    s.trails.open || crate::trails_ui::available(s)
+}
+
+// Keep the route back to Flock if HQ goes away in another workspace.
 fn needs_workspace_tabs(s: &State) -> bool {
-    s.hq_expected() || s.today.open || s.review.open || s.epic.open
+    trails_tab(s) || s.hq_expected() || s.today.open || s.review.open || s.epic.open
 }
 
 fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
     let (padding, counts_visible) = match space {
         TabSpace::Row { padding, counts } => (padding, counts),
-        TabSpace::Paired | TabSpace::Scroll => (2.0, false),
+        TabSpace::Grid(_) | TabSpace::Scroll => (2.0, false),
     };
-    let paired = space == TabSpace::Paired && s.hq_expected();
     let height = controls::target_size(touch, WORKSPACE_TAB_HEIGHT);
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
@@ -1627,6 +1635,8 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             counts
                 .filter(|data| data.error.is_none() && data.slice > 0)
                 .map(|data| (data.slice as usize, "to triage", "today-remaining-count"))
+        } else if key == "show-trails" && s.trails.waiting > 0 {
+            Some((s.trails.waiting, "decisions waiting", "trails-waiting-count"))
         } else if key == "show-review" {
             Some(s.review.team_waiting())
                 .filter(|count| *count > 0)
@@ -1704,13 +1714,13 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
                 )
             }));
         }
-        if paired {
-            control.w_frac(0.5)
+        if let TabSpace::Grid(columns) = space {
+            control.w_frac(1.0 / columns as f32)
         } else {
             control
         }
     };
-    let command = !s.today.open && !s.review.open && !s.epic.open;
+    let command = !s.trails.open && !s.today.open && !s.review.open && !s.epic.open;
     let command_key = if s.today.open {
         "today-command"
     } else if s.review.open {
@@ -1718,29 +1728,41 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
     } else {
         "workspace-command"
     };
-    let keys = [command_key, "show-today", "show-review", "show-epic"];
-    let count = if s.hq_expected() { keys.len() } else { 1 };
+    let trails = trails_tab(s);
+    let mut keys = vec![command_key];
+    if trails {
+        keys.push("show-trails");
+    }
+    if s.hq_expected() {
+        keys.extend(["show-today", "show-review", "show-epic"]);
+    }
+    let count = keys.len();
     let mut tabs = row()
         .key("workspace-tabs")
         .role("tablist")
         .label("Workspaces")
         .focus_group()
         .on_key(move |_: &mut State, event, tx| {
-            if paired && matches!(event.key, Key::Up | Key::Down) {
-                let column = usize::from(matches!(tx.focused(), Some("show-today" | "show-epic")));
-                return browse_tabs(&[keys[column], keys[column + 2]], event, tx, None);
+            if let TabSpace::Grid(columns) = space
+                && matches!(event.key, Key::Up | Key::Down)
+                && let Some(index) = keys.iter().position(|key| Some(*key) == tx.focused())
+            {
+                let column: Vec<_> = keys.iter().skip(index % columns).step_by(columns).copied().collect();
+                return browse_tabs(&column, event, tx, None);
             }
-            browse_tabs(&keys[..count], event, tx, (space == TabSpace::Scroll).then_some("workspace-tabs"))
+            browse_tabs(&keys, event, tx, (space == TabSpace::Scroll).then_some("workspace-tabs"))
         })
         .h(height)
         .gap(1.0)
-        .justify_center()
         .child(tab(
             command_key,
-            "Command",
+            "Flock",
             command,
             crate::command_ui::navigation::command,
         ));
+    if trails {
+        tabs = tabs.child(tab("show-trails", "Trails", s.trails.open, State::show_trails));
+    }
     if s.hq_expected() {
         tabs = tabs
             .child(tab("show-today", "Today", s.today.open, |s, tx| {
@@ -1761,12 +1783,12 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
             }));
     }
     // A short drawer scrolls horizontally to leave room for its contents.
-    if paired {
-        tabs.w_full().h(height * 2.0).gap(0.0).flex_wrap()
+    if let TabSpace::Grid(columns) = space {
+        tabs.w_full().h(height * count.div_ceil(columns) as f32).gap(0.0).flex_wrap()
     } else if space == TabSpace::Scroll {
         tabs.w_full().scroll_x().scroll_edge_fade(8.0).scroll_margin(8.0)
     } else {
-        tabs
+        tabs.justify_center()
     }
 }
 
@@ -1869,8 +1891,8 @@ fn app(
     }
     if !touch_layout && needs_workspace_tabs(s) {
         let space = TabSpace::Row {
-            padding: if compact_header { 8.0 } else { 11.0 },
-            counts: true,
+            padding: if compact_header { 5.0 } else { 10.0 },
+            counts: width >= 760.0,
         };
         header = header
             .child(el().w(if compact_header { 8.0 } else { 16.0 }))
@@ -1897,6 +1919,11 @@ fn app(
         header
     };
     let panes_in_header = pane_tabs_replace_header(short_landscape, width);
+    if s.trails.open {
+        return workspace_page(
+            s, Some(header), crate::trails_ui::view(s, width, height, touch_controls), drawers,
+        );
+    }
     if s.epic.open {
         let header = if touch_layout {
             header
@@ -2032,7 +2059,9 @@ fn workspace_page(
     drawers: DrawerLayout,
 ) -> El {
     let root = col().key("root").instant_changes().w_full().h_full().fill(color(theme::CANVAS));
-    let page = if s.epic.open {
+    let page = if s.trails.open {
+        "trails-content"
+    } else if s.epic.open {
         "epic-content"
     } else if s.today.open {
         "today-content"
@@ -2193,7 +2222,7 @@ fn touch_workspace(
                     .child(header)
                     .children((drawer == Drawer::Sessions && !tight_epic_search
                         && needs_workspace_tabs(s))
-                        .then(|| workspace_tabs(s, true, TabSpace::drawer(width, height))
+                        .then(|| workspace_tabs(s, true, TabSpace::drawer(s, width, height))
                             .w_full()
                             .fill(color(theme::CHROME))))
                     .child(divider())
@@ -2300,18 +2329,20 @@ fn compact_header_view(
     confirmation: Option<&str>,
     mobile_navigation: bool,
 ) -> El {
-    let command = !s.today.open && !s.review.open && !s.epic.open;
+    let command = !s.trails.open && !s.today.open && !s.review.open && !s.epic.open;
     let icon_drawers = mobile_navigation || width < 440.0 || !command;
     let connection_in_drawer = mobile_navigation || width < CONNECTION_IN_DRAWER_WIDTH;
     let notifications_in_drawer = mobile_navigation || width < NOTIFICATIONS_IN_DRAWER_WIDTH;
-    let (workspace, caption) = if s.epic.open {
+    let (workspace, caption) = if s.trails.open {
+        ("Trails", "Sessions")
+    } else if s.epic.open {
         ("Epic", "Epic index")
     } else if s.today.open {
         ("Today", "Today sidebar")
     } else if s.review.open {
         ("Review", "Review queue")
     } else {
-        ("Command", "Sessions")
+        ("Flock", "Sessions")
     };
     let mut navigation = row()
         .key("app-header")

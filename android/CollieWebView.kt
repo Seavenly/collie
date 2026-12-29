@@ -986,6 +986,7 @@ internal class CollieWebView(
             ctrlShift && key == KeyEvent.KEYCODE_DPAD_UP && painted -> "previousComment"
             ctrlShift && key == KeyEvent.KEYCODE_PAGE_DOWN -> "nextWorkspace"
             ctrlShift && key == KeyEvent.KEYCODE_B -> "command"
+            ctrlShift && key == KeyEvent.KEYCODE_J -> "trails"
             ctrlShift && key == KeyEvent.KEYCODE_Y -> "today"
             ctrlShift && key == KeyEvent.KEYCODE_R -> "review"
             ctrlShift && key == KeyEvent.KEYCODE_E -> "epic"

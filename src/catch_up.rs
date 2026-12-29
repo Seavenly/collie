@@ -29,7 +29,7 @@ pub(super) fn observe(s: &mut State) {
         .selected
         .as_ref()
         .filter(|_| {
-            s.window_focused != Some(false) && !s.today.open && !s.epic.open && !s.review.open
+            s.window_focused != Some(false) && !s.today.open && !s.trails.open && !s.epic.open && !s.review.open
         })
         .and_then(|t| s.active_terminal_agent(t))
         .map(|a| a.id.as_str());

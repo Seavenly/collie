@@ -401,7 +401,7 @@ pub(super) async fn handle(root: &Path, q: &V, v: &V) -> Result<V> {
                 ensure!(check(v).await? == user, "GitHub account changed");
                 ensure!(
                     !root.join("workflows.disabled").exists(),
-                    "Flock disabled on this host"
+                    "Trails disabled on this host"
                 );
                 if let Some(owner) = v["owner"].as_str() {
                     owner_live(root, owner)?;

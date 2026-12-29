@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive Flock Epic against disposable Git repositories, adapters and HQ."""
+"""Drive Trails Epic against disposable Git repositories, adapters and HQ."""
 import json
 import os
 from pathlib import Path

@@ -48,7 +48,7 @@ fn service<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T>
 fn check(root: &Path, run: &V) -> Result<()> {
     ensure!(
         !root.join("workflows.disabled").exists(),
-        "Flock is disabled"
+        "Trails is disabled"
     );
     if let Some(owner) = run["owner"].as_str() {
         owner_live(root, owner)?;
@@ -129,7 +129,7 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         let mut run = if let Some(key) = q["epic"].as_str() {
             let epic = epics::issue(key).context("Invalid Jira epic key")?;
             store::existing(root, &epic)?
-                .context("No active Flock run for this epic. Check the key and host.")?
+                .context("No active Trails run for this epic. Check the key and host.")?
         } else {
             store::load(root, text(q, "id")?)?
         };

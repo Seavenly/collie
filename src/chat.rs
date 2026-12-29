@@ -39,7 +39,7 @@ use std::{
 };
 pub(crate) use view::{body, button, context_handle, menu_button, search_button};
 
-const LOG: &str = "chat-history";
+pub(crate) const LOG: &str = "chat-history";
 /// The transcript's reading width, which the desktop composer shares.
 pub(crate) const COLUMN_WIDTH: f32 = 780.;
 /// How much transcript stays loaded around the reader. Every row is laid out
@@ -172,7 +172,7 @@ fn reader(s: &State) -> Option<&hq::Agent> {
 
 pub(crate) fn active(s: &State) -> bool {
     !s.today.open
-        && !s.epic.open
+        && !s.trails.open && !s.epic.open
         && !s.review.open
         && s.chat.as_ref().is_some_and(|c| {
             !c.archive

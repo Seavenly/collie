@@ -197,7 +197,7 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
         && s.command.inspector.panel == Panel::Archive
         && !s.review.open
         && !s.today.open
-        && !s.epic.open
+        && !s.trails.open && !s.epic.open
         && !s.show_notifications
         && s.archive.agents.iter().any(|agent| {
             agent.archived_at.is_some()
