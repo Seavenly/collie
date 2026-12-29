@@ -3088,6 +3088,11 @@ Use the layers icon on a running workflow to jump to that exact execution.
 when you are inspecting a previous attempt. Select an Epic story, then
 choose **Open child feature** in Details. Back returns to the story.
 
+To share a run with an agent, highlight it in the run list and press **Y**.
+This copies the run title, host and a `collie-hq workflow trails_inspect`
+command. Run the command on the named host to read the run and its recent
+events. Copying leaves the open run and step in place.
+
 Choose **New trail** to start a workflow on the selected host. Use the
 filter icon beside search to change hosts or narrow the list by workflow,
 status, repository or profile. **All hosts** searches connected workflow

@@ -125,6 +125,16 @@ pub(super) fn run_key(host: &str, id: &str) -> String {
     format!("trail-run-{}", collie::server_id::qualify(host, id))
 }
 
+fn run_reference(host: &str, run: &Run) -> String {
+    // Keep the JSON a single shell argument even if the ID contains an apostrophe.
+    let request = json!({"id": run.id}).to_string().replace('\'', "'\\''");
+    format!(
+        "Collie trail {} on {}\ncollie-hq workflow trails_inspect '{request}'",
+        json!(run.title),
+        json!(host),
+    )
+}
+
 fn clear_query(s: &mut State, tx: &mut Tx) {
     s.trails.query = Default::default();
     s.trails.search();
@@ -145,8 +155,9 @@ fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         tx.focus_when_shown("trails-query", true);
         return true;
     }
+    let copy = matches!(&event.key, Key::Text(key) if key == "y");
     if query && event.key != Key::Down
-        || !matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End)
+        || !(copy || matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End))
     {
         return false;
     }
@@ -163,6 +174,18 @@ fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         else {
             return false;
         };
+        if copy {
+            let (host, run) = rows[i];
+            let reference = run_reference(crate::servers::name(s, host).unwrap_or(host), run);
+            crate::command_ui::navigation::copy_with_feedback(
+                s,
+                reference,
+                "Copied trail",
+                "Trail reference copied",
+                tx,
+            );
+            return true;
+        }
         match event.key {
             Key::Home => 0,
             Key::End => rows.len() - 1,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::proof::{focused, screenshot, step, tap, visible_controls, wait};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
 pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &str) -> Result<()> {
@@ -17,6 +17,30 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
     let newer = "trail-page--false";
     visible_controls(rt, &[older])?;
     screenshot(rt, &dir.join("trails-long-list.png"))?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(rt, "trails-query")?;
+    for _ in 0..2 {
+        rt.key(rune::Key::Down.into());
+        step(rt);
+    }
+    rt.key(rune::Key::Text("y".into()).into());
+    step(rt);
+    let reference = clipboard.text().context("Missing trail reference")?;
+    ensure!(
+        reference.starts_with("Collie trail \"Check workspace 138\" on ")
+            && reference
+                .ends_with("\ncollie-hq workflow trails_inspect '{\"id\":\"history-138\"}'")
+            && focused(rt, "trail-run-history-138")
+            && rt
+                .state
+                .trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.id == "history-139"),
+        "Copying the focused run changed selection or copied the wrong reference"
+    );
+    screenshot(rt, &dir.join("trails-copy-reference.png"))?;
     crate::trails_ui::verify_history_anchor(rt)?;
     rt.set_viewport((1100., 780.), 1.);
     for _ in 0..16 {
