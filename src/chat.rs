@@ -490,7 +490,8 @@ impl Chat {
             self.entries.extend(page.entries);
         }
         if changed {
-            self.trim_window(!reset && (self.request == ReadPage::Earlier || (self.away && !self.history)));
+            let reading = (self.away || self.image.is_some()) && !self.history;
+            self.trim_window(!reset && (self.request == ReadPage::Earlier || reading));
         }
         changed
             || previous
@@ -539,7 +540,8 @@ impl Chat {
             self.expanded
                 .retain(|(pos, _)| (self.start..self.end).contains(pos));
             self.selected = None;
-            self.image = None;
+            // The viewer owns its image independently of the paged rows.
+            // Only a transcript reset or explicit dismissal should close it.
             break;
         }
     }

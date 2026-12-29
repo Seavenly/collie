@@ -202,6 +202,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         tx.scroll_to_bottom_instant(LOG);
     });
     for _ in 0..8 { step(&mut rt); }
+    live_reading(&mut rt, dir)?;
     // Typing in the composer must reuse every transcript row.
     tap(&mut rt, "compact-terminal-input")?;
     step(&mut rt);
@@ -1100,6 +1101,82 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     ensure!(rt.find("chat-archive-close").is_none());
     screenshot(&mut rt, &dir.join("chat-opinion-draft.png"))?;
     println!("PASS Chat, tools, search, quote, draft and return to terminal");
+    Ok(())
+}
+
+// Exercise both ways a live update can disturb a full conversation window.
+fn live_reading(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
+    let row_top = |rt: &rune::Runtime<State>, key: &str| -> Result<f32> {
+        Ok(rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+            .context("Reading position lost during live update")?.rect[1])
+    };
+    let saved = rt.state.chat.take().unwrap();
+    let mut live = Chat {
+        owner: saved.owner.clone(),
+        target: saved.target.clone(),
+        viewport_top: saved.viewport_top,
+        viewport_height: saved.viewport_height,
+        ..Default::default()
+    };
+    let page = |start, end| Page {
+        generation: "busy".into(), start, end, source_end: end, newer: false,
+        usage: Default::default(),
+        entries: (start..end).map(|offset| Entry {
+            offset, images: u8::from(offset == 260), text: format!("Update {offset}"),
+            ..saved.entries[0].clone()
+        }).collect(),
+    };
+    live.merge(page(0, 300));
+    rt.update(|s, tx| {
+        s.chat = Some(live);
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..6 { step(rt); }
+    // Hold a short drag while new output would evict rows above the viewport.
+    rt.touch(9, rune::TouchPhase::Started, 190., 190., 1.);
+    for i in 1..=12 {
+        rt.touch(9, rune::TouchPhase::Moved, 190., 190. + 16. * i as f32, 1. + i as f64 / 60.);
+        step(rt);
+    }
+    let held = rt.elements().into_iter().find(|e| {
+        e.key.as_deref().is_some_and(|k| k.starts_with("chat-message/"))
+            && e.rect[1] <= 382. && e.rect[1] + e.rect[3] + 6. > 382.
+    }).context("Message under the finger")?;
+    let top = held.rect[1];
+    let key = held.key.unwrap();
+    screenshot(rt, &dir.join("chat-live-drag.png"))?;
+    rt.update(|s, _| { s.chat.as_mut().unwrap().merge(page(300, 320)); });
+    for _ in 0..6 {
+        step(rt);
+        let after = row_top(rt, &key)?;
+        ensure!((after - top).abs() < 1., "Live update moved the held row from {top} to {after}");
+    }
+    rt.touch(9, rune::TouchPhase::Ended, 190., 382., 2.);
+    // Reload the live window for a separate update with the viewer open.
+    rt.update(|s, tx| {
+        let c = s.chat.as_mut().unwrap();
+        c.request = ReadPage::Latest;
+        c.merge(page(0, 300));
+        c.request = ReadPage::Next;
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..6 { step(rt); }
+    rt.update(|_, tx| tx.scroll_center_in_instant(LOG, "chat-image/260/0"));
+    for _ in 0..6 { step(rt); }
+    ensure!(rt.state.chat.as_ref().unwrap().away, "Scrolled back to the earlier image");
+    let before = row_top(rt, "chat-message/260/0")?;
+    tap(rt, "chat-image/260/0")?;
+    ensure!(viewer_open(&rt.state));
+    rt.update(|s, _| { s.chat.as_mut().unwrap().merge(page(300, 301)); });
+    for _ in 0..6 { step(rt); }
+    ensure!(viewer_open(&rt.state), "Live update closed the image");
+    tap(rt, "chat-image-close")?;
+    ensure!((row_top(rt, "chat-message/260/0")? - before).abs() < 1.);
+    rt.update(|s, tx| {
+        s.chat = Some(saved);
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..6 { step(rt); }
     Ok(())
 }
 

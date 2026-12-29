@@ -668,7 +668,9 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             }
             tx.live_only();
         })
-        .on_far_from_bottom(60., |s: &mut State, far| {
+        // Rune cannot anchor rows during a drag or fling. Protect the reading
+        // window as soon as the reader leaves the tail, even within one screen.
+        .on_scroll_tail_gap(1., |s: &mut State, far| {
             if let Some(c) = &mut s.chat {
                 c.away = far;
                 if !far && !c.history && c.restore.is_none() {
