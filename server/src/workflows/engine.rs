@@ -186,7 +186,8 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         } else {
             review::prepare(&run).await?
         };
-        if matches!(run["program"].as_str(), Some("quick" | "full")) {
+        if run["regenerate"].is_null() && matches!(run["program"].as_str(), Some("quick" | "full"))
+        {
             db(root)?.execute(
                 "INSERT INTO workflow_evidence VALUES(?,?)",
                 params![id, evidence.to_string()],
@@ -198,6 +199,9 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
             Ok(())
         })?;
         let mut report = vm(root, id, &run, &evidence, slots).await?;
+        if run["regenerate"].is_string() {
+            return Ok((report, false));
+        }
         if run["program"] == "quick" || run["program"] == "full" {
             let audit = if run["program"] == "full" {
                 &mut report["audited"]
@@ -236,6 +240,22 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         _=sleep(Duration::from_secs(run["seconds"].as_u64().unwrap()))=>Err(anyhow::anyhow!("Run deadline exceeded"))
     };
     close_gate(root, &run);
+    if run["regenerate"].is_string() {
+        if let Err(error) = result.and_then(|(out, _)| review::regenerate::finish(root, &run, out))
+        {
+            update(root, id, |v| {
+                finish_steps(v)?;
+                if v["state"] == "cancelling" {
+                    v["state"] = json!("cancelled");
+                } else {
+                    v["state"] = json!("failed");
+                    v["error"] = json!(format!("{error:#}"));
+                }
+                Ok(())
+            })?;
+        }
+        return Ok(());
+    }
     update(root, id, |v| {
         finish_steps(v)?;
         if v["state"] == "cancelling" {
@@ -338,6 +358,9 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
     let mut answer = json!({"source":run["source"],"input":{"target":run["target"],"focus":run["focus"],"data":run["input"]}});
+    if run["regenerate"].is_string() {
+        answer["input"]["savedReview"] = review::regenerate::context(&db(root)?, run)?;
+    }
     let prior = if run["reuse"] == true {
         let old = read(
             &db(root)?,

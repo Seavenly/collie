@@ -14,6 +14,12 @@ pub(super) fn render(mut body: El, d: &Dialog, h: f32) -> El {
     for gap in v["snapshot"]["gaps"].as_array().into_iter().flatten() {
         body = body.child(label(value(gap)).wrap())
     }
+    if v["regenerate"].is_string() {
+        if let Some(summary) = v["summary"].as_str() {
+            body = body.child(label(summary).wrap());
+        }
+        return body;
+    }
     if !matches!(value(&v["program"]), "quick" | "full") {
         if let Some(out) = v.get("report") {
             body = body

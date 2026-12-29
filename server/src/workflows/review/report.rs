@@ -8,6 +8,7 @@ pub(super) fn run(c: &Connection, id: &str) -> Result<V> {
     let v = read(c, id)?;
     ensure!(
         v["id"] == id
+            && v["regenerate"].is_null()
             && matches!(v["state"].as_str(), Some("complete" | "incomplete"))
             && v["report"].is_object()
             && matches!(v["program"].as_str(), Some("quick" | "full"))
@@ -215,6 +216,7 @@ fn content(f: &V) -> String {
 }
 
 pub(super) fn project(v: &V) -> V {
+    let plan = v.get("report_plan").unwrap_or(&v["input"]["review_plan"]);
     let report = &v["report"];
     let audit = report.get("audited").unwrap_or(report);
     let options = &v["input"]["review"];
@@ -369,7 +371,7 @@ pub(super) fn project(v: &V) -> V {
         "audit_status":if stale_audit {json!("stale")} else {audit["audit_status"].clone()},"verified":report["verified"],"auditor":v["routes"]["auditor"],
         "reviewer":v["routes"]["reviewer"],"overview":report["overview"]["summary"],
         "ledger":report["ledger"]["summary"],"page_check":report["page_check"],"corrected":report["corrected"],
-        "page":v["input"]["review_plan"]["page"],"usage":summary,"findings":rows,
+        "page":plan["page"],"usage":summary,"findings":rows,
         "urgency":urgency,"max_comments":max,"prepare_draft":options["prepare_draft"]==true,
         "draft_total":total,"draft_blockers":blockers,"delivery":v["review_delivery"],
         "findings_edited":v["findings_edited"]==true
@@ -411,7 +413,6 @@ pub(super) fn project(v: &V) -> V {
     view["cluster"] = json!(themes);
     view["counts"] = json!(counts);
     view["ledger_corrected"] = json!(report["ledger"]["corrected"] == true);
-    let plan = &v["input"]["review_plan"];
     view["ledger_requested"] = json!(plan["ledger"] == true);
     view["page_status"] = if plan["check"] != true {
         json!("disabled")

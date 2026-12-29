@@ -65,28 +65,34 @@ fn resolved(q: &V) -> Result<V> {
     let check = overview && page == "v2" && o["no_page_check"] != true && o["no_codex"] != true;
     let audit = o["no_audit"] != true && o["no_codex"] != true;
     let lenses = o.get("lenses").cloned().unwrap_or_else(|| json!(LENSES));
+    if q["regenerate"].is_string() {
+        return Ok(json!({"format":5,"full":full,"page":"v2","overview":true,
+            "regenerate":true,"ledger":ledger,"check":check}));
+    }
     Ok(
         json!({"format":5,"full":full,"lenses":lenses,"page":page,"overview":overview,"ledger":ledger,"check":check,"audit":audit}),
     )
 }
 
 fn counts(plan: &V) -> BTreeMap<&'static str, u64> {
-    let full = plan["full"] == true;
+    let full = plan["full"] == true && plan["regenerate"] != true;
     let check = plan["check"] == true;
     let audit = plan["audit"] == true;
     let mut jobs = BTreeMap::new();
     // Aligning disputed findings takes at most one reviewer defence and one
     // auditor ruling. They run only when the audit contests or adds findings.
     // One reviewer placement runs only when a finding is off the changed lines.
-    jobs.insert(
-        "reviewer",
-        if full {
-            plan["lenses"].as_array().unwrap().len() as u64
-        } else {
-            1
-        } + u64::from(audit)
-            + 1,
-    );
+    if plan["regenerate"] != true {
+        jobs.insert(
+            "reviewer",
+            if full {
+                plan["lenses"].as_array().unwrap().len() as u64
+            } else {
+                1
+            } + u64::from(audit)
+                + 1,
+        );
+    }
     if full {
         jobs.insert("critic", 1);
     }
@@ -101,7 +107,7 @@ fn counts(plan: &V) -> BTreeMap<&'static str, u64> {
         // One correction at most, only if the page check reports a problem.
         jobs.insert(
             "explainer",
-            1 + u64::from(plan["ledger"] == true) + u64::from(check),
+            1 + u64::from(plan["ledger"] == true && plan["regenerate"] != true) + u64::from(check),
         );
     }
     jobs
@@ -118,7 +124,7 @@ pub(in crate::workflows) fn configure(run: &mut V, profile: &V) -> Result<()> {
     );
     let plan = resolved(run)?;
     ensure!(
-        plan["audit"] == true || profile["require_diversity"] != true,
+        plan["regenerate"] == true || plan["audit"] == true || profile["require_diversity"] != true,
         "This profile requires an independent audit"
     );
     let mut planned = BTreeMap::new();
@@ -141,6 +147,11 @@ pub(in crate::workflows) fn configure(run: &mut V, profile: &V) -> Result<()> {
                 .is_none_or(|cap| cap >= *count),
             "Trails Review needs up to {count} {provider} calls. Check profile limits."
         );
+    }
+    if plan["regenerate"] == true {
+        run["calls"] = json!(total);
+        run["parallel"] = json!(1);
+        run["provider_calls"] = json!(planned);
     }
     run["input"]["review_plan"] = plan;
     run["planned"] = json!(planned);
@@ -193,6 +204,29 @@ mod tests {
         assert_eq!(unchecked["verifier"], 1);
         // Every default fits the default 32-call profile limit.
         assert!(full.values().sum::<u64>() <= 32);
+    }
+
+    #[test]
+    fn regeneration_only_budgets_the_overview_and_enabled_checks() {
+        for program in ["quick", "full"] {
+            let jobs = |options: V| {
+                counts(
+                    &resolved(&json!({"regenerate":"source", "program":program,
+                    "input":{"review":options}}))
+                    .unwrap(),
+                )
+            };
+            assert_eq!(
+                jobs(json!({})),
+                BTreeMap::from([("explainer", 2), ("verifier", 2)])
+            );
+            for disabled in ["no_page_check", "no_codex"] {
+                assert_eq!(
+                    jobs(json!({(disabled):true})),
+                    BTreeMap::from([("explainer", 1)])
+                );
+            }
+        }
     }
 
     #[test]

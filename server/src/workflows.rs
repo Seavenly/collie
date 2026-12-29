@@ -194,6 +194,9 @@ fn validate_program(q: &V) -> Result<()> {
 fn routed(c: &Connection, cfg: &V, q: &V) -> Result<V> {
     let mut cfg = cfg.clone();
     cfg["quota"] = routing::quota(c)?;
+    if !q["regenerate"].is_null() {
+        return plan(&cfg, &review::regenerate::request(c, q)?);
+    }
     plan(&cfg, q)
 }
 fn plan(config: &V, q: &V) -> Result<V> {
@@ -248,6 +251,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
     };
     validate_profile(&p).context("Choose a configured workflow profile")?;
     let parity = q["input"]["review"].is_object() && matches!(name, "quick" | "full");
+    let regenerating = q["regenerate"].is_string();
     let roles = if parity {
         ensure!(!demo, "Choose a pull request for Trails Review");
         review::roles(q)?
@@ -427,9 +431,13 @@ fn plan(config: &V, q: &V) -> Result<V> {
     );
     if parity {
         ensure!(
-            p["require_diversity"] != true || distinct,
+            regenerating || p["require_diversity"] != true || distinct,
             "A different audit provider is required"
         );
+        if regenerating {
+            run["regenerate"] = q["regenerate"].clone();
+            run["source_revision"] = q["source_revision"].clone();
+        }
         review::configure(&mut run, &p)?;
     }
     let mut approval = run.clone();
@@ -459,7 +467,10 @@ fn write(c: &Connection, run: &mut V) -> Result<()> {
     ensure!(within_depth(run, 64), "Run exceeds nesting limit");
     let body = run.to_string();
     ensure!(body.len() <= 2800000, "Run exceeds storage limit");
-    let tx = c.is_autocommit().then(|| c.unchecked_transaction()).transpose()?;
+    let tx = c
+        .is_autocommit()
+        .then(|| c.unchecked_transaction())
+        .transpose()?;
     c.execute(
         "UPDATE runs SET state=?,updated=?,body=? WHERE id=?",
         params![run["state"].as_str(), now(), body, run["id"].as_str()],
@@ -712,7 +723,19 @@ fn command(root: &Path, mut q: V) -> Result<V> {
         {
             return Ok(json!({"id":id,"unchanged":true}));
         }
-        return read(&c, id);
+        let mut run = read(&c, id)?;
+        if review::native(&run)
+            && run["regenerate"].is_null()
+            && run["report"].is_object()
+            && matches!(run["state"].as_str(), Some("complete" | "incomplete"))
+        {
+            run["can_regenerate"] = json!(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workflow_evidence WHERE id=?)",
+                [id],
+                |row| row.get::<_, bool>(0)
+            )?);
+        }
+        return Ok(run);
     }
     // Resolve the revision before taking the writer lock. Only the server
     // can supply a live snapshot. The start request echoes its short-lived receipt.
@@ -877,7 +900,10 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                     params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
                 )?;
                 trails::record(&tx, &run, trails::Change::Start)?;
+                // A retained source can cross the expiry threshold during regeneration.
                 tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')
+                    AND id NOT IN (SELECT coalesce(json_extract(body,'$.regenerate'),'')
+                        FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body))
                     AND CASE WHEN json_valid(body) THEN coalesce(json_extract(body,'$.review_delivery.state'),'') NOT IN ('sending','unknown') ELSE 1 END",[now()-30*86400])?;
                 tx.execute("DELETE FROM workflow_proposals WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=workflow_proposals.run)",[])?;
                 tx.execute("DELETE FROM workflow_events WHERE id LIKE 'native:%' AND json_extract(body,'$.created')<?",[now()-30*86400])?;

@@ -681,10 +681,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 if receipt {
                     d.refresh_required = false;
                 }
-                if d.native.approval() || refreshed || creating && plan::active(d) {
+                let regeneration = receipt && d.detail["regenerate"].is_string();
+                if regeneration || d.native.approval() || refreshed || creating && plan::active(d) {
                     d.guard_approval(tx);
                 }
-                if d.native.previewing_review() || (creating && d.preview_title().is_some()) {
+                if regeneration
+                    || d.native.previewing_review()
+                    || (creating && d.preview_title().is_some())
+                {
                     tx.scroll_to_instant("flow-scroll", 0., 0.);
                     tx.focus_when_shown("flow-back", tx.by_keys());
                 }
@@ -995,12 +999,41 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         body = body.child(label("Practice run · simulated responses, no provider usage").wrap())
     }
     body = body.children(plan::scope(v));
+    if v["can_regenerate"] == true {
+        let id = v["id"].clone();
+        body = body.child(
+            buttons().child(
+                controls::secondary_button(
+                    "flow-regenerate",
+                    "Regenerate report",
+                    touch,
+                    move |s, tx| send(s, tx, json!({"action":"preview","regenerate":id})),
+                )
+                .h(h),
+            ),
+        );
+    }
     body = report::render(body, d, h);
     body = report::usage(body, v, d.run_time());
     if let Some(n) = v["program_version"].as_u64() {
         body = body.child(label(format!("Program revision {n}")));
     }
-    if v["report"].is_object()
+    if v["regenerate"].is_string() {
+        let id = value(&v["regenerate"]).to_owned();
+        let host = d.host.clone();
+        body = body.child(
+            controls::secondary_button(
+                "flow-original",
+                "Open original review",
+                touch,
+                move |s, tx| {
+                    s.workflows = None;
+                    crate::trails_ui::open(s, tx, &host, Some(&id));
+                },
+            )
+            .h(h),
+        );
+    } else if v["report"].is_object()
         && v["fixture"] != true
         && matches!(value(&v["program"]), "quick" | "full")
     {
@@ -1055,7 +1088,9 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 .iter()
                 .filter(|x| x["batch"] == group)
                 .count();
-            let title = if batch == 0 {
+            let title = if width == 1 {
+                format!("Phase {group}")
+            } else if batch == 0 {
                 format!("Phase {group} · {width} branches")
             } else {
                 format!("Phase {batch} → {group} · {width} branches")

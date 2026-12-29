@@ -4,6 +4,7 @@ mod draft;
 mod evidence;
 mod options;
 mod page;
+pub(super) mod regenerate;
 mod render;
 mod report;
 pub(super) mod structure;

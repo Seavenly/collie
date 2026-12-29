@@ -20,7 +20,7 @@ pub(super) fn finished(c: &Connection, r: &V) -> Result<()> {
 // can use run_recent in reverse order without parsing every stored report.
 const ROW: &str = "SELECT rowid, json_object(
     'id',id, 'state',state, 'program',json_extract(body,'$.program'),
-    'target',json_extract(body,'$.target'), 'profile',json_extract(body,'$.profile'),
+    'regenerate',json_extract(body,'$.regenerate'), 'target',json_extract(body,'$.target'), 'profile',json_extract(body,'$.profile'),
     'owner',json_extract(body,'$.owner'), 'created',json_extract(body,'$.created'),
     'head',json_extract(body,'$.pin.head'))
     FROM runs WHERE state!='invalid'";

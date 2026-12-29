@@ -14,8 +14,18 @@ fn request(v: &V, profile: &str) -> V {
     // and provider metadata may exceed the request budget when echoed back.
     let mut q = json!({"profile":profile});
     for field in [
-        "target", "program", "owner", "focus", "delta", "input", "retry_of", "reuse", "evaluate",
-        "proposal", "plan",
+        "target",
+        "program",
+        "owner",
+        "focus",
+        "delta",
+        "input",
+        "retry_of",
+        "reuse",
+        "evaluate",
+        "proposal",
+        "plan",
+        "regenerate",
     ] {
         if let Some(value) = v.get(field) {
             q[field] = value.clone();
@@ -71,6 +81,9 @@ fn start(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn program(v: &V) -> &str {
+    if v["regenerate"].is_string() {
+        return "Regenerate report";
+    }
     match value(&v["program"]) {
         "quick" => "Quick review",
         "full" => "Full review",
@@ -144,7 +157,12 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         body = body.child(label(format!("Focus · {focus}")).wrap());
     }
     let plan = &v["input"]["review_plan"];
-    if builtin && plan.is_object() {
+    if v["regenerate"].is_string() {
+        body = body.child(label("Update the original trail’s overview and diagrams using saved evidence. Keep its findings, verdict and audit unchanged.").wrap());
+        if plan["check"] != true {
+            body = body.child(heading("Page check disabled"));
+        }
+    } else if builtin && plan.is_object() {
         let options = &v["input"]["review"];
         let urgency = options["urgency"].as_str().unwrap_or("standard");
         let cap = options["max_comments"].as_u64().unwrap_or(20);
@@ -219,25 +237,28 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     }
     body = body.child(label(limits(v)).wrap());
     if !demo {
-        for (provider, cap) in v["provider_calls"].as_object().into_iter().flatten() {
-            body = body.child(label(format!("{} · limit {cap}", provider_name(provider))).wrap());
-        }
-        if let Some(n) = v["expected_calls"].as_u64() {
-            let split = v["planned"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(provider, count)| format!("{count} {}", provider_name(provider)))
-                .collect::<Vec<_>>()
-                .join(" + ");
-            body = body.child(
-                label(if split.is_empty() {
-                    format!("{n} planned calls")
-                } else {
-                    format!("{n} planned calls · {split}")
-                })
-                .wrap(),
-            );
+        if v["regenerate"].is_null() {
+            for (provider, cap) in v["provider_calls"].as_object().into_iter().flatten() {
+                body =
+                    body.child(label(format!("{} · limit {cap}", provider_name(provider))).wrap());
+            }
+            if let Some(n) = v["expected_calls"].as_u64() {
+                let split = v["planned"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(provider, count)| format!("{count} {}", provider_name(provider)))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                body = body.child(
+                    label(if split.is_empty() {
+                        format!("{n} planned calls")
+                    } else {
+                        format!("{n} planned calls · {split}")
+                    })
+                    .wrap(),
+                );
+            }
         }
         body = activity::capacity(body, d, v, h);
     }
@@ -252,7 +273,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             .wrap(),
         );
     }
-    if builtin && !demo {
+    if builtin && !demo && v["regenerate"].is_null() {
         body = body.child(
             label(if v["diverse"] == true {
                 "Cross-provider audit"
@@ -333,7 +354,9 @@ pub(super) fn footer(d: &Dialog, h: f32, compact: bool) -> El {
         move |s, tx| refresh(s, tx, &profile),
     )
     .disable_action_if(!can_refresh(d));
-    let title = if proposal.is_some() {
+    let title = if v["regenerate"].is_string() {
+        "Regenerate report"
+    } else if proposal.is_some() {
         "Approve and start"
     } else {
         "Start workflow"
@@ -398,6 +421,9 @@ pub(super) fn reruns(mut body: El, d: &Dialog, h: f32) -> El {
     let v = &d.detail;
     let name = value(&v["program"]);
     let builtin = matches!(name, "quick" | "full");
+    if v["regenerate"].is_string() {
+        return body;
+    }
     let frozen = v["evaluate"].is_string();
     if !frozen
         && matches!(value(&v["state"]), "interrupted" | "incomplete" | "failed")

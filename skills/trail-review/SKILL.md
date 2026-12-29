@@ -32,6 +32,12 @@ distinguish the effort assessment from the review verdict and a test
 assertion read from a test that actually ran. Read diagram
 labels and timings as part of the associated claim. Distinguish expected
 timings from measured behavior and preserve unresolved checks.
+
+For a presentation update on a saved snapshot, use **Run actions →
+Regenerate report** in Trails. Leave approval to the user. Check the
+original trail report for the updated overview and any unresolved claims.
+A new PR head requires a new review.
+
 The reviewer and auditor align disputed findings themselves. Report
 agreed outcomes as settled and only open disputes, with both positions,
 as needing the user. The reviewer moves a finding cited off the changed

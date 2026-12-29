@@ -79,6 +79,11 @@ impl Run {
             _ => "script".into(),
         };
         let title = first(v, &["target", "goal", "epic", "title", "program", "id"]);
+        let title = if v["regenerate"].is_string() {
+            format!("Report · {title}")
+        } else {
+            title
+        };
         Some(Self {
             id,
             kind,

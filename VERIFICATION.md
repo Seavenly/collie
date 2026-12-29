@@ -933,6 +933,10 @@ collie-build-safe python3 scripts/test-review.py "$client"
 collie-build-safe python3 scripts/test-hq-sessions.py "$client"
 ```
 
+Inspect `regenerate-{action,plan,result}-{390,1100}.png`. Verify that
+the original report opens with the new page, while the original findings
+remain editable and the report-only job cannot post a draft.
+
 The Review fixture uses disposable Git commits and fake providers. It
 checks diverged history, literal replays, invalid and reverted
 corrections, overview rechecks, dispute alignment, finding placement,

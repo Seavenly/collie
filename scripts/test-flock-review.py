@@ -212,7 +212,10 @@ def fake_provider(tool, home, pins):
                 entry.update(status="unverified", next_check="Check the upstream caller.")
             result["responses"] = [dict(id="absence.flag", reason="The only branch uses valid directly.")]
         elif job.get("lens") == "walkthrough":
-            assert not job.get("data") or set(job["data"]) == {"entries"}
+            if "audited" in (job.get("data") or {}):
+                assert job["data"]["audited"]["audit_status"] == "applied"
+            else:
+                assert not job.get("data") or set(job["data"]) == {"entries"}
             assert "The choices to align on" in prompt["instructions"]
             entries = (job.get("data") or {}).get("entries", [])
             def item(key, title, path, what, decide):
@@ -560,7 +563,48 @@ def exercise(home, server, artifacts):
         (home / "closed").unlink()
         legacy = op("report", launch(preview("quick", page="legacy")))
         assert "Walkthrough" in legacy["html"] and legacy["items"] is None
+        source = legacy["id"]
+        before = api("inspect", id=source)
+        # Neither planning nor running a regeneration may consult a live PR.
+        (home / "gh").rename(home / "gh-disabled")
+        plan = api("preview", regenerate=source)
+        assert plan.get("expected_calls") == 4 and set(plan["routes"]) == {"explainer", "verifier"}, plan
+        stale = api("preview", regenerate=source)
+        refreshed = launch(plan)
+        assert refreshed["snapshot"]["digest"] == before["snapshot"]["digest"]
+        assert [s["lens"] for s in refreshed["steps"]] == ["walkthrough", "overview", "correction", "recheck"]
+        assert "error" in api("start", **dict(stale, key=str(uuid.uuid4())))
+        assert "error" in op("preview_draft", refreshed)
+        assert "error" in api("preview", regenerate=refreshed["id"])
+        after = api("inspect", id=source)
+        assert after["regenerated_by"] == refreshed["id"] and after["steps"] == before["steps"]
+        current = op("report", after)
+        for key in ("findings", "posture", "audit_status", "counts", "delivery", "draft_blockers"):
+            assert current[key] == legacy[key], key
+        assert current["corrected"] and "Anonymous → Enter" in current["html"]
+        for run_id in (source, refreshed["id"]):
+            assert api("trails_report", id=run_id)["html"] == current["html"]
+        cancelled = api("start", **dict(api("preview", regenerate=source), key=str(uuid.uuid4())))
+        api("cancel", id=cancelled["id"])
+        for _ in range(100):
+            cancelled = api("inspect", id=cancelled["id"])
+            if cancelled["state"] == "cancelled":
+                break
+            time.sleep(.1)
+        assert cancelled["state"] == "cancelled"
+        assert api("inspect", id=source)["revision"] == after["revision"]
+        (home / "gh-disabled").rename(home / "gh")
+        print("PASS regenerate legacy review on saved evidence, preserve audit and reject stale approval")
         (home / "bad-correction").touch()
+        failed = api("start", **dict(api("preview", regenerate=source), key=str(uuid.uuid4())))
+        for _ in range(300):
+            failed = api("inspect", id=failed["id"])
+            if failed["state"] == "failed":
+                break
+            time.sleep(.1)
+        assert failed["state"] == "failed" and "Report step failed" in failed["error"], failed
+        assert api("inspect", id=source)["revision"] == after["revision"]
+        assert api("trails_report", id=source)["html"] == current["html"]
         uncorrected = op("report", launch(preview("quick", no_ledger=True)))
         assert not uncorrected["corrected"] and "Overview check · misleading" in uncorrected["html"]
         assert "Overview check · unresolved" in uncorrected["markdown"] and len(uncorrected["items"]) == 2

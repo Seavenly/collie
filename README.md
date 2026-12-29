@@ -3214,6 +3214,14 @@ disputes leave the audit intact. In a comparison, page observations stay
 local. The workflow compare response includes an assessment on each side
 with correction counts, ledger coverage and draft blockers.
 
+To update a finished review, choose **Run actions → Regenerate report** in
+Trails. Preview the providers and approve up to four calls for a new
+overview, diagrams, check and any correction and recheck. This uses the
+retained PR snapshot and any saved ledger. It preserves findings, verdict,
+audit and draft delivery. The linked job tracks usage separately. On success,
+**Open report** on the original trail shows the update. A previously shared
+conversation export stays as it was. Use a fresh review for a newer PR head.
+
 **Feature** accepts a brief or `--story DEV-42`. Add `--grill` for
 questions and `--gated` to approve the plan before building. Open
 **Checks and constraints** to edit context files, exclusions, and the

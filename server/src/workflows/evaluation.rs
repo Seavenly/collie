@@ -4,6 +4,10 @@ use super::*;
 use std::collections::BTreeMap;
 
 pub(super) fn original(c: &Connection, run: &V) -> Result<Option<V>> {
+    if run["regenerate"].is_string() {
+        let old = review::regenerate::source(c, run)?;
+        return snapshot(c, &old).map(Some);
+    }
     let Some(id) = run["evaluate"].as_str() else {
         return Ok(None);
     };
@@ -29,6 +33,11 @@ pub(super) fn original(c: &Connection, run: &V) -> Result<Option<V>> {
             .all(|k| old[*k] == run[*k]),
         "Comparison needs the same review, task, focus and scope"
     );
+    snapshot(c, &old).map(Some)
+}
+
+fn snapshot(c: &Connection, old: &V) -> Result<V> {
+    let id = old["id"].as_str().context("Missing source id")?;
     let raw: String = c
         .query_row("SELECT body FROM workflow_evidence WHERE id=?", [id], |r| {
             r.get(0)
@@ -39,9 +48,7 @@ pub(super) fn original(c: &Connection, run: &V) -> Result<Option<V>> {
         old["snapshot"]["digest"] == hash(&evidence),
         "Evidence changed"
     );
-    Ok(Some(
-        json!({"pin":old["pin"],"evidence":evidence,"digest":old["snapshot"]["digest"]}),
-    ))
+    Ok(json!({"pin":old["pin"],"evidence":evidence,"digest":old["snapshot"]["digest"]}))
 }
 
 pub(super) fn summary(run: &V) -> V {

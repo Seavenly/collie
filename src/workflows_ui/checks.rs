@@ -657,6 +657,43 @@ pub(crate) fn flock_proof(
         let id = rt.state.workflows.as_ref().unwrap().detail["id"].clone();
         tap(rt, "flow-trail")?;
         trails::verify(rt, dir, "review", value(&id))?;
+        capture(rt, "regenerate-action")?;
+        tap(rt, "flow-regenerate")?;
+        wait(rt, ready)?;
+        let preview = &rt.state.workflows.as_ref().unwrap().detail;
+        ensure!(preview["regenerate"] == id && preview["routes"]["reviewer"].is_null());
+        ensure!(preview["expected_calls"] == 4);
+        wait(rt, |s| {
+            s.workflows
+                .as_ref()
+                .is_some_and(|d| d.approval_ready_at.is_none())
+        })?;
+        capture(rt, "regenerate-plan")?;
+        tap(rt, "flow-start")?;
+        wait(rt, |s| {
+            s.workflows.as_ref().is_some_and(|d| {
+                d.error.is_some() || d.detail["id"].is_string() && !busy(&d.detail)
+            })
+        })?;
+        ensure!(
+            rt.state.workflows.as_ref().unwrap().detail["state"] == "complete",
+            "Regeneration failed"
+        );
+        capture(rt, "regenerate-result")?;
+        tap(rt, "flow-original")?;
+        wait(rt, |s| {
+            s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.id == id && t.has_report)
+        })?;
+        tap(rt, "trail-actions")?;
+        wait(rt, |s| {
+            s.workflows
+                .as_ref()
+                .is_some_and(|d| d.detail["id"] == id && d.pending.is_none())
+        })?;
+        ensure!(rt.state.workflows.as_ref().unwrap().detail["regenerated_by"].is_string());
         tap(rt, "flock-report")?;
         wait(rt, ready)?;
         capture(rt, "findings")?;

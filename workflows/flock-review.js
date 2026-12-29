@@ -15,6 +15,16 @@ const ledgerJob = {
   role: "explainer", lens: "ledger",
   task: "Trace observable promises from removed code and tests. Follow each supplied removed candidate into its replacement. List promise, independent obligation, path:line, replacement evidence, declared change or suspected loss and what was not checked. Return one entry per removed_candidates.items id, including noise. Use old_file_context at diff_base for the old side and changed_file_context at head for the replacement. Cite path and line in evidence. Distinguish kept, changed, lost, moot, noise and unverified. Give the trigger and observable consequence in guarantee. If evidence is missing, mark unverified and specify what to check in next_check. Otherwise leave next_check empty. Never infer a requirement from deletion alone. Return no findings."
 };
+if (plan.regenerate) {
+  const {audited, ledger} = ctx.input.savedReview;
+  ctx.phase("Regenerate report");
+  const job = overviewJob(ledger);
+  job.data = {...job.data, audited};
+  job.task += " Use the saved review as context. Preserve the original findings and verdict.";
+  const [overview] = ctx.parallel([job]);
+  if (!overview) throw Error("Overview failed");
+  return explain(overview, ledger, audited);
+}
 const scope = " For delta reviews, report only defects introduced by delta. Use the full patch for new-side comment locations. Write body for the author, explaining the consequence and a concrete correction. Keep review notes, reasoning, and citations in evidence. Never quote credentials. Give each finding confidence between 0 and 1. For findings with the same root cause repeat one short explanatory phrase in cluster, otherwise leave cluster empty.";
 const lenses = {
   security: "Check identity, authorization, privacy, untrusted inputs and trust boundaries.",
@@ -150,57 +160,61 @@ if (placeable.length) {
     if (p) Object.assign(f, {path: p.path, line: p.line});
   }
 }
-let pageCheck = null;
-let corrected = false;
-if (plan.check && overview) {
-  ctx.phase("Check the overview");
-  const original = {
-    page: overview.page, items: overview.items, takeaway: overview.summary, absences: overview.absences,
-    effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? []
-  };
-  [pageCheck] = ctx.parallel([{
-    role: "verifier", lens: "overview",
-    task: "Check the overview against the diff and audit. Include item figures in each check. Check all page fields, including all diagram labels, proof and timing. Return one annotation per page field named page.title, page.structure, page.dimensions, page.note, page.proof, page.units, page.open_questions, page.terms (including empty fields). Return one annotation with verdict and evidence for every key: takeaway, effort (including reason), item.<id> for each item, absence.<id> for each absence, ledger.<id> for every entry. Check proof, declaration, prior attribution and contradictions. Treat unproven absence as unsupported. Set finding to the related audited id or empty. Return only consequential missed outcomes in findings, local only.",
-    data: {...original, audited}
-  }]);
-  if (pageCheck?.annotations.some(note => note.verdict !== "supported")) {
-    ctx.phase("Correct the overview");
-    const [replacement] = ctx.parallel([{
-      role: "explainer", lens: "correction",
-      task: "Check each disputed key against the code, including page fields and diagrams. Correct unsupported labels and geometry. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. For disputed claims you keep unchanged, give a response with the annotation id and evidence-based reason in responses. Return no findings." + format,
-      data: {...original, corrections: pageCheck}
+const details = {...explain(overview, ledger, audited), verified};
+return plan.full ? {audited, ...details} : {...audited, ...details};
+
+function explain(overview, ledger, audited) {
+  let pageCheck = null;
+  let corrected = false;
+  if (plan.check && overview) {
+    ctx.phase("Check the overview");
+    const original = {
+      page: overview.page, items: overview.items, takeaway: overview.summary, absences: overview.absences,
+      effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? []
+    };
+    [pageCheck] = ctx.parallel([{
+      role: "verifier", lens: "overview",
+      task: "Check the overview against the diff and audit. Include item figures in each check. Check all page fields, including all diagram labels, proof and timing. Return one annotation per page field named page.title, page.structure, page.dimensions, page.note, page.proof, page.units, page.open_questions, page.terms (including empty fields). Return one annotation with verdict and evidence for every key: takeaway, effort (including reason), item.<id> for each item, absence.<id> for each absence, ledger.<id> for every entry. Check proof, declaration, prior attribution and contradictions. Treat unproven absence as unsupported. Set finding to the related audited id or empty. Return only consequential missed outcomes in findings, local only.",
+      data: {...original, audited}
     }]);
-    if (replacement) {
-      pageCheck.annotations = replacement.checked;
-      delete replacement.checked;
-      if (ledger) {
-        ledger.entries = replacement.entries;
-        delete ledger.summary;
+    if (pageCheck?.annotations.some(note => note.verdict !== "supported")) {
+      ctx.phase("Correct the overview");
+      const [replacement] = ctx.parallel([{
+        role: "explainer", lens: "correction",
+        task: "Check each disputed key against the code, including page fields and diagrams. Correct unsupported labels and geometry. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. For disputed claims you keep unchanged, give a response with the annotation id and evidence-based reason in responses. Return no findings." + format,
+        data: {...original, corrections: pageCheck}
+      }]);
+      if (replacement) {
+        pageCheck.annotations = replacement.checked;
+        delete replacement.checked;
+        if (ledger) {
+          ledger.entries = replacement.entries;
+          delete ledger.summary;
+        }
+        delete replacement.entries;
+        overview = replacement;
+        if (pageCheck.annotations.some(n => n.state === "changed" || n.state === "kept")) {
+          ctx.phase("Recheck the overview");
+          const [recheck] = ctx.parallel([{
+            role: "verifier", lens: "recheck",
+            task: "Recheck the overview claims you disputed, including page fields and diagram changes. For every annotation whose state is changed or kept, return one annotation with the same id. A changed claim was revised after your check. A kept claim is unchanged and reason gives the explainer's evidence for keeping it. Use supported when the claim now holds against the diff and audit. Otherwise give the remaining problem with concrete path:line evidence. Set finding to the related audited id or empty. Return no findings.",
+            data: {
+              page: overview.page, items: overview.items, takeaway: overview.summary, absences: overview.absences,
+              effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? [],
+              annotations: pageCheck.annotations, audited
+            }
+          }]);
+          if (recheck) pageCheck.annotations = recheck.checked;
+        }
+        const revised = n => n.state === "changed" || n.response === "changed";
+        for (const item of overview.items) {
+          item.corrected = pageCheck.annotations.some(n => n.id === "item." + item.id && revised(n));
+        }
+        if (ledger) ledger.corrected = pageCheck.annotations.some(n => n.id.startsWith("ledger.") && revised(n));
+        corrected = pageCheck.status === "applied" && pageCheck.annotations.some(revised) &&
+          !pageCheck.annotations.some(n => n.state === "open");
       }
-      delete replacement.entries;
-      overview = replacement;
-      if (pageCheck.annotations.some(n => n.state === "changed" || n.state === "kept")) {
-        ctx.phase("Recheck the overview");
-        const [recheck] = ctx.parallel([{
-          role: "verifier", lens: "recheck",
-          task: "Recheck the overview claims you disputed, including page fields and diagram changes. For every annotation whose state is changed or kept, return one annotation with the same id. A changed claim was revised after your check. A kept claim is unchanged and reason gives the explainer's evidence for keeping it. Use supported when the claim now holds against the diff and audit. Otherwise give the remaining problem with concrete path:line evidence. Set finding to the related audited id or empty. Return no findings.",
-          data: {
-            page: overview.page, items: overview.items, takeaway: overview.summary, absences: overview.absences,
-            effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? [],
-            annotations: pageCheck.annotations, audited
-          }
-        }]);
-        if (recheck) pageCheck.annotations = recheck.checked;
-      }
-      const revised = n => n.state === "changed" || n.response === "changed";
-      for (const item of overview.items) {
-        item.corrected = pageCheck.annotations.some(n => n.id === "item." + item.id && revised(n));
-      }
-      if (ledger) ledger.corrected = pageCheck.annotations.some(n => n.id.startsWith("ledger.") && revised(n));
-      corrected = pageCheck.status === "applied" && pageCheck.annotations.some(revised) &&
-        !pageCheck.annotations.some(n => n.state === "open");
     }
   }
+  return {overview, ledger, page_check: pageCheck, corrected};
 }
-const details = {overview, ledger, page_check: pageCheck, corrected, verified};
-return plan.full ? {audited, ...details} : {...audited, ...details};

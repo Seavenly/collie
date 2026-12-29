@@ -164,7 +164,9 @@ fn summary(run: &V) -> V {
     ] {
         out[key] = json!(run[key].as_str().filter(|s| s.len() <= 512));
     }
-    if kind == "review" {
+    if run["regenerate"].is_string() {
+        out["regenerate"] = run["regenerate"].clone();
+    } else if kind == "review" {
         let plan = &run["input"]["review_plan"];
         let disabled = [
             ("audit", "Independent audit"),
