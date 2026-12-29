@@ -284,8 +284,9 @@ pub(super) fn project(
         let parts = &r["message"]["content"];
         match string(&r["type"]) {
             "user" => {
-                if let Some(text) = super::super::prompt(r) {
-                    add(Kind::User, "", &text, "", false)
+                // A slash command's name is the prompt's title, so Chat can mark it.
+                if let Some((text, command)) = super::super::typed(r) {
+                    add(Kind::User, &command, &text, "", false)
                 }
                 for b in parts
                     .as_array()

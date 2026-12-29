@@ -190,6 +190,26 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     screenshot(&mut rt, &dir.join("chat-phone.png"))?;
+    // A prompt that ran a slash command shows the command as a chip.
+    rt.update(|s, _| {
+        let c = s.chat.as_mut().unwrap();
+        let mut command = c.entries[0].clone();
+        command.offset = c.entries.len() as u64;
+        command.title = "/i-have-adhd".into();
+        command.text = "/i-have-adhd give me an overview of where we stand".into();
+        c.entries.push(command);
+    });
+    for _ in 0..8 {
+        step(&mut rt);
+    }
+    ensure!(rt.find(&format!("chat-message/{}/0", entries.len())).is_some());
+    screenshot(&mut rt, &dir.join("chat-command.png"))?;
+    rt.update(|s, _| {
+        s.chat.as_mut().unwrap().entries.pop();
+    });
+    for _ in 0..4 {
+        step(&mut rt);
+    }
     rt.pointer_move(0., 0.);
     let old = rt.state.chat.as_ref().unwrap().entries.clone();
     rt.update(|s, tx| {

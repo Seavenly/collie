@@ -108,8 +108,26 @@ fn style_prompt(body: El) -> El {
         .selectable(true)
 }
 
-pub(crate) fn chat_prompt(card: El, caption: &str, strip: Option<El>, status: Option<El>) -> El {
-    if !caption.contains("collie://") {
+/// A prompt that ran a slash command starts with it. It shows as a chip, so a
+/// skill reads apart from typed text.
+static COMMAND_ICON: rune::Icon = rune::Icon {
+    name: "collie-command",
+    view: 16.,
+    body: r#"<path fill="currentColor" d="M8 1.5Q8.6 6.6 13.5 7.4Q8.6 8.2 8 13.5Q7.4 8.2 2.5 7.4Q7.4 6.6 8 1.5Z"/>"#,
+};
+
+pub(crate) fn chat_prompt(
+    card: El,
+    caption: &str,
+    command: &str,
+    strip: Option<El>,
+    status: Option<El>,
+) -> El {
+    let command = caption
+        .strip_prefix(command)
+        .filter(|rest| !command.is_empty() && rest.chars().next().is_none_or(char::is_whitespace))
+        .map_or(0, |_| command.len());
+    if command == 0 && !caption.contains("collie://") {
         return prompt(card, caption, strip, status);
     }
     let mut spans = Vec::new();
@@ -125,7 +143,18 @@ pub(crate) fn chat_prompt(card: El, caption: &str, strip: Option<El>, status: Op
             links.push(rune::Link::new(span, link.url));
         }
     }
+    if command > 0 {
+        spans.push(rune::Span::new(0, command).mono());
+    }
     let mut body = style_prompt(rune::rich(caption, spans));
+    if command > 0 {
+        let chip = prompt_fill().mix(color(theme::ACCENT), 0.3);
+        let chip = rune::PillStyle::new()
+            .bg(chip)
+            .fg(ui::readable_ink(color(theme::ACCENT_TEXT), chip, 4.5))
+            .icon(&COMMAND_ICON);
+        body = body.pill(0..command, chip);
+    }
     for link in links {
         body = body.link(link);
     }

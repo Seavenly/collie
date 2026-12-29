@@ -64,6 +64,11 @@ pub(crate) fn tail(path: &std::path::Path, limit: u64) -> Option<String> {
 }
 
 pub(crate) fn prompt(record: &Value) -> Option<String> {
+    typed(record).map(|(text, _)| text)
+}
+
+/// The engineer's text, and the slash command it ran as typed ("/name"), or "".
+pub(crate) fn typed(record: &Value) -> Option<(String, String)> {
     if ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"]
         .iter()
         .any(|k| record[*k] == true)
@@ -85,11 +90,8 @@ pub(crate) fn prompt(record: &Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join("\n");
         if blocks.iter().any(|b| b["type"] == "image") {
-            return Some(if text.is_empty() {
-                "[an image]".into()
-            } else {
-                text
-            });
+            let text = if text.is_empty() { "[an image]".into() } else { text };
+            return Some((text, String::new()));
         }
         text
     };
@@ -108,12 +110,13 @@ pub(crate) fn prompt(record: &Value) -> Option<String> {
     {
         return None;
     }
-    Some(unwrap_pastes(&slash_command(&text).unwrap_or(text)))
+    let (text, command) = slash_command(&text).unwrap_or((text, String::new()));
+    Some((unwrap_pastes(&text), command))
 }
 
 /// Claude Code records a slash command as `<command-name>`, `<command-message>`
-/// and `<command-args>` tags. Show the command as it was typed.
-pub(crate) fn slash_command(text: &str) -> Option<String> {
+/// and `<command-args>` tags. Show the command as it was typed, with its name.
+pub(crate) fn slash_command(text: &str) -> Option<(String, String)> {
     let text = text.trim();
     if !text.starts_with("<command-") {
         return None;
@@ -125,10 +128,13 @@ pub(crate) fn slash_command(text: &str) -> Option<String> {
         Some(text[start..end].trim())
     };
     let name = tag("command-name").filter(|n| !n.is_empty())?;
-    let slash = if name.starts_with('/') { "" } else { "/" };
+    let name = match name.strip_prefix('/') {
+        Some(_) => name.to_owned(),
+        None => format!("/{name}"),
+    };
     Some(match tag("command-args").unwrap_or_default() {
-        "" => format!("{slash}{name}"),
-        args => format!("{slash}{name} {args}"),
+        "" => (name.clone(), name),
+        args => (format!("{name} {args}"), name),
     })
 }
 

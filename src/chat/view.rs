@@ -314,7 +314,7 @@ fn message(
             None
         };
         let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
-        conversation::chat_prompt(card, &prompt, strip, confirmed)
+        conversation::chat_prompt(card, &prompt, &e.title, strip, confirmed)
     } else {
         let mut markdown = ui::markdown::document(prompt.as_ref());
         if c.archive {
