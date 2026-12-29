@@ -174,10 +174,30 @@ pub(crate) fn close(s: &mut State) {
 }
 
 pub(crate) fn device_label(name: &str, style: servers::Style) -> El {
-    row().items_center().gap(5.).min_w(0.).shrink()
+    device_caption(name, style, false)
+}
+
+/// Keep the entire destination visible when choosing where to run work.
+pub(crate) fn device_name(name: &str, style: servers::Style) -> El {
+    device_caption(name, style, true)
+}
+
+fn device_caption(name: &str, style: servers::Style, wrap: bool) -> El {
+    let caption = text(name)
+        .font(crate::ui::type_scale::control())
+        .color(color(style.ink()))
+        .min_w(0.);
+    row()
+        .items_center()
+        .gap(5.)
+        .min_w(0.)
+        .shrink()
         .child(device_icon(style))
-        .child(text(name).font(crate::ui::type_scale::control())
-            .color(color(style.ink())).min_w(0.).truncate_middle())
+        .child(if wrap {
+            caption.shrink().wrap_anywhere()
+        } else {
+            caption.truncate_middle()
+        })
 }
 
 // Show the server and its status together wherever the text label will not fit.

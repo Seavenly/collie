@@ -1670,11 +1670,33 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
         tap(rt, "flow-close")?;
         tap(rt, "compact-terminal-input")?;
+        ensure!(
+            crate::proof::focused(rt, "compact-terminal-input"),
+            "Composer lost focus before /trail-{name}"
+        );
         rt.ime(rune::Ime::Commit(line.into()));
         step(rt);
+        ensure!(
+            rt.state.compact_drafts[&target].text == line,
+            "Incomplete /trail-{name} draft"
+        );
+        // Completion opens the dialog directly. A typed command goes through
+        // the normal Send control, which needs an available Chat connection.
+        wait(rt, |s| ready(s) && !guarded(s))
+            .with_context(|| format!("Chat unavailable for /trail-{name}"))?;
         tap(rt, "compact-terminal-send")?;
+        ensure!(
+            rt.state.workflows.is_some(),
+            "Send did not open /trail-{name} (ready {}, guarded {}, draft intact {})",
+            ready(&rt.state),
+            guarded(&rt.state),
+            rt.state
+                .compact_drafts
+                .get(&target)
+                .is_some_and(|d| d.text == line)
+        );
         wait(rt, crate::workflows_ui::attached)
-            .with_context(|| format!("Open {line} on this task host"))?;
+            .with_context(|| format!("Load the task host catalog for /trail-{name}"))?;
         ensure!(rt.state.compact_drafts[&target].text.is_empty());
         ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
         ensure!(rt.find(key).is_some(), "Missing {name} form field");

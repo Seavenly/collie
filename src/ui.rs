@@ -1920,8 +1920,16 @@ fn app(
     };
     let panes_in_header = pane_tabs_replace_header(short_landscape, width);
     if s.trails.open {
+        let width = if drawers.inset >= 1.0 {
+            width - 2.0 * drawers.inset
+        } else {
+            width
+        };
         return workspace_page(
-            s, Some(header), crate::trails_ui::view(s, width, height, touch_controls), drawers,
+            s,
+            (!s.trails.short_search(keyboard_open, height)).then_some(header),
+            crate::trails_ui::view(s, width, height, touch_controls, keyboard_open),
+            drawers,
         );
     }
     if s.epic.open {

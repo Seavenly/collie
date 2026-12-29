@@ -29,8 +29,25 @@ fn request(v: &V, profile: &str) -> V {
     q
 }
 
+pub(super) fn can_refresh(d: &Dialog) -> bool {
+    active(d) && d.pending.is_none() && !(d.expired && d.detail["proposal"].is_string())
+}
+
+fn can_start(d: &Dialog) -> bool {
+    active(d)
+        && !d.refresh_required
+        && !d.expired
+        && d.pending.is_none()
+        && d.approval_ready_at.is_none()
+}
+
 pub(super) fn refresh(s: &mut State, tx: &mut Tx, profile: &str) {
-    let d = s.workflows.as_ref().unwrap();
+    let d = s.workflows.as_mut().unwrap();
+    if !can_refresh(d) {
+        return;
+    }
+    // Only a new host receipt can authorize starting after a route change.
+    d.refresh_required = true;
     let v = &d.detail;
     let q = if v["proposal"].is_string() {
         json!({"action":"reroute","id":v["proposal"],"receipt":v["receipt"],"profile":profile})
@@ -43,11 +60,7 @@ pub(super) fn refresh(s: &mut State, tx: &mut Tx, profile: &str) {
 }
 
 fn start(s: &mut State, tx: &mut Tx) {
-    let Some(d) = s
-        .workflows
-        .as_ref()
-        .filter(|d| active(d) && !d.expired && d.pending.is_none())
-    else {
+    let Some(d) = s.workflows.as_ref().filter(|d| can_start(d)) else {
         return;
     };
     let mut q = request(&d.detail, value(&d.detail["profile"]));
@@ -185,30 +198,24 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             .wrap(),
         );
     }
-    body = body.child(divider()).child(heading(format!(
-        "{} · {}",
-        value(&v["profile"]),
-        value(&v["selection"])
-    )));
-    if !demo && v["reuse"] != true {
-        let mut choices = buttons();
-        let names = d.catalog["config"]["profiles"].as_object();
-        if names.is_some_and(|m| m.len() > 1) {
-            for profile in names.into_iter().flat_map(|m| m.keys()) {
-                let name = profile.clone();
-                choices = choices.child(
-                    chrome_button(
-                        &format!("wf-route-{profile}"),
-                        profile,
-                        v["profile"] == *profile,
-                        move |s, tx| refresh(s, tx, &name),
-                    )
-                    .h(h)
-                    .disabled(d.pending.is_some()),
-                );
-            }
-            body = body.child(choices);
-        }
+    let current = value(&v["profile"]);
+    let selection = value(&v["selection"]);
+    body = body.child(divider());
+    if !demo
+        && v["reuse"] != true
+        && let Some(names) = d.catalog["config"]["profiles"].as_object()
+        && names.len() > 1
+        && names.contains_key(current)
+    {
+        let items = names
+            .keys()
+            .map(|name| (name.as_str(), name.as_str()))
+            .collect();
+        body = body
+            .child(heading(format!("Profile · {selection}")))
+            .child(choices::Field::Route.control(d, h, items));
+    } else {
+        body = body.child(heading(format!("{current} · {selection}")).wrap_anywhere());
     }
     body = body.child(label(limits(v)).wrap());
     if !demo {
@@ -299,7 +306,7 @@ pub(super) fn footer(d: &Dialog, h: f32) -> El {
                 send(s, tx, json!({"action":"dismiss","id":id}))
             })
             .h(h)
-            .disabled(pending),
+            .disable_action_if(pending),
         );
     }
     let profile = value(&v["profile"]).to_owned();
@@ -311,7 +318,7 @@ pub(super) fn footer(d: &Dialog, h: f32) -> El {
             h >= 44.,
             move |s, tx| refresh(s, tx, &profile),
         )
-        .disabled(pending || d.expired && proposal.is_some()),
+        .disable_action_if(!can_refresh(d)),
     );
     actions = actions.child(
         primary_button(
@@ -326,7 +333,7 @@ pub(super) fn footer(d: &Dialog, h: f32) -> El {
         .grow(1.)
         .min_w(0.)
         .h(h)
-        .disabled(pending || d.expired),
+        .disable_action_if(!can_start(d)),
     );
     let mut footer = col().w_full().gap(7.).padding(12.);
     if pending {
@@ -346,6 +353,8 @@ pub(super) fn footer(d: &Dialog, h: f32) -> El {
         )
     } else if let Some(error) = &d.error {
         footer = footer.child(label(error).color(color(theme::ERROR_TEXT)).wrap());
+    } else if d.refresh_required {
+        footer = footer.child(label("Refresh the plan before starting.").wrap());
     } else if let Some(expiry) = v["expires"]
         .as_i64()
         .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok())
@@ -403,10 +412,10 @@ pub(super) fn reruns(mut body: El, d: &Dialog, h: f32) -> El {
                 || saved["roles"] != v["roles"]
                 || (saved["decisions"] == true) != (v["decisions"] == true));
         if name == "adhoc" || changed {
-            body=body.child(chrome_button("wf-save-run",if changed{"Save a copy of this version"}else{"Save program"},false,|s,_|{
+            body=body.child(chrome_button("wf-save-run",if changed{"Save a copy of this version"}else{"Save program"},false,|s,tx|{
                 let v=&s.workflows.as_ref().unwrap().detail;
                 let q=json!({"action":"save","name":"","source":v["source"],"roles":v["roles"],"decisions":v["decisions"]});
-                edit(s,q)
+                edit(s,tx,"wf-save-run",q)
             }).h(h));
         }
         if changed {

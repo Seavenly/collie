@@ -6,38 +6,63 @@ pub(super) struct Panel {
     pub(super) enabled: bool,
     wave_goals: std::collections::BTreeMap<String, TextEdit>,
     requested: bool,
+    confirmation: Option<decision::Confirmation>,
     help: bool,
     pub(super) repo: TextEdit,
     pub(super) parity: bool,
     pub(super) review: V,
     kind: &'static str,
-    options: V,
+    feature_settings: BuildSettings,
+    epic_settings: BuildSettings,
     goal: TextEdit,
     story: TextEdit,
     base: TextEdit,
-    verify: TextEdit,
-    suite: TextEdit,
-    install: TextEdit,
-    focused: TextEdit,
-    checks: TextEdit,
-    formatter: TextEdit,
     acceptance: TextEdit,
-    constraints: TextEdit,
     context: TextEdit,
     exclusions: TextEdit,
     epic: TextEdit,
     only: TextEdit,
     skip: TextEdit,
     answer: TextEdit,
-    finding: TextEdit,
-    selected: Option<String>,
+    finding: Option<findings::Editor>,
     pub(super) data: V,
     previous: Vec<V>,
-    more: bool,
+    story_filters: bool,
     review_more: bool,
+    review_context: bool,
     details: bool,
     delivery: V,
 }
+// Switching activity preserves each set of commands without applying them
+// to a different preview. The repository and visible routing remain shared.
+struct BuildSettings {
+    options: V,
+    more: bool,
+    verify: TextEdit,
+    suite: TextEdit,
+    install: TextEdit,
+    focused: TextEdit,
+    checks: TextEdit,
+    formatter: TextEdit,
+    constraints: TextEdit,
+}
+
+impl BuildSettings {
+    fn new() -> Self {
+        Self {
+            options: json!({}),
+            more: false,
+            verify: TextEdit::new(""),
+            suite: TextEdit::new(""),
+            install: TextEdit::new(""),
+            focused: TextEdit::new(""),
+            checks: TextEdit::new(""),
+            formatter: TextEdit::new(""),
+            constraints: TextEdit::new(""),
+        }
+    }
+}
+
 fn current(s: &mut State) -> &mut Panel {
     &mut s.workflows.as_mut().unwrap().native
 }
@@ -51,43 +76,80 @@ impl Panel {
             enabled: false,
             wave_goals: Default::default(),
             requested: false,
+            confirmation: None,
             help: false,
             repo: empty(),
             parity: false,
             review: json!({}),
             kind: "review",
-            options: json!({}),
+            feature_settings: BuildSettings::new(),
+            epic_settings: BuildSettings::new(),
             goal: empty(),
             story: empty(),
             base: empty(),
-            verify: empty(),
-            suite: empty(),
-            install: empty(),
-            focused: empty(),
-            checks: empty(),
-            formatter: empty(),
             acceptance: empty(),
-            constraints: empty(),
             context: empty(),
             exclusions: empty(),
             epic: empty(),
             only: empty(),
             skip: empty(),
             answer: empty(),
-            finding: empty(),
-            selected: None,
+            finding: None,
             data: V::Null,
             previous: vec![],
-            more: false,
+            story_filters: false,
             review_more: false,
+            review_context: false,
             details: false,
             delivery: V::Null,
         }
     }
+    fn settings(&self) -> &BuildSettings {
+        if self.kind == "epic" {
+            &self.epic_settings
+        } else {
+            &self.feature_settings
+        }
+    }
+
+    fn settings_mut(&mut self) -> &mut BuildSettings {
+        if self.kind == "epic" {
+            &mut self.epic_settings
+        } else {
+            &mut self.feature_settings
+        }
+    }
+
+    fn configured(&self) -> bool {
+        let fields = self.settings();
+        let present = |edit: &TextEdit| !edit.text.trim().is_empty();
+        [
+            &fields.constraints,
+            &fields.verify,
+            &fields.install,
+            &fields.suite,
+            &fields.checks,
+            &fields.formatter,
+            &fields.focused,
+        ]
+        .into_iter()
+        .any(present)
+            || fields.options["gate"].is_object()
+            || self.kind == "feature"
+                && [
+                    &self.context,
+                    &self.exclusions,
+                    &self.base,
+                    &self.acceptance,
+                ]
+                .into_iter()
+                .any(present)
+    }
+
     pub(super) fn take_epic_request(&mut self) -> Option<V> {
         std::mem::take(&mut self.requested).then(|| {
             json!({
-                "action":"epic_inspect","epic":self.epic.text.trim(),"repo":self.options["repo"]
+                "action":"epic_inspect","epic":self.epic.text.trim(),"repo":self.epic_settings.options["repo"]
             })
         })
     }
@@ -122,9 +184,24 @@ impl Panel {
                     | "review_preview_draft"
             )
     }
+    pub(super) fn previewing_review(&self) -> bool {
+        self.approval() && self.data["operation"] == "review_preview_draft"
+    }
+    pub(super) fn editing_finding(&self) -> bool {
+        self.finding.is_some()
+    }
+    pub(super) fn leave_finding(&mut self, report: Option<&V>, tx: &mut Tx) -> bool {
+        if let Some(editor) = self.finding.take() {
+            editor.restore(report.unwrap_or(&self.data), tx);
+            return true;
+        }
+        false
+    }
     pub(super) fn key(&self) -> &str {
         if self.approval() {
             "flock-approval"
+        } else if self.editing_finding() {
+            "flock-finding-editor"
         } else if self.data["flock"] == "review" {
             "flock-findings"
         } else {
@@ -139,9 +216,9 @@ impl Panel {
         self.reset();
     }
     fn reset(&mut self) {
+        self.confirmation = None;
         self.answer = TextEdit::new("");
-        self.finding = TextEdit::new("");
-        self.selected = None;
+        self.finding = None;
         self.delivery = V::Null;
         self.details = false;
     }
@@ -171,7 +248,18 @@ impl Panel {
             }
             self.reset();
         }
-        if v["stage"] == "wave" && (!reading || self.data["revision"] != v["revision"]) {
+        // The owner can expire independently of the stored run revision.
+        let changed = self.data["revision"] != v["revision"]
+            || (self.data["ownerExpired"] == true) != (v["ownerExpired"] == true);
+        if reading && changed {
+            self.confirmation = None;
+            if v["flock"] == "feature" {
+                self.answer = TextEdit::new("");
+            } else if v["flock"] == "epic" {
+                self.delivery = V::Null;
+            }
+        }
+        if v["stage"] == "wave" && (!reading || changed) {
             self.wave_goals.clear();
             for key in v["wave"]
                 .as_array()
@@ -184,13 +272,21 @@ impl Panel {
                 }
             }
         }
-        if v["flock"] == "feature" && v["id"].is_string() && v["id"] == self.options["review_only"]
+        if v["flock"] == "feature"
+            && v["id"].is_string()
+            && v["id"] == self.feature_settings.options["review_only"]
         {
-            self.options["review_only"] = V::Null;
+            self.feature_settings.options["review_only"] = V::Null;
             let mut instructions = vec![self.goal.text.trim().to_string()];
-            instructions.extend(self.constraints.text.lines().map(str::to_string));
+            instructions.extend(
+                self.feature_settings
+                    .constraints
+                    .text
+                    .lines()
+                    .map(str::to_string),
+            );
             self.answer = TextEdit::new(
-                &instructions
+                instructions
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
@@ -199,20 +295,56 @@ impl Panel {
         }
         self.data = v;
     }
-    pub(super) fn requested_operation(&mut self) -> Option<V> {
+    pub(super) fn discard_confirmation(&mut self) -> bool {
+        self.confirmation.take().is_some()
+    }
+
+    pub(super) fn completion_title(&self) -> Option<&'static str> {
+        match self.confirmation {
+            Some(decision::Confirmation::Finish) => Some("Finish epic"),
+            Some(decision::Confirmation::Done(_)) => Some("Mark done"),
+            _ => None,
+        }
+    }
+
+    fn request_done(&mut self, story: &str, tx: &mut Tx) {
+        if decision::can_complete(&self.data, &self.data["stories"][story]) {
+            self.confirmation = Some(decision::Confirmation::Done(story.to_owned()));
+            tx.scroll_to_instant("flow-scroll", 0., 0.);
+            tx.focus_when_shown("flock-done-keep", tx.by_keys());
+        } else {
+            self.delivery["done"] = json!(story);
+        }
+    }
+
+    fn request_finish(&mut self, tx: &mut Tx) {
+        if decision::finish_blocker(&self.data).is_some() {
+            self.delivery["finish"] = json!(true);
+        } else {
+            self.confirmation = Some(decision::Confirmation::Finish);
+            tx.scroll_to_instant("flow-scroll", 0., 0.);
+            tx.focus_when_shown("flock-finish-keep", tx.by_keys());
+        }
+    }
+
+    pub(super) fn requested_operation(&mut self, tx: &mut Tx) -> Option<V> {
         if self.data["operation"] != "epic_inspect"
-            || self.data["epic"] != self.options["epic"]
+            || self.data["epic"] != self.epic_settings.options["epic"]
             || self.data["ownerExpired"] == true
         {
             return None;
         }
         for key in ["integrate", "refresh", "finish", "done"] {
-            if self.options[key].is_null() {
+            if self.epic_settings.options[key].is_null() {
                 continue;
             }
-            let option = self.options[key].take();
-            if key == "finish" || key == "done" {
-                self.delivery[key] = option;
+            let option = self.epic_settings.options[key].take();
+            if key == "finish" {
+                self.request_finish(tx);
+                return None;
+            }
+            if key == "done" {
+                self.request_done(value(&option), tx);
                 return None;
             }
             return Some(
@@ -238,6 +370,7 @@ pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
     let d = s.workflows.as_mut().unwrap();
     let p = &mut d.native;
     p.help = q["help"] == true;
+    d.review_checkout = cwd.to_owned();
     d.profile = value(&q["profile"]).to_owned();
     p.repo = TextEdit::new(q["repo"].as_str().unwrap_or(cwd));
     match value(&q["kind"]) {
@@ -271,13 +404,13 @@ pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
                 && ["finish", "refresh", "integrate", "done"]
                     .iter()
                     .any(|key| !q[*key].is_null());
-            p.options = q;
+            p.settings_mut().options = q;
         }
         _ => {}
     }
 }
-pub(super) fn chooser(mut body: El, d: &Dialog, h: f32, touch: bool) -> El {
-    let mut bar = controls::segmented_group("Trail activity");
+pub(super) fn chooser(mut body: El, d: &Dialog, touch: bool) -> El {
+    let mut bar = controls::segmented_group("Trail activity").flex_wrap();
     for (kind, title) in [
         ("review", "Review"),
         ("feature", "Feature"),
@@ -296,7 +429,7 @@ pub(super) fn chooser(mut body: El, d: &Dialog, h: f32, touch: bool) -> El {
             },
         ));
     }
-    body = body.child(buttons().child(bar).h(h).key("flock-chooser"));
+    body = body.child(bar.key("flock-chooser"));
     if d.native.help {
         let (example, guidance) = match d.native.kind {
             "feature" => (
@@ -324,27 +457,28 @@ pub(super) fn chooser(mut body: El, d: &Dialog, h: f32, touch: bool) -> El {
     body
 }
 fn field(
-    p: &Panel,
+    edit: &TextEdit,
     title: &'static str,
+    hint: &'static str,
     key: &'static str,
-    get: fn(&Panel) -> &TextEdit,
     set: fn(&mut Panel) -> &mut TextEdit,
     multi: bool,
+    height: f32,
 ) -> El {
-    let edit = get(p);
     let input = if multi {
         text_input(edit, crate::ui::mono())
+            .min_h(44.)
             .w_full()
             .padding(8.)
             .fill(color(theme::FIELD))
             .color(color(theme::TEXT))
     } else {
-        form_field(edit).h(36.)
+        form_field(edit).h(height.max(36.))
     };
     let input = input
         .key(key)
         .label(title)
-        .placeholder(title, color(theme::MUTED))
+        .placeholder(hint, color(theme::MUTED))
         .on_edit(move |s: &mut State| set(current(s)));
     if multi {
         auto_grow(input, 2, 8).key(format!("{key}-container"))
@@ -352,44 +486,110 @@ fn field(
         input
     }
 }
+
 macro_rules! field {
-    ($p:expr,$title:literal,$name:ident,$multi:literal) => {
+    ($p:expr, $h:expr, $title:literal, $name:ident, $multi:literal) => {
         field(
-            $p,
+            &$p.$name,
+            $title,
             $title,
             concat!("flock-field-", stringify!($name)),
-            |p| &p.$name,
             |p| &mut p.$name,
             $multi,
+            $h,
         )
     };
+    ($p:expr, $h:expr, settings.$name:ident, $title:literal, $hint:literal, $multi:literal) => {
+        col().w_full().gap(4.).child(heading($title)).child(field(
+            &$p.settings().$name,
+            $title,
+            $hint,
+            concat!("flock-field-", stringify!($name)),
+            |p| &mut p.settings_mut().$name,
+            $multi,
+            $h,
+        ))
+    };
+    ($p:expr, $h:expr, $name:ident, $title:literal, $hint:literal, $multi:literal) => {
+        col().w_full().gap(4.).child(heading($title)).child(field(
+            &$p.$name,
+            $title,
+            $hint,
+            concat!("flock-field-", stringify!($name)),
+            |p| &mut p.$name,
+            $multi,
+            $h,
+        ))
+    };
+}
+
+// Wrap the whole stepper as a unit so the two actions always flank the value.
+fn stepper(
+    title: &'static str,
+    keys: [&'static str; 2],
+    n: i64,
+    max: i64,
+    h: f32,
+    set: fn(&mut Panel, i64),
+) -> El {
+    let adjust = |index: usize, symbol: &str, action: &str, next: i64| {
+        chrome_button(keys[index], symbol, false, move |s, _| {
+            set(current(s), next)
+        })
+        .label(format!("{action} {title}, currently {n}"))
+        .size(h, h)
+        .disable_action_if(!(1..=max).contains(&next))
+    };
+    buttons().child(label(title).wrap()).child(
+        row()
+            .items_center()
+            .gap(5.)
+            .radius(6.)
+            .fill(color(theme::FIELD))
+            .child(adjust(0, "−", "Decrease", n - 1))
+            .child(heading(n.to_string()).min_w(18.))
+            .child(adjust(1, "+", "Increase", n + 1)),
+    )
 }
 fn toggle(p: &Panel, key: &'static str, title: &'static str, h: f32) -> El {
-    let on = p.options[key] == true;
+    let on = p.settings().options[key] == true;
     controls::setting_switch(&format!("flock-{key}"), title, on, move |s, _| {
-        current(s).options[key] = json!(!on)
+        current(s).settings_mut().options[key] = json!(!on)
     })
     .h(h)
 }
-pub(super) fn form(mut body: El, d: &Dialog, h: f32) -> El {
+pub(super) fn form(mut body: El, d: &Dialog, h: f32) -> (El, Option<catalog::Preview>) {
     let p = &d.native;
     let feature = p.kind == "feature";
     if feature {
         body = body
-            .child(heading("Feature brief"))
             .child(field!(
                 p,
-                "Describe the change or select a story",
+                h,
                 goal,
+                "Feature brief",
+                "Describe the change",
                 true
             ))
-            .child(field!(p, "Jira story · optional", story, false));
+            .child(field!(
+                p,
+                h,
+                story,
+                "Jira story · optional",
+                "DEV-42",
+                false
+            ));
     } else {
-        body = body
-            .child(heading("Jira epic"))
-            .child(field!(p, "Epic key", epic, false));
+        body = body.child(field!(p, h, epic, "Jira epic", "DEV-10", false));
     }
-    body = body.child(field!(p, "Repository on task host", repo, false));
+    body = body.child(field!(
+        p,
+        h,
+        repo,
+        "Repository on task host",
+        "/path/to/repo",
+        false
+    ));
     if feature {
         body = body.child(
             buttons()
@@ -407,153 +607,203 @@ pub(super) fn form(mut body: El, d: &Dialog, h: f32) -> El {
                 .child(toggle(p, "unattended", "Unattended", h))
                 .child(toggle(p, "jira_updates", "Update Jira", h)),
         );
-        if p.more || !p.only.text.is_empty() || !p.skip.text.is_empty() {
-            body = body
-                .child(field!(
-                    p,
-                    "Only these stories · comma-separated",
-                    only,
-                    false
-                ))
-                .child(field!(
-                    p,
-                    "Skip these stories · comma-separated",
-                    skip,
-                    false
-                ));
-        }
-        let n = p.options["concurrency"].as_i64().unwrap_or(2);
-        body = body.child(
-            buttons()
-                .child(label("Concurrent stories"))
-                .child(
-                    chrome_button("flock-fewer", "−", false, move |s, _| {
-                        current(s).options["concurrency"] = json!(n - 1)
-                    })
-                    .h(h)
-                    .disabled(n <= 1),
-                )
-                .child(heading(n.to_string()))
-                .child(
-                    chrome_button("flock-more", "+", false, move |s, _| {
-                        current(s).options["concurrency"] = json!(n + 1)
-                    })
-                    .h(h)
-                    .disabled(n >= 6),
-                ),
-        );
-    }
-    body = body.child(
-        buttons().child(
-            chrome_button("flock-extra", "Checks and constraints", p.more, |s, _| {
+        let n = p.settings().options["concurrency"].as_i64().unwrap_or(2);
+        body = body.child(stepper(
+            "Concurrent stories",
+            ["flock-fewer", "flock-more"],
+            n,
+            6,
+            h,
+            |p, next| p.epic_settings.options["concurrency"] = json!(next),
+        ));
+        let filtered = !p.only.text.trim().is_empty() || !p.skip.text.trim().is_empty();
+        body = body.child(controls::settings_disclosure(
+            "flock-story-filters",
+            if filtered {
+                "Story filters · active"
+            } else {
+                "Story filters"
+            },
+            p.story_filters,
+            h,
+            |s, tx| {
                 let p = current(s);
-                p.more = !p.more
-            })
-            .h(h),
-        ),
-    );
-    if p.more {
+                p.story_filters = !p.story_filters;
+                if p.story_filters {
+                    tx.scroll_into_view_in("flow-scroll", "flock-field-only");
+                }
+            },
+        ));
+        if p.story_filters {
+            body = body
+                .child(field!(p, h, only, "Include only", "DEV-11, DEV-12", false))
+                .child(field!(p, h, skip, "Skip stories", "DEV-13, DEV-14", false));
+        }
+    }
+    body = body.child(controls::settings_disclosure(
+        "flock-extra",
+        if !p.settings().more && p.configured() {
+            "Checks and constraints · configured"
+        } else {
+            "Checks and constraints"
+        },
+        p.settings().more,
+        h,
+        |s, _| {
+            let settings = current(s).settings_mut();
+            settings.more = !settings.more
+        },
+    ));
+    if p.settings().more {
         let mut checks = col().w_full().gap(8.).key("flock-checks");
         if feature {
             checks = checks
-                .child(heading("Base revision"))
-                .child(field!(p, "Defaults to HEAD", base, false))
-                .child(heading("Acceptance criteria"))
                 .child(field!(
                     p,
-                    "One observable result per line",
+                    h,
+                    base,
+                    "Base revision",
+                    "Defaults to HEAD",
+                    false
+                ))
+                .child(field!(
+                    p,
+                    h,
                     acceptance,
+                    "Acceptance criteria",
+                    "One result per line",
                     true
                 ))
-                .child(heading("Exclusions"))
                 .child(field!(
                     p,
-                    "One item to leave out per line",
+                    h,
                     exclusions,
+                    "Exclusions",
+                    "One item per line",
                     true
                 ))
-                .child(heading("Context files shared with workers"))
                 .child(field!(
                     p,
-                    "Paths from repository root · one per line",
+                    h,
                     context,
+                    "Context files shared with workers",
+                    "One path per line",
                     true
-                ));
+                ))
+                .child(label("Use paths from the repository root.").wrap());
         }
         checks = checks
-            .child(heading("Constraints"))
-            .child(field!(p,"One requirement per line",constraints,true))
+            .child(field!(p,h,settings.constraints,"Constraints","One rule per line",true))
             .child(divider())
-            .child(heading("Install commands"))
-            .child(field!(p,"One command per line",install,true))
-            .child(heading("Full test suite"))
-            .child(field!(p,"Auto-detect when blank",suite,false))
-            .child(heading("Focused tests"))
-            .child(field!(p,"Command using {files}",focused,false))
-            .child(heading("Formatting"))
-            .child(field!(p,"Command using {files}",formatter,false))
-            .child(heading("Static checks"))
-            .child(field!(p,"One command per line",checks,true))
-            .child(heading("Verification commands"))
-            .child(field!(p,"One command per line",verify,true))
+            .child(field!(p,h,settings.install,"Install commands","One per line",true))
+            .child(field!(p,h,settings.suite,"Full test suite","Auto-detect",false))
+            .child(field!(p,h,settings.focused,"Focused tests","Use {files}",false))
+            .child(field!(p,h,settings.formatter,"Formatting","Use {files}",false))
+            .child(field!(p,h,settings.checks,"Static checks","One per line",true))
+            .child(field!(p,h,settings.verify,"Verification commands","One per line",true))
             .child(label("Verification commands replace automatic suite detection. Enter a full suite above to keep both.").wrap())
             .child(label("Only include commands you trust to run on this host. Check the proposed gate before starting.").wrap());
         body = body.child(checks);
     }
-    body = body
-        .child(heading("Execution profile"))
-        .child(profile_choices(d, h, false));
-    let dry = !feature && p.options["dry_run"] == true;
-    if !dry
-        && d.catalog["config"]["profiles"]
+    let dry = !feature && p.settings().options["dry_run"] == true;
+    if !dry {
+        let mut section = col()
+            .key("flock-profile")
+            .gap(8.)
+            .w_full()
+            .child(heading("Execution profile"));
+        if d.catalog["config"]["profiles"]
             .as_object()
             .is_none_or(|m| m.is_empty())
-    {
-        body = body.child(
-            buttons().child(
-                chrome_button(
-                    "flock-profile-new",
-                    "New profile",
-                    false,
-                    catalog::new_profile,
-                )
-                .h(h),
-            ),
-        )
-    }
-    let ready = !p.repo.text.trim().is_empty()
-        && if feature {
-            !p.goal.text.trim().is_empty() || !p.story.text.trim().is_empty()
+        {
+            section = section.child(
+                buttons().child(
+                    chrome_button(
+                        "flock-profile-new",
+                        "New profile",
+                        false,
+                        catalog::new_profile,
+                    )
+                    .h(h),
+                ),
+            );
         } else {
-            !p.epic.text.trim().is_empty()
-        };
-    body = body.child(
-        buttons()
-            .child(
-                primary_button(
-                    "flock-preview",
-                    if feature {
-                        "Preview feature"
-                    } else if dry {
-                        "Inspect wave"
+            section = section.child(profile_choices(d, h, catalog::Profiles::Checkout));
+            if d.profile.is_empty() {
+                section = section.child(
+                    label(if d.checkout_default() {
+                        "Preview checks the repository default, then the host default."
                     } else {
-                        "Preview epic"
-                    },
-                    preview,
-                )
-                .disabled(!ready || d.pending.is_some())
-                .h(h),
-            )
-            .children(
-                d.pending
-                    .is_some()
-                    .then(|| controls::activity_ring(14., color(theme::ACCENT), None)),
-            ),
-    );
-    recent(body, d, h)
+                        "Choose a profile to preview this run."
+                    })
+                    .key("flock-profile-hint")
+                    .wrap(),
+                );
+            }
+        }
+        body = body.child(section);
+    }
+    let missing = if feature && p.goal.text.trim().is_empty() && p.story.text.trim().is_empty() {
+        Some("Add a brief or Jira story.")
+    } else if !feature && p.epic.text.trim().is_empty() {
+        Some("Enter a Jira epic key.")
+    } else if p.repo.text.trim().is_empty() {
+        Some("Enter a repository path.")
+    } else if !dry && d.profile.is_empty() && !d.checkout_default() {
+        Some("Choose a profile.")
+    } else {
+        None
+    };
+    let title = if feature {
+        "Preview feature"
+    } else if dry {
+        "Inspect wave"
+    } else {
+        "Preview epic"
+    };
+    let action = catalog::Preview {
+        button: primary_button("flock-preview", title, preview),
+        missing,
+    };
+    let (body, action) = action.place(body, d, h);
+    if matches!(d.origin, Origin::NewTrail) {
+        (body, action)
+    } else {
+        (recent(body, d, h), None)
+    }
 }
+// The host reports plain-text validation failures. Only offer a shortcut
+// for known diagnostics and always retain the original message.
+pub(super) fn recovery(d: &Dialog, message: &str, touch: bool) -> Option<El> {
+    if !d.native.building() {
+        return None;
+    }
+    let (title, key) = if message.starts_with("git rev-parse in ") {
+        ("Edit repository", "flock-field-repo")
+    } else if message.contains("No test runner detected.") {
+        ("Set test command", "flock-field-suite")
+    } else {
+        return None;
+    };
+    Some(row().child(controls::secondary_button(
+        "trail-fix-preview",
+        title,
+        touch,
+        move |s, tx| {
+            if key == "flock-field-suite" {
+                current(s).settings_mut().more = true;
+            }
+            tx.focus_when_shown(key, tx.by_keys());
+            tx.scroll_center_in_instant("flow-scroll", key);
+        },
+    )))
+}
+
 fn preview(s: &mut State, tx: &mut Tx) {
-    let d = s.workflows.as_ref().unwrap();
+    send(s, tx, preview_request(s.workflows.as_ref().unwrap()))
+}
+
+pub(super) fn preview_request(d: &Dialog) -> V {
     let p = &d.native;
     let mut q = json!({});
     let fields: &[&str] = if p.kind == "feature" {
@@ -580,25 +830,29 @@ fn preview(s: &mut State, tx: &mut Tx) {
         ]
     };
     for &key in fields {
-        if !p.options[key].is_null() {
-            q[key] = p.options[key].clone();
+        if !p.settings().options[key].is_null() {
+            q[key] = p.settings().options[key].clone();
         }
     }
     q["action"] = json!(format!("{}_preview", p.kind));
     q["repo"] = json!(p.repo.text.trim());
-    if !d.profile.is_empty() {
+    let inspection = p.kind == "epic" && p.settings().options["dry_run"] == true;
+    if !d.profile.is_empty() && !(inspection && matches!(d.origin, Origin::NewTrail)) {
         q["profile"] = json!(d.profile);
     }
     for (key, edit) in [
-        ("suiteCmd", &p.suite),
-        ("focusedTestCmd", &p.focused),
-        ("normalizeCmds", &p.formatter),
+        ("suiteCmd", &p.settings().suite),
+        ("focusedTestCmd", &p.settings().focused),
+        ("normalizeCmds", &p.settings().formatter),
     ] {
         if !edit.text.trim().is_empty() {
             q["gate"][key] = json!(edit.text.trim());
         }
     }
-    for (key, edit) in [("install", &p.install), ("staticCmds", &p.checks)] {
+    for (key, edit) in [
+        ("install", &p.settings().install),
+        ("staticCmds", &p.settings().checks),
+    ] {
         if !edit.text.trim().is_empty() {
             q["gate"][key] = json!(
                 edit.text
@@ -611,8 +865,8 @@ fn preview(s: &mut State, tx: &mut Tx) {
     }
     q["owner"] = json!(d.owner);
     for (key, edit) in [
-        ("verify", &p.verify),
-        ("constraints", &p.constraints),
+        ("verify", &p.settings().verify),
+        ("constraints", &p.settings().constraints),
         ("acceptance", &p.acceptance),
         ("context", &p.context),
         ("exclusions", &p.exclusions),
@@ -649,7 +903,7 @@ fn preview(s: &mut State, tx: &mut Tx) {
             }
         }
     }
-    send(s, tx, q)
+    q
 }
 pub(super) fn recent(mut body: El, d: &Dialog, h: f32) -> El {
     for (kind, name, title) in [
@@ -718,7 +972,7 @@ pub(super) fn review_options(mut body: El, d: &Dialog, h: f32) -> El {
             "Hotfix skips the overview. GitHub creation still requires confirmation."
         }else{"Urgency filters the draft. All findings stay in the report. GitHub requires separate confirmation."}).wrap())
             .child(buttons().child(chrome_button("flock-review-more","Scope and draft options",p.review_more,|s,_|{
-                let p=current(s); p.review_more=!p.review_more;
+                let p = current(s); p.review_more = !p.review_more;
             }).h(h)));
         if p.review_more {
             let mut advanced = col().w_full().gap(8.).key("flock-review-advanced");
@@ -749,31 +1003,20 @@ pub(super) fn review_options(mut body: El, d: &Dialog, h: f32) -> El {
                             current(s).review[key] = json!(on == negative);
                         },
                     )
-                    .disabled(disabled)
+                    .disable_action_if(disabled)
                     .h(h),
                 );
             }
             advanced = advanced.child(bar);
             let n = p.review["max_comments"].as_i64().unwrap_or(20);
-            advanced = advanced.child(
-                buttons()
-                    .child(label("Comment limit"))
-                    .child(
-                        chrome_button("flock-less-comments", "−", false, move |s, _| {
-                            current(s).review["max_comments"] = json!(n - 1)
-                        })
-                        .h(h)
-                        .disabled(n <= 1),
-                    )
-                    .child(heading(n.to_string()))
-                    .child(
-                        chrome_button("flock-more-comments", "+", false, move |s, _| {
-                            current(s).review["max_comments"] = json!(n + 1)
-                        })
-                        .h(h)
-                        .disabled(n >= 100),
-                    ),
-            );
+            advanced = advanced.child(stepper(
+                "Comment limit",
+                ["flock-less-comments", "flock-more-comments"],
+                n,
+                100,
+                h,
+                |p, next| p.review["max_comments"] = json!(next),
+            ));
             if d.program == "full" {
                 let lenses = [
                     "security",
@@ -805,7 +1048,7 @@ pub(super) fn review_options(mut body: El, d: &Dialog, h: f32) -> El {
                             },
                         )
                         .h(h)
-                        .disabled(selected && active.len() == 1),
+                        .disable_action_if(selected && active.len() == 1),
                     );
                 }
                 advanced = advanced.child(heading("Review lenses")).child(choices);
@@ -816,6 +1059,8 @@ pub(super) fn review_options(mut body: El, d: &Dialog, h: f32) -> El {
     body
 }
 
+mod decision;
+pub(super) use decision::{cancel_confirmation, decision_title};
 mod findings;
 mod run;
 mod summary;
@@ -827,25 +1072,21 @@ impl Panel {
         self.goal = TextEdit::new(value(&q["goal"]));
         self.story = TextEdit::new(value(&q["story"]));
         self.epic = TextEdit::new(value(&q["epic"]));
-        self.only = TextEdit::new(&lines(&q["only"]).replace('\n', ", "));
-        self.skip = TextEdit::new(&lines(&q["skip"]).replace('\n', ", "));
-        self.verify = TextEdit::new(&lines(&q["verify"]));
-        self.acceptance = TextEdit::new(&lines(&q["acceptance"]));
-        self.constraints = TextEdit::new(&lines(&q["constraints"]));
-        self.context = TextEdit::new(&lines(&q["context"]));
-        self.exclusions = TextEdit::new(&lines(&q["exclusions"]));
-        self.more = !self.context.text.is_empty()
-            || !self.exclusions.text.is_empty()
-            || !self.base.text.is_empty()
-            || !self.acceptance.text.is_empty()
-            || !self.constraints.text.is_empty()
-            || !self.verify.text.is_empty();
+        self.only = TextEdit::new(lines(&q["only"]).replace('\n', ", "));
+        self.skip = TextEdit::new(lines(&q["skip"]).replace('\n', ", "));
+        self.story_filters = !self.only.text.is_empty() || !self.skip.text.is_empty();
+        self.settings_mut().verify = TextEdit::new(lines(&q["verify"]));
+        self.acceptance = TextEdit::new(lines(&q["acceptance"]));
+        self.settings_mut().constraints = TextEdit::new(lines(&q["constraints"]));
+        self.context = TextEdit::new(lines(&q["context"]));
+        self.exclusions = TextEdit::new(lines(&q["exclusions"]));
+        self.settings_mut().more = self.configured();
     }
     #[cfg(feature = "desktop")]
     pub(super) fn fixture(&mut self, q: V) {
         self.repo = TextEdit::new(value(&q["repo"]));
         self.populate(&q);
-        self.options = q;
+        self.settings_mut().options = q;
     }
     #[cfg(feature = "desktop")]
     pub(super) fn clear_context(&mut self) {

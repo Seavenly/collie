@@ -196,6 +196,32 @@ impl ListViewport {
     }
 }
 
+/// A full-width action whose title can wrap beside a trailing control.
+pub(crate) fn settings_action(
+    key: &str,
+    title: &str,
+    height: f32,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    chrome_button(key, "", false, action)
+        .label(title)
+        .w_full()
+        .h_fit()
+        .min_h(height)
+        .justify_start()
+        .px(5.)
+        .py(4.)
+        .gap(4.)
+        .child(
+            rune::text(title)
+                .font(super::type_scale::control())
+                .color(super::color(crate::theme::TEXT))
+                .grow(1.)
+                .min_w(0.)
+                .wrap_anywhere(),
+        )
+}
+
 /// Inline settings sections expose their state independently of the chevron.
 pub(crate) fn settings_disclosure(
     key: &str,
@@ -209,13 +235,8 @@ pub(crate) fn settings_disclosure(
     } else {
         "M6 3L11 8L6 13"
     };
-    chrome_button(key, title, false, action)
+    settings_action(key, title, height, action)
         .expanded(open)
-        .w_full()
-        .h(height)
-        .justify_start()
-        .px(5.)
-        .child(rune::el().grow(1.))
         .child(
             rune::canvas(rune::Shape::new().stroke_svg(
                 path,
@@ -620,11 +641,33 @@ pub(crate) fn setting_switch(
     enabled: bool,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
+    chrome_button(key, title, false, action)
+        .role("switch")
+        .checked(enabled)
+        .gap(8.0)
+        .child(switch_track(key, enabled))
+}
+
+pub(crate) fn settings_switch_row(
+    key: &str,
+    title: &str,
+    enabled: bool,
+    height: f32,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    settings_action(key, title, height, action)
+        .role("switch")
+        .checked(enabled)
+        .gap(8.)
+        .child(switch_track(key, enabled).shrink_by(0.))
+}
+
+fn switch_track(key: &str, enabled: bool) -> El {
     use super::color;
     use crate::theme;
     use rune::el;
 
-    let track = rune::row()
+    rune::row()
         .a11y_hidden()
         .size(28.0, 16.0)
         .items_center()
@@ -639,12 +682,7 @@ pub(crate) fn setting_switch(
                 .animated_changes()
                 .offset(if enabled { 12.0 } else { 0.0 }, 0.0)
                 .offset_motion(super::motion::response()),
-        );
-    chrome_button(key, title, false, action)
-        .role("switch")
-        .checked(enabled)
-        .gap(8.0)
-        .child(track)
+        )
 }
 
 /// Search hosts own their query and navigation. Selection and hover stay independent.
@@ -902,6 +940,7 @@ pub(crate) enum ActionIcon {
     NextPage,
     Bookmark,
     Check,
+    Filter,
     Wrench,
     Person,
     ResponseStart,
@@ -950,6 +989,7 @@ pub(crate) fn action_icon(icon: ActionIcon, ink: rune::Color) -> El {
             rune::Shape::new().fill_svg("M3.5 2H12.5V14L8 10.75L3.5 14Z", ink),
         ).size(16., 16.).a11y_hidden(),
         ActionIcon::NextPage => stroke("M6 3L11 8L6 13"),
+        ActionIcon::Filter => stroke("M1.5 2.5H14.5L9.5 8.25V12.5L6.5 14V8.25Z"),
         ActionIcon::Wrench => stroke(
             "M11.5 1.6C8.2 .7 5.5 3.5 6.5 6.7L1.9 11.3C.1 13.1 2.9 15.9 4.7 14.1\
              L9.3 9.5C12.5 10.5 15.3 7.8 14.4 4.5L11.8 7.1L9.5 6.5L8.9 4.2Z",
@@ -984,6 +1024,13 @@ pub(crate) fn icon_button(
         .label(name)
         .help(name)
         .child(glyph)
+}
+
+pub(crate) fn copy_run_id(key: &str, id: &str, touch: bool) -> El {
+    let id = id.to_owned();
+    icon_button(key, "Copy run ID", ActionIcon::Copy, touch, move |_, tx| {
+        crate::command_ui::navigation::copy_and_announce(tx, id.clone(), "Run ID copied");
+    })
 }
 
 /// The Close action at the end of a dialog header.

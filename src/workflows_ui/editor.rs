@@ -16,13 +16,25 @@ enum Section {
     Rules,
     Defaults,
 }
+enum Confirmation {
+    Discard(String),
+    Delete,
+}
+
 pub(super) struct Editor {
     section: Section,
+    pub(super) origin: String,
+    baseline: V,
+    initial_input: String,
+    pull: Option<String>,
+    input: TextEdit,
+    pub(super) profile: String,
+    confirmation: Option<Confirmation>,
     name: TextEdit,
     project: TextEdit,
     source: TextEdit,
     models: Vec<TextEdit>,
-    data: V,
+    pub(super) data: V,
     batch: TextEdit,
     override_role: &'static str,
     override_model: TextEdit,
@@ -35,7 +47,14 @@ impl Editor {
             .iter()
             .map(|role| TextEdit::new(value(&data["profile"]["roles"][*role]["model"])))
             .collect();
-        Self {
+        let mut editor = Self {
+            baseline: V::Null,
+            initial_input: String::new(),
+            pull: None,
+            input: TextEdit::new(""),
+            profile: String::new(),
+            origin: String::new(),
+            confirmation: None,
             section: Section::Routes,
             name: TextEdit::new(value(&data["name"])),
             project: TextEdit::new(""),
@@ -47,7 +66,59 @@ impl Editor {
             override_model: TextEdit::new(""),
             override_effort: "default",
             versions: Vec::new(),
+        };
+        editor.baseline = editor.request(&V::Null);
+        editor
+    }
+    pub(super) fn open(d: &Dialog, origin: &str, data: V) -> Self {
+        let mut e = Self::from(data);
+        e.origin = origin.into();
+        if e.data["action"] == "save" {
+            e.profile.clone_from(&d.profile);
+            if !d.native.building() {
+                if d.mode == Target::Pull && !d.target().is_empty() {
+                    e.pull = Some(d.target().into());
+                    e.input = TextEdit::new(&d.focus.text);
+                } else if d.mode == Target::Input {
+                    e.input = TextEdit::new(&d.input.text);
+                }
+            }
         }
+        e.initial_input.clone_from(&e.input.text);
+        e
+    }
+
+    pub(super) fn title(&self, compact: bool) -> &'static str {
+        match (self.data["action"] == "save", compact) {
+            (true, true) => "Program",
+            (true, false) if self.data["existing"] == true => "Saved program",
+            (true, false) => "New program",
+            (false, true) => "Profile",
+            (false, false) => "Execution profile",
+        }
+    }
+
+    fn changed(&self) -> bool {
+        self.input.text != self.initial_input
+            || self.batch.text != "1"
+            || !self.override_model.text.is_empty()
+            || self.override_effort != "default"
+            || self.request(&V::Null) != self.baseline
+    }
+
+    pub(super) fn disconnect(&mut self) {
+        if matches!(self.confirmation, Some(Confirmation::Delete)) {
+            self.confirmation = None;
+        }
+    }
+
+    fn can_delete(&self) -> bool {
+        self.data["action"] == "save"
+            && self.data["existing"] == true
+            && self.data["name"] == self.name.text
+    }
+    pub(super) fn confirming(&self) -> bool {
+        self.confirmation.is_some()
     }
     pub(super) fn history(&mut self, v: V) {
         self.versions = v["versions"].as_array().cloned().unwrap_or_default();
@@ -76,6 +147,161 @@ impl Editor {
         q
     }
 }
+pub(super) fn leave(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_mut().unwrap();
+    if d.pending.is_some() {
+        return;
+    }
+    let editor = d.editor.as_mut().unwrap();
+    if editor.confirming() {
+        keep(s, tx);
+    } else if editor.changed() {
+        editor.confirmation = Some(Confirmation::Discard(
+            tx.focused().unwrap_or("flow-back").to_owned(),
+        ));
+        d.guard_approval(tx);
+        tx.focus_when_shown("wf-keep", tx.by_keys());
+    } else {
+        discard(s, tx);
+    }
+}
+
+fn keep(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_mut().unwrap();
+    d.approval_ready_at = None;
+    if let Some(confirm) = current(s).confirmation.take() {
+        let key = match confirm {
+            Confirmation::Discard(origin) => origin,
+            Confirmation::Delete => "wf-delete".into(),
+        };
+        restore_focus(s, tx, key);
+    }
+}
+
+fn restore_focus(s: &State, tx: &mut Tx, key: String) {
+    let d = s.workflows.as_ref().unwrap();
+    if d.connection_changed(s.snapshot.connection_epoch, s.hq_worker.as_ref(), &s.trails) {
+        tx.focus_when_shown("flow-close", tx.by_keys());
+        tx.scroll_to_instant("flow-scroll", 0., 0.);
+    } else {
+        tx.focus_when_shown(key.clone(), tx.by_keys());
+        tx.scroll_center_unless_visible_in_instant("flow-scroll", key);
+    }
+}
+
+fn request_delete(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_mut().unwrap();
+    if d.pending.is_none()
+        && let Some(e) = &mut d.editor
+    {
+        e.confirmation = Some(Confirmation::Delete);
+        d.guard_approval(tx);
+        tx.focus_when_shown("wf-keep", tx.by_keys());
+    }
+}
+
+fn delete(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_mut().unwrap();
+    let Some(e) = &mut d.editor else {
+        return;
+    };
+    if d.pending.is_some()
+        || d.approval_ready_at.is_some()
+        || !matches!(e.confirmation, Some(Confirmation::Delete))
+        || !e.can_delete()
+    {
+        return;
+    }
+    e.confirmation = None;
+    let q =
+        json!({"action":"delete","revision":d.catalog["config"]["revision"],"name":e.name.text});
+    send(s, tx, q);
+    tx.focus_when_shown("flow-back", tx.by_keys());
+}
+
+fn discard(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_mut().unwrap();
+    if d.pending.is_some() || d.approval_ready_at.is_some() {
+        return;
+    }
+    if let Some(e) = d.editor.take() {
+        d.error = None;
+        restore_focus(s, tx, e.origin);
+    }
+}
+
+pub(super) fn confirmation(
+    s: &State,
+    d: &Dialog,
+    bounds: [f32; 4],
+    h: f32,
+    disconnected: bool,
+) -> El {
+    let e = d.editor.as_ref().unwrap();
+    let deleting = matches!(e.confirmation, Some(Confirmation::Delete));
+    let (title, cancel, action) = if deleting {
+        (
+            "Delete program?",
+            "Cancel",
+            crate::ui::danger_button("wf-delete-confirm", "Delete", delete)
+                .disable_action_if(d.approval_ready_at.is_some()),
+        )
+    } else {
+        (
+            if e.data["action"] == "save" {
+                "Discard program edits?"
+            } else {
+                "Discard profile edits?"
+            },
+            if disconnected {
+                "Keep draft"
+            } else {
+                "Keep editing"
+            },
+            crate::ui::danger_button("wf-discard-confirm", "Discard", discard)
+                .disable_action_if(d.approval_ready_at.is_some()),
+        )
+    };
+    form_overlay("flow-overlay", bounds).padding(6.).child(
+        controls::dialog("wf-discard-dialog", title, theme::CHROME)
+            .modal_tx(true, keep)
+            .w_full()
+            .max_w(320.)
+            .max_h((bounds[3] - 12.).max(0.))
+            .padding(8.)
+            .gap(8.)
+            .child(heading(title))
+            .children(deleting.then(|| {
+                col()
+                    .w_full()
+                    .min_h(0.)
+                    .shrink()
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .gap(6.)
+                    .child(device(s, &d.host))
+                    .child(
+                        label(format!(
+                            "This removes {} and its revision history.",
+                            e.name.text
+                        ))
+                        .wrap_anywhere(),
+                    )
+            }))
+            .child(
+                buttons()
+                    .child(
+                        chrome_button("wf-keep", cancel, false, keep)
+                            .px(4.)
+                            .h(h)
+                            .grow(1.),
+                    )
+                    .child(action.px(6.).h(h)),
+            ),
+    )
+}
+
 fn current(s: &mut State) -> &mut Editor {
     s.workflows.as_mut().unwrap().editor.as_mut().unwrap()
 }
@@ -139,15 +365,6 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
     let mut body = col()
         .w_full()
         .gap(8.)
-        .child(heading(if script {
-            if e.data["existing"] == true {
-                "Saved program"
-            } else {
-                "New program"
-            }
-        } else {
-            "Execution profile"
-        }))
         .child(
             form_field(&e.name)
                 .key("wf-name")
@@ -206,12 +423,12 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
             }
         }
         let enabled = e.data["decisions"] == true;
-        body = body.child(toggle(
+        body = body.child(controls::settings_switch_row(
             "wf-decision",
             "Ask before verification",
             enabled,
             h,
-            move |e| e.data["decisions"] = json!(!enabled),
+            move |s, _| current(s).data["decisions"] = json!(!enabled),
         ));
         if enabled {
             body=body.child(label("Requires a tracked conversation and the verifier role. Call ctx.decision('verification') before using that role.").wrap());
@@ -246,7 +463,7 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
             ));
     } else {
         let p = &e.data["profile"];
-        let mut tabs = controls::segmented_group("Profile sections");
+        let mut tabs = controls::segmented_group("Profile sections").flex_wrap();
         for (section, title) in [
             (Section::Routes, "Roles"),
             (Section::Limits, "Limits"),
@@ -268,104 +485,139 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
             .w_full()
             .gap(8.);
         match e.section {
-            Section::Routes => body = routes(body, e, cfg, h, d.native.enabled),
+            Section::Routes => body = routes(body, e, d, h),
             Section::Limits => body = limits(body, p, h, d.native.enabled),
-            Section::Rules => body = execution_rules(body, e, cfg, h),
+            Section::Rules => body = execution_rules(body, e, d, h),
             Section::Defaults => body = defaults(body, e, cfg, h),
         }
         body = top.child(body);
     }
     if script {
-        let target = d.target();
-        let supplied = matches!(target, "input" | "fixture" | "repaired" | "clean");
-        body=body.child(heading("Run once")).child(label(if supplied {"Use text input with a live profile. Name and save only if you want to reuse this program.".to_string()}else{format!("Review {target} with a live profile.")}).wrap())
-            .child(profile_choices(d,h,false))
-            .child(form_field(if supplied{&d.input}else{&d.focus}).key("wf-input").label("Program input or focus")
-                .placeholder(if supplied {"Input text"}else{"Optional focus"},color(theme::MUTED))
-                .on_edit(move|s:&mut State|{let d=s.workflows.as_mut().unwrap();if supplied{&mut d.input}else{&mut d.focus}}));
+        let supplied = e.pull.is_none();
+        let target = e
+            .pull
+            .as_ref()
+            .map_or_else(|| "Text input".to_owned(), |pr| format!("Review {pr}"));
+        let field = if supplied { "Input text" } else { "Focus" };
+        body = body
+            .child(divider())
+            .child(heading("Run once"))
+            .child(label(target).wrap_anywhere())
+            .child(profile_choices(d, h, catalog::Profiles::Editor))
+            .child(
+                form_field(&e.input)
+                    .key("wf-input")
+                    .label(field)
+                    .placeholder(
+                        if supplied {
+                            "Enter text"
+                        } else {
+                            "Optional focus"
+                        },
+                        color(theme::MUTED),
+                    )
+                    .min_h(h)
+                    .on_edit(|s: &mut State| &mut current(s).input),
+            );
     }
-    if script && e.data["existing"] == true && e.data["name"] == e.name.text {
-        let confirm = e.data["confirm"] == true;
-        body=body.child(chrome_button("wf-delete",if confirm {"Confirm deletion"}else{"Delete program"},false,move|s,tx|{
-            if !confirm {current(s).data["confirm"]=json!(true);return}
-            let d=s.workflows.as_ref().unwrap();
-            let q=json!({"action":"delete","revision":d.catalog["config"]["revision"],"name":d.editor.as_ref().unwrap().name.text});
-            send(s,tx,q)
-        }).h(h))
+    if e.can_delete() {
+        body = body.child(chrome_button("wf-delete", "Delete program", false, request_delete).h(h));
     }
     body
 }
-pub(super) fn footer(d: &Dialog, h: f32) -> El {
+fn preview_program(s: &mut State, tx: &mut Tx) {
+    let d = s.workflows.as_ref().unwrap();
+    let e = d.editor.as_ref().unwrap();
+    let supplied = e.pull.is_none();
+    let q = json!({
+        "action": "preview",
+        "program": "adhoc",
+        "target": e.pull.as_deref().unwrap_or("input"),
+        "input": supplied.then_some(&e.input.text),
+        "focus": if supplied { "" } else { e.input.text.as_str() },
+        "profile": e.profile,
+        "owner": d.owner,
+        "source": e.source.text,
+        "roles": e.data["roles"],
+        "decisions": e.data["decisions"],
+        "delta": !supplied && d.delta,
+    });
+    send(s, tx, q)
+}
+
+pub(super) fn discard_button(d: &Dialog, h: f32) -> El {
+    chrome_button("flow-discard", "Discard", false, leave)
+        .h(h)
+        .disable_action_if(d.pending.is_some())
+}
+
+pub(super) fn footer(d: &Dialog, h: f32, short: bool) -> El {
     let e = d.editor.as_ref().unwrap();
     let script = e.data["action"] == "save";
     let pending = d.pending.is_some();
-    let mut body = col().w_full().gap(6.).padding(12.);
-    if let Some(error) = &d.error {
-        body = body.child(label(error).wrap().color(color(theme::ERROR_TEXT)));
-    } else if pending {
+    let save = if e.data["existing"] == true && e.name.text.trim() != e.data["name"] {
+        "Save copy"
+    } else {
+        "Save"
+    };
+    let mut body = col().w_full().gap(6.).padding(if short { 6. } else { 12. });
+    if pending && !short {
         body = body.child(
             buttons()
                 .child(controls::activity_ring(14., color(theme::ACCENT), None))
                 .child(label("Waiting for the host…")),
         );
     }
-    body.child(
-        buttons().key("wf-editor-actions")
-            .children(script.then(||chrome_button("wf-try","Preview once",false,|s,tx|{
-                let d=s.workflows.as_ref().unwrap();
-                let e=d.editor.as_ref().unwrap();
-                let target=d.target();
-                let supplied=matches!(target,"input"|"fixture"|"repaired"|"clean");
-                let q=json!({"action":"preview","program":"adhoc","target":if supplied{"input"}else{target},
-                    "input":supplied.then_some(&d.input.text),"focus":if supplied{""}else{d.focus.text.as_str()},
-                    "profile":if matches!(d.profile.as_str(),"Practice"|"Practice-High"){""}else{d.profile.as_str()},"owner":d.owner,
-                    "source":e.source.text,"roles":e.data["roles"],"decisions":e.data["decisions"],"delta":!supplied && d.delta});
-                send(s,tx,q)
-            }).h(h).disabled(pending)))
-            .child(chrome_button("flow-discard", "Discard", false, back).h(h).disabled(pending))
-            .child(
-                primary_button("flow-save", if e.data["existing"]==true && e.name.text.trim()!=e.data["name"] {"Save copy"}else{"Save"}, |s, tx| {
-                    let d = s.workflows.as_ref().unwrap();
-                    let q = d
-                        .editor
-                        .as_ref()
-                        .unwrap()
-                        .request(&d.catalog["config"]["revision"]);
-                    send(s, tx, q)
-                })
-                .h(h).disabled(pending),
-            ),
-    )
-}
-
-fn execution_rules(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
-    let p = &e.data["profile"];
-    body=body.child(heading("Quota fallback")).child(label("Use another preset’s routes only when recent limits show exhaustion. Keep this profile’s limits and allowed providers. Review changes before starting.").wrap());
-    let mut choices = buttons().child(toggle(
-        "wf-strict",
-        "Off",
-        p["fallback"].is_null(),
-        h,
-        |e| e.data["profile"]["fallback"] = V::Null,
-    ));
-    for name in cfg["profiles"]
-        .as_object()
-        .into_iter()
-        .flat_map(|m| m.keys())
-        .filter(|name| *name != e.name.text.trim())
-    {
-        let key = name.clone();
-        choices = choices.child(
-            chrome_button(
-                &format!("wf-alt-{name}"),
-                name,
-                p["fallback"] == *name,
-                move |s, _| current(s).data["profile"]["fallback"] = json!(key),
-            )
-            .h(h),
+    let mut actions = buttons().key("wf-editor-actions");
+    if script {
+        let title = if short { "Preview" } else { "Preview once" };
+        actions = actions.child(
+            chrome_button("wf-try", title, false, preview_program)
+                .label("Preview once")
+                .h(h)
+                .disable_action_if(pending),
         );
     }
-    body = body.child(choices).child(heading("Phase overrides")).child(
+    if !short || !script {
+        actions = actions.child(discard_button(d, h));
+    }
+    let save = primary_button("flow-save", save, |s, tx| {
+        let d = s.workflows.as_ref().unwrap();
+        let q = d
+            .editor
+            .as_ref()
+            .unwrap()
+            .request(&d.catalog["config"]["revision"]);
+        send(s, tx, q)
+    })
+    .h(h)
+    .disable_action_if(pending);
+    body.child(actions.child(save).children((short && pending).then(|| {
+        controls::activity_ring(14., color(theme::ACCENT), None).label("Waiting for the host")
+    })))
+}
+
+fn profile_choice(d: &Dialog, h: f32, field: choices::Field, empty: &str) -> Option<El> {
+    let e = d.editor.as_ref()?;
+    let mut items = vec![("", empty)];
+    items.extend(
+        d.catalog["config"]["profiles"]
+            .as_object()?
+            .keys()
+            .filter(|name| *name != e.name.text.trim())
+            .map(|name| (name.as_str(), name.as_str())),
+    );
+    (items.len() > 1).then(|| field.control(d, h, items))
+}
+
+fn execution_rules(mut body: El, e: &Editor, d: &Dialog, h: f32) -> El {
+    let p = &e.data["profile"];
+    if let Some(picker) = profile_choice(d, h, choices::Field::Fallback, "Off") {
+        body = body.child(heading("Quota fallback"))
+        .child(label("Use another profile’s routes when quota runs out. Keep this profile’s limits and allowed providers.").wrap())
+        .child(picker);
+    }
+    body = body.child(heading("Phase overrides")).child(
         label("Phases count worker batches from 1. A fallback uses its own model and effort.")
             .wrap(),
     );
@@ -412,18 +664,20 @@ fn execution_rules(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
     }
     body = body
         .child(bar)
+        .child(label("Phase number"))
         .child(
             form_field(&e.batch)
                 .key("wf-batch")
                 .label("Phase number")
-                .placeholder("Phase number", color(theme::MUTED))
+                .placeholder("1 to 80", color(theme::MUTED))
                 .on_edit(|s: &mut State| &mut current(s).batch),
         )
+        .child(label("Override model"))
         .child(
             form_field(&e.override_model)
                 .key("wf-override-model")
                 .label("Override model")
-                .placeholder("Model, or leave unchanged", color(theme::MUTED))
+                .placeholder("Unchanged", color(theme::MUTED))
                 .on_edit(|s: &mut State| &mut current(s).override_model),
         );
     let mut effort = buttons();
@@ -461,39 +715,16 @@ fn execution_rules(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
         .h(h),
     )
 }
-fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
+fn routes(mut body: El, e: &Editor, d: &Dialog, h: f32) -> El {
+    let native = d.native.enabled;
     let p = &e.data["profile"];
 
     body = body.child(heading("Allowed providers"));
     body = policy(body, e, "allowed", &V::Null, h);
-    let parents = cfg["profiles"]
-        .as_object()
-        .into_iter()
-        .flat_map(|m| m.keys())
-        .filter(|name| *name != e.name.text.trim())
-        .collect::<Vec<_>>();
-    if !parents.is_empty() {
-        body=body.child(heading("Inherit role settings")).child(label("Choose a parent, then select Inherit for individual roles. Limits and allowed providers stay local.").wrap());
-        let mut bar = buttons().child(toggle(
-            "wf-parent-none",
-            "None",
-            p["extends"].is_null(),
-            h,
-            |e| e.data["profile"]["extends"] = V::Null,
-        ));
-        for name in parents {
-            let parent = name.clone();
-            bar = bar.child(
-                chrome_button(
-                    &format!("wf-parent-{name}"),
-                    name,
-                    p["extends"] == *name,
-                    move |s, _| current(s).data["profile"]["extends"] = json!(parent),
-                )
-                .h(h),
-            );
-        }
-        body = body.child(bar);
+    if let Some(picker) = profile_choice(d, h, choices::Field::Parent, "None") {
+        body = body.child(heading("Inherit role settings"))
+            .child(label("Choose a parent, then select Inherit for individual roles. Limits and allowed providers stay local.").wrap())
+            .child(picker);
     }
     body = body.child(
         label(if native {"Review uses the first five roles. Feature and Epic can also use planner, builder and researcher. Check the exact assignments in the preview."}else{"Quick uses reviewer and auditor. Full uses all five roles."})
@@ -502,11 +733,13 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
     let count = if native { ROLES.len() } else { 5 };
     for (i, role) in ROLES.iter().copied().take(count).enumerate() {
         let route = &p["roles"][role];
-        let mut providers = buttons();
+        let provider_group = format!("wf-provider-{role}");
+        let mut providers = controls::segmented_group(&format!("{role} provider")).flex_wrap();
         let inherited = p["extends"].is_string();
         if inherited || matches!(role, "planner" | "builder" | "researcher") {
             providers = providers.child(
-                chrome_button(
+                controls::segment(
+                    &provider_group,
                     &format!("wf-inherit-{role}"),
                     if inherited {
                         "Inherit"
@@ -514,6 +747,7 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                         "Follow reviewer"
                     },
                     route.is_null(),
+                    h >= 44.,
                     move |s, _| {
                         if let Some(roles) = current(s).data["profile"]["roles"].as_object_mut() {
                             roles.remove(role);
@@ -525,7 +759,8 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
         }
         for provider in ["codex", "claude"] {
             providers = providers.child(
-                chrome_button(
+                controls::segment(
+                    &provider_group,
                     &format!("wf-{role}-{provider}"),
                     if provider == "codex" {
                         "Codex"
@@ -533,6 +768,7 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                         "Claude Code"
                     },
                     route["provider"] == provider,
+                    h >= 44.,
                     move |s, _| {
                         let e = current(s);
                         if e.data["profile"]["roles"][role]["provider"] != provider {
@@ -559,16 +795,19 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
         let permitted = p["allowed"]
             .as_array()
             .is_some_and(|list| list.contains(&route["provider"]));
-        let mut efforts = buttons();
+        let effort_group = format!("wf-effort-{role}");
+        let mut efforts = controls::segmented_group(&format!("{role} effort")).flex_wrap();
         for effort in ["low", "medium", "high", "xhigh", "max"] {
             if effort == "max" && route["provider"] != "claude" {
                 continue;
             }
             efforts = efforts.child(
-                chrome_button(
+                controls::segment(
+                    &effort_group,
                     &format!("wf-{role}-{effort}"),
                     effort,
                     route["effort"] == effort,
+                    h >= 44.,
                     move |s, _| current(s).data["profile"]["roles"][role]["effort"] = json!(effort),
                 )
                 .h(h),
@@ -577,9 +816,11 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
         let card = card
             .children((!permitted).then(|| {
                 label("This provider is disabled above. Allow it or change the assignment.")
+                    .key(format!("wf-disabled-{role}"))
                     .color(color(theme::ERROR_TEXT))
                     .wrap()
             }))
+            .child(label(format!("{role} model")).wrap())
             .child(
                 form_field(&e.models[i])
                     .key(format!("wf-model-{i}"))
@@ -588,27 +829,23 @@ fn routes(mut body: El, e: &Editor, cfg: &V, h: f32, native: bool) -> El {
                     .h(h.max(34.))
                     .on_edit(move |s: &mut State| &mut current(s).models[i]),
             )
+            .child(label("Effort"))
             .child(efforts);
         body = body.child(card);
-        if i == 0 {
-            if !e.models[0].text.trim().is_empty() {
-                body = body.child(
-                    chrome_button(
-                        "wf-copy-route",
-                        "Use reviewer settings for every role",
-                        false,
-                        move |s, _| {
-                            let e = current(s);
-                            let route = e.data["profile"]["roles"]["reviewer"].clone();
-                            for (i, role) in ROLES.iter().take(count).enumerate().skip(1) {
-                                e.data["profile"]["roles"][*role] = route.clone();
-                                e.models[i] = TextEdit::new(&e.models[0].text)
-                            }
-                        },
-                    )
-                    .h(h),
-                );
-            }
+        if i == 0 && !e.models[0].text.trim().is_empty() {
+            body = body.child(controls::settings_action(
+                "wf-copy-route",
+                "Use reviewer settings for every role",
+                h,
+                move |s, _| {
+                    let e = current(s);
+                    let route = e.data["profile"]["roles"]["reviewer"].clone();
+                    for (i, role) in ROLES.iter().take(count).enumerate().skip(1) {
+                        e.data["profile"]["roles"][*role] = route.clone();
+                        e.models[i] = TextEdit::new(&e.models[0].text)
+                    }
+                },
+            ));
         }
     }
 
@@ -620,11 +857,14 @@ fn defaults(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
     let diverse = p["require_diversity"] == true;
     let copying = e.data["existing"] == true && e.data["name"] != e.name.text.trim();
     let default = !copying && e.data["default"] == true;
-    body=body.child(buttons()
-            .child(toggle("wf-diversity","Require a different auditor provider",diverse,h,move|e|e.data["profile"]["require_diversity"]=json!(!diverse)))
-            .children((!copying).then(||toggle("wf-default","Server default",default,h,move|e|e.data["default"]=json!(!default)))))
-            .child(label("Optionally set the default and allowed providers for one repository. Existing project restrictions remain in place unless explicitly reassigned here.").wrap())
-            .child(form_field(&e.project).key("wf-project").label("Project default").placeholder("owner/repository",color(theme::MUTED)).on_edit(|s:&mut State|&mut current(s).project).on_input_change(|s:&mut State,_|current(s).data["project_allowed"]=V::Null));
+    body = body
+        .child(controls::settings_switch_row("wf-diversity", "Require a different auditor provider", diverse, h,
+            move |s,_| current(s).data["profile"]["require_diversity"] = json!(!diverse)))
+        .children((!copying).then(|| controls::settings_switch_row("wf-default", "Server default", default, h,
+            move |s,_| current(s).data["default"] = json!(!default))))
+        .child(heading("Repository default"))
+        .child(label("Optionally set the default and allowed providers for one repository. Existing restrictions stay in place unless you change them here.").wrap())
+        .child(form_field(&e.project).key("wf-project").label("Project default").placeholder("owner/repository",color(theme::MUTED)).on_edit(|s:&mut State|&mut current(s).project).on_input_change(|s:&mut State,_|current(s).data["project_allowed"]=V::Null));
     let repo = e.project.text.trim().to_lowercase();
     if !repo.is_empty() {
         let old = &cfg["projects"][&repo];
@@ -725,12 +965,12 @@ fn limits(mut body: El, p: &V, h: f32, native: bool) -> El {
         };
         let mut bar = row()
             .items_center()
-            .gap(6.)
-            .w_full()
-            .child(label(title).wrap().grow(1.).min_w(0.));
+            .gap(4.)
+            .radius(6.)
+            .fill(color(theme::FIELD));
         for (delta, caption, verb) in [(-step, "−", "Decrease"), (step, "+", "Increase")] {
             if delta > 0 {
-                bar = bar.child(row().w(60.).justify_center().child(heading(&amount)))
+                bar = bar.child(row().w(52.).justify_center().child(heading(&amount)))
             }
             let next = if field == "seconds" && delta > 0 && n == 1 {
                 60
@@ -751,13 +991,18 @@ fn limits(mut body: El, p: &V, h: f32, native: bool) -> El {
                         }
                     },
                 )
-                .disabled(next == n)
-                .label(format!("{verb} {title}"))
-                .min_w(h)
-                .h(h),
+                .disable_action_if(next == n)
+                .label(format!("{verb} {title}, currently {amount}"))
+                .size(h, h),
             );
         }
-        body = body.child(bar);
+        body = body.child(
+            buttons()
+                .key(format!("wf-limit-{field}"))
+                .justify_between()
+                .child(label(title).wrap())
+                .child(bar),
+        );
     }
     body
 }

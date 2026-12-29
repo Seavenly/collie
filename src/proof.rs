@@ -258,7 +258,7 @@ pub(super) fn laptop_scale(rt: &mut Runtime<State>, enlarge: bool) {
     }
 }
 
-fn expect_element(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+pub(super) fn expect_element(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(7) {
         step(rt);
@@ -16420,22 +16420,26 @@ fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<
     Ok(())
 }
 
+pub(super) fn input_caret_visible(rt: &Runtime<State>, key: &str) -> Result<()> {
+    let field = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some(key))
+        .with_context(|| format!("The {key} field is missing"))?;
+    let caret = field
+        .caret
+        .with_context(|| format!("{key} lost keyboard focus"))?;
+    ensure!(
+        caret[1] >= field.visible[1] - 1.0
+            && caret[1] + caret[3] <= field.visible[1] + field.visible[3] + 1.0,
+        "The {key} caret should stay visible, caret {caret:?}, field {:?}",
+        field.visible
+    );
+    Ok(())
+}
+
 pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) -> Result<()> {
-    let prompt_caret_visible = |rt: &Runtime<State>| -> Result<()> {
-        let field = rt
-            .elements()
-            .into_iter()
-            .find(|node| node.key.as_deref() == Some("launch-prompt"))
-            .context("The prompt field is missing")?;
-        let caret = field.caret.context("The prompt lost keyboard focus")?;
-        ensure!(
-            caret[1] >= field.visible[1] - 1.0
-                && caret[1] + caret[3] <= field.visible[1] + field.visible[3] + 1.0,
-            "The prompt caret should stay visible, caret {caret:?}, field {:?}",
-            field.visible
-        );
-        Ok(())
-    };
+    let prompt_caret_visible = |rt: &Runtime<State>| input_caret_visible(rt, "launch-prompt");
     let (viewport, scale) = (rt.window_viewport(), rt.zoom());
     ensure!(
         scale == 1.0,

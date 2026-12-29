@@ -21,7 +21,7 @@ pub struct Address {
     pub id: String,
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub id: String,
     pub kind: String,
@@ -267,11 +267,21 @@ impl Trace {
                 ..Default::default()
             });
         }
-        if !run.stage.is_empty() || nodes.is_empty() || run.group() == 0 {
+        // Older hosts echo the last worker's role in phase. The recorded
+        // step already carries its timing, outcome and position in the batch.
+        let title = first(v, &["step", "stage", "phase", "state"]);
+        let represented = title == run.stage
+            && nodes.last().is_some_and(|n| {
+                n.kind == "step"
+                    && n.state == run.state
+                    && (n.role == run.stage || n.title == run.stage)
+            });
+        if nodes.is_empty() || run.group() == 0 || !run.stage.is_empty() && !represented {
             nodes.push(Node {
                 key: format!("current-{}", run.stage),
                 kind: "stage".into(),
-                title: first(v, &["step", "stage", "phase", "state"]),
+                title,
+                stage: run.stage.clone(),
                 state: run.state.clone(),
                 summary: run.summary.clone(),
                 ..Default::default()
@@ -289,6 +299,30 @@ impl Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshots_only_add_information_missing_from_the_last_step() {
+        let mut value = json!({"id":"r","state":"complete","phase":"auditor",
+            "steps":[{"role":"reviewer","state":"complete"},{"role":"auditor","state":"complete"}]});
+        let trace = Trace::snapshot(&value).unwrap();
+        assert_eq!(trace.nodes.len(), 2);
+        assert_eq!(trace.focus().unwrap().key, "step-1");
+        value["steps"][0]["role"] = json!("auditor");
+        assert_eq!(Trace::snapshot(&value).unwrap().nodes.len(), 2);
+        value["state"] = json!("running");
+        assert_eq!(Trace::snapshot(&value).unwrap().nodes.len(), 3);
+        value["steps"][1]["state"] = json!("running");
+        assert_eq!(Trace::snapshot(&value).unwrap().nodes.len(), 2);
+        value["step"] = json!("Compare findings");
+        let trace = Trace::snapshot(&value).unwrap();
+        assert_eq!(trace.focus().unwrap().title, "Compare findings");
+        value["step"] = V::Null;
+        value["state"] = json!("waiting");
+        value["steps"][1]["state"] = json!("waiting");
+        let trace = Trace::snapshot(&value).unwrap();
+        assert_eq!(trace.focus().unwrap().stage, "auditor");
+        value["steps"] = json!([]);
+        assert_eq!(Trace::snapshot(&value).unwrap().nodes.len(), 1);
+    }
     #[test]
     fn old_batches_preserve_missing_usage_and_reused_results() {
         let t=Trace::snapshot(&json!({"id":"a","program":"full","steps":[{"batch":2,"state":"complete","role":"critic","reused":true},{"batch":2,"state":"running","started":1,"route":{"provider":"codex"}}]})).unwrap();

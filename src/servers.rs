@@ -1034,8 +1034,13 @@ pub(crate) fn demo_handoff(s: &mut State) {
 
 #[cfg(feature = "desktop")]
 pub(crate) fn demo(s: &mut State) {
+    demo_named(s, "VM", "Mac")
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn demo_named(s: &mut State, local: &str, remote: &str) {
     s.servers.home = Config {
-        name: "VM".into(),
+        name: local.into(),
         host: "vm".into(),
         user: "demo".into(),
         port: "22".into(),
@@ -1048,7 +1053,7 @@ pub(crate) fn demo(s: &mut State) {
         id: "mac".into(),
         enabled: true,
         config: Config {
-            name: "Mac".into(),
+            name: remote.into(),
             host: "mac".into(),
             user: "demo".into(),
             port: "22".into(),

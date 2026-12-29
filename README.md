@@ -3085,22 +3085,40 @@ Trails keeps the run going on the server.
 Open Trails from the workspace tabs or press **Ctrl-A** then **Shift-T**.
 Use the layers icon on a running workflow to jump to that exact execution.
 **Decision** opens the current question and its confirmation controls, even
-when you are inspecting a previous attempt. Select an Epic story to open
-its child Feature. Back returns to the story.
+when you are inspecting a previous attempt. Select an Epic story, then
+choose **Open child feature** in Details. Back returns to the story.
+
+Choose **New trail** to start a workflow on the selected host. Use the
+filter icon beside search to change hosts or narrow the list by workflow,
+status, repository or profile. **All hosts** searches connected workflow
+hosts together. When several can start a workflow, pick a destination
+before entering the details. In search, press Down to browse the results,
+Enter to open a run or Escape to clear the query. **Clear filters** keeps
+your search text. If a host reconnects with a different history, choose
+**Search this history** and select the run again.
+
+In **New trail**, open **Library** to manage profiles and programs. Back
+returns to your draft. Use the search box in longer lists to find a
+profile by name. Check the destination and plan before approving a run.
 
 Read the execution map from left to right. Paths split for workers in the
-same batch and come back together at the next group. Select a path's step
-to inspect it. With the map focused, use Left and Right to move between
-groups and Up and Down to explore a group. Collapse Runs or Details with
-the arrows beside Execution
-or drag the Details divider to make more room. Narrow panes use the list.
+same batch and come back together at the next group. Select a stage above
+the map to jump to it. Use the arrows at the ends of the stage bar to
+browse without changing the selected step. Use the panel icons in the
+toolbar to hide Runs or Details, or drag the Details divider to make more room.
+At tablet widths, choose **Runs** or **Details** to show that pane beside
+the execution, or **Execution** to give the map the full width. The list
+icon switches to a linear view. Narrow panes use the list.
 
-Select a step or scroll away to pause following. Use the down arrow to
-return to live execution and the list icon to switch to a linear view.
-Open evidence on a completed check or reviewer to see the result. A host
-without execution history shows a snapshot with the steps it recorded.
-Search uses the selected host. Choose **All hosts** in Filters to search
-across connected workflow hosts.
+With the map focused, use Left and Right to move between groups and Up
+and Down to explore a group. Press Enter to inspect the selected step.
+Open evidence on a completed check or reviewer to see the result. Use
+**Raw** to inspect and copy the evidence the host returned. A partial
+result is marked so you know when the copy is incomplete.
+Selecting a step or scrolling away pauses following. Use the down arrow
+with a bar below it to return to the latest step. For long histories,
+use the page arrows to browse earlier or later steps. A host without
+execution history shows a snapshot with the steps it recorded.
 
 In a tracked Claude Code or Codex conversation, type one of these commands
 in Collie Chat and press Send. Collie handles the command locally. Leave

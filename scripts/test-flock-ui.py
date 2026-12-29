@@ -53,9 +53,10 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
     try:
         url = "http://" + process.stdout.readline().split()[-1]
         wait_for_schema(state)
-        def api(action, **kwargs):
-            req = urllib.request.Request(url + "/v1/workflows", data=json.dumps(dict(action=action, **kwargs)).encode(),
-                                         headers={"Authorization": "Bearer " + (state / "token").read_text().strip()})
+        def api(action, *, host=None, **kwargs):
+            endpoint, directory = host or (url, state)
+            req = urllib.request.Request(endpoint + "/v1/workflows", data=json.dumps(dict(action=action, **kwargs)).encode(),
+                                         headers={"Authorization": "Bearer " + (directory / "token").read_text().strip()})
             with urllib.request.urlopen(req, timeout=8) as response:
                 result = json.load(response)
                 assert "error" not in result, result
@@ -63,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         route = dict(provider="codex", model="fixture-codex", effort="high")
         profile = dict(roles=dict(reviewer=route, auditor=route), allowed=["codex"],
                        calls=12, feature_calls=24, epic_calls=80, parallel=2, seconds=60)
-        api("configure", name="Work", profile=profile)
+        api("configure", name="Work", profile=profile, default=True)
         proof = dict(repo=str(repo), goal="Return 42", acceptance=["Return 42"], constraints=["Keep the public API"],
                      context=["answer.txt"], gated=True, profile="Work",
                      gate=dict(suiteCmd="python3 test_answer.py", focusedTestCmd="python3 {files}"))
@@ -83,6 +84,8 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         for tool in ("codex", "claude", "acli", "gh", "tuicr-reviews"):
             shutil.copyfile(Path(__file__).with_name("test-flock-epic.py"), root / tool)
             (root / tool).chmod(0o700)
+        epic["stories"].append(dict(key="DEMO-13", label="human-only",
+                                    summary="Verify the release notes with the support team"))
         epic.update(dry_run=False, verify=["test -f answer.txt"])
         ui.update(COLLIE_FLOCK_PROOF=json.dumps(dict(wave=epic)))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)
@@ -93,6 +96,48 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         assert not (repo / "DEMO-11.txt").exists()
         assert (Path(children[0]["worktree"]) / "DEMO-11.txt").read_text() == "DEMO-11"
         print("PASS native Epic wave approval, Feature child and dependency hold")
+        secondary = root / "secondary"
+        other = subprocess.Popen([server, "serve", "--port", "0"], cwd=root, stdout=-1, text=True,
+                                 env=dict(env, COLLIE_HQ_STATE=str(secondary)))
+        try:
+            second_url = "http://" + other.stdout.readline().split()[-1]
+            wait_for_schema(secondary)
+            revision = None
+            for i in range(12):
+                result = api("configure", revision=revision, host=(second_url, secondary),
+                    name=f"Engineering-Production-Verification-{i:02}", profile=profile)
+                revision = result["config"]["revision"]
+            if result["dynamic"]:
+                api("save", host=(second_url, secondary), name="Temporary", roles=["reviewer"],
+                    source="return 1;", revision=revision)
+            two_hosts = dict(ui, COLLIE_FLOCK_PROOF=json.dumps(dict(secondary=second_url)))
+            subprocess.run([client, "--proof", artifacts], cwd=root, env=two_hosts, timeout=60, check=True)
+            print("PASS explicit local and remote trail creation at 125%")
+            # Populate just the read model of this disposable, otherwise empty host.
+            with closing(sqlite3.connect(secondary / "workflows.sqlite3")) as db, db:
+                for i in range(140):
+                    run = dict(id=f"history-{i}", kind="script", state="complete", stage="done",
+                               program="checks", repo="demo", head="main",
+                               updated=int(time.time()) - (140 - i) * 60, target=f"Check workspace {i}")
+                    db.execute("INSERT INTO trail_runs(id,state,revision,version,legacy,body,active) "
+                               "VALUES(?,'complete',1,1,0,?,'[]')", (run["id"], json.dumps(run)))
+                    node = dict(kind="step", title=f"Verify change {i}", state="complete")
+                    db.execute("INSERT INTO trail_nodes(run,key,body) VALUES('history-139',?,?)",
+                               (f"step-{i}", json.dumps(node)))
+            # Reuse an ID on a different stream to exercise a reassigned host.
+            with closing(sqlite3.connect(state / "workflows.sqlite3")) as db, db:
+                replacement = dict(run, target="Replacement workspace 139")
+                db.execute("INSERT INTO trail_runs(id,state,revision,version,legacy,body,active) "
+                           "VALUES(?,'complete',1,1,0,?,'[]')", (replacement["id"], json.dumps(replacement)))
+                db.execute("INSERT INTO trail_nodes(run,key,body) VALUES('history-139','step-139',?)",
+                           (json.dumps(dict(node, title="Replacement step")),))
+            pages = dict(ui, COLLIE_HQ_URL=second_url, COLLIE_HQ_TOKEN_FILE=str(secondary / "token"),
+                         COLLIE_FLOCK_PROOF=json.dumps(dict(pages=True, replacement=url)))
+            subprocess.run([client, "--proof", artifacts], cwd=root, env=pages, timeout=60, check=True)
+            print("PASS three pages of run and step history")
+        finally:
+            other.terminate()
+            other.wait(timeout=8)
     finally:
         process.terminate()
         process.wait(timeout=8)
@@ -121,6 +166,14 @@ with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
                   COLLIE_FLOCK_PROOF=json.dumps(dict(review="#7", checkout=str(root / "repo"))))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)
         assert (root / "pending").exists()
+        deliveries = (root / "deliveries").read_text().splitlines()
+        assert len(deliveries) == 1 and "Reviewer-only evidence" not in deliveries[0]
+        payload = json.loads(deliveries[0])
+        assert "event" not in payload
+        assert len(payload["comments"]) == 1
+        comment = payload["comments"][0]["body"]
+        assert comment.endswith("Check the anonymous case. Signed-out visitors can open a protected page.")
+        assert comment.count("Signed-out visitors") == 1
         print("PASS native Full review, contested finding resolution and pending draft confirmation")
     finally:
         process.terminate()

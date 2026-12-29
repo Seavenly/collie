@@ -1,71 +1,5 @@
 use super::*;
 
-// Summarize known result shapes once on receipt. Unknown/custom outputs stay
-// available verbatim, including fields not covered by the summary.
-pub(super) fn highlights(text: &str) -> Vec<(String, String)> {
-    let Ok(value) = serde_json::from_str::<V>(text) else {
-        return vec![];
-    };
-    let mut rows = Vec::new();
-    let audit = value.get("audited").unwrap_or(&value);
-    for (title, key) in [
-        ("Slice", "slices"),
-        ("Disputed", "contested"),
-        ("Finding", "findings"),
-        ("Missed", "missed"),
-    ] {
-        let items = if key == "slices" {
-            &value[key]
-        } else {
-            &audit[key]
-        };
-        for item in items.as_array().into_iter().flatten().take(12) {
-            let detail = [
-                "title",
-                "behavior",
-                "body",
-                "reason",
-                "verificationMode",
-                "resolution",
-            ]
-            .iter()
-            .filter_map(|k| item[*k].as_str())
-            .filter(|v| !v.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-            if detail.is_empty() {
-                continue;
-            }
-            let suffix = ["tier", "path", "file", "line"]
-                .iter()
-                .filter_map(|k| match &item[*k] {
-                    V::String(s) => Some(s.clone()),
-                    V::Number(n) => Some(n.to_string()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let label = if suffix.is_empty() {
-                title.to_string()
-            } else {
-                format!("{title} · {suffix}")
-            };
-            rows.push((label, detail));
-        }
-    }
-    for (name, key) in [
-        ("Command", "command"),
-        ("Outcome", "status"),
-        ("Output", "output"),
-        ("Failure", "error"),
-        ("Next action", "humanAction"),
-    ] {
-        if let Some(v) = value[key].as_str().filter(|v| !v.is_empty()) {
-            rows.push((name.into(), v.into()));
-        }
-    }
-    rows
-}
 fn field(body: El, name: &str, value: &str) -> El {
     if value.is_empty() {
         return body;
@@ -78,7 +12,11 @@ fn field(body: El, name: &str, value: &str) -> El {
             .child(label(name))
             .child(
                 text(value)
-                    .font(font(14., 400.))
+                    .font(if matches!(name, "Base" | "Head" | "Repository") {
+                        crate::ui::mono()
+                    } else {
+                        font(14., 400.)
+                    })
                     .color(color(theme::TEXT))
                     .w_full()
                     .wrap_anywhere()
@@ -86,28 +24,44 @@ fn field(body: El, name: &str, value: &str) -> El {
             ),
     )
 }
-fn links(mut body: El, s: &State, host: &str, r: &Run, n: Option<&Node>, touch: bool) -> El {
+fn review_host(s: &State) -> Option<&str> {
+    s.review.worker.as_ref().map(|w| w.primary_server())
+}
+
+fn connection(s: &State, workspace: &str, host: &str, primary: Option<&str>) -> El {
+    let message = match primary {
+        Some(id) => format!(
+            "{workspace} uses {}. To open this run there, make {} primary.",
+            crate::servers::name(s, id).unwrap_or(id),
+            crate::servers::name(s, host).unwrap_or(host)
+        ),
+        None => format!("{workspace} is unavailable. Check the primary server connection."),
+    };
+    col()
+        .key(format!("trail-{workspace}-connection"))
+        .w_full()
+        .gap(6.)
+        .child(label(message).wrap_anywhere())
+        .child(
+            row().child(crate::connection_ui::hq_servers_button(&format!(
+                "trail-{workspace}-servers"
+            ))),
+        )
+}
+
+fn links(mut body: El, s: &State, host: &str, r: &Run, touch: bool) -> El {
     let h = if touch { 44. } else { 32. };
-    if let Some(node) = n.filter(|n| !n.child.is_empty()) {
-        let child = Address {
-            host: host.into(),
-            id: node.child.clone(),
-        };
-        body = body.child(
-            chrome_button("trail-child", "Open child feature", false, move |s, tx| {
-                s.trails.select(child.clone(), true);
-                s.trails.pane(Pane::Execution, tx);
-            })
-            .h(h),
-        );
-    }
     if !r.parent.is_empty() {
         let parent = Address {
             host: host.into(),
             id: r.parent.clone(),
         };
-        body = body.child(
-            chrome_button("trail-parent", "Open parent trail", false, move |s, tx| {
+        body = body.child(controls::settings_link(
+            "trail-parent",
+            "Open parent trail",
+            "",
+            h,
+            move |s, tx| {
                 let t = &mut s.trails;
                 if t.history.last().and_then(|l| l.address.as_ref()) == Some(&parent) {
                     let location = t.history.pop().unwrap();
@@ -116,9 +70,8 @@ fn links(mut body: El, s: &State, host: &str, r: &Run, n: Option<&Node>, touch: 
                     t.select(parent.clone(), false);
                 }
                 t.pane(Pane::Execution, tx);
-            })
-            .h(h),
-        );
+            },
+        ));
     }
     if !r.owner.is_empty() {
         let id = collie::server_id::qualify(host, &r.owner);
@@ -129,69 +82,89 @@ fn links(mut body: El, s: &State, host: &str, r: &Run, n: Option<&Node>, touch: 
             .find(|a| a.id == id && a.archived_at.is_none())
         {
             let target = agent.target.clone();
-            body = body.child(
-                chrome_button("trail-origin", "Open conversation", false, move |s, tx| {
-                    s.show_task(&target, tx)
-                })
-                .h(h),
-            );
+            body = body.child(controls::settings_link(
+                "trail-origin",
+                "Open conversation",
+                "",
+                h,
+                move |s, tx| s.show_task(&target, tx),
+            ));
         } else {
             body = body.child(label("Originating conversation unavailable").wrap());
         }
     }
     if !r.epic.is_empty() {
         let epic = r.epic.clone();
-        if s.epic.worker.as_ref().is_some_and(|w| w.server() == host) {
-            body = body.child(
-                chrome_button("trail-epic", "Open Epic", false, move |s, tx| {
-                    s.show_epic_at(&epic, tx)
-                })
-                .h(h),
-            );
+        let primary = s.epic.worker.as_ref().map(|w| w.server());
+        if primary == Some(host) {
+            let host = host.to_owned();
+            body = body.child(controls::settings_link(
+                "trail-epic",
+                "Open Epic",
+                "",
+                h,
+                move |s, tx| {
+                    if s.epic.worker.as_ref().is_some_and(|w| w.server() == host) {
+                        s.show_epic_at(&epic, tx);
+                    }
+                },
+            ));
         } else {
-            body = body.child(label("Connect Epic to this host to open the story graph.").wrap());
+            body = body.child(connection(s, "Epic", host, primary));
         }
     }
     let local = !r.review.is_empty();
+    if local && (r.base.is_empty() || r.head.is_empty()) {
+        return body.child(label("Pinned comparison unavailable").wrap());
+    }
     if local || r.kind == "review" && r.title.contains('#') {
-        if !s
-            .review
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.primary_server() == host)
-        {
-            body = body.child(label("Connect Review to the host that owns this run.").wrap());
-        } else if local {
-            if !r.base.is_empty() && !r.head.is_empty() {
-                let range = collie::review::PinnedRange {
-                    base: r.base.clone(),
-                    head: r.head.clone(),
-                };
-                let slug = r.review.clone();
-                body = body.child(
-                    chrome_button("trail-local", "Open local review", false, move |s, tx| {
-                        s.open_epic_local_review(slug.clone(), Some(range.clone()), tx)
-                    })
-                    .h(h),
-                );
-            } else {
-                body = body.child(label("Pinned comparison unavailable").wrap());
-            }
+        if review_host(s) != Some(host) {
+            return body.child(connection(s, "Review", host, review_host(s)));
+        }
+        let host = host.to_owned();
+        if local {
+            let range = collie::review::PinnedRange {
+                base: r.base.clone(),
+                head: r.head.clone(),
+            };
+            let slug = r.review.clone();
+            body = body.child(controls::settings_link(
+                "trail-local",
+                "Open local review",
+                "",
+                h,
+                move |s, tx| {
+                    if review_host(s) == Some(&host) {
+                        s.open_epic_local_review(slug.clone(), Some(range.clone()), tx);
+                    }
+                },
+            ));
         } else {
             let key = r.title.clone();
-            body = body.child(
-                chrome_button("trail-pr", "Open current PR", false, move |s, tx| {
-                    s.open_review_pr(key.clone(), tx)
-                })
-                .h(h),
-            );
+            body = body.child(controls::settings_link(
+                "trail-pr",
+                "Open current PR",
+                "",
+                h,
+                move |s, tx| {
+                    if review_host(s) == Some(&host) {
+                        s.open_review_pr(key.clone(), tx);
+                    }
+                },
+            ));
         }
     }
     body
 }
 pub(super) fn view(s: &State, touch: bool) -> El {
     let t = &s.trails;
+    let saved = t.location.details.offset();
     let mut body = scroll("trail-inspector")
+        .on_mount(move |_: &mut State, tx| {
+            if saved > 0. {
+                tx.scroll_to_instant("trail-inspector", 0., saved);
+            }
+        })
         .on_scroll_offset(t.location.details.observe())
         .focusable(true)
         .label("Step details")
@@ -199,32 +172,102 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         .gap(11.);
     let pane = col()
         .key("trail-details-pane")
+        .on_focus_within_change(track_focus(Pane::Details))
         .h_full()
         .min_h(0.)
-        .child(
+        .child(if t.layout.get() == Layout::Single && t.trace.is_some() {
+            graph::run_header(t, bar(), touch, None)
+        } else if t.layout.get() == Layout::Single
+            && let Some(host) = feedback::missing_host(t)
+        {
             bar()
                 .h(if touch { 56. } else { 44. })
-                .child(heading("Details")),
-        )
-        .child(divider());
+                .child(feedback::device(s, host))
+        } else {
+            pane_header(touch).px(13.).child(heading("Details"))
+        })
+        .child(divider().key("trail-details-rule"));
     let (Some(trace), Some(a)) = (&t.trace, &t.location.address) else {
-        return pane.child(body.child(label("Select an execution step.").wrap()));
+        return pane.child(feedback::missing_trace(s, touch, true));
     };
     let r = &trace.run;
+    let height = if touch { 44. } else { 32. };
     let node = t.focus();
     if let Some(n) = node {
         body = body
             .child(
-                text(&n.title)
+                text(labels::step_title(n))
                     .font(font(17., 600.))
                     .color(color(theme::TEXT))
-                    .wrap(),
+                    .wrap_anywhere()
+                    .selectable(true),
             )
             .child(
-                label(format!("{} · {}", n.kind, n.state))
-                    .color(color(ink(&n.state)))
-                    .wrap(),
+                labels::status_label(
+                    &n.state,
+                    &labels::pair(labels::name(&n.kind), labels::name(&n.state)),
+                    labels::Emphasis::Normal,
+                )
+                .wrap(),
             );
+        body = field(body, "Result", &n.summary);
+        body = field(body, "Blocked by", &n.blocked_by.join(", "));
+        if !n.child.is_empty() {
+            let child = Address {
+                host: a.host.clone(),
+                id: n.child.clone(),
+            };
+            body = body.child(controls::settings_link(
+                "trail-child",
+                "Open child feature",
+                "",
+                height,
+                move |s, tx| {
+                    s.trails.select(child.clone(), true);
+                    s.trails.pane(Pane::Execution, tx);
+                },
+            ));
+        }
+        if n.evidence {
+            body = evidence::view(body, t, height);
+        }
+    } else if t.location.node.is_some() {
+        body=body.child(label("Selected step is outside this page. Use earlier steps or return to live execution.").wrap());
+    }
+    body = body
+        .child(divider().key("trail-run-rule"))
+        .child(heading("Run").key("trail-run-heading"));
+    body = field(body, "Target", &r.title);
+    if r.replay {
+        body = body.child(label("Replay · Draft delivery disabled").wrap());
+    }
+    body = field(body, "Review", &r.findings);
+    body = field(body, "Disabled stages", &r.disabled.join(", "));
+    if r.planned.len() != 1 || r.planned[0] != r.title {
+        body = field(body, "Planned slices", &r.planned.join("\n"));
+    }
+    body = field(
+        body,
+        "Host",
+        crate::servers::name(s, &a.host).unwrap_or(&a.host),
+    );
+    if node.is_none_or(|n| n.summary != r.summary && n.title != r.summary) {
+        body = field(body, "Status", &r.summary);
+    }
+    body = links(body, s, &a.host, r, touch);
+    body = body
+        .child(divider().key("trail-tech-rule"))
+        .child(controls::settings_disclosure(
+            "trail-technical",
+            "Technical details",
+            t.technical,
+            height,
+            |s, _| s.trails.technical = !s.trails.technical,
+        ));
+    if !t.technical {
+        return pane.child(body);
+    }
+    if let Some(n) = node {
         if let Some(secs) = n.elapsed(crate::ui::unix_time() as i64) {
             body = field(body, "Elapsed", &elapsed(secs));
         }
@@ -244,7 +287,6 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .join(" · "),
             ),
             ("Fallback", &n.fallback),
-            ("Result", &n.summary),
         ] {
             body = field(body, name, value);
         }
@@ -259,88 +301,40 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         {
             body = field(body, "Decision revision", &rev.to_string());
         }
-        body = field(body, "Blocked by", &n.blocked_by.join(", "));
-        if n.evidence {
-            if let Some(e) = &t.evidence.error {
-                body = body.child(error(e));
-            }
-            if let Some(value) = &t.body {
-                body = body.child(
-                    chrome_button("trail-collapse", "Hide evidence", false, |s, _| {
-                        s.trails.reset_node(s.trails.location.node.clone())
-                    })
-                    .h(if touch { 44. } else { 32. }),
-                );
-                if !t.highlights.is_empty() {
-                    for (i, (title, detail)) in t.highlights.iter().enumerate() {
-                        body = body.child(
-                            col()
-                                .key(format!("trail-result-{i}"))
-                                .gap(3.)
-                                .w_full()
-                                .child(label(title).wrap_anywhere())
-                                .child(
-                                    text(detail)
-                                        .font(font(14., 400.))
-                                        .color(color(theme::TEXT))
-                                        .wrap_anywhere()
-                                        .selectable(true),
-                                ),
-                        );
-                    }
-                    body = body.child(controls::settings_disclosure(
-                        "trail-raw",
-                        "Raw evidence",
-                        t.raw,
-                        if touch { 44. } else { 32. },
-                        |s, _| s.trails.raw = !s.trails.raw,
-                    ));
-                }
-                if t.highlights.is_empty() || t.raw {
-                    body = field(body, "Evidence", value);
-                }
-            } else if t.evidence.loading() {
-                body = body.child(label("Loading evidence…"));
-            } else {
-                body = body.child(
-                    chrome_button("trail-evidence", "Open evidence", false, feed::evidence)
-                        .h(if touch { 44. } else { 32. }),
-                );
-            }
-        }
-    } else if t.location.node.is_some() {
-        body=body.child(label("Selected step is outside this page. Use earlier steps or return to live execution.").wrap());
     }
-    body = body.child(divider()).child(heading("Run"));
-    body = field(body, "Target", &r.title);
-    if r.replay {
-        body = body.child(label("Replay · Draft delivery disabled").wrap());
-    }
-    body = field(body, "Review", &r.findings);
-    body = field(body, "Disabled stages", &r.disabled.join(", "));
-    body = field(body, "Planned slices", &r.planned.join("\n"));
-    body = field(
-        body,
-        "Host",
-        crate::servers::name(s, &a.host).unwrap_or(&a.host),
-    );
     if let Some(rev) = r.revision {
         body = field(body, "Run revision", &rev.to_string());
     }
-    if node.is_none_or(|n| n.summary != r.summary && n.title != r.summary) {
-        body = field(body, "Status", &r.summary);
-    }
-    body = links(body, s, &a.host, r, node, touch);
+
     for (name, value) in [
         ("Profile", &r.profile),
         ("Repository", &r.repo),
         ("Story", &r.story),
         ("Base", &r.base),
         ("Head", &r.head),
-        ("Run ID", &r.id),
     ] {
         body = field(body, name, value);
     }
+    body = body.child(
+        col()
+            .key("trail-field-Run ID")
+            .w_full()
+            .gap(2.)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .child(label("Run ID").grow(1.))
+                    .child(controls::copy_run_id("trail-copy-id", &r.id, touch)),
+            )
+            .child(
+                text(&r.id)
+                    .font(crate::ui::mono())
+                    .color(color(theme::TEXT))
+                    .wrap_anywhere()
+                    .selectable(true),
+            ),
+    );
     if let Some(calls) = r.calls {
         body = field(body, "Model calls", &calls.to_string());
     }

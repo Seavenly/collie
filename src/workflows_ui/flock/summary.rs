@@ -55,17 +55,31 @@ pub(super) fn gate(mut body: El, g: &V) -> El {
         ("verifyCmds", "Verification"),
         ("ignorePaths", "Ignored paths"),
         ("testPathPatterns", "Test paths"),
-        ("timeoutSec", "Timeout in seconds"),
     ] {
         if present(&g[key]) {
             body = body.child(label(title)).child(code(&describe(&g[key])));
         }
     }
+    if let Some(seconds) = g["timeoutSec"].as_u64() {
+        let duration = if seconds > 0 && seconds.is_multiple_of(60) {
+            format!("{} min", seconds / 60)
+        } else {
+            format!("{seconds} s")
+        };
+        body = body.child(label(format!("Timeout · {duration}")));
+    }
     body
 }
 pub(super) fn brief(mut body: El, brief: &V) -> El {
+    if present(&brief["goal"]) {
+        body = body
+            .child(heading("Goal"))
+            .child(label(describe(&brief["goal"])).wrap());
+    }
+    brief_details(body, brief)
+}
+pub(super) fn brief_details(mut body: El, brief: &V) -> El {
     for (key, title) in [
-        ("goal", "Goal"),
         ("description", "Description"),
         ("acceptance", "Acceptance criteria"),
         ("areas", "Affected areas"),
@@ -107,9 +121,7 @@ pub(super) fn brief(mut body: El, brief: &V) -> El {
 }
 pub(super) fn plan(mut body: El, v: &V) -> El {
     if present(&v["question"]) {
-        body = body
-            .child(heading("Needs your input"))
-            .child(label(describe(&v["question"])).wrap());
+        body = body.child(label(describe(&v["question"])).wrap());
     }
     let Some(slices) = v["plan"]["slices"].as_array() else {
         return body;
@@ -121,7 +133,7 @@ pub(super) fn plan(mut body: El, v: &V) -> El {
             .gap(6.)
             .padding(10.)
             .fill(color(theme::FIELD))
-            .key(&format!("flock-slice-{i}"))
+            .key(format!("flock-slice-{i}"))
             .child(heading(format!("{}. {}", i + 1, value(&slice["title"]))));
         for key in ["behavior", "reason", "testIdea", "tests", "files"] {
             if present(&slice[key]) {
