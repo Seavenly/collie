@@ -69,7 +69,7 @@ delivery is uncertain. Every command takes a JSON object or - for stdin.
 Keep user content out of shell interpolation. Use inspect, wait or cancel
 with an object containing id. Wait returns after at most ten minutes.
 A pending run can be checked again. Users can monitor runs in Workflows.
-Show gaps, disputes, local-only misses and audit failures in the response.
+Show gaps, open disputes, local-only misses and audit failures in the response.
 No command posts findings to GitHub.
 
 To create a program, propose a JavaScript function body. Show its code and

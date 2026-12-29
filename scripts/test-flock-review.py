@@ -138,6 +138,32 @@ def fake_provider(tool, home, pins):
                                   for f in job["data"]["findings"]]
         elif "user.is_none()" in evidence["changed_file_context"]["access.rs"]:
             result["findings"] = [control_finding()]
+    elif job.get("lens") == "defence":
+        # Defend the contested finding and reject the auditor's addition.
+        disputes = job["data"]["contested"] + job["data"]["missed"]
+        assert [f["id"] for f in disputes] == ["access", "miss"], disputes
+        result["positions"] = [
+            dict(id="access", stance="defend", evidence="src/auth.rs:1 still admits anonymous callers."),
+            dict(id="miss", stance="concede", evidence="Confirmed separately.") if (home / "aligned").exists()
+            else dict(id="miss", stance="defend", evidence="src/auth.rs:1 is the access finding itself."),
+        ]
+    elif job.get("lens") == "verdict":
+        if (home / "aligned").exists():
+            # Accept the defence. The conceded addition needs no ruling.
+            assert [o["outcome"] for o in job["data"]["outcomes"]] == ["open", "accepted"]
+            result["rulings"] = [dict(id="access", verdict="accept", evidence="src/auth.rs:1 has no upstream guard.")]
+        else:
+            # Agree to withdraw the addition and keep disputing the strike.
+            assert [o["outcome"] for o in job["data"]["outcomes"]] == ["open", "open"]
+            result["rulings"] = [
+                dict(id="access", verdict="maintain", evidence="The upstream caller at src/auth.rs:1 checks sessions."),
+                dict(id="miss", verdict="accept", evidence="The defence shows the same line and cause."),
+            ]
+    elif job.get("lens") == "recheck":
+        pending = [n for n in job["data"]["annotations"] if n["state"] in ("changed", "kept")]
+        assert pending and all(n["state"] != "reverted" for n in pending)
+        result["annotations"] = [dict(id=n["id"], verdict="supported", evidence="The claim now matches the diff.",
+                                      finding="") for n in pending]
     elif role == "auditor":
         result["summary"] = "The access branch now accepts anonymous callers and rejects valid sessions."
         result["verdicts"] = [dict(id=f["id"], action="strike" if f["id"] == "access" else "keep",
@@ -393,17 +419,18 @@ def exercise(home, server, artifacts):
             time.sleep(.025)
         roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
                  for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
-        profile = dict(roles=roles, allowed=["claude", "codex"], calls=12, seconds=90, parallel=4)
+        profile = dict(roles=roles, allowed=["claude", "codex"], calls=16, seconds=90, parallel=4)
         result = api("configure", name="Work", profile=profile)
         assert "config" in result, result
         assert "error" in preview("quick", at_base=base)
         assert "error" in preview("full", lenses=["tests", "tests"])
         assert "error" in preview("full", at_base=base, at_head=head, prepare_draft=True)
-        assert preview("quick")["planned"] == {"codex": 5, "claude": 1}
-        assert preview("full")["planned"] == {"codex": 11, "claude": 1}
-        assert preview("full", lenses=["security", "tests"], no_ledger=True)["expected_calls"] == 8
-        assert preview("quick", urgency="hotfix")["expected_calls"] == 2
-        assert preview("full", page="legacy")["expected_calls"] == 9
+        # Each budget reserves a dispute defence and ruling, and an overview recheck.
+        assert preview("quick")["planned"] == {"codex": 7, "claude": 2}
+        assert preview("full")["planned"] == {"codex": 13, "claude": 2}
+        assert preview("full", lenses=["security", "tests"], no_ledger=True)["expected_calls"] == 11
+        assert preview("quick", urgency="hotfix")["expected_calls"] == 4
+        assert preview("full", page="legacy")["expected_calls"] == 11
         print("PASS review scopes, replay restrictions and provider budgets")
         hook = dict(hook_event_name="SessionStart", source="startup", cwd=str(home), session_id=str(uuid.uuid4()))
         subprocess.run([server, "codex-hook"], env=env, input=json.dumps(hook), text=True, check=True,
@@ -413,7 +440,7 @@ def exercise(home, server, artifacts):
         plan = api("preview", program="full", owner=owner, target="demo/engine#7", profile="Work",
                    input=dict(review=dict(prepare_draft=True)))
         full = launch(plan)
-        assert len(full["steps"]) == 12 and full["report"]["corrected"]
+        assert len(full["steps"]) == 15 and full["report"]["corrected"]
         doc = op("report", full)
         assert doc["draft_blockers"] and doc["draft_total"] == 1
         assert doc["title"] == "Simplify access checks"
@@ -437,6 +464,11 @@ def exercise(home, server, artifacts):
             assert f"https://github.com/demo/engine/blob/{head}/src/auth.rs#L1" in rendered
         assert len(doc["coverage"]) == 7 and doc["effort"].startswith("Deep")
         assert doc["votes"]["contested"] == 1 and doc["votes"]["raised"] == 1
+        # The agents withdrew the addition and still disagree about the strike.
+        assert doc["alignment"] == {"agreed": 1, "open": 1} and not doc["optional_failures"], doc["alignment"]
+        assert "Withdrawn on alignment" in doc["markdown"] and "reviewer and auditor disagree" in doc["markdown"]
+        assert "The upstream caller at src/auth.rs:1 checks sessions." in doc["html"]
+        assert "confirmed on recheck" in doc["html"] and not doc["coverage_notes"]
         assert "<h2>Review coverage</h2>" in doc["html"]
         assert "Corrected walkthrough" in doc["html"] and "<script>" not in doc["html"]
         assert "#collie-review?pr=" in doc["html"] and "Private page note" in doc["markdown"]
@@ -489,18 +521,36 @@ def exercise(home, server, artifacts):
         uncorrected = op("report", launch(preview("quick", no_ledger=True)))
         assert not uncorrected["corrected"] and "Overview check · misleading" in uncorrected["html"]
         assert "Overview check · unresolved" in uncorrected["markdown"] and len(uncorrected["items"]) == 2
+        assert uncorrected["state"] == "complete" and "Overview correction failed" in uncorrected["markdown"]
+        assert uncorrected["posture"] == "Needs adjudication" and uncorrected["coverage_gaps"] == []
         (home / "bad-correction").unlink()
         print("PASS legacy walkthrough and incomplete correction retain original claims and verdicts")
         (home / "unrelated").touch()
         other = op("report", launch(preview("quick", no_ledger=True)))
         assert "Overview check · unresolved" in other["markdown"] and not other["corrected"]
         assert "correction applied" not in other["html"]
+        assert "a correction changed this supported claim" in other["markdown"] or "original kept" in other["markdown"]
+        assert "(updated)" not in other["html"] and "Anonymous visitors can enter." in other["html"]
         (home / "unrelated").unlink()
-        print("PASS unrelated edits cannot resolve a disputed claim")
+        print("PASS unrelated edits cannot resolve a disputed claim and supported claims revert")
+        (home / "aligned").touch()
+        agreed_run = launch(preview("quick", no_ledger=True, no_page_check=True))
+        assert agreed_run["report"]["posture"] == "Changes requested", agreed_run["report"]["posture"]
+        agreed = op("report", agreed_run)
+        assert agreed["state"] == "complete" and agreed["posture"] == "Changes requested", agreed["posture"]
+        assert agreed["alignment"] == {"agreed": 2, "open": 0} and not agreed["draft_blockers"], agreed
+        rows = {f["id"]: f for f in agreed["findings"]}
+        assert rows["access"]["resolution"] == "restore" and rows["access"]["resolved_by"] == "agents"
+        assert rows["miss"]["group"] == "findings" and rows["miss"]["origin"] == "audit" and rows["miss"]["in_draft"]
+        assert "reviewer and auditor agree" in agreed["markdown"] and "Raised by the auditor" in agreed["markdown"]
+        overridden = op("edit", agreed, finding="access", resolution="strike")
+        assert overridden["posture"] == "Changes requested" and "your decision" in overridden["markdown"]
+        (home / "aligned").unlink()
+        print("PASS agreed disputes apply without adjudication and remain open to override")
         (home / "delta").touch()
         incremental = launch(api("preview", program="quick", target="demo/engine#7", profile="Work",
                                  delta=True, input=dict(review=dict(urgency="hotfix"))))
-        assert incremental["pin"]["comparison"] == LAST_REVIEW and len(incremental["steps"]) == 2
+        assert incremental["pin"]["comparison"] == LAST_REVIEW and len(incremental["steps"]) == 4
         delta_view = op("edit", incremental, finding="access", resolution="restore", urgency="fast")
         delta_payload = op("preview_draft", delta_view)["payload"]
         assert delta_payload["comments"][0]["line"] == 1

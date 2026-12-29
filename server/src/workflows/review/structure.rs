@@ -56,12 +56,26 @@ pub(in crate::workflows) fn schema(schema: &mut V, job: &V) {
                 field(schema, "responses", list(json!({"id":text,"reason":text})));
             }
         }
-        Some("overview") => field(
+        Some("overview" | "recheck") => field(
             schema,
             "annotations",
             list(json!({
                 "id":text,"verdict":{"type":"string","enum":["supported","wrong","misleading","unsupported"]},
                 "evidence":text,"finding":text
+            })),
+        ),
+        Some("defence") => field(
+            schema,
+            "positions",
+            list(json!({
+                "id":text,"stance":{"type":"string","enum":["concede","defend"]},"evidence":text
+            })),
+        ),
+        Some("verdict") => field(
+            schema,
+            "rulings",
+            list(json!({
+                "id":text,"verdict":{"type":"string","enum":["accept","maintain"]},"evidence":text
             })),
         ),
         _ => {}
@@ -151,10 +165,13 @@ pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Resu
             ensure!(keys == ids(original)?, "Correction changed absence IDs");
         }
     }
-    if job["lens"] == "overview" {
-        check_page(out, &job["data"])?;
-    } else if job["lens"] == "correction" {
-        reconcile(out, &job["data"]["corrections"]["annotations"])?;
+    match job["lens"].as_str() {
+        Some("overview") => check_page(out, &job["data"])?,
+        Some("correction") => reconcile(out, &job["data"])?,
+        Some("recheck") => recheck(out, &job["data"])?,
+        Some("defence") => defend(out, &job["data"])?,
+        Some("verdict") => rule(out, &job["data"])?,
+        _ => {}
     }
     Ok(())
 }
@@ -225,9 +242,11 @@ fn check_page(out: &mut V, data: &V) -> Result<()> {
     Ok(())
 }
 
-fn reconcile(out: &mut V, original: &V) -> Result<()> {
+// A correction may only revise disputed claims. Restore any supported claim
+// it altered instead of discarding the valid revisions alongside it.
+fn reconcile(out: &mut V, data: &V) -> Result<()> {
     let current = claims(out);
-    let mut notes = original.clone();
+    let mut notes = data["corrections"]["annotations"].clone();
     let mut replies = BTreeMap::new();
     for reply in out["responses"].as_array().into_iter().flatten() {
         ensure!(
@@ -241,15 +260,17 @@ fn reconcile(out: &mut V, original: &V) -> Result<()> {
             "Invalid correction response"
         );
     }
+    let mut reverted = vec![];
     for note in notes.as_array_mut().context("Missing original audit")? {
         let key = note["id"].as_str().context("Missing key")?;
         let digest = current.get(key).context("Missing original claim")?;
         if note["digest"] != digest.as_str() {
-            ensure!(
-                note["state"] == "open",
-                "Correction altered a supported claim"
-            );
-            note["state"] = json!("changed");
+            if note["state"] == "open" {
+                note["state"] = json!("changed");
+            } else {
+                reverted.push(key.to_owned());
+                note["state"] = json!("reverted");
+            }
         } else if note["state"] == "open"
             && let Some(reason) = replies.remove(key)
         {
@@ -258,7 +279,192 @@ fn reconcile(out: &mut V, original: &V) -> Result<()> {
         }
     }
     ensure!(replies.is_empty(), "Unexpected correction response");
+    for key in reverted {
+        restore(out, data, &key)?;
+    }
     out["checked"] = notes;
+    Ok(())
+}
+
+fn restore(out: &mut V, original: &V, key: &str) -> Result<()> {
+    match key {
+        "takeaway" => out["summary"] = original["takeaway"].clone(),
+        "effort" => {
+            out["effort"] = original["effort"].clone();
+            out["reason"] = original["reason"].clone();
+        }
+        _ => {
+            let (prefix, id) = key.split_once('.').context("Unknown claim")?;
+            let group = match prefix {
+                "item" => "items",
+                "absence" => "absences",
+                "ledger" => "entries",
+                _ => bail!("Unknown claim"),
+            };
+            let row = original[group]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["id"] == id))
+                .context("Missing original claim")?;
+            let slot = out[group]
+                .as_array_mut()
+                .and_then(|rows| rows.iter_mut().find(|r| r["id"] == id))
+                .context("Missing corrected claim")?;
+            *slot = row.clone();
+        }
+    }
+    Ok(())
+}
+
+// The verifier rechecks what the explainer revised or defended. Agreement
+// aligns the claim. Disagreement stays open with both positions recorded.
+fn recheck(out: &mut V, data: &V) -> Result<()> {
+    let mut verdicts = BTreeMap::new();
+    for note in out["annotations"]
+        .as_array()
+        .context("Missing annotations")?
+    {
+        let key = note["id"].as_str().context("Missing claim ID")?;
+        ensure!(present(&note["evidence"]), "Missing verdict evidence");
+        ensure!(
+            verdicts.insert(key, note).is_none(),
+            "Duplicate recheck verdict"
+        );
+    }
+    let mut notes = data["annotations"].clone();
+    for note in notes.as_array_mut().context("Missing overview check")? {
+        let key = note["id"].as_str().context("Missing claim ID")?;
+        if !matches!(note["state"].as_str(), Some("changed" | "kept")) {
+            continue;
+        }
+        // An omitted claim keeps its unrechecked state.
+        let Some(verdict) = verdicts.remove(key) else {
+            continue;
+        };
+        note["response"] = note["state"].clone();
+        note["recheck"] = json!({"verdict":verdict["verdict"],"evidence":verdict["evidence"]});
+        note["state"] = json!(if verdict["verdict"] == "supported" {
+            "aligned"
+        } else {
+            "open"
+        });
+    }
+    ensure!(verdicts.is_empty(), "Recheck covered an undisputed claim");
+    out["findings"] = json!([]);
+    out["checked"] = notes;
+    Ok(())
+}
+
+// Contested findings are reviewer claims the auditor voted to strike.
+// Missed findings are auditor claims the reviewer never made.
+fn disputes(data: &V) -> Result<BTreeMap<&str, &'static str>> {
+    let mut groups = BTreeMap::new();
+    for group in ["contested", "missed"] {
+        for f in data[group].as_array().into_iter().flatten() {
+            let id = f["id"].as_str().context("Missing disputed finding ID")?;
+            ensure!(
+                groups.insert(id, group).is_none(),
+                "Duplicate disputed finding"
+            );
+        }
+    }
+    Ok(groups)
+}
+
+/// A defence must point at code, not repeat the argument.
+fn cited(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+        word.rsplit_once(':').is_some_and(|(path, line)| {
+            let line = line.split(['-', ':']).next().unwrap_or_default();
+            !path.is_empty()
+                && path.chars().any(|c| c.is_alphabetic())
+                && !path.contains("://")
+                && !line.is_empty()
+                && line.bytes().all(|b| b.is_ascii_digit())
+        })
+    })
+}
+
+// The server derives each outcome. Model text only supplies positions.
+fn outcome(id: &str, group: &str, reviewer: &V, ruling: Option<&V>) -> V {
+    let defended = reviewer["stance"] == "defend";
+    let accepted = ruling.is_some_and(|r| r["verdict"] == "accept");
+    let result = match (group, defended, accepted) {
+        ("contested", false, _) => "strike",
+        ("contested", true, true) => "restore",
+        ("missed", false, _) => "accepted",
+        ("missed", true, true) => "rejected",
+        _ => "open",
+    };
+    json!({"id":id,"group":group,"outcome":result,"resolved":result != "open",
+        "reviewer":{"stance":reviewer["stance"],"evidence":reviewer["evidence"]},
+        "auditor":ruling.map(|r| json!({"verdict":r["verdict"],"evidence":r["evidence"]}))})
+}
+
+fn defend(out: &mut V, data: &V) -> Result<()> {
+    let groups = disputes(data)?;
+    let mut outcomes = BTreeMap::new();
+    let positions = out["positions"].take();
+    for position in positions.as_array().context("Missing positions")? {
+        let id = position["id"].as_str().context("Missing position ID")?;
+        let group = groups.get(id).context("Unknown disputed finding")?;
+        let evidence = position["evidence"].as_str().unwrap_or_default();
+        ensure!(present(&position["evidence"]), "Missing position evidence");
+        ensure!(
+            position["stance"] != "defend" || cited(evidence),
+            "A defence needs new path:line evidence"
+        );
+        ensure!(
+            outcomes
+                .insert(id, outcome(id, group, position, None))
+                .is_none(),
+            "Duplicate position"
+        );
+    }
+    ensure!(
+        outcomes.len() == groups.len(),
+        "Every disputed finding needs a position"
+    );
+    out["findings"] = json!([]);
+    out["outcomes"] = json!(order(&groups, outcomes));
+    out["positions"] = positions;
+    Ok(())
+}
+
+fn order<'a>(groups: &BTreeMap<&'a str, &str>, mut outcomes: BTreeMap<&'a str, V>) -> Vec<V> {
+    groups.keys().filter_map(|id| outcomes.remove(id)).collect()
+}
+
+fn rule(out: &mut V, data: &V) -> Result<()> {
+    let groups = disputes(data)?;
+    let mut rulings = BTreeMap::new();
+    let given = out["rulings"].take();
+    for ruling in given.as_array().context("Missing rulings")? {
+        let id = ruling["id"].as_str().context("Missing ruling ID")?;
+        ensure!(present(&ruling["evidence"]), "Missing ruling evidence");
+        ensure!(rulings.insert(id, ruling).is_none(), "Duplicate ruling");
+    }
+    let mut outcomes = BTreeMap::new();
+    for prior in data["outcomes"].as_array().context("Missing positions")? {
+        let id = prior["id"].as_str().context("Missing position ID")?;
+        let group = groups.get(id).context("Unknown disputed finding")?;
+        let reviewer = &prior["reviewer"];
+        let ruling = if reviewer["stance"] == "defend" {
+            Some(rulings.remove(id).context("Every defence needs a ruling")?)
+        } else {
+            None
+        };
+        outcomes.insert(id, outcome(id, group, reviewer, ruling));
+    }
+    ensure!(rulings.is_empty(), "Ruling on an undefended finding");
+    ensure!(
+        outcomes.len() == groups.len(),
+        "Every disputed finding needs a position"
+    );
+    out["findings"] = json!([]);
+    out["verdicts"] = json!([]);
+    out["outcomes"] = json!(order(&groups, outcomes));
+    out["rulings"] = given.clone();
     Ok(())
 }
 
@@ -279,7 +485,11 @@ mod tests {
         assert_eq!(audit["missing"], json!(["effort", "ledger.r1"]));
         let mut correction = json!({"summary":"Updated","items":data["items"],"absences":data["absences"],
             "responses":[{"id":"absence.flag","reason":"Caller removed at line 3"}]});
-        reconcile(&mut correction, &audit["annotations"]).unwrap();
+        reconcile(
+            &mut correction,
+            &json!({"corrections":{"annotations":audit["annotations"]}}),
+        )
+        .unwrap();
         assert_eq!(correction["checked"][0]["state"], "open");
         assert_eq!(correction["checked"][1]["state"], "kept");
         assert_eq!(correction["checked"][2]["state"], "changed");
@@ -304,5 +514,189 @@ mod tests {
         assert_eq!(out["entries"][0]["old_line"], 7);
         out["entries"][0]["next_check"] = json!(" ");
         assert!(validate(&mut out, &job, &evidence).is_err());
+    }
+
+    #[test]
+    fn a_correction_that_alters_a_supported_claim_reverts_it_and_keeps_valid_revisions() {
+        let data = json!({"takeaway":"Guests gain access","effort":"Deep","reason":"Auth",
+            "items":[{"id":"a","after":"Guests enter"},{"id":"b","after":"Rules change"}],
+            "absences":[{"id":"flag","claim":"No flag","evidence":"a.rs:1"}],
+            "entries":[{"id":"r1","guarantee":"Login required"}]});
+        let mut audit = json!({"gaps":[],"annotations":[
+            {"id":"takeaway","verdict":"supported","evidence":"Accurate"},
+            {"id":"effort","verdict":"supported","evidence":"Accurate"},
+            {"id":"item.a","verdict":"misleading","evidence":"Omits valid sessions"},
+            {"id":"item.b","verdict":"supported","evidence":"Accurate"},
+            {"id":"absence.flag","verdict":"supported","evidence":"Accurate"},
+            {"id":"ledger.r1","verdict":"supported","evidence":"Accurate"}]});
+        check_page(&mut audit, &data).unwrap();
+        let mut job = data.clone();
+        job["corrections"] = audit.clone();
+        let mut correction = json!({"summary":"Rewritten takeaway","effort":"Light","reason":"Small",
+            "items":[{"id":"a","after":"Guests enter and sessions fail"},{"id":"b","after":"Altered"}],
+            "absences":[{"id":"flag","claim":"Altered","evidence":"a.rs:1"}],
+            "entries":[{"id":"r1","guarantee":"Altered"}],"responses":[]});
+        reconcile(&mut correction, &job).unwrap();
+        let states = correction["checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["id"].as_str().unwrap(), n["state"].as_str().unwrap()))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(states["item.a"], "changed");
+        for key in ["takeaway", "effort", "item.b", "absence.flag", "ledger.r1"] {
+            assert_eq!(states[key], "reverted", "{key}");
+        }
+        assert_eq!(correction["summary"], "Guests gain access");
+        assert_eq!(correction["effort"], "Deep");
+        assert_eq!(correction["reason"], "Auth");
+        assert_eq!(
+            correction["items"][0]["after"],
+            "Guests enter and sessions fail"
+        );
+        assert_eq!(correction["items"][1], data["items"][1]);
+        assert_eq!(correction["absences"][0], data["absences"][0]);
+        assert_eq!(correction["entries"][0], data["entries"][0]);
+        // The restored content matches the checked digest again.
+        assert_eq!(claims(&correction)["item.b"], claims(&data)["item.b"]);
+    }
+
+    #[test]
+    fn a_recheck_aligns_accepted_claims_and_documents_remaining_disputes() {
+        let notes = json!([
+            {"id":"item.a","verdict":"misleading","evidence":"Omits sessions","state":"changed"},
+            {"id":"absence.flag","verdict":"unsupported","evidence":"Unproven","state":"kept","reason":"Only a.rs:3 reads it"},
+            {"id":"takeaway","verdict":"wrong","evidence":"Overstated","state":"open"},
+            {"id":"effort","verdict":"supported","evidence":"Fine","state":"reverted"}]);
+        let data = json!({"annotations":notes});
+        let mut out = json!({"findings":[{"id":"x"}],"annotations":[
+            {"id":"item.a","verdict":"supported","evidence":"Now covers sessions","finding":""},
+            {"id":"absence.flag","verdict":"unsupported","evidence":"b.rs:9 also reads it","finding":""}]});
+        recheck(&mut out, &data).unwrap();
+        let checked = &out["checked"];
+        assert_eq!(checked[0]["state"], "aligned");
+        assert_eq!(checked[0]["response"], "changed");
+        assert_eq!(checked[1]["state"], "open");
+        assert_eq!(checked[1]["response"], "kept");
+        assert_eq!(checked[1]["reason"], "Only a.rs:3 reads it");
+        assert_eq!(checked[1]["recheck"]["evidence"], "b.rs:9 also reads it");
+        assert_eq!(checked[2]["state"], "open");
+        assert!(checked[2]["recheck"].is_null());
+        assert_eq!(checked[3]["state"], "reverted");
+        assert_eq!(out["findings"], json!([]));
+        let mut stray =
+            json!({"annotations":[{"id":"takeaway","verdict":"supported","evidence":"Fine"}]});
+        assert!(recheck(&mut stray, &data).is_err());
+    }
+
+    fn disputed() -> V {
+        json!({
+            "contested":[{"id":"kept","audit":{"action":"strike","evidence":"Guarded upstream"}},
+                {"id":"struck","audit":{"action":"strike","evidence":"Dead code"}},
+                {"id":"argued","audit":{"action":"strike","evidence":"Intentional"}}],
+            "missed":[{"id":"real","evidence":"Leak"},{"id":"noise","evidence":"Slow path"},
+                {"id":"unsure","evidence":"Race"}]})
+    }
+
+    #[test]
+    fn alignment_derives_outcomes_from_both_positions() {
+        let data = disputed();
+        let position = |id: &str, stance: &str, evidence: &str| json!({"id":id,"stance":stance,"evidence":evidence});
+        let mut defence = json!({"findings":[],"positions":[
+            position("kept","defend","The guard was removed at src/auth.rs:12"),
+            position("struck","concede","Agreed, unreachable"),
+            position("argued","defend","See `src/api.rs:40-44`, callers rely on it"),
+            position("real","concede","Confirmed"),
+            position("noise","defend","Bounded by src/cache.rs:8"),
+            position("unsure","defend","Locked at src/queue.rs:91")]});
+        defend(&mut defence, &data).unwrap();
+        let outcome = |out: &V, id: &str| {
+            out["outcomes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["id"] == id)
+                .unwrap()["outcome"]
+                .clone()
+        };
+        assert_eq!(outcome(&defence, "struck"), "strike");
+        assert_eq!(outcome(&defence, "real"), "accepted");
+        assert_eq!(outcome(&defence, "kept"), "open");
+        let mut job = data.clone();
+        job["outcomes"] = defence["outcomes"].clone();
+        let ruling = |id: &str, verdict: &str| json!({"id":id,"verdict":verdict,"evidence":"Checked the cited lines"});
+        let mut verdict = json!({"findings":[],"verdicts":[],"rulings":[
+            ruling("kept","accept"),ruling("argued","maintain"),
+            ruling("noise","accept"),ruling("unsure","maintain")]});
+        rule(&mut verdict, &job).unwrap();
+        assert_eq!(outcome(&verdict, "kept"), "restore");
+        assert_eq!(outcome(&verdict, "struck"), "strike");
+        assert_eq!(outcome(&verdict, "argued"), "open");
+        assert_eq!(outcome(&verdict, "real"), "accepted");
+        assert_eq!(outcome(&verdict, "noise"), "rejected");
+        assert_eq!(outcome(&verdict, "unsure"), "open");
+        let argued = verdict["outcomes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == "argued")
+            .unwrap();
+        assert_eq!(argued["resolved"], false);
+        assert_eq!(argued["reviewer"]["stance"], "defend");
+        assert_eq!(argued["auditor"]["verdict"], "maintain");
+        // Every defence needs exactly one ruling, and nothing else.
+        let mut missing = verdict.clone();
+        missing["rulings"].as_array_mut().unwrap().pop();
+        assert!(rule(&mut missing, &job).is_err());
+        let mut extra = verdict.clone();
+        extra["rulings"]
+            .as_array_mut()
+            .unwrap()
+            .push(ruling("struck", "accept"));
+        assert!(rule(&mut extra, &job).is_err());
+    }
+
+    #[test]
+    fn a_defence_needs_a_citation_and_covers_every_dispute_once() {
+        let data = disputed();
+        let ids = ["kept", "struck", "argued", "real", "noise", "unsure"];
+        let concede = |id: &str| json!({"id":id,"stance":"concede","evidence":"Agreed"});
+        let mut all = json!({"findings":[],"positions":ids.map(concede)});
+        defend(&mut all, &data).unwrap();
+        assert!(
+            all["outcomes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["resolved"] == true)
+        );
+        let mut vague = all.clone();
+        vague["positions"][0] =
+            json!({"id":"kept","stance":"defend","evidence":"It is still a bug"});
+        assert!(defend(&mut vague, &data).is_err());
+        let mut short = all.clone();
+        short["positions"].as_array_mut().unwrap().pop();
+        assert!(defend(&mut short, &data).is_err());
+        let mut twice = all.clone();
+        twice["positions"][1] = concede("kept");
+        assert!(defend(&mut twice, &data).is_err());
+        assert!(cited("Read at src/a.rs:12."));
+        assert!(!cited("see path:line or https://example.com:443 at 12:30"));
+    }
+
+    #[test]
+    fn new_lenses_declare_their_structured_fields() {
+        for (lens, key) in [
+            ("defence", "positions"),
+            ("verdict", "rulings"),
+            ("recheck", "annotations"),
+        ] {
+            let mut shape = json!({"required":[],"properties":{"findings":{"items":{"required":[],"properties":{}}}}});
+            schema(&mut shape, &json!({"lens":lens}));
+            assert!(
+                shape["required"].as_array().unwrap().contains(&json!(key)),
+                "{lens}"
+            );
+        }
     }
 }

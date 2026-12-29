@@ -25,10 +25,14 @@ replay into a live draft. Provider and effort come from the profile.
 Report the proposal ID and stop for approval in Collie. Use
 `collie-hq workflow proposal` with the id after approval, then inspect or
 wait with the resulting run id. Check `collie-hq workflow review_report`
-with the run id for coverage, disputed findings and draft blockers.
-Separate unverified ledger entries from established regressions. Report
-missing checks and open corrections. A changed claim has not been rechecked.
-Keep page observations local. Editing a Quick finding's text, tier or
+with the run id for coverage gaps, open disputes and draft blockers.
+The reviewer and auditor align disputed findings themselves. Report
+agreed outcomes as settled and only open disputes, with both positions,
+as needing the user. Worker coverage notes and unavailable optional
+steps never make a review incomplete. Mention them without calling them
+gaps. Separate unverified ledger entries from established regressions.
+Report open overview claims. A claim marked not rechecked has had no
+second check. Keep page observations local. Editing a Quick finding's text, tier or
 evidence makes its audit stale. Restore the audited content, exclude the
 finding or propose a new review before including it in a draft.
 A request to prepare a draft leaves posting to the user in Collie.

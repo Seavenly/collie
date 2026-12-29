@@ -76,6 +76,14 @@ pub(super) fn summary(run: &V) -> V {
             _ => missing += 1,
         }
     }
+    // Workers often repeat the same caveat. Keep the first occurrence.
+    let mut seen = std::collections::BTreeSet::new();
+    gaps.retain(|g| {
+        seen.insert(
+            g.as_str()
+                .map_or_else(|| g.to_string(), |s| s.trim().to_lowercase()),
+        )
+    });
     json!({"id":run["id"],"profile":run["profile"],"calls":calls,"input":input,"output":output,"unknown":missing,
         "seconds":run["finished"].as_i64().unwrap_or_default().saturating_sub(run["started"].as_i64().unwrap_or_default()).max(0),
         "state":run["state"],"gaps":gaps,"stale":run["stale"]})
@@ -137,13 +145,22 @@ fn assessment(run: &V) -> Result<V> {
     let page = &view["page_check"];
     let notes = page["annotations"].as_array().into_iter().flatten();
     let count = |state: &str| notes.clone().filter(|n| n["state"] == state).count();
+    // A rechecked claim keeps the explainer's response for comparison.
+    let responded = |state: &str| {
+        notes
+            .clone()
+            .filter(|n| n["state"] == state || n["response"] == state)
+            .count()
+    };
     result["assessment"] = json!({
         "posture":view["posture"],"audit":view["audit_status"],
         "draft_total":view["draft_total"],"draft_blockers":view["draft_blockers"],
         "candidates":view["candidate_total"],"traced":view["entries"].as_array().map(Vec::len),
         "unverified":view["entries"].as_array().into_iter().flatten().filter(|e|e["status"]=="unverified").count(),
         "page_status":view["page_status"],"missing":page["missing"],"open":count("open"),
-        "changed":count("changed"),"kept":count("kept"),
+        "changed":responded("changed"),"kept":responded("kept"),
+        "aligned":count("aligned"),"reverted":count("reverted"),
+        "disputes_aligned":view["alignment"]["agreed"],"disputes_open":view["alignment"]["open"],
         "page_observations":page["findings"].as_array().map_or(0,Vec::len),
         "disputes":view["votes"]["contested"]
     });

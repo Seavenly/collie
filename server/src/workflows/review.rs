@@ -10,6 +10,41 @@ pub(super) mod structure;
 pub(super) use options::{configure, roles};
 pub(super) use report::{handle, publish, rendered};
 
+/// A native Flock Review, as opposed to an ordinary Quick or Full program.
+pub(super) fn native(run: &V) -> bool {
+    matches!(run["program"].as_str(), Some("quick" | "full")) && run["input"]["review"].is_object()
+}
+
+/// Core steps establish the findings: the reviewers, the critic, Full's
+/// adversarial verifier and the audit. Every other step explains, checks or
+/// aligns them, so its failure is reported without making the review partial.
+pub(super) fn core(step: &V) -> bool {
+    match step["role"].as_str() {
+        Some("reviewer") => step["lens"] != "defence",
+        Some("critic") => true,
+        Some("verifier" | "auditor") => step["lens"].is_null(),
+        _ => false,
+    }
+}
+
+/// Snapshot gaps and failed core steps make a native review incomplete.
+/// Worker-reported gaps and optional steps never do.
+pub(super) fn partial(run: &V) -> bool {
+    run["snapshot"]["gaps"]
+        .as_array()
+        .is_some_and(|g| !g.is_empty())
+        || run["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|s| core(s) && s["state"] != "complete")
+}
+
+/// Derive the stored posture from the same projection as the report.
+pub(super) fn posture(run: &V) -> V {
+    report::project(run)["posture"].clone()
+}
+
 /// Only the two exported files belong to this store. Task reports have
 /// their own lifetime, and unrelated files in a run folder are never swept.
 pub(super) fn prune(root: &Path, c: &Connection) -> Result<()> {
@@ -404,6 +439,43 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_evidence_gaps_and_core_failures_make_a_review_incomplete() {
+        let step = |role: &str, lens: V, state: &str| json!({"role":role,"lens":lens,"state":state,"output":{"gaps":["Could not run the tests"]}});
+        let run = |steps: Vec<V>, gaps: V| json!({"snapshot":{"gaps":gaps},"steps":steps});
+        let reviewed = vec![
+            step("reviewer", V::Null, "complete"),
+            step("auditor", V::Null, "complete"),
+        ];
+        // Worker gaps alone never make a review partial.
+        assert!(!partial(&run(reviewed.clone(), json!([]))));
+        for (role, lens) in [
+            ("explainer", json!("walkthrough")),
+            ("explainer", json!("ledger")),
+            ("explainer", json!("correction")),
+            ("verifier", json!("overview")),
+            ("verifier", json!("recheck")),
+            ("reviewer", json!("defence")),
+            ("auditor", json!("verdict")),
+        ] {
+            let mut steps = reviewed.clone();
+            steps.push(step(role, lens.clone(), "failed"));
+            assert!(!partial(&run(steps, json!([]))), "{role} {lens}");
+        }
+        for (role, lens) in [
+            ("reviewer", V::Null),
+            ("reviewer", json!("security")),
+            ("critic", V::Null),
+            ("verifier", V::Null),
+            ("auditor", V::Null),
+        ] {
+            let mut steps = reviewed.clone();
+            steps.push(step(role, lens.clone(), "failed"));
+            assert!(partial(&run(steps, json!([]))), "{role} {lens}");
+        }
+        assert!(partial(&run(reviewed, json!(["CI incomplete"]))));
+    }
+
     #[test]
     fn delivery_uses_one_spelling_of_the_pr_number() {
         assert!(coordinate("user/repo#07").is_err());

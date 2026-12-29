@@ -100,6 +100,21 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             body = body.child(label(counts.join(" · ")).wrap());
         }
     }
+    let agreed = v["alignment"]["agreed"].as_u64().unwrap_or_default();
+    let unresolved = v["alignment"]["open"].as_u64().unwrap_or_default();
+    if agreed + unresolved > 0 {
+        let mut text = format!(
+            "{agreed} {} aligned by the reviewer and auditor",
+            if agreed == 1 { "dispute" } else { "disputes" }
+        );
+        if unresolved > 0 {
+            text.push_str(&format!(" · {unresolved} need your decision"));
+        }
+        body = body.child(label(text).key("flock-alignment").wrap());
+    }
+    if let Some(text) = overview_states(&v["page_check"]) {
+        body = body.child(label(text).key("flock-overview-check").wrap());
+    }
     let mut bar = buttons().child(label("Draft urgency"));
     for key in ["standard", "fast", "hotfix"] {
         bar = bar.child(
@@ -122,13 +137,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             "comments"
         }
     )));
-    let gaps = v["usage"]["gaps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(V::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>();
+    let gaps = strings(&v["coverage_gaps"]);
     if let Some((first, more)) = gaps.split_first() {
         let mut gap = col()
             .key("flock-gaps")
@@ -141,6 +150,19 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         }
         body = body.child(gap);
     }
+    let optional = strings(&v["optional_failures"]);
+    if !optional.is_empty() {
+        let mut steps = col()
+            .key("flock-optional")
+            .w_full()
+            .gap(4.)
+            .child(heading("Optional steps unavailable"));
+        for line in optional {
+            steps = steps.child(label(line.to_owned()).wrap());
+        }
+        body = body.child(steps);
+    }
+    let notes = strings(&v["coverage_notes"]);
     let mut blockers = col().w_full().key("flock-blockers").gap(6.);
     for blocker in v["draft_blockers"].as_array().into_iter().flatten() {
         blockers = blockers.child(label(show(blocker)).wrap());
@@ -190,6 +212,19 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         }
         if f["audit"].is_object() {
             body = body.child(label(value(&f["audit"]["evidence"])).wrap())
+        }
+        if let Some(status) = f["dispute"]["status"].as_str() {
+            body = body.child(label(status.to_owned()).wrap());
+        }
+        for position in f["dispute"]["positions"].as_array().into_iter().flatten() {
+            body = body.child(
+                label(format!(
+                    "{} · {}",
+                    value(&position["name"]),
+                    value(&position["evidence"])
+                ))
+                .wrap(),
+            );
         }
         if f["group"] == "missed" {
             body = body.child(label("Local audit observation"));
@@ -273,10 +308,20 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         }
     }
     let coverage = v["coverage"].as_array().map_or(&[][..], Vec::as_slice);
-    if !coverage.is_empty() || gaps.len() > 1 {
+    if !coverage.is_empty() || gaps.len() > 1 || !notes.is_empty() {
         body = body.child(heading("Review coverage"));
         for gap in gaps.into_iter().skip(1) {
             body = body.child(label(gap.to_owned()).wrap());
+        }
+        if !notes.is_empty() {
+            body = body.child(
+                label(format!(
+                    "Coverage notes · reported by workers, not counted as gaps\n{}",
+                    notes.join("\n")
+                ))
+                .key("flock-coverage-notes")
+                .wrap(),
+            );
         }
         for lens in coverage {
             body = body
@@ -293,6 +338,35 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     }
     body
 }
+fn strings(v: &V) -> Vec<&str> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(V::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .collect()
+}
+
+/// Summarize how the overview check ended, claim by claim.
+fn overview_states(check: &V) -> Option<String> {
+    let notes = check["annotations"].as_array()?;
+    let count = |state: &str| notes.iter().filter(|n| n["state"] == state).count();
+    let parts = [
+        ("aligned", "aligned on recheck"),
+        ("changed", "revised, not rechecked"),
+        ("kept", "kept, not rechecked"),
+        ("reverted", "original kept"),
+        ("open", "open"),
+    ]
+    .into_iter()
+    .filter_map(|(state, name)| {
+        let n = count(state);
+        (n > 0).then(|| format!("{n} {name}"))
+    })
+    .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| format!("Overview check · {}", parts.join(" · ")))
+}
+
 fn q_is_same(f: &V, p: &Panel) -> bool {
     value(&f["body"]) == p.finding.text.trim()
 }

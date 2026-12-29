@@ -890,8 +890,9 @@ collie-build-safe python3 scripts/test-hq-sessions.py "$client"
 ```
 
 The Review fixture uses disposable Git commits and fake providers. It
-checks diverged history, literal replays, invalid corrections, edited
-Quick findings, failed task publication and comparison on retained evidence.
+checks diverged history, literal replays, invalid and reverted
+corrections, overview rechecks, dispute alignment, edited Quick findings,
+failed task publication and comparison on retained evidence.
 The defect, repaired and clean controls check the output of deterministic
 workers. To compare verdicts and counts with the Claude renderer too, set
 `FLOCK_REVIEW_REFERENCE` to the absolute path of a trusted local

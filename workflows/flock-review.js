@@ -92,6 +92,43 @@ if (plan.full) {
 }
 if (audited) audited.audit_status = "applied";
 else audited = unchecked(assessed, plan.audit ? "failed" : "disabled");
+// The reviewer and auditor align disputed findings themselves. The server
+// derives each outcome. Only a disagreement neither concedes reaches the user.
+if (audited.audit_status === "applied" && (audited.contested.length || audited.missed.length)) {
+  ctx.phase("Align disputed findings");
+  const disputes = {contested: audited.contested, missed: audited.missed};
+  const [defence] = ctx.parallel([{
+    role: "reviewer", lens: "defence",
+    task: "An independent auditor disputes these findings. contested lists review findings the auditor voted to strike, with its evidence in audit. missed lists findings the auditor raised that the review did not report. Give exactly one position for every id in both lists. Concede when the auditor is right: the contested finding should be struck, or the missed finding is a real defect. Otherwise defend: keep the contested finding or reject the missed one with new concrete evidence citing path:line that answers the auditor's evidence. Do not repeat the original argument. Return no findings or verdicts.",
+    data: disputes
+  }]);
+  let aligned = defence;
+  if (defence?.outcomes.some(o => o.reviewer.stance === "defend")) {
+    const [ruling] = ctx.parallel([{
+      role: "auditor", lens: "verdict",
+      task: "The reviewer answered your disputes in outcomes. Give exactly one ruling for every outcome whose reviewer stance is defend. Accept when the defence holds against the code: the contested finding is restored or the missed finding is withdrawn. Maintain your position only with concrete evidence citing path:line that the defence does not answer. Return no findings or verdicts.",
+      data: {...disputes, outcomes: defence.outcomes}
+    }]);
+    aligned = ruling ?? defence;
+  }
+  if (aligned) {
+    const outcomes = new Map(aligned.outcomes.map(o => [o.id, o]));
+    const record = o => ({outcome: o.outcome, resolved: o.resolved, reviewer: o.reviewer, auditor: o.auditor});
+    for (const f of audited.contested) {
+      const o = outcomes.get(f.id);
+      f.alignment = record(o);
+      if (o.resolved) Object.assign(f, {resolution: o.outcome, resolved_by: "agents"});
+    }
+    const missed = [];
+    for (const f of audited.missed) {
+      const o = outcomes.get(f.id);
+      f.alignment = record(o);
+      if (o.outcome === "accepted") audited.findings.push({...f, origin: "audit"});
+      else missed.push(f);
+    }
+    audited.missed = missed;
+  }
+}
 let pageCheck = null;
 let corrected = false;
 if (plan.check && overview) {
@@ -115,17 +152,31 @@ if (plan.check && overview) {
     if (replacement) {
       pageCheck.annotations = replacement.checked;
       delete replacement.checked;
-      for (const item of replacement.items) {
-        item.corrected = pageCheck.annotations.some(n => n.id === "item." + item.id && n.state === "changed");
-      }
       if (ledger) {
         ledger.entries = replacement.entries;
         delete ledger.summary;
-        ledger.corrected = pageCheck.annotations.some(n => n.id.startsWith("ledger.") && n.state === "changed");
       }
       delete replacement.entries;
       overview = replacement;
-      corrected = pageCheck.status === "applied" && pageCheck.annotations.some(n => n.state === "changed") &&
+      if (pageCheck.annotations.some(n => n.state === "changed" || n.state === "kept")) {
+        ctx.phase("Recheck the overview");
+        const [recheck] = ctx.parallel([{
+          role: "verifier", lens: "recheck",
+          task: "Recheck the overview claims you disputed. For every annotation whose state is changed or kept, return one annotation with the same id. A changed claim was revised after your check. A kept claim is unchanged and reason gives the explainer's evidence for keeping it. Use supported when the claim now holds against the diff and audit. Otherwise give the remaining problem with concrete path:line evidence. Set finding to the related audited id or empty. Return no findings.",
+          data: {
+            items: overview.items, takeaway: overview.summary, absences: overview.absences,
+            effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? [],
+            annotations: pageCheck.annotations, audited
+          }
+        }]);
+        if (recheck) pageCheck.annotations = recheck.checked;
+      }
+      const revised = n => n.state === "changed" || n.response === "changed";
+      for (const item of overview.items) {
+        item.corrected = pageCheck.annotations.some(n => n.id === "item." + item.id && revised(n));
+      }
+      if (ledger) ledger.corrected = pageCheck.annotations.some(n => n.id.startsWith("ledger.") && revised(n));
+      corrected = pageCheck.status === "applied" && pageCheck.annotations.some(revised) &&
         !pageCheck.annotations.some(n => n.state === "open");
     }
   }

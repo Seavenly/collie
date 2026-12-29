@@ -80,6 +80,15 @@ pub(super) fn fallback(v: &V) -> String {
     md
 }
 
+fn lines(v: &V) -> Vec<&str> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(V::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .collect()
+}
+
 fn section(md: &mut String, html: &mut String, title: &str, content: &str) -> Result<()> {
     if !content.trim().is_empty() {
         writeln!(md, "\n## {}\n\n{}", literal(title), literal(content))?;
@@ -149,7 +158,9 @@ fn overview(v: &V, md: &mut String, html: &mut String) -> Result<()> {
         } else if v["corrected"] == true {
             "Overview check · correction applied"
         } else if v["page_check"]["annotations"].as_array().is_some_and(|a| {
-            a.iter().any(|n| n["state"] == "kept") && !a.iter().any(|n| n["state"] == "open")
+            a.iter()
+                .any(|n| n["state"] == "kept" || n["response"] == "kept")
+                && !a.iter().any(|n| n["state"] == "open")
         }) {
             "Overview check · retained with reasons"
         } else if v["page_check"]["escalate"] == true {
@@ -290,13 +301,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     if let Some(title) = v["title"].as_str() {
         writeln!(md, "\n{}", literal(title))?;
     }
-    let gaps = v["usage"]["gaps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(V::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>();
+    let gaps = lines(&v["coverage_gaps"]);
     if let Some((first, more)) = gaps.split_first() {
         section(&mut md, &mut html, "Coverage gaps", first)?;
         if !more.is_empty() {
@@ -310,6 +315,12 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
             )?;
         }
     }
+    section(
+        &mut md,
+        &mut html,
+        "Optional steps unavailable",
+        &lines(&v["optional_failures"]).join("\n"),
+    )?;
     if v["stale"] == true {
         section(
             &mut md,
@@ -379,6 +390,19 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         );
         writeln!(md, "\n{decisions}")?;
         write!(html, r#"<p class="meta">{}</p>"#, esc(&decisions))?;
+        let agreed = v["alignment"]["agreed"].as_u64().unwrap_or_default();
+        let open = v["alignment"]["open"].as_u64().unwrap_or_default();
+        if agreed + open > 0 {
+            let mut aligned = format!(
+                "{agreed} {} aligned by the reviewer and auditor",
+                if agreed == 1 { "dispute" } else { "disputes" }
+            );
+            if open > 0 {
+                write!(aligned, " · {open} unresolved, with both positions shown")?;
+            }
+            writeln!(md, "\n{aligned}")?;
+            write!(html, r#"<p class="meta">{}</p>"#, esc(&aligned))?;
+        }
     }
     if let Some(themes) = v["cluster"].as_object().filter(|o| !o.is_empty()) {
         let body = themes
@@ -456,6 +480,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
             esc(&selection),
             esc(text(&f["body"]))
         )?;
+        let mut notes: Vec<(&str, String)> = vec![];
         for (name, value) in [
             ("Evidence", &f["evidence"]),
             (
@@ -466,16 +491,27 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
                 },
                 &f["audit"]["evidence"],
             ),
-            ("Resolution", &f["resolution"]),
         ] {
             if let Some(message) = value.as_str() {
-                writeln!(md, "**{name}**\n\n{}\n", literal(message))?;
-                write!(
-                    html,
-                    r#"<p class="note"><b>{name}</b> {}</p>"#,
-                    esc(message)
-                )?;
+                notes.push((name, message.to_owned()));
             }
+        }
+        if let Some(status) = f["dispute"]["status"].as_str() {
+            notes.push(("Resolution", status.to_owned()));
+        }
+        for position in f["dispute"]["positions"].as_array().into_iter().flatten() {
+            notes.push((
+                text(&position["name"]),
+                text(&position["evidence"]).to_owned(),
+            ));
+        }
+        for (name, message) in notes {
+            writeln!(md, "**{name}**\n\n{}\n", literal(&message))?;
+            write!(
+                html,
+                r#"<p class="note"><b>{name}</b> {}</p>"#,
+                esc(&message)
+            )?;
         }
         if let Some(context) = f["context"].as_str() {
             for row in context.lines() {
@@ -491,6 +527,21 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     }
     html.push_str(r#"<div id="coverage">"#);
     evidence(v, &mut md, &mut html)?;
+    let notes = lines(&v["coverage_notes"]);
+    if !notes.is_empty() {
+        let title = format!(
+            "Coverage notes ({}) · reported by workers, not counted as gaps",
+            notes.len()
+        );
+        let body = notes.join("\n");
+        writeln!(md, "\n## {}\n\n{}", literal(&title), literal(&body))?;
+        write!(
+            html,
+            "<section><details><summary>{}</summary><p>{}</p></details></section>",
+            esc(&title),
+            esc(&body)
+        )?;
+    }
     if let Some(steps) = v["coverage"].as_array().filter(|s| !s.is_empty()) {
         writeln!(md, "\n## Review coverage")?;
         html.push_str("<section><h2>Review coverage</h2>");

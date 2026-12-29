@@ -64,7 +64,11 @@ fn select(rows: &mut [V], urgency: &str, max: u64, caps: &V) -> u64 {
             V::as_u64,
         );
         let reason = if f["group"] == "missed" {
-            Some("Auditor observation")
+            Some(if f["alignment"]["outcome"] == "rejected" {
+                "Withdrawn on alignment"
+            } else {
+                "Auditor observation"
+            })
         } else if f["group"] == "contested" && f["resolution"] != "restore" {
             Some(if f["resolution"] == "strike" {
                 "Struck"
@@ -97,12 +101,7 @@ fn coverage(v: &V) -> Vec<V> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|step| {
-            matches!(
-                step["role"].as_str(),
-                Some("reviewer" | "critic" | "verifier")
-            ) && step["lens"] != "overview"
-        })
+        .filter(|step| core(step) && step["role"] != "auditor")
         .map(|step| {
             let summary = step["output"]["summary"].as_str().unwrap_or_default();
             let mut excerpt = summary.chars().take(1500).collect::<String>();
@@ -115,6 +114,80 @@ fn coverage(v: &V) -> Vec<V> {
                 "findings":step["output"]["findings"].as_array().map(Vec::len)})
         })
         .collect()
+}
+
+fn step_name(step: &V) -> String {
+    match (step["role"].as_str(), step["lens"].as_str()) {
+        (Some("explainer"), Some("ledger")) => "Behavior ledger".into(),
+        (Some("explainer"), Some("correction")) => "Overview correction".into(),
+        (Some("explainer"), _) => "Overview".into(),
+        (Some("verifier"), Some("overview")) => "Overview check".into(),
+        (Some("verifier"), Some("recheck")) => "Overview recheck".into(),
+        (Some("reviewer"), Some("defence")) => "Reviewer defence".into(),
+        (Some("auditor"), Some("verdict")) => "Auditor ruling".into(),
+        (_, Some(lens)) => lens.into(),
+        (Some(role), None) => role.into(),
+        _ => "Step".into(),
+    }
+}
+
+fn consequence(step: &V) -> &'static str {
+    match (step["role"].as_str(), step["lens"].as_str()) {
+        (Some("explainer"), Some("ledger")) => "Removed guarantees are not traced.",
+        (Some("explainer"), Some("correction")) => "Disputed overview claims stay open as written.",
+        (Some("explainer"), _) => "The walkthrough is unavailable.",
+        (Some("verifier"), Some("overview")) => "Overview claims are not checked.",
+        (Some("verifier"), Some("recheck")) => {
+            "Revised and kept overview claims are not rechecked."
+        }
+        (Some("reviewer" | "auditor"), _) => "The disputed findings stay open for your decision.",
+        _ => "",
+    }
+}
+
+fn finished(step: &V) -> bool {
+    step["state"] == "complete"
+}
+
+// Snapshot gaps and failed core steps explain an incomplete review. Worker
+// notes and optional steps stay visible without changing its state.
+fn gaps(v: &V) -> (Vec<V>, Vec<V>, Vec<V>) {
+    let steps = v["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut gaps = v["snapshot"]["gaps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut optional = vec![];
+    for step in steps.iter().filter(|s| !finished(s)) {
+        let name = step_name(step);
+        let state = step["state"].as_str().unwrap_or("unfinished");
+        if core(step) {
+            gaps.push(json!(format!("{name} {state}")));
+        } else {
+            let error = step["error"]
+                .as_str()
+                .and_then(|e| e.lines().next())
+                .map(|e| e.chars().take(160).collect::<String>())
+                .filter(|e| !e.trim().is_empty())
+                .map(|e| format!(" {e}."))
+                .unwrap_or_default();
+            optional.push(json!(
+                format!("{name} {state}.{error} {}", consequence(step))
+                    .trim_end()
+                    .to_owned()
+            ));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let notes = steps
+        .iter()
+        .flat_map(|s| s["output"]["gaps"].as_array().into_iter().flatten())
+        .filter_map(V::as_str)
+        .map(str::trim)
+        .filter(|g| !g.is_empty() && seen.insert(g.to_lowercase()))
+        .map(|g| json!(g))
+        .collect();
+    (gaps, notes, optional)
 }
 
 fn effort(overview: &V) -> Option<&str> {
@@ -156,6 +229,9 @@ pub(super) fn project(v: &V) -> V {
         .unwrap_or(20);
     let mut rows = findings(audit);
     let total = select(&mut rows, urgency, max, &options["per_tier_caps"]);
+    for f in &mut rows {
+        f["dispute"] = dispute(f);
+    }
     let mut blockers = vec![];
     if v["pin"]["replay"] == true || options["at_head"].is_string() {
         blockers.push("Replay is local only");
@@ -171,17 +247,22 @@ pub(super) fn project(v: &V) -> V {
         // The successful auditor step is immutable, even on reports edited
         // by older clients. Never learn a baseline from the editable copy.
         let original = v["steps"].as_array().and_then(|steps| {
-            steps
-                .iter()
-                .rev()
-                .find(|step| step["role"] == "auditor" && step["state"] == "complete")
+            steps.iter().rev().find(|step| {
+                step["role"] == "auditor" && step["lens"].is_null() && step["state"] == "complete"
+            })
         });
         for f in &mut rows {
             if f["group"] == "missed" {
                 continue;
             }
+            // A raised finding both agents accepted keeps its audited text.
+            let group = if f["origin"] == "audit" {
+                "missed"
+            } else {
+                f["group"].as_str().unwrap_or_default()
+            };
             let changed = original
-                .and_then(|step| step["output"][f["group"].as_str()?].as_array())
+                .and_then(|step| step["output"][group].as_array())
                 .and_then(|group| group.iter().find(|item| item["id"] == f["id"]))
                 .is_none_or(|audited| content(audited) != content(f));
             f["audit_stale"] = json!(changed);
@@ -223,12 +304,10 @@ pub(super) fn project(v: &V) -> V {
             counts[level(f)] += 1;
         }
     }
+    // Only disputes the agents could not align need the user.
     let posture = if v["state"] == "incomplete" {
         "Incomplete review"
-    } else if rows
-        .iter()
-        .any(|f| f["group"] == "missed" || f["group"] == "contested" && f["resolution"].is_null())
-    {
+    } else if rows.iter().any(unaligned) {
         "Needs adjudication"
     } else if counts[0] > 0 || counts[1] > 0 {
         "Changes requested"
@@ -283,7 +362,7 @@ pub(super) fn project(v: &V) -> V {
         "title":v["snapshot"]["title"],"census":v["snapshot"]["census"],"ci_annotations":v["snapshot"]["ci_annotations"],
         "effort":effort,"coverage":coverage,
         "votes":{"kept":tally("keep"),"strengthened":tally("strengthen"),"lowered":tally("down_tier"),
-            "contested":tally("strike"),"raised":audit["missed"].as_array().map_or(0,Vec::len)},
+            "contested":tally("strike"),"raised":rows.iter().filter(|f| f["group"] == "missed" || f["origin"] == "audit").count()},
         "audit_status":if stale_audit {json!("stale")} else {audit["audit_status"].clone()},"verified":report["verified"],"auditor":v["routes"]["auditor"],
         "reviewer":v["routes"]["reviewer"],"overview":report["overview"]["summary"],
         "ledger":report["ledger"]["summary"],"page_check":report["page_check"],"corrected":report["corrected"],
@@ -292,6 +371,17 @@ pub(super) fn project(v: &V) -> V {
         "draft_total":total,"draft_blockers":blockers,"delivery":v["review_delivery"],
         "findings_edited":v["findings_edited"]==true
     });
+    let (coverage_gaps, notes, optional) = gaps(v);
+    view["coverage_gaps"] = json!(coverage_gaps);
+    view["coverage_notes"] = json!(notes);
+    view["optional_failures"] = json!(optional);
+    let rows = view["findings"].as_array().unwrap();
+    let agreed = rows
+        .iter()
+        .filter(|f| f["alignment"]["resolved"] == true && f["resolved_by"] != "user")
+        .count();
+    let unresolved = rows.iter().filter(|f| unaligned(f)).count();
+    view["alignment"] = json!({"agreed":agreed,"open":unresolved});
     view["diff_base"] = v["snapshot"]["diff_base"].clone();
     view["candidate_total"] = v["snapshot"]["candidate_total"].clone();
     view["entries"] = report["ledger"]["entries"].clone();
@@ -321,6 +411,70 @@ pub(super) fn project(v: &V) -> V {
             .push(json!(e.to_string()));
     }
     view
+}
+
+// Who settled a disputed finding, and both agents' positions on it. The
+// report, export and native client all show this same text.
+fn dispute(f: &V) -> V {
+    let text = |v: &V| v.as_str().unwrap_or_default().to_owned();
+    let record = &f["alignment"];
+    let missed = f["group"] == "missed" || f["origin"] == "audit";
+    let status = match (f["resolution"].as_str(), f["resolved_by"].as_str()) {
+        (Some(choice @ ("restore" | "strike")), by) => Some(format!(
+            "{} · {}",
+            if choice == "restore" {
+                "Restored"
+            } else {
+                "Struck"
+            },
+            match by {
+                Some("user") => "your decision",
+                Some("agents") => "reviewer and auditor agree",
+                _ => "decided",
+            }
+        )),
+        _ => match record["outcome"].as_str() {
+            Some("accepted") => Some("Raised by the auditor · reviewer agrees".to_owned()),
+            Some("rejected") => {
+                Some("Withdrawn · reviewer and auditor agree it is not a defect".to_owned())
+            }
+            Some("open") => Some(
+                "Unresolved · reviewer and auditor disagree. Both positions are below.".to_owned(),
+            ),
+            _ => None,
+        },
+    };
+    let mut positions = vec![];
+    if record["reviewer"]["evidence"].is_string() {
+        let name = match (missed, record["reviewer"]["stance"].as_str()) {
+            (false, Some("defend")) => "Reviewer defence",
+            (false, _) => "Reviewer concedes",
+            (true, Some("defend")) => "Reviewer rejects",
+            (true, _) => "Reviewer agrees",
+        };
+        positions.push(json!({"name":name,"evidence":text(&record["reviewer"]["evidence"])}));
+    }
+    if record["auditor"]["evidence"].is_string() {
+        let name = match (missed, record["auditor"]["verdict"].as_str()) {
+            (false, Some("accept")) => "Auditor accepts the defence",
+            (true, Some("accept")) => "Auditor withdraws",
+            _ => "Auditor maintains",
+        };
+        positions.push(json!({"name":name,"evidence":text(&record["auditor"]["evidence"])}));
+    }
+    if status.is_none() && positions.is_empty() {
+        return V::Null;
+    }
+    json!({"status":status,"positions":positions})
+}
+
+/// A dispute neither agent conceded, or one that was never aligned.
+fn unaligned(f: &V) -> bool {
+    match f["group"].as_str() {
+        Some("missed") => f["alignment"]["outcome"] != "rejected",
+        Some("contested") => f["resolution"].is_null(),
+        _ => false,
+    }
 }
 
 fn edit(v: &mut V, q: &V) -> Result<()> {
@@ -394,10 +548,15 @@ fn edit(v: &mut V, q: &V) -> Result<()> {
             if field == "tier" && item["original_tier"].is_null() {
                 item["original_tier"] = item["tier"].clone();
             }
-            if item[field] != *value {
+            // The user's restore or strike overrides the agents' alignment.
+            let overrides = field == "resolution" && item["resolved_by"] != "user";
+            if item[field] != *value || overrides {
                 correction |= field != "draft";
                 item[field] = value.clone();
                 changed = true;
+            }
+            if overrides {
+                item["resolved_by"] = json!("user");
             }
         }
         if correction {
@@ -539,5 +698,150 @@ mod tests {
         assert_eq!(view["draft_blockers"], json!([]));
         assert_eq!(view["draft_total"], 1);
         assert_eq!(view["findings"].as_array().unwrap().len(), 2);
+    }
+
+    fn aligned(outcome: &str, resolved: bool) -> V {
+        json!({"outcome":outcome,"resolved":resolved,
+            "reviewer":{"stance":"defend","evidence":"Still reachable at a.rs:4"},
+            "auditor":{"verdict":if resolved {"accept"} else {"maintain"},"evidence":"Guard at a.rs:2"}})
+    }
+
+    fn disputed(contested: V, missed: V, findings: V) -> V {
+        let audited = findings
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["origin"] != "audit")
+            .cloned()
+            .collect::<Vec<_>>();
+        let report = json!({"audit_status":"applied","findings":findings,"contested":contested,"missed":missed});
+        json!({"id":"one","pin":{"head":"a".repeat(40),"comparison":"b".repeat(40)},"revision":1,
+            "state":"complete","stale":false,"target":"org/repo#3",
+            "program":"quick","input":{"review":{}},"report":report,
+            "steps":[{"state":"complete","role":"auditor","output":{"findings":audited,
+                "contested":contested,"missed":[{"id":"raised","tier":"important","path":"a","line":2,"body":"Leak"}]}}]})
+    }
+
+    #[test]
+    fn agreed_disputes_need_no_adjudication_and_only_open_ones_block_a_draft() {
+        let finding = |id: &str| json!({"id":id,"tier":"important","path":"a","line":1,"body":id});
+        let restored = json!({"id":"restored","tier":"important","path":"a","line":1,"body":"restored",
+            "resolution":"restore","resolved_by":"agents","alignment":aligned("restore",true)});
+        let struck = json!({"id":"struck","tier":"important","path":"a","line":1,"body":"struck",
+            "resolution":"strike","resolved_by":"agents","alignment":aligned("strike",true)});
+        let rejected = json!({"id":"noise","tier":"important","path":"a","line":3,"body":"noise",
+            "alignment":aligned("rejected",true)});
+        let accepted = json!({"id":"raised","tier":"important","path":"a","line":2,"body":"Leak",
+            "origin":"audit","alignment":aligned("accepted",true)});
+        let mut v = disputed(
+            json!([restored, struck]),
+            json!([rejected]),
+            json!([finding("kept"), accepted]),
+        );
+        let view = project(&v);
+        assert_eq!(view["posture"], "Changes requested");
+        assert_eq!(view["draft_blockers"], json!([]));
+        assert_eq!(view["alignment"], json!({"agreed":4,"open":0}));
+        let selected = |view: &V| {
+            view["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| f["in_draft"] == true)
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        // An accepted auditor finding keeps its audited content and joins the draft.
+        assert_eq!(selected(&view), ["kept", "raised", "restored"]);
+        let noise = view["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "noise")
+            .unwrap();
+        assert_eq!(noise["excluded"], "Withdrawn on alignment");
+        assert_eq!(view["votes"]["raised"], 2);
+        // A disagreement stays documented and is the only source of adjudication.
+        let open = json!({"id":"argued","tier":"critical","path":"a","line":1,"body":"argued",
+            "alignment":aligned("open",false)});
+        v["report"]["contested"]
+            .as_array_mut()
+            .unwrap()
+            .push(open.clone());
+        v["steps"][0]["output"]["contested"] = v["report"]["contested"].clone();
+        let view = project(&v);
+        assert_eq!(view["posture"], "Needs adjudication");
+        assert_eq!(view["alignment"]["open"], 1);
+        assert_eq!(
+            view["draft_blockers"],
+            json!(["Restore or strike disputed critical and important findings"])
+        );
+        let (md, html) = render::report(&view).unwrap();
+        for page in [&md, &html] {
+            assert!(page.contains("reviewer and auditor disagree"));
+            assert!(page.contains("Still reachable at a.rs:4") && page.contains("Guard at a.rs:2"));
+            assert!(page.contains("reviewer and auditor agree"));
+        }
+        // The user's decision settles the disagreement and overrides the agents.
+        edit(
+            &mut v,
+            &json!({"revision":1,"finding":"argued","resolution":"strike"}),
+        )
+        .unwrap();
+        edit(
+            &mut v,
+            &json!({"revision":1,"finding":"restored","resolution":"strike"}),
+        )
+        .unwrap();
+        let view = project(&v);
+        assert_eq!(view["posture"], "Changes requested");
+        assert_eq!(view["draft_blockers"], json!([]));
+        assert_eq!(selected(&view), ["kept", "raised"]);
+        let contested = &v["report"]["contested"];
+        assert_eq!(contested[0]["resolved_by"], "user");
+        assert_eq!(contested[2]["resolved_by"], "user");
+        // Confirming an agreed outcome records the user's decision.
+        edit(
+            &mut v,
+            &json!({"revision":1,"finding":"struck","resolution":"strike"}),
+        )
+        .unwrap();
+        assert_eq!(v["report"]["contested"][1]["resolved_by"], "user");
+    }
+
+    #[test]
+    fn worker_gaps_and_optional_failures_are_notes_not_coverage_gaps() {
+        let mut v = disputed(json!([]), json!([]), json!([]));
+        v["report"]["findings"] =
+            json!([{"id":"hot","tier":"critical","body":"Fix","path":"a","line":1}]);
+        v["steps"] = json!([
+            {"state":"complete","role":"reviewer","output":{"summary":"Done","gaps":["Tests not run"," tests not run "],"findings":[]}},
+            {"state":"complete","role":"auditor","output":{"findings":[{"id":"hot","tier":"critical","body":"Fix","path":"a","line":1}],"gaps":["No CI logs"]}},
+            {"state":"failed","role":"explainer","lens":"correction","error":"Correction changed overview IDs\nmore"},
+            {"state":"failed","role":"auditor","lens":"verdict","error":"Missing rulings"}]);
+        let view = project(&v);
+        assert_eq!(view["coverage_gaps"], json!([]));
+        assert_eq!(
+            view["coverage_notes"],
+            json!(["Tests not run", "No CI logs"])
+        );
+        let optional = view["optional_failures"].to_string();
+        assert!(optional.contains("Overview correction failed. Correction changed overview IDs."));
+        assert!(optional.contains("Auditor ruling failed"));
+        assert!(!optional.contains("more"));
+        assert_eq!(view["posture"], "Changes requested");
+        let (md, html) = render::report(&view).unwrap();
+        for page in [&md, &html] {
+            assert!(page.contains("Optional steps unavailable"));
+            assert!(page.contains("Coverage notes (2)"));
+            assert!(!page.contains("Coverage gaps"));
+        }
+        v["steps"][0]["state"] = json!("failed");
+        v["snapshot"] = json!({"gaps":["CI incomplete"]});
+        let view = project(&v);
+        assert_eq!(
+            view["coverage_gaps"],
+            json!(["CI incomplete", "reviewer failed"])
+        );
     }
 }

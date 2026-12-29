@@ -143,16 +143,19 @@ comparison and local report. Both depths have gaps against the original.
   selectable lenses, comment caps, urgency and audit options.
 - Keep the low-call Quick path available. Add the original independent
   removed-behavior ledger and orientation where applicable at either
-  depth, overview check and bounded correction. Show actual estimated
-  calls before launch. Keep raw findings, exclusions, verified issues,
-  disputes, audit misses, escalation and coverage by lens.
+  depth, overview check, bounded correction and one recheck. Show the
+  maximum calls before launch. Keep raw findings, exclusions, verified
+  issues, disputes, audit misses, escalation and coverage by lens. Let the
+  reviewer and auditor align disputed findings and record both positions
+  for any they cannot settle. Only missing evidence or a failed core
+  step makes a review incomplete. Worker caveats stay coverage notes.
 - Derive Markdown, HTML and the native report from one editable finding
   set. Preserve legacy and current page behavior, report links and
   links to pinned lines. Re-render after a correction. Keep private
   evidence separate from author-facing comments. A failed renderer
   still leaves readable findings and blocks draft creation.
 - Make the GitHub pending draft an explicit action. Apply urgency and
-  comment limits to draft selection only. Resolve serious disputes,
+  comment limits to draft selection only. Resolve serious open disputes,
   verify an independent Quick audit, recheck head, anchor validity and
   existing pending reviews. Move unanchored text into the body. Never
   overwrite a pending draft, post a replay or submit a review automatically.

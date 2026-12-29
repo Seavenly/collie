@@ -256,15 +256,22 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                                 .push(json!(format!("Review locations absent from audit. Check the original steps for exclusions or moved findings: {}",missing.join(", "))));
                         }
                     }
-                    let gaps = v["snapshot"]["gaps"]
-                        .as_array()
-                        .is_some_and(|g| !g.is_empty())
-                        || v["steps"].as_array().unwrap().iter().any(|s| {
-                            s["state"] != "complete"
-                                || s["output"]["gaps"]
-                                    .as_array()
-                                    .is_some_and(|a| !a.is_empty())
-                        });
+                    // A native review reports worker gaps and optional steps
+                    // as coverage notes. Other programs keep their contract.
+                    let native = review::native(v);
+                    let gaps = if native {
+                        review::partial(v)
+                    } else {
+                        v["snapshot"]["gaps"]
+                            .as_array()
+                            .is_some_and(|g| !g.is_empty())
+                            || v["steps"].as_array().unwrap().iter().any(|s| {
+                                s["state"] != "complete"
+                                    || s["output"]["gaps"]
+                                        .as_array()
+                                        .is_some_and(|a| !a.is_empty())
+                            })
+                    };
                     let mut report = report;
                     if (!fresh || gaps) && matches!(v["program"].as_str(), Some("quick" | "full")) {
                         let audit = if v["program"] == "full" {
@@ -281,14 +288,26 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                     } else {
                         "incomplete"
                     });
+                    if native && v["report"].is_object() {
+                        let posture = review::posture(v);
+                        let audit = if v["program"] == "full" {
+                            &mut v["report"]["audited"]
+                        } else {
+                            &mut v["report"]
+                        };
+                        if audit.is_object() {
+                            audit["posture"] = posture;
+                        }
+                    }
                 }
                 Err(e) => {
                     v["error"] = json!(format!("{e:#}"));
+                    let native = review::native(v);
                     v["state"] = json!(if v["steps"]
                         .as_array()
                         .unwrap()
                         .iter()
-                        .any(|s| s["state"] == "complete")
+                        .any(|s| s["state"] == "complete" && (!native || review::core(s)))
                     {
                         "incomplete"
                     } else {

@@ -73,23 +73,27 @@ fn resolved(q: &V) -> Result<V> {
 fn counts(plan: &V) -> BTreeMap<&'static str, u64> {
     let full = plan["full"] == true;
     let check = plan["check"] == true;
+    let audit = plan["audit"] == true;
     let mut jobs = BTreeMap::new();
+    // Aligning disputed findings takes at most one reviewer defence and one
+    // auditor ruling. They run only when the audit contests or adds findings.
     jobs.insert(
         "reviewer",
         if full {
             plan["lenses"].as_array().unwrap().len() as u64
         } else {
             1
-        },
+        } + u64::from(audit),
     );
     if full {
         jobs.insert("critic", 1);
     }
-    if plan["audit"] == true {
-        jobs.insert("auditor", 1);
+    if audit {
+        jobs.insert("auditor", 2);
     }
     if check || full {
-        jobs.insert("verifier", u64::from(full) + u64::from(check));
+        // The page check and, if the correction disputes it, one recheck.
+        jobs.insert("verifier", u64::from(full) + 2 * u64::from(check));
     }
     if plan["overview"] == true {
         // One correction at most, only if the page check reports a problem.
@@ -126,7 +130,7 @@ pub(in crate::workflows) fn configure(run: &mut V, profile: &V) -> Result<()> {
     }
     ensure!(
         total <= profile["calls"].as_u64().unwrap_or_default(),
-        "Flock Review needs up to {total} calls including any page correction. Increase the limit or reduce the review scope."
+        "Flock Review needs up to {total} calls including any dispute alignment, page correction and recheck. Increase the limit or reduce the review scope."
     );
     for (provider, count) in &planned {
         ensure!(
@@ -150,9 +154,9 @@ mod tests {
     #[test]
     fn reserve_the_correction_only_when_a_page_can_be_checked() {
         for (depth, options, calls) in [
-            ("quick", json!({}), 6),
-            ("full", json!({}), 12),
-            ("quick", json!({"urgency":"hotfix"}), 2),
+            ("quick", json!({}), 9),
+            ("full", json!({}), 15),
+            ("quick", json!({"urgency":"hotfix"}), 4),
             (
                 "full",
                 json!({"lenses":["tests","design"],"no_audit":true,"page":"legacy"}),
@@ -163,6 +167,30 @@ mod tests {
             let plan = resolved(&json!({"program":depth,"input":{"review":options}})).unwrap();
             assert_eq!(counts(&plan).values().sum::<u64>(), calls);
         }
+    }
+
+    #[test]
+    fn reserve_alignment_with_the_audit_and_a_recheck_with_the_page_check() {
+        let plan = |depth: &str, options: V| {
+            counts(&resolved(&json!({"program":depth,"input":{"review":options}})).unwrap())
+        };
+        let quick = plan("quick", json!({}));
+        assert_eq!(
+            (quick["reviewer"], quick["auditor"], quick["verifier"]),
+            (2, 2, 2)
+        );
+        let full = plan("full", json!({}));
+        assert_eq!(
+            (full["reviewer"], full["auditor"], full["verifier"]),
+            (6, 2, 3)
+        );
+        let unaudited = plan("quick", json!({"no_audit":true}));
+        assert_eq!(unaudited["reviewer"], 1);
+        assert!(!unaudited.contains_key("auditor"));
+        let unchecked = plan("full", json!({"no_page_check":true}));
+        assert_eq!(unchecked["verifier"], 1);
+        // Every default fits the default 32-call profile limit.
+        assert!(full.values().sum::<u64>() <= 32);
     }
 
     #[test]

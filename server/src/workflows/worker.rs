@@ -63,7 +63,11 @@ fn normalize(mut out: V, job: &V, program: &V, shape: &V) -> Result<V> {
             )
         }
     }
-    if job["role"] != "auditor" || !(program == "quick" || program == "full") {
+    // A ruling on a defended dispute is not a fresh audit of the findings.
+    if job["role"] != "auditor"
+        || job["lens"] == "verdict"
+        || !(program == "quick" || program == "full")
+    {
         return Ok(out);
     }
     ensure!(

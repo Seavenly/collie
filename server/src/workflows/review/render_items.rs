@@ -109,19 +109,32 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             })
         }) {
             let verdict = text(&note["verdict"]);
-            let state = if note["state"] == "kept" {
+            let kept = note["state"] == "kept" || note["response"] == "kept";
+            let mut state = if kept {
                 format!(
                     "Overview check · {verdict} · kept because {}",
                     text(&note["reason"])
                 )
             } else if item["corrected"] == true {
-                format!("Revised after check · originally {verdict} · not rechecked")
+                format!("Revised after check · originally {verdict}")
+            } else if note["state"] == "reverted" {
+                "Overview check · supported · original kept after a correction changed it"
+                    .to_string()
             } else {
                 format!("Overview check · {verdict}")
             };
-            let evidence = text(&note["evidence"]);
-            writeln!(md, "\n**{}** {}", literal(&state), literal(evidence))?;
-            let class = if verdict == "supported" || item["corrected"] == true {
+            state.push_str(recheck(note));
+            let mut evidence = text(&note["evidence"]).to_owned();
+            if let Some(reply) = note["recheck"]["evidence"].as_str() {
+                write!(evidence, " · Recheck: {reply}")?;
+            }
+            writeln!(md, "\n**{}** {}", literal(&state), literal(&evidence))?;
+            let class = if note["state"] == "open" {
+                "attention"
+            } else if verdict == "supported"
+                || item["corrected"] == true
+                || note["state"] == "aligned"
+            {
                 "note"
             } else {
                 "attention"
@@ -130,7 +143,7 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
                 html,
                 r#"<p class="{class}"><b>{}</b> {}"#,
                 esc(&state),
-                esc(evidence)
+                esc(&evidence)
             )?;
             if let Some(i) = v["findings"]
                 .as_array()
@@ -232,23 +245,43 @@ fn annotation(v: &V, md: &mut String, html: &mut String, key: &str) -> Result<()
     else {
         return Ok(());
     };
-    let status = match text(&note["state"]) {
-        "kept" => format!("Kept · {}", text(&note["reason"])),
-        "changed" => "Revised after check · not rechecked".to_string(),
-        "open" => "Open".to_string(),
+    let response = if note["response"].is_string() {
+        &note["response"]
+    } else {
+        &note["state"]
+    };
+    let mut status = match (text(&note["state"]), text(response)) {
+        ("reverted", _) => "Original kept · a correction changed this supported claim".to_string(),
+        (_, "kept") => format!("Kept · {}", text(&note["reason"])),
+        (_, "changed") => "Revised after check".to_string(),
+        ("open", _) => "Open".to_string(),
         _ => return Ok(()),
     };
+    status.push_str(recheck(note));
     let class = if note["state"] == "open" {
         "attention"
     } else {
         "note"
     };
-    let detail = format!(
+    let mut detail = format!(
         "{status} · Originally {} · {}",
         text(&note["verdict"]),
         text(&note["evidence"])
     );
+    if let Some(reply) = note["recheck"]["evidence"].as_str() {
+        write!(detail, " · Recheck: {reply}")?;
+    }
     write!(html, r#"<p class="{class}">{}</p>"#, esc(&detail))?;
     writeln!(md, "\n{}", literal(&detail))?;
     Ok(())
+}
+
+// Whether the verifier rechecked a revised or retained claim, and agreed.
+fn recheck(note: &V) -> &'static str {
+    match (text(&note["state"]), note["recheck"].is_object()) {
+        ("aligned", _) => " · confirmed on recheck",
+        ("open", true) => " · still disputed on recheck",
+        ("changed" | "kept", _) => " · not rechecked",
+        _ => "",
+    }
 }

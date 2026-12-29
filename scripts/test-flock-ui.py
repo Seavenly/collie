@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
             time.sleep(.05)
         roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
                  for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
-        api("configure", name="Work", project="demo/engine", profile=dict(roles=roles, allowed=["claude", "codex"], calls=12, seconds=90, parallel=4))
+        api("configure", name="Work", project="demo/engine", profile=dict(roles=roles, allowed=["claude", "codex"], calls=16, seconds=90, parallel=4))
         ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
                   COLLIE_FLOCK_PROOF=json.dumps(dict(review="#7", checkout=str(root / "repo"))))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)

@@ -3107,14 +3107,25 @@ for a smaller review or `--since-last-review` to inspect changes since
 your last review. `--at-base SHA --at-head SHA` pins a historical
 comparison. Draft preparation stays local until you explicitly confirm
 creating a pending GitHub review. Check the report for skipped evidence
-and disputed claims. Submission stays with you.
+and open disputes. Submission stays with you.
+
+When the audit strikes or adds findings, the reviewer concedes or defends
+each one with new evidence, and the auditor rules on each defence. Agreed
+outcomes are applied and labelled. Only a disagreement neither side
+concedes needs your restore or strike, with both positions shown. You can
+override an agreed outcome the same way. Missing evidence or a failed
+reviewer, critic, Full verifier or audit makes a review incomplete. Worker
+caveats appear as coverage notes, and a failed optional step is listed
+without changing the result.
 
 The behavior ledger traces removed promises against the PR merge base or
 the explicit replay base. Repository rules come from the pinned target.
 An unverified entry includes the next check needed. A partial overview
 check lists missing claims. Revisions retain the original verdict, with
 open disputes and reasons for keeping a claim shown beside the claim.
-The correction pass does not recheck revised claims.
+A correction that changes a supported claim keeps the original. The
+verifier rechecks revised and kept claims once. A claim it still disputes
+stays open with both positions.
 
 Quick drafts require the selected text, evidence and severity to match the
 independent audit. Restore the original content, exclude the edited finding

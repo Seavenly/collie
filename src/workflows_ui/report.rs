@@ -56,7 +56,8 @@ pub(super) fn render(mut body: El, d: &Dialog, h: f32) -> El {
                         f["audit"]["evidence"]
                             .as_str()
                             .map(|reason| label(format!("Audit · {reason}")).wrap()),
-                    );
+                    )
+                    .children(alignment(f).map(|text| label(text).wrap()));
                 if let Some(context) = f["context"].as_str() {
                     let key = format!("flow-location-{group}-{index}");
                     let active = d.anchor.as_ref() == Some(&key);
@@ -89,6 +90,23 @@ pub(super) fn render(mut body: El, d: &Dialog, h: f32) -> El {
             .child(label(artifact.to_string()).wrap())
     }
     body
+}
+
+/// How the reviewer and auditor settled a disputed finding.
+fn alignment(f: &V) -> Option<String> {
+    let outcome = f["alignment"]["outcome"].as_str()?;
+    let settled = match outcome {
+        "restore" => "Restored · reviewer and auditor agree",
+        "strike" => "Struck · reviewer and auditor agree",
+        "accepted" => "Raised by the auditor · reviewer agrees",
+        "rejected" => "Withdrawn · reviewer and auditor agree",
+        _ => "Unresolved · reviewer and auditor disagree",
+    };
+    Some(if f["resolved_by"] == "user" {
+        format!("Your decision · {}", value(&f["resolution"]))
+    } else {
+        settled.to_owned()
+    })
 }
 
 pub(super) fn usage(mut body: El, v: &V, end: u64) -> El {
