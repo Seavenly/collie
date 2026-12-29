@@ -2197,6 +2197,24 @@ measures radio traffic or real-world usage. See [Android data behavior](android/
 
 ## Repeatable client measurements
 
+To investigate a desktop window drawing while inactive, run the demo with a
+temporary home. Switch focus to another app while keeping Collie visible, then
+switch back and quit the demo. The second command checks focus transitions
+without opening a window.
+
+```sh
+demo_home="$(mktemp -d)"
+HOME="$demo_home" COLLIE_DEMO=1 COLLIE_FRAME_TRACE=1 target/debug/collie 2>"$demo_home/frames.log"
+HOME="$demo_home" COLLIE_DEMO=1 COLLIE_IDLE_PROOF=1 target/debug/collie --proof "$demo_home/idle"
+```
+
+Filter stderr for `collie-frame`. Each line reports a frame attempt, focus,
+input timing availability, poll and view counts since the previous attempt,
+timings and cache counters. Repeated draws with zero changes and zero views
+can indicate an animation. A quiet window may produce no lines. Tracing is
+off by default and adds logging overhead, so measure CPU with it disabled.
+Background desktop windows use reduced motion while still processing updates.
+
 Use the same build profile, host, viewport set and background load for comparisons.
 Run from the Collie repository root with a desktop binary. The device sampler requires
 `adb` and an already running Collie app. Replace SERIAL with the test device ID.

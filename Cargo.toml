@@ -79,6 +79,10 @@ incremental = false
 [profile.dev.package.rune]
 opt-level = 1
 
+# Path tessellation lives in rune-core, outside the Rune window crate.
+[profile.dev.package.rune-core]
+opt-level = 1
+
 [profile.release]
 debug = 0
 strip = true

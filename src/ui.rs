@@ -1213,7 +1213,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El {
-    if s.command.reduce_motion() { cx.reduced_motion(true); }
+    // Background desktop windows still receive data and render changes, but
+    // repeating working indicators should not keep the display clock running.
+    let inactive = cfg!(feature = "desktop") && s.window_focused == Some(false);
+    if inactive || s.command.reduce_motion() { cx.reduced_motion(true); }
     let appearance = s.command.interface_theme();
     theme::install(appearance);
     let zoom = crate::command_ui::ui_scale::factor(s);

@@ -11,18 +11,27 @@ pub(crate) const PROVIDER_ICON_SIZE: f32 = 16.;
 pub(crate) fn provider_icon(provider: collie::hq::Provider) -> El {
     use crate::{theme, ui::color};
     use collie::hq::Provider;
-    let shape = rune::Shape::new().view_box(24., 24.);
-    let logo = match provider {
-        Provider::Claude => shape.fill_svg(
-            include_str!("../../assets/providers/claude.path"),
-            color(theme::CLAUDE_ICON),
-        ),
-        Provider::Codex => shape.fill_svg_with(
-            include_str!("../../assets/providers/openai.path"),
-            rune::FillRule::EvenOdd,
-            color(theme::CODEX_ICON),
-        ),
+    use rune::{Area, FillRule, Path};
+    use std::sync::LazyLock;
+
+    // Share only the immutable geometry. Colors follow the current window theme.
+    static CLAUDE: LazyLock<Area> = LazyLock::new(|| {
+        Area::new(
+            &Path::from_svg(include_str!("../../assets/providers/claude.path")),
+            FillRule::NonZero,
+        )
+    });
+    static CODEX: LazyLock<Area> = LazyLock::new(|| {
+        Area::new(
+            &Path::from_svg(include_str!("../../assets/providers/openai.path")),
+            FillRule::EvenOdd,
+        )
+    });
+    let (area, ink) = match provider {
+        Provider::Claude => (&*CLAUDE, theme::CLAUDE_ICON),
+        Provider::Codex => (&*CODEX, theme::CODEX_ICON),
     };
+    let logo = rune::Shape::new().view_box(24., 24.).fill_area(area, color(ink));
     rune::canvas(logo)
         .size(PROVIDER_ICON_SIZE, PROVIDER_ICON_SIZE)
         .shrink_by(0.)

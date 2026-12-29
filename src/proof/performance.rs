@@ -167,3 +167,41 @@ pub(super) fn states(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// Run the desktop view with normal motion. The CPU screenshot harness normally
+/// forces reduced motion and would miss a background animation keeping Rune awake.
+pub(super) fn idle(rt: &mut Runtime<State>) -> Result<()> {
+    step(rt);
+    for (focused, reduced) in [(true, false), (false, false), (true, false), (true, true)] {
+        rt.set_system_reduced_motion(reduced);
+        rt.window_focus(focused);
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+        ensure!(rt.state.window_focused == Some(focused));
+        let start = Instant::now();
+        let mut active = 0;
+        for _ in 0..60 {
+            active += usize::from(rt.frame(1.0 / 60.0));
+        }
+        println!(
+            "focused={focused} reduced={reduced} animated={active}/60 elapsed={:?}",
+            start.elapsed()
+        );
+        let expected = if focused && !reduced { 60 } else { 0 };
+        ensure!(active == expected, "Expected {expected} animated frames, got {active}");
+        if !focused {
+            // A status update must still reach the sidebar without a running animation.
+            let key = "task-working/block:demo";
+            ensure!(rt.find(key).is_some(), "Missing working agent");
+            for phase in ["done", "working"] {
+                rt.update(|s, _| {
+                    Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses[0].state = phase.into();
+                });
+                rt.frame(1.0 / 60.0);
+                ensure!(rt.find(key).is_some() == (phase == "working"), "Stale {phase} mark");
+            }
+        }
+    }
+    Ok(())
+}

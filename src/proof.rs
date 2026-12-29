@@ -484,7 +484,10 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         ]
         .iter()
         .any(|name| std::env::var(name).as_deref() == Ok("phone"));
-    let view: fn(&State, &mut rune::Cx<State>) -> rune::El = if folded_terminal {
+    let idle = demo && std::env::var_os("COLLIE_IDLE_PROOF").is_some();
+    let view: fn(&State, &mut rune::Cx<State>) -> rune::El = if idle {
+        ui::view
+    } else if folded_terminal {
         |s, cx| {
             cx.reduced_motion(true);
             ui::view_for_device(s, cx, true).on_paste(crate::terminal::paste_text)
@@ -531,6 +534,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     rt.set_font_smoothing(rune::FontSmoothing::Off);
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
+    if idle {
+        return performance::idle(&mut rt);
+    }
     if demo && let Ok(input) = std::env::var("COLLIE_FLOCK_PROOF") {
         return crate::workflows_ui::flock_proof(&mut rt,dir,&input);
     }

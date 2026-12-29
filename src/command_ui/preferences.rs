@@ -528,6 +528,15 @@ impl Preferences {
         latest.write(path, parent)
     }
 
+    fn encode(&self, out: impl Write) -> io::Result<()> {
+        // Stream large profiles in bounded chunks. A failed flush must abort
+        // before sync_all and the atomic replacement of the previous profile.
+        let mut out = io::BufWriter::with_capacity(64 * 1024, out);
+        serde_json::to_writer(&mut out, self)?;
+        out.write_all(b"\n")?;
+        out.flush()
+    }
+
     fn write(&self, path: &Path, parent: &Path) -> io::Result<()> {
         let temporary = parent.join(format!(".command.{}.pending", std::process::id()));
         let request = || {
@@ -546,8 +555,7 @@ impl Preferences {
             result => result?,
         };
         let result = (|| {
-            serde_json::to_writer(&mut file, self)?;
-            file.write_all(b"\n")?;
+            self.encode(&mut file)?;
             // Later settings writes also carry the saved review drafts.
             // Keep the previous profile in place if the new data cannot be flushed.
             file.sync_all()?;
@@ -566,6 +574,50 @@ mod tests {
     use super::*;
     use collie::worktree::DiffScope;
     use serde_json::json;
+
+    #[test]
+    fn settings_write_in_batches_and_propagate_flush_errors() {
+        #[derive(Default)]
+        struct Sink {
+            bytes: Vec<u8>,
+            writes: usize,
+            fail_flush: bool,
+        }
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                self.bytes.extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                if self.fail_flush {
+                    Err(io::Error::other("flush failed"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let mut prefs = Preferences {
+            sheet_key_order: (0..1500).map(|n| format!("agent-{n}")).collect(),
+            ..Preferences::default()
+        };
+        let mut expected = serde_json::to_vec(&prefs).unwrap();
+        expected.push(b'\n');
+        let mut sink = Sink::default();
+        prefs.encode(&mut sink).unwrap();
+        assert_eq!(sink.bytes, expected);
+        assert_eq!(sink.writes, 1);
+        let mut failing = Sink { fail_flush: true, ..Sink::default() };
+        assert!(prefs.encode(&mut failing).is_err());
+
+        // Profiles larger than the buffer still stream to the same on-disk format.
+        prefs.sheet_key_order.push("large".repeat(20_000));
+        let mut large = Sink::default();
+        prefs.encode(&mut large).unwrap();
+        let decoded: Preferences = serde_json::from_slice(&large.bytes).unwrap();
+        assert_eq!(decoded.sheet_key_order, prefs.sheet_key_order);
+    }
 
     #[test]
     fn update_preferences_round_trip_without_changing_old_profiles() {

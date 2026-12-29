@@ -13,6 +13,8 @@ mod updates;
 mod epic_ui;
 mod trails_ui;
 mod journal;
+#[cfg(feature = "desktop")]
+mod frame_trace;
 #[cfg(collie_webview)]
 mod local_html;
 mod notifications;
@@ -2557,7 +2559,11 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
         min_size: Some(min_size),
         ..AppSpec::new("Collie", initial_size, init, ui::view)
     };
-    let app = rune::App::new(spec)
+    #[cfg(feature = "desktop")]
+    let app = frame_trace::app(spec);
+    #[cfg(not(feature = "desktop"))]
+    let app = rune::App::new(spec);
+    let app = app
         .on_ime(terminal::ime::event)
         .on_popup_menu(ui::show_popup_menu)
         .on_modifiers(terminal::link_hover::modifiers)
