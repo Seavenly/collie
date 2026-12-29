@@ -174,15 +174,15 @@ static REPLY_ICON: rune::Icon = rune::Icon {
     body: r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M4 1.8h8q2.5 0 2.5 2.5v5q0 2.5-2.5 2.5H7L3.5 14v-2.3q-2-.4-2-2.4v-5q0-2.5 2.5-2.5ZM7.7 4 4.3 7l3.4 3V8.1q2.8-.3 4.1 1.5-.1-4.1-4.1-3.8Z"/>"#,
 };
 
-static TRAIL_PLAN_ICON: rune::Icon = rune::Icon {
-    name: "collie-trail-plan",
+static TRAIL_ICON: rune::Icon = rune::Icon {
+    name: "collie-trail",
     view: 16.0,
     body: r#"<path d="M6 3.5h5.5a2.25 2.25 0 0 1 0 4.5h-7a2.25 2.25 0 0 0 0 4.5H10" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><circle cx="3.5" cy="3.5" r="2.25" fill="currentColor"/><circle cx="12.5" cy="12.5" r="2.25" fill="currentColor"/>"#,
 };
 
-fn trail_plan_icon(size: f32) -> El {
-    rune::icon(&TRAIL_PLAN_ICON, size)
-        .color(color(Group::NeedsYou.tone()))
+fn trail_icon(size: f32, group: Group) -> El {
+    rune::icon(&TRAIL_ICON, size)
+        .color(color(group.tone()))
         .shrink_by(0.)
 }
 
@@ -475,7 +475,7 @@ pub(crate) fn plan_button(key: &str, owner: String, id: String) -> El {
     .radius(9.)
     .items_center()
     .justify_start()
-    .child(trail_plan_icon(16.))
+    .child(trail_icon(16., Group::NeedsYou))
     .child(
         text(PLAN_LABEL)
             .font(crate::ui::type_scale::section())
@@ -496,7 +496,7 @@ fn plan_cue(tab: &Tab<'_>, size: f32) -> Option<El> {
         format!("task-trail-plan/{}", tab.block.block_id),
         el().size(size + 4., size + 4.)
             .center()
-            .child(trail_plan_icon(size)),
+            .child(trail_icon(size, Group::NeedsYou)),
         PLAN_LABEL,
         PLAN_LABEL,
         move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &id),
@@ -991,18 +991,21 @@ pub(super) fn view(
             } else {
                 format!("{count} running · {title}")
             };
-            status = status
-                .child(
-                    text(match (workflows, count == 1) {
-                        (true, true) => "workflow",
-                        (true, false) => "workflows",
-                        (false, true) => "subagent",
-                        (false, false) => "subagents",
-                    })
+            let marker = if workflows {
+                let noun = if count == 1 { "Trail" } else { "Trails" };
+                let description = format!("{noun} · {line}");
+                trail_icon(pt(13.), Group::Working)
+                    .key(format!("task-trail-running/{}", tab.block.block_id))
+                    .label(&description)
+                    .help(description)
+            } else {
+                text(if count == 1 { "subagent" } else { "subagents" })
                     .key(format!("task-subagents/{}", tab.block.block_id))
                     .font(font(pt(10.5), 600.0))
-                    .color(color(Group::Working.tone())),
-                )
+                    .color(color(Group::Working.tone()))
+            };
+            status = status
+                .child(marker)
                 .child(
                     text(&line)
                         .key(format!("task-attention/{}", tab.block.block_id))
@@ -1117,6 +1120,7 @@ pub(super) fn view(
             .child(first)
             .children(show_meta.then(|| {
                 row()
+                    .key(format!("task-meta/{}", tab.block.block_id))
                     .w_full()
                     .min_w(0.0)
                     .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0 + provider_width)

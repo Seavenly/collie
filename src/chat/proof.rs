@@ -1009,6 +1009,37 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         }
     });
     for _ in 0..4 { step(&mut rt); }
+    // Freeze the activity ring for the CPU screenshot renderer.
+    rt.set_system_reduced_motion(true);
+    for (width, count) in [(390., 2), (1380., 1)] {
+        rt.update(move |s, _| {
+            let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+            agent.workflow = Some(serde_json::from_value(serde_json::json!({
+                "id":"review-demo","count":count,"title":"Full review · Checking the overview"
+            })).unwrap());
+        });
+        rt.set_viewport((width, 760.), 1.);
+        for _ in 0..6 { step(&mut rt); }
+        if rt.state.compact_layout {
+            tap(&mut rt, "mobile-sessions")?;
+            for _ in 0..6 { step(&mut rt); }
+        }
+        screenshot(&mut rt, &dir.join(format!("chat-trail-running-{width}.png")))?;
+        ensure!(rt.presented(&format!("task-trail-running/{}", target.block)).is_some(),
+            "Running trail icon missing at {width}");
+        ensure!(rt.presented(&format!("task-working/{}", target.block)).is_some(),
+            "Keep the activity indicator");
+        let key = format!("task-attention/{}", target.block);
+        let expected = format!("{count} running · Full review · Checking the overview");
+        ensure!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&key)
+            && e.text.as_deref() == Some(&expected)), "Keep the trail count and title");
+        ensure!(rt.find(&format!("task-subagents/{}", target.block)).is_none());
+        if rt.state.compact_layout {
+            rt.key(rune::Key::Escape.into());
+            step(&mut rt);
+        }
+    }
+    rt.set_system_reduced_motion(false);
     for (width, id) in [(1380., "flock-plan-demo"), (390., "proposal-demo"), (256., "flock-plan-demo")] {
         rt.update(move |s, _| {
             let agent = s
