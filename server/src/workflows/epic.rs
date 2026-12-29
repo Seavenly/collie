@@ -152,7 +152,7 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
     }
     let id = text(q, "id")?;
     if action == "epic_cancel" {
-        return scheduler::cancel(root, id);
+        return scheduler::cancel(root, id, &q["revision"]);
     }
     let lease = store::lease(root, id)?;
     let mut run = store::load(root, id)?;

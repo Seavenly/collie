@@ -474,6 +474,9 @@ exit 1
         assert len(stuck["runs"]) == 1 and not stuck["agentApproved"]
         assert run["stories"]["F-4"]["agentApproved"] and run["wave"] == ["F-3"]
         assert (home / "calls").read_text().count("F-3 codex researcher") == 1
+        # A Stop confirmation from an earlier wave cannot cancel this one.
+        api("epic_cancel", id=key, revision=run["revision"] - 1, error="changed")
+        assert wait(key)["revision"] == run["revision"]
         assert api("epic_cancel", id=key)["state"] == "cancelled"
         api("epic_resume", id=key)
         run = wait(key)
