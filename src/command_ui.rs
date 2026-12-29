@@ -21,6 +21,7 @@ use crate::{
 
 pub(crate) mod companion;
 pub(crate) mod finder;
+pub(crate) mod references;
 pub(crate) use finder::match_words;
 pub(crate) mod inspector;
 pub(crate) mod launch;
@@ -1362,6 +1363,10 @@ impl<'a> Catalog<'a> {
 
     fn all(&self) -> impl Iterator<Item = &Tab<'_>> {
         self.spaces.iter().flat_map(|(_, tabs)| tabs)
+    }
+
+    pub(crate) fn has_target(&self, target: &Target) -> bool {
+        self.tab_for_target(target).is_some()
     }
 
     fn tab_for_target(&self, target: &Target) -> Option<&Tab<'_>> {

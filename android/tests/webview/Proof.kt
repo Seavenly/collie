@@ -181,7 +181,12 @@ fun main() {
     field("shown").set(restored, true)
     check(navigate.invoke(reportHandler, reportPage, request(patch)) == true)
     check(messages.last().endsWith("data=$fragment}")) { "The bridge lost the encoded Review route" }
+    val reference = Uri.parse("collie://k7m2/trail/feature-123")
+    check(navigate.invoke(reportHandler, reportPage, request(reference)) == true)
+    check(messages.last().endsWith("data=$reference}"))
     val beforeHistory = messages.size
+    check(navigate.invoke(reportHandler, reportPage, request(reference, redirect = true)) == true)
+    check(messages.size == beforeHistory) { "Redirect followed an internal reference" }
     visitHistory.invoke(reportHandler, reportPage, patch.toString(), false)
     val historyEvents = messages.drop(beforeHistory)
     check(historyEvents.size == 2 && historyEvents[0].contains("event=reading") &&

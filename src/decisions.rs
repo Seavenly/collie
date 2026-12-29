@@ -409,6 +409,13 @@ fn origin(s: &State, q: &Question, width: f32) -> El {
 }
 
 fn open_discussion_link(s: &mut State, url: &str, tx: &mut Tx) {
+    if collie_protocol::reference::Reference::parse(url).is_some() {
+        close(s, tx);
+        if s.decisions.is_none() {
+            crate::command_ui::references::open(s, url, tx);
+        }
+        return;
+    }
     let result = collie::terminal_screen::WebLink::parse(url)
         .filter(|link| !link.is_file())
         .ok_or_else(|| "Open this link in the original session.".to_owned())
@@ -917,6 +924,21 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     if !tx.key_repeat() {
                         d.toggle(format!("{} - {}", option.label, option.text));
                     }
+                    return true;
+                }
+                if k == "y"
+                    && let Some(id) = s
+                        .decisions
+                        .as_ref()
+                        .and_then(|d| d.item.as_ref())
+                        .map(|q| q.id.clone())
+                {
+                    crate::command_ui::references::copy(
+                        s,
+                        tx,
+                        collie::server_id::server_of(&id),
+                        collie_protocol::reference::Entity::Decision(collie::server_id::local(&id)),
+                    );
                     return true;
                 }
             }

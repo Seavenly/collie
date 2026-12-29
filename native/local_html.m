@@ -486,6 +486,14 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     BOOL clicked = view == web && !localView && visible && !covered && status == HTMLReady &&
         action.navigationType == WKNavigationTypeLinkActivated &&
         action.sourceFrame.isMainFrame && isAllowedPage(view.URL) && samePage(view.URL, page);
+    if (clicked && reportID && [url.scheme isEqualToString:@"collie"] &&
+        (!action.targetFrame || action.targetFrame.isMainFrame)) {
+        NSData *link = [url.absoluteString dataUsingEncoding:NSUTF8StringEncoding];
+        pendingReviewLink = link.length <= 4096 ? link : nil;
+        decide(WKNavigationActionPolicyCancel);
+        if (wakeCollie) wakeCollie();
+        return;
+    }
     BOOL newWindow = clicked && !action.targetFrame;
     if (view != web || (!action.targetFrame.isMainFrame && !newWindow) ||
         !isAllowedPage(url) || isInteractiveReportFrame(url)) {

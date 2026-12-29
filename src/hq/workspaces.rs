@@ -13,6 +13,7 @@ use tokio::sync::watch;
 
 #[derive(Default)]
 pub(super) struct Topics {
+    pub(super) reference_host: Mutex<Option<String>>,
     pub(super) workflows: AtomicBool,
     pub(super) flock: AtomicBool,
     pub(super) trails: AtomicBool,
@@ -21,6 +22,16 @@ pub(super) struct Topics {
     engineering: Mutex<Topic>,
     epic: Mutex<Topic>,
     changed: watch::Sender<()>,
+}
+
+impl Topics {
+    pub(super) fn record_reference_host(&self, headers: &ureq::http::HeaderMap) {
+        *self.reference_host.lock().expect("reference host") = headers
+            .get(collie_protocol::HOST_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .filter(|id| collie_protocol::reference::valid_host(id))
+            .map(str::to_owned);
+    }
 }
 
 #[derive(Default)]

@@ -11,7 +11,7 @@ static NSWindow *testWindow;
 static NSString *resultPath;
 static NSUInteger attempts;
 typedef NS_ENUM(NSUInteger, Stage) {
-    FindingAnchor, FirstReviewLink, RestoredReviewLink, OpenAppendix, RepublishedAppendix,
+    TrailLink, FindingAnchor, FirstReviewLink, RestoredReviewLink, OpenAppendix, RepublishedAppendix,
     BlockForeignReport, ReboundReport, BackToFinding, OpenReportSection, OpenBrowserDetails, FindMatch,
     FindNoMatch, ReloadBrowserDetails, BackToBrowserIndex, BlockForeignSite, OpenFilePage,
     BlockSiblingFile
@@ -447,6 +447,10 @@ int main(void) {
             size_t size = collie_html_take_review_link(content, sizeof(content));
             if (size) {
                 NSString *fragment = [[NSString alloc] initWithBytes:content length:size encoding:NSUTF8StringEncoding];
+                if (stage == TrailLink && [fragment isEqualToString:@"collie://k7m2/trail/feature-123"]) {
+                    stage = FindingAnchor;
+                    return;
+                }
                 if (stage < FirstReviewLink || ![fragment isEqualToString:expected]) {
                     finish(@"Unexpected fragment from the report", NO);
                 }
@@ -472,7 +476,7 @@ int main(void) {
                     return;
                 }
             }
-            if (attempts % 6 == 0 && stage < BlockForeignReport) clickLink(stage == OpenAppendix ? 80 : 28);
+            if (attempts % 6 == 0 && stage < BlockForeignReport) clickLink(stage == TrailLink || stage == OpenAppendix ? 80 : 28);
             if (attempts % 6 == 0 && stage == OpenBrowserDetails) clickLink(28);
         }];
         [NSApp run];

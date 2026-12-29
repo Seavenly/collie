@@ -174,3 +174,35 @@ pub(crate) fn legacy_digest(value: &Value) -> Result<String> {
         Sha256::digest(legacy_json(value)?.as_bytes())
     ))
 }
+
+/// First use may race the service, a publish and an offline CLI invocation.
+/// Install a complete ID without overwriting another process's winner.
+pub(crate) fn reference_id(root: &Path) -> Result<String> {
+    use std::io::Write;
+    let file = root.join("reference-host");
+    if !file.try_exists()? {
+        let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut id = String::new();
+        while id.len() < 4 {
+            let mut byte = [0];
+            getrandom::fill(&mut byte)?;
+            if byte[0] < 252 {
+                id.push(alphabet[(byte[0] % 36) as usize] as char);
+            }
+        }
+        let mut pending = tempfile::NamedTempFile::new_in(root)?;
+        pending.write_all(id.as_bytes())?;
+        pending.as_file().sync_all()?;
+        if let Err(error) = pending.persist_noclobber(&file)
+            && error.error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(error.into());
+        }
+    }
+    let value = fs::read_to_string(file)?;
+    anyhow::ensure!(
+        collie_protocol::reference::valid_host(&value),
+        "Invalid Collie reference host"
+    );
+    Ok(value)
+}

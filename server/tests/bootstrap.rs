@@ -60,7 +60,19 @@ fn simultaneous_first_publish_without_python() -> Result<()> {
     let folder = Path::new(folder.trim());
     let id = folder.file_name().unwrap().to_str().unwrap();
     assert_eq!(id.len(), 48);
-    assert_eq!(links, HashSet::from([format!("collie://report/{id}\n")]));
+    let host = fs::read_to_string(root.join(".local/state/collie-hq/reference-host"))?;
+    assert!(collie_protocol::reference::valid_host(&host));
+    let url = format!("collie://{host}/report/{id}");
+    assert_eq!(links, HashSet::from([format!("{url}\n")]));
+    let result = publisher(root).args(["inspect", &url]).output()?;
+    ensure!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(report["data"]["id"], id);
+    assert_eq!(report["reference"], url);
     assert!(pages.contains(&fs::read_to_string(folder.join("index.html"))?));
     let state = root.join(".local/state/collie-hq");
     let path = state.join("attention.sqlite3");

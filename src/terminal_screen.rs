@@ -142,7 +142,9 @@ impl TerminalFrame {
             }
             spans.push(from..end);
             if index > 0 && cells.get(end).is_some_and(|cell| cell.text == ")") {
-                ReportLink::parse(&url)?;
+                if !url.starts_with("collie://") {
+                    return None;
+                }
                 return Some((WebLink::parse(&url)?, spans));
             }
             if row.wraps || cells[end..].iter().any(|cell| !cell.text.trim().is_empty()) {
@@ -359,11 +361,21 @@ impl<'a> SessionLink<'a> {
 }
 
 impl WebLink {
+    pub fn is_reference(&self) -> bool {
+        collie_protocol::reference::Reference::parse(&self.url).is_some()
+    }
+
     pub fn is_session(&self) -> bool {
         SessionLink::parse(&self.url).is_some()
     }
 
     pub fn parse(url: &str) -> Option<Self> {
+        if let Some(reference) = collie_protocol::reference::Reference::parse(url) {
+            return Some(Self {
+                url: url.to_owned(),
+                authority: format!("Collie · {}", reference.host),
+            });
+        }
         if SessionLink::parse(url).is_some() {
             return Some(Self { url: url.to_owned(), authority: "Collie session".into() });
         }
@@ -439,13 +451,20 @@ impl WebLink {
     /// Whether the link can open outside Collie: a web page in the browser, a file in its
     /// default app. A task report stays private to Collie.
     pub fn opens_outside(&self) -> bool {
-        self.report_id().is_none() && !self.is_current_terminal_report() && !self.is_session()
+        self.report_id().is_none()
+            && !self.is_current_terminal_report()
+            && !self.is_session()
+            && !self.is_reference()
     }
 
     /// Whether a plain click opens the link inside Collie, as it does a task report or a
     /// file. A web link needs Command, so a plain click still starts a text selection.
     pub fn opens_on_click(&self) -> bool {
-        self.report_id().is_some() || self.is_current_terminal_report() || self.is_file() || self.is_session()
+        self.report_id().is_some()
+            || self.is_current_terminal_report()
+            || self.is_file()
+            || self.is_session()
+            || self.is_reference()
     }
 
     /// Whether the link is a page on this machine: a task report, a file, or a page a
@@ -1087,7 +1106,7 @@ fn text_links<'a>(
                 {
                     &[b"/"]
                 }
-                "c" => &[b"collie://report/", b"collie://agent/", b"collie://session/"],
+                "c" => &[b"collie://"],
                 "r" => &[b"rune-rex://report/"],
                 _ => continue,
             };
@@ -1117,7 +1136,12 @@ fn text_links<'a>(
                     _ => break,
                 }
             }
-            if wraps && start + url.len() == length && ReportLink::parse(&url).is_none() && SessionLink::parse(&url).is_none() {
+            if wraps
+                && start + url.len() == length
+                && ReportLink::parse(&url).is_none()
+                && SessionLink::parse(&url).is_none()
+                && collie_protocol::reference::Reference::parse(&url).is_none()
+            {
                 offset = length;
                 return None;
             }
@@ -1431,6 +1455,25 @@ mod tests {
             assert!(WebLink::parse(&format!("{path}/extra")).is_none());
         }
         assert!(WebLink::parse("collie://session/../bad").is_none());
+    }
+
+    #[test]
+    fn host_references_are_internal_and_use_exact_text_ranges() {
+        for path in [
+            "trail/feature-123",
+            "trail/feature-123/step/a%2Fb",
+            "agent/0123456789abcdef0123456789abcdef",
+            "decision/abc123",
+            "epic/DEV-12",
+        ] {
+            let url = format!("collie://k7m2/{path}");
+            let text = format!("Look here: ({url}).");
+            let links = prose_links(&text);
+            assert_eq!(links.len(), 1);
+            let (span, link) = &links[0];
+            assert_eq!(&text[span.clone()], url);
+            assert!(link.opens_on_click() && !link.opens_outside());
+        }
     }
 
     #[test]

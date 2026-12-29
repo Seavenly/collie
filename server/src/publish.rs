@@ -75,7 +75,9 @@ pub fn report(
             .file_name()
             .and_then(|s| s.to_str())
             .context("Missing report identifier")?;
-        let link = format!("collie://report/{id}");
+        let link = collie_protocol::report_link::ReportLink::new(id, None)
+            .and_then(|link| collie_protocol::reference::Entity::Report(link).url(&host::reference_id(root).ok()?))
+            .unwrap_or_else(||format!("collie://report/{id}"));
         if url {
             println!("{link}");
         } else {

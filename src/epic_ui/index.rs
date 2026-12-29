@@ -239,6 +239,26 @@ fn card(
     let asks = driver.map_or(0, |agent| holder_questions(s, agent).count());
     crate::ui::controls::list_item(col(), emphasized, theme::PANEL)
         .key(key_for(&entry.key))
+        .on_key(|s: &mut State, event, tx| {
+            if event.mods == Default::default()
+                && matches!(&event.key,rune::Key::Text(k) if k=="y")
+                && let Some(key) = tx
+                    .focused()
+                    .and_then(|v| v.strip_prefix("epic-entry/"))
+                    .map(str::to_owned)
+                && let Some(worker) = &s.epic.worker
+            {
+                let host = worker.server().to_owned();
+                crate::command_ui::references::copy(
+                    s,
+                    tx,
+                    &host,
+                    collie_protocol::reference::Entity::Epic(&key),
+                );
+                return true;
+            }
+            false
+        })
         .w_full()
         .gap(4.0)
         .px(7.0)

@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as folder:
             start = context("startup")
             assert "request_user_input_async" in start and "AskUserQuestion" in start
             assert "MUST publish" in start and "collie-hq ask --decision" in start
+            assert "collie-hq inspect" in start
             assert "collie-hq workflow skill" in start
             for kind in ("review", "feature", "epic"):
                 assert f"trail-{kind}" in start
@@ -96,6 +97,13 @@ with tempfile.TemporaryDirectory() as folder:
             db.execute("UPDATE question_details SET value=json_set(value,'$.extension',42,'$.decision.extension',7) WHERE question=?", (q,))
             run("answer", q, "Early", fail=True)
             assert len(q) == 32, q
+            host = (home / "reference-host").read_text()
+            url = f"collie://{host}/agent/{agent}"
+            assert json.loads(run("inspect", url))["data"]["id"] == agent
+            result = json.loads(run("inspect", f"collie://{host}/decision/{q}"))
+            assert result["data"]["body"] == "When?" and url in result["related"]
+            wrong = "zzzz" if host != "zzzz" else "aaaa"
+            run("inspect", f"collie://{wrong}/agent/{agent}", fail=True)
             def post(revision, action, text, owner=agent, status=200):
                 data = json.dumps(dict(agent=owner, revision=revision, action=action, text=text)).encode()
                 req = Request(f"http://{address}/v1/questions/{q}/respond", data=data,

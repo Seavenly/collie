@@ -21,6 +21,8 @@ pub(crate) struct Routing {
     pub(crate) wake: Option<rune::Waker>,
     current: Option<(String, Target, String)>,
     recent: std::collections::VecDeque<Cached>,
+    // Only store opaque IDs. Visit already owns the reading offset and draft.
+    returns: std::collections::VecDeque<LinkReturn>,
     pending: bool,
     completion: Option<(String, Target, Instant)>,
 }
@@ -62,6 +64,94 @@ pub(super) fn retire(s: &mut State) {
     });
     // Each window is already bounded (WINDOW_ENTRIES and WINDOW_BYTES) plus one record.
     recent.truncate(3);
+}
+
+struct LinkReturn {
+    scope: String,
+    destination: String,
+    owner: String,
+}
+
+pub(crate) fn remember_link(s: &mut State, destination: &str) {
+    if !visible(s) && !archive_visible(s) {
+        return;
+    }
+    let Some(c) = s
+        .chat
+        .as_ref()
+        .filter(|c| !c.launching && c.owner != destination)
+    else {
+        return;
+    };
+    let returns = &mut s.chat_routing.returns;
+    if returns
+        .front()
+        .is_some_and(|link| link.destination != c.owner)
+    {
+        returns.clear();
+    }
+    returns.push_front(LinkReturn {
+        scope: c.scope.clone(),
+        destination: destination.to_owned(),
+        owner: c.owner.clone(),
+    });
+    returns.truncate(20);
+}
+
+pub(crate) fn return_link(s: &mut State, destination: &str, tx: &mut Tx) -> bool {
+    let Some(link) = s.chat_routing.returns.front() else {
+        return false;
+    };
+    if link.scope != s.command.chat_scope() || link.destination != destination {
+        return false;
+    }
+    let link = s.chat_routing.returns.pop_front().unwrap();
+    visit_agent(s, &link.owner, false, tx)
+}
+
+pub(crate) fn open_agent(s: &mut State, id: &str, tx: &mut Tx) -> bool {
+    visit_agent(s, id, true, tx)
+}
+
+fn visit_agent(s: &mut State, id: &str, remember: bool, tx: &mut Tx) -> bool {
+    if let Some(a) = s
+        .attention
+        .agents
+        .iter()
+        .find(|a| a.id == id && a.archived_at.is_none())
+        .cloned()
+    {
+        if !command_ui::Catalog::new(s).has_target(&a.target) {
+            return false;
+        }
+        if remember {
+            remember_link(s, id);
+        }
+        save(s, None);
+        if archive_visible(s) {
+            close_archive(s, tx);
+        }
+        s.hide_report();
+        s.show_task(&a.target, tx);
+        if agent(s).is_some_and(|current| current.id == id) && !active(s) {
+            open(s, a, false, false, tx);
+        }
+    } else if let Some(at) = s
+        .archive
+        .find_agent(id)
+        .filter(|a| !a.starting && !a.archive_cleaning)
+        .and_then(|a| a.archived_at)
+    {
+        if remember {
+            remember_link(s, id);
+        }
+        s.hide_report();
+        s.show_command(tx);
+        archived(s, id, at, tx);
+    } else {
+        return false;
+    }
+    true
 }
 
 pub(crate) fn completed(s: &mut State, id: String, target: Target) {

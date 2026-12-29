@@ -417,7 +417,21 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx, id: &str) -> bool {
         }
         Key::Text(text) if text == "y" => {
             if !tx.key_repeat() {
-                copy_request(s, tx, id);
+                let server = collie::server_id::server_of(id);
+                if s.hq_worker
+                    .as_ref()
+                    .and_then(|w| w.reference_host(server))
+                    .is_some()
+                {
+                    crate::command_ui::references::copy(
+                        s,
+                        tx,
+                        server,
+                        collie_protocol::reference::Entity::Decision(collie::server_id::local(id)),
+                    );
+                } else {
+                    copy_request(s, tx, id);
+                }
             }
             true
         }

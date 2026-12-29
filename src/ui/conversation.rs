@@ -98,11 +98,39 @@ pub(crate) fn prompt_fill() -> rune::Color {
 }
 
 fn prompt_text(caption: &str) -> El {
-    text(caption)
-        .font(font(14., 400.).lh(20.))
+    style_prompt(text(caption))
+}
+
+fn style_prompt(body: El) -> El {
+    body.font(font(14., 400.).lh(20.))
         .color(ui::readable_ink(color(theme::TEXT), prompt_fill(), 4.5))
         .wrap_anywhere()
         .selectable(true)
+}
+
+pub(crate) fn chat_prompt(card: El, caption: &str, strip: Option<El>, status: Option<El>) -> El {
+    if !caption.contains("collie://") {
+        return prompt(card, caption, strip, status);
+    }
+    let mut spans = Vec::new();
+    let mut links = Vec::new();
+    let ink = ui::readable_ink(color(theme::LINK), prompt_fill(), 4.5);
+    for (span, link) in collie::terminal_screen::prose_links(caption) {
+        if link.is_reference() || link.is_session() || link.report().is_some() {
+            spans.push(
+                rune::Span::new(span.start, span.end)
+                    .color(ink)
+                    .underline(ink),
+            );
+            links.push(rune::Link::new(span, link.url));
+        }
+    }
+    let mut body = style_prompt(rune::rich(caption, spans));
+    for link in links {
+        body = body.link(link);
+    }
+    let body = body.on_link(crate::terminal::links::open_chat);
+    prompt_surface(card.child(prompt_row(body, status)).children(strip))
 }
 
 fn prompt_body(card: El, caption: &str, strip: Option<El>, status: Option<El>) -> El {

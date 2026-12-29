@@ -250,7 +250,10 @@ fn delivery_icon(icon: ActionIcon, label: &str) -> El {
 // needs a directory component to read as a path.
 fn file_reference(cwd: &str, value: &str) -> Option<String> {
     if let Some(link) = collie::terminal_screen::WebLink::parse(value)
-        && (link.is_file() || link.is_session() || collie::report_link::ReportLink::parse(value).is_some())
+        && (link.is_file()
+            || link.is_reference()
+            || link.is_session()
+            || collie::report_link::ReportLink::parse(value).is_some())
     {
         return Some(link.url);
     }
@@ -311,14 +314,16 @@ fn message(
             None
         };
         let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
-        view.message(card, Message::Prompt {
-            text: &prompt,
-            attachments: strip,
-            status: confirmed,
-        })
+        conversation::chat_prompt(card, &prompt, strip, confirmed)
     } else {
         let mut markdown = ui::markdown::document(prompt.as_ref());
-        if !c.archive {
+        if c.archive {
+            markdown = markdown
+                .text_links((), terminal::links::reference_text)
+                .code_link(color(theme::INFO), |value| {
+                    collie_protocol::reference::Reference::parse(value).map(|_| value.to_owned())
+                });
+        } else {
             let cwd = agent.cwd.clone();
             markdown = markdown
                 .code_link(color(theme::INFO), move |value| file_reference(&cwd, value))

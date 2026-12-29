@@ -758,6 +758,7 @@ dependencies = [
 name = "collie-protocol"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "serde",
 ]
 

@@ -35,7 +35,7 @@ pub mod legacy;
 mod image_processing;
 mod polling;
 pub mod protocol;
-pub mod report_link;
+pub use collie_protocol::report_link;
 pub mod server_id;
 pub mod repos;
 pub mod review;

@@ -19,7 +19,7 @@ OTHER_PATH = f"/reports/{'3' * 48}/index.html"
 REPORT = b"""<!doctype html><title>Collie report fixture</title>
 <style>body { margin: 0; font: 18px system-ui; } a { display: block; padding: 16px; }
   main { min-height: 800px; } .spacer { height: 920px; }</style>
-<a href="#finding">Jump to the finding</a><div class="spacer"></div>
+<a href="#finding">Jump to the finding</a><a href="collie://k7m2/trail/feature-123">Open trail</a><div class="spacer"></div>
 <main id="finding"><a href="#collie-review?pr=sample%2Falpha%2342&amp;file=src%2Fpatch%20sample.rs&amp;line=7&amp;side=old">View removed line</a>
 <a href="details/build%20notes.html">Open the build appendix</a></main>
 """
@@ -54,6 +54,10 @@ class ReportServer(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
+        if self.path.startswith(REPORT_ROOT):
+            self.send_header("Content-Security-Policy",
+                "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "font-src 'self'; base-uri 'none'; form-action 'none'")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

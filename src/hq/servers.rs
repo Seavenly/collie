@@ -127,6 +127,27 @@ impl Worker {
         self.members.iter().map(|m| m.client.clone()).collect()
     }
 
+    pub fn reference_host(&self, server: &str) -> Option<String> {
+        self.member(server)
+            .ok()?
+            .client
+            .topics
+            .reference_host
+            .lock()
+            .ok()?
+            .clone()
+    }
+
+    pub fn reference_server(&self, host: &str) -> Result<&str> {
+        let mut matches = self.members.iter()
+            .filter(|m|m.client.topics.reference_host.lock().expect("reference host").as_deref()==Some(host))
+            .map(|m|m.client.server.as_str());
+        let server = matches.next().context("Connect the host named in this Collie reference.")?;
+        anyhow::ensure!(matches.next().is_none(), "Multiple servers share this Collie host ID.");
+        anyhow::ensure!(self.error_for(server).is_none(), "Reconnect this Collie host.");
+        Ok(server)
+    }
+
     pub fn primary_server(&self) -> &str {
         &self.primary
     }

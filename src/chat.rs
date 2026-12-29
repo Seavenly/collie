@@ -21,7 +21,9 @@ mod visits;
 pub(crate) use delivery::{receipt, sent};
 use index::{Panel, jump};
 pub(crate) use panels::archive_view;
-pub(crate) use visits::{Routing, Visit, archived, completed};
+pub(crate) use visits::{
+    Routing, Visit, archived, completed, open_agent, remember_link, return_link,
+};
 #[cfg(feature = "desktop")]
 pub(crate) mod proof;
 mod view;
@@ -272,6 +274,10 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
         .is_some_and(|c| c.search || c.panel != Panel::None)
     {
         index::panel(s, Panel::None, tx);
+    } else if let Some(id) = s.chat.as_ref().map(|c| c.owner.clone())
+        && visits::return_link(s, &id, tx)
+    {
+        return true;
     } else if archive {
         visits::close_archive(s, tx);
     } else {

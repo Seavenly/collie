@@ -113,6 +113,11 @@ fn items(
 
 fn link_items(mut menu: PopupMenu, link: &WebLink, preview: bool, local_files: bool) -> PopupMenu {
     menu = menu.separator();
+    if link.is_reference() {
+        return menu
+            .item(PopupItem::new("open-reference", "Open in Collie"))
+            .item(PopupItem::new("copy-link", "Copy link address"));
+    }
     if link.is_session() {
         return menu.item(PopupItem::new("find-session", "Find session"))
             .item(PopupItem::new("copy-link", "Copy link address"));
@@ -154,6 +159,12 @@ fn link_action(
     link: Option<WebLink>,
     tx: &mut Tx,
 ) -> Result<(), String> {
+    if action == Some("open-reference")
+        && let Some(link) = &link
+    {
+        crate::command_ui::references::open(s, &link.url, tx);
+        return Ok(());
+    }
     if action == Some("find-session") && let Some(link) = &link && link.is_session() {
         crate::command_ui::finder::open_session(s, &link.url, tx);
         return Ok(());
@@ -203,6 +214,9 @@ pub(super) fn open_in_collie(
     tx: &mut Tx,
 ) {
     if !super::links::current_link(s, terminal) || !can_preview(s, terminal) || !super::links::can_open_on_client(s, terminal.target(), link) {
+        return;
+    }
+    if crate::command_ui::references::open(s, &link.url, tx) {
         return;
     }
     if link.is_session() {

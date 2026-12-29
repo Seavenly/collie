@@ -29,6 +29,16 @@ pub(super) fn verify(
             .as_ref()
             .is_some_and(|w| w.supports_flock("") && w.supports_flock("mac"))
     })?;
+    let workers = rt.state.hq_worker.as_ref().context("Missing hosts")?;
+    for server in ["", "mac"] {
+        let host = workers
+            .reference_host(server)
+            .context("Missing reference host")?;
+        ensure!(
+            workers.reference_server(&host)? == server,
+            "Reference selected another host"
+        );
+    }
     tap(rt, "trail-filters")?;
     rt.update(|s, _| crate::servers::demo_named(s, "VM", "All hosts"));
     step(rt);
@@ -79,6 +89,7 @@ pub(super) fn verify(
         d.catalog["config"]["profiles"]["Work"].is_null(),
         "Primary profile leaked into the remote catalog"
     );
+    let dynamic = d.catalog["dynamic"] == true;
     screenshot(rt, &dir.join("trails-new-125.png"))?;
     visible_controls(
         rt,
@@ -86,7 +97,7 @@ pub(super) fn verify(
             "trail-device-mac",
             "flock-feature",
             "flock-epic",
-            "wf-text",
+            if dynamic { "wf-text" } else { "wf-practice" },
             "flow-preview",
         ],
     )?;

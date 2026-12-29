@@ -176,7 +176,12 @@ fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         };
         if copy {
             let (host, run) = rows[i];
-            let reference = run_reference(crate::servers::name(s, host).unwrap_or(host), run);
+            let reference = crate::command_ui::references::url(
+                s,
+                host,
+                collie_protocol::reference::Entity::Trail(&run.id, None),
+            )
+            .unwrap_or_else(|| run_reference(crate::servers::name(s, host).unwrap_or(host), run));
             crate::command_ui::navigation::copy_with_feedback(
                 s,
                 reference,

@@ -691,6 +691,14 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
     if tx.key_repeat() {
         return true;
     }
+    if key == "y"
+        && let Some(id) = row.key.strip_prefix(archive::ROW)
+        && let Some(agent) = s.archive.find_agent(id)
+    {
+        let value = super::session_ref::text(s, agent);
+        navigation::copy_with_feedback(s, value, "Copied session", "Session reference copied", tx);
+        return true;
+    }
     if key == "r" && row.key.starts_with("space/") {
         if let Some(space) = &row.space {
             rename::space(s, space, tx);
@@ -775,7 +783,7 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
             }
         }
         "X" => crate::task_cleanup_ui::open(s, &target, tx),
-        "y" if row.section == Section::Agents => super::session_ref::copy(s, &target, tx),
+        "y" => super::session_ref::copy(s, &target, tx),
         "P" if row.section == Section::Agents && row.key.starts_with("block/") => {
             order::toggle_pinned(s, &target.block, tx);
         }

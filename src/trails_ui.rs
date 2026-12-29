@@ -60,6 +60,10 @@ impl Layout {
 struct Location {
     address: Option<Address>,
     node: Option<String>,
+    #[serde(skip)]
+    locate_step: bool,
+    #[serde(skip)]
+    from_chat: bool,
     pane: Pane,
     pages: Vec<i64>,
     #[serde(default)]
@@ -298,6 +302,24 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx, host: &str, id: Option<&str>) {
         );
     }
 }
+pub(crate) fn open_reference(
+    s: &mut State,
+    tx: &mut Tx,
+    host: &str,
+    id: &str,
+    step: Option<String>,
+) {
+    let from_chat = crate::chat::visible(s) || crate::chat::archive_visible(s);
+    open(s, tx, host, Some(id));
+    s.trails.location.from_chat = from_chat;
+    if let Some(key) = step {
+        s.trails.reset_node(Some(key));
+        s.trails.location.locate_step = true;
+        s.trails.paused = true;
+        tx.focus_when_shown("trail-graph", true);
+    }
+}
+
 pub(crate) fn resume(s: &State) -> V {
     let t = &s.trails;
     json!({"host":t.scope.host(),"allHosts":t.scope == Scope::All,"location":t.location,"linear":t.linear,"history":t.history})
@@ -354,6 +376,9 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
         t.pane(Pane::Execution, tx);
     } else if !t.history.is_empty() {
         parent(t, tx);
+    } else if t.location.from_chat && t.location.pane == Pane::Execution {
+        t.location.from_chat = false;
+        return false;
     } else if t.layout.get() != Layout::Wide && t.location.pane == Pane::Execution {
         t.pane(Pane::Runs, tx);
     } else {
