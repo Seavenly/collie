@@ -108,7 +108,28 @@ pub(crate) fn prompt(record: &Value) -> Option<String> {
     {
         return None;
     }
-    Some(unwrap_pastes(&text))
+    Some(unwrap_pastes(&slash_command(&text).unwrap_or(text)))
+}
+
+/// Claude Code records a slash command as `<command-name>`, `<command-message>`
+/// and `<command-args>` tags. Show the command as it was typed.
+pub(crate) fn slash_command(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !text.starts_with("<command-") {
+        return None;
+    }
+    let tag = |name: &str| {
+        let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+        let start = text.find(&open)? + open.len();
+        let end = start + text[start..].find(&close)?;
+        Some(text[start..end].trim())
+    };
+    let name = tag("command-name").filter(|n| !n.is_empty())?;
+    let slash = if name.starts_with('/') { "" } else { "/" };
+    Some(match tag("command-args").unwrap_or_default() {
+        "" => format!("{slash}{name}"),
+        args => format!("{slash}{name} {args}"),
+    })
 }
 
 /// Claude Code wraps pasted text as `<pasted_content id="…">` … `</pasted_content id="…">`.
