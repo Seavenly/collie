@@ -709,15 +709,14 @@ fn document_link(s: &mut State, url: &str, tx: &mut Tx) {
     }
 }
 
+/// The title, toolbar and contents of a loaded file, for either frame.
 fn reader(
     chat: bool,
     zoom: &crate::ui::image_reader::Zoom,
     cache: &Cache,
     host: &str,
-    error: Option<&str>,
-    bounds: [f32; 4],
     touch: bool,
-) -> El {
+) -> (String, El, El) {
     let path = std::path::Path::new(&cache.path);
     let name = path
         .file_name()
@@ -786,28 +785,40 @@ fn reader(
             } else {
                 line(source).font(font(13., 450.).mono()).selectable(true)
             };
+            // Prose keeps Chat's reading width. Source keeps its own lines.
+            let document = col()
+                .key("rex-document")
+                .w_full()
+                .min_w(0.)
+                .padding(14.)
+                .child(document);
+            let document = if markdown {
+                document.max_w(crate::chat::COLUMN_WIDTH)
+            } else {
+                document
+            };
             area.scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(
-                col()
-                    .key("rex-document")
-                    .w_full()
-                    .min_w(0.)
-                    .padding(14.)
-                    .child(document),
-            )
+            .child(col().w_full().min_w(0.).items_center().child(document))
         }
     };
-    reader_frame(bounds, title, toolbar, content, error, close)
+    (title, toolbar, content)
 }
 
+/// A full-window reader. Its toolbar starts after the macOS window buttons,
+/// `titlebar` points from the leading edge (0 elsewhere and in full screen).
 pub(crate) fn reader_frame(
-    bounds @ [_, _, w, h]: [f32; 4], title: String, toolbar: El, content: El,
+    bounds @ [_, _, w, h]: [f32; 4], titlebar: f32, title: String, toolbar: El, content: El,
     error: Option<&str>, close: fn(&mut State, &mut Tx),
 ) -> El {
+    let toolbar = if titlebar > 0. {
+        row().w_full().items_center().child(rune::el().w(titlebar).shrink_by(0.)).child(toolbar.grow(1.).min_w(0.))
+    } else {
+        toolbar
+    };
     form_overlay("rex-overlay", bounds).child(
-        controls::dialog("rex-dialog", title, theme::PANEL)
+        controls::dialog("rex-reader", title, theme::PANEL)
             .modal_tx(true, close)
             .size(w, h)
             .radius(0.)
@@ -819,7 +830,69 @@ pub(crate) fn reader_frame(
     )
 }
 
-pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> Option<El> {
+struct Loaded<'a> {
+    dialog: &'a Dialog,
+    file: &'a File,
+    cache: &'a Cache,
+}
+
+fn loaded(s: &State) -> Option<Loaded<'_>> {
+    let dialog = s.rex_details.as_ref()?;
+    let file = dialog.file.as_ref()?;
+    let cache = s.rex_cache.as_ref().filter(|c| {
+        c.path == file.path && c.target == dialog.target && c.epoch == dialog.epoch
+    })?;
+    (file.ready && !file.save_only && file.progress.is_none())
+        .then_some(Loaded { dialog, file, cache })
+}
+
+fn host(s: &State, target: &Target) -> String {
+    crate::servers::config(s, collie::server_id::server_of(&target.session))
+        .ok()
+        .map(|c| c.host)
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "Local Rex".into())
+}
+
+/// On the Flock page a loaded file takes the middle column, as a report does,
+/// so the sidebar and side panel stay in view and usable. Other pages keep the overlay.
+fn column_file(s: &State) -> Option<Loaded<'_>> {
+    loaded(s).filter(|_| !(s.review.open || s.today.open || s.trails.open || s.epic.open))
+}
+
+/// The column shows the file while its terminal is selected. Another task's column
+/// shows that task, and the file returns with its own.
+pub(crate) fn in_column(s: &State) -> bool {
+    column_file(s).is_some_and(|f| s.snapshot.selected.as_ref() == Some(&f.dialog.target))
+}
+
+/// Whether a Rex dialog or overlay holds the window. A file in the column does not.
+pub(crate) fn modal(s: &State) -> bool {
+    s.rex_details.is_some() && column_file(s).is_none()
+}
+
+pub(crate) fn column(s: &State, touch: bool) -> Option<El> {
+    let Loaded { dialog, file, cache } = column_file(s).filter(|_| in_column(s))?;
+    let chat = crate::chat::active(s) && s.snapshot.selected.as_ref() == Some(&dialog.target);
+    let (title, toolbar, content) = reader(chat, &file.zoom, cache, &host(s, &dialog.target), touch);
+    Some(
+        col()
+            .key("rex-reader")
+            .role("dialog")
+            .label(&title)
+            .w_full()
+            .grow(1.)
+            .min_w(0.)
+            .min_h(0.)
+            .fill(color(theme::PANEL))
+            .child(toolbar)
+            .child(divider())
+            .children(dialog.error.as_deref().map(|e| line(e).color(color(theme::ERROR_TEXT))))
+            .child(content),
+    )
+}
+
+pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool, titlebar: f32) -> Option<El> {
     let dialog = s.rex_details.as_ref()?;
     let target = &dialog.target;
     let height = if touch || s.compact_layout { 44. } else { 30. };
@@ -837,29 +910,15 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
         "Terminal details"
     };
     let mut body = col().w_full().padding(16.).gap(9.);
-    let host = crate::servers::config(s, collie::server_id::server_of(&target.session))
-        .ok()
-        .map(|c| c.host)
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "Local Rex".into());
-    if let Some(file) = &dialog.file
-        && file.ready
-        && !file.save_only
-        && file.progress.is_none()
-        && let Some(cache) = s
-            .rex_cache
-            .as_ref()
-            .filter(|c| c.path == file.path && c.target == *target && c.epoch == dialog.epoch)
-    {
-        return Some(reader(
-            crate::chat::visible(s) && s.snapshot.selected.as_ref() == Some(target),
-            &file.zoom,
-            cache,
-            &host,
-            dialog.error.as_deref(),
-            bounds,
-            touch,
-        ));
+    let host = host(s, target);
+    if column_file(s).is_some() {
+        return None;
+    }
+    if let Some(Loaded { file, cache, .. }) = loaded(s) {
+        let chat = crate::chat::visible(s) && s.snapshot.selected.as_ref() == Some(target);
+        let (title, toolbar, content) = reader(chat, &file.zoom, cache, &host, touch);
+        let error = dialog.error.as_deref();
+        return Some(reader_frame(bounds, titlebar, title, toolbar, content, error, close));
     }
     body = body.child(label(host).wrap_anywhere());
     if let Some((port, suffix)) = &dialog.web.link {

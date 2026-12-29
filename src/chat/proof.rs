@@ -1504,6 +1504,27 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, "chat-image-next")?;
     wait(rt, |s| s.chat.as_ref().and_then(|c| c.image.as_ref()).is_some_and(|im| im.pixels.is_some()))?;
     screenshot(rt, &dir.join("image-viewer.png"))?;
+    // The full-window viewer starts its toolbar after the Mac window buttons.
+    let (viewport, scale) = (rt.window_viewport(), rt.window_scale());
+    rt.set_viewport((1380., 820.), 1.);
+    let inset = crate::APP_CHROME.titlebar_inset();
+    rt.set_titlebar_inset(inset);
+    for _ in 0..6 {
+        step(rt);
+    }
+    let title = rt
+        .elements()
+        .iter()
+        .find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Image ") && t.contains(" of ")))
+        .map(|e| e.rect)
+        .context("Image viewer title")?;
+    ensure!(title[0] >= inset, "The viewer title should clear the window buttons: {title:?}");
+    screenshot(rt, &dir.join("image-viewer-desktop.png"))?;
+    rt.set_titlebar_inset(0.);
+    rt.set_viewport(viewport, scale);
+    for _ in 0..6 {
+        step(rt);
+    }
     tap(rt, "chat-image-save")?;
     let (kind, options) = rt.file_dialog().context("Image destination")?;
     ensure!(kind == rune::FileDialogKind::Save
@@ -2176,7 +2197,7 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
     std::fs::remove_file(&destination)?;
     std::fs::remove_file(source)?;
     let notes = dir.join("notes.md");
-    std::fs::write(&notes, "# Release notes\n\n**File previews** open directly in Chat.\n\n- Read Markdown with formatting\n- View the entire image\n- Save a copy with `Download`")?;
+    std::fs::write(&notes, "# Release notes\n\n**File previews** open directly in Chat.\n\n- Read Markdown with formatting\n- View the entire image\n- Save a copy with `Download`\n\nA long paragraph wraps at the same reading width as Chat, so a wide window keeps each line short enough to follow from one end to the other without losing your place.")?;
     for (path, name) in [(&notes, "text"), (&dir.join("history.png"), "image")] {
         let url = path.to_str().context("Preview path")?;
         rt.update(|s, tx| terminal::links::open_chat(s, url, tx));
@@ -2184,7 +2205,7 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(rt.file_dialog().is_none() && rt.find("rex-save").is_some());
         let tree = rt.elements();
         let rect = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect);
-        let overlay = rect("rex-overlay").context("File overlay")?;
+        let overlay = rect("rex-reader").context("File reader")?;
         let viewport = rect("rex-scroll").context("File contents")?;
         ensure!(viewport[2] >= overlay[2] - 2. && viewport[3] >= overlay[3] - 64.,
             "Preview should fill the viewport below one toolbar: {viewport:?} in {overlay:?}");
@@ -2193,6 +2214,9 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
                 "Markdown heading must render without source markers");
         }
         screenshot(rt, &dir.join(format!("chat-preview-{name}.png")))?;
+        if name == "text" {
+            desktop_preview(rt, dir, url)?;
+        }
         if name == "image" {
             image_gestures(rt, dir)?;
         }
@@ -2216,6 +2240,37 @@ fn file_download(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
         "A missing file should say so: {shown}");
     screenshot(rt, &dir.join("chat-preview-missing.png"))?;
     tap(rt, "rex-close")?;
+    Ok(())
+}
+
+// On a Mac-sized window a file takes the middle column, as a report does,
+// with Chat's reading width, clear of the window buttons.
+fn desktop_preview(rt: &mut rune::Runtime<State>, dir: &Path, url: &str) -> Result<()> {
+    let (viewport, scale) = (rt.window_viewport(), rt.window_scale());
+    rt.set_viewport((1380., 820.), 1.);
+    let inset = crate::APP_CHROME.titlebar_inset();
+    rt.set_titlebar_inset(inset);
+    for _ in 0..8 {
+        step(rt);
+    }
+    let tree = rt.elements();
+    let rect = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect);
+    let reader = rect("rex-reader").context("Desktop file reader")?;
+    let document = rect("rex-document").context("Desktop document")?;
+    ensure!(reader[0] > inset && reader[0] + reader[2] < 1380. - 100.,
+        "A desktop preview should keep the sidebar and side panel in view: {reader:?}");
+    ensure!(document[2] <= crate::chat::COLUMN_WIDTH + 0.5,
+        "Markdown should keep Chat's reading width: {document:?}");
+    ensure!(rect("terminal-input").is_none() && rect("compact-composer").is_none(),
+        "The preview covers Chat, so its composer waits for it to close");
+    screenshot(rt, &dir.join("chat-preview-desktop.png"))?;
+    rt.key(rune::Key::Escape.into());
+    step(rt);
+    ensure!(rt.state.rex_details.is_none(), "Escape should close a preview in the column");
+    rt.set_titlebar_inset(0.);
+    rt.set_viewport(viewport, scale);
+    rt.update(|s, tx| terminal::links::open_chat(s, url, tx));
+    crate::proof::wait(rt, crate::rex_ui::file_loaded).context("Reopen file preview")?;
     Ok(())
 }
 

@@ -2364,7 +2364,7 @@ fn workspace_modal_open(s: &State) -> bool {
         || s.confirm_close.is_some()
         || s.retry_send.is_some()
         || s.task_cleanup.is_some()
-        || s.rex_details.is_some()
+        || crate::rex_ui::modal(s)
         || crate::chat::viewer_open(s)
         || s.archive_retention.is_some()
         || s.decisions.is_some()
@@ -2386,7 +2386,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.connection_details.open
         || crate::review_ui::drafts::open(s)
         || s.task_cleanup.is_some()
-        || s.rex_details.is_some()
+        || crate::rex_ui::modal(s)
         || s.archive_retention.is_some()
         || s.decisions.is_some()
         || s.catch_up.is_some()
@@ -2414,6 +2414,11 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     #[cfg(collie_webview)]
     if crate::local_html::key(s, event, tx) {
+        return true;
+    }
+    // A file preview in the middle column closes on Escape, as its overlay does.
+    if crate::rex_ui::in_column(s) && event.key == rune::Key::Escape && mods == Default::default() {
+        crate::rex_ui::close(s, tx);
         return true;
     }
     if palette::key(s, event, tx) {
