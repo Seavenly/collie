@@ -29,6 +29,11 @@ pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx
     if crate::ui::close_expanded_terminal_draft(s, tx) {
         return true;
     }
+    // A file preview in the middle column is the nearest page to leave.
+    if crate::rex_ui::in_column(s) {
+        crate::rex_ui::close(s, tx);
+        return true;
+    }
     if crate::command_ui::workspace_overlay_open(s)
         || crate::review_ui::drafts::open(s)
         || crate::review_ui::files::open(s)

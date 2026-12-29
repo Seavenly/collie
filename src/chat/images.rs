@@ -384,7 +384,7 @@ pub(crate) fn viewer_open(s: &State) -> bool {
         .is_some_and(|c| c.image.is_some() && (c.archive || visible(s)))
 }
 
-pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
+pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool, titlebar: f32) -> Option<El> {
     use crate::ui::{
         self,
         controls::{self, ActionIcon, icon_button},
@@ -486,6 +486,6 @@ pub(crate) fn viewer(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         )
     };
     Some(crate::rex_ui::reader_frame(
-        bounds, title, bar, content, im.error, close,
+        bounds, titlebar, title, bar, content, im.error, close,
     ))
 }

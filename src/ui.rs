@@ -736,7 +736,10 @@ fn backdrop(key: &str, bounds: [f32; 4], alpha: f32, reduced: bool) -> El {
     if reduced { scrim } else { motion::feedback(scrim) }
 }
 
-fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool, keyboard_open: bool) -> Vec<El> {
+// `titlebar` is how far the macOS window buttons reach in, for readers that fill the window.
+fn dialog_layers(
+    s: &State, bounds: [f32; 4], touch: bool, reduced: bool, keyboard_open: bool, titlebar: f32,
+) -> Vec<El> {
     const DIM: f32 = 0.54;
     let mut layers = Vec::new();
     let mut push = |dialog: Option<El>, alpha| {
@@ -761,11 +764,11 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool, keyboa
     push(terminal_close::dialog(s, bounds, touch), DIM);
     push(crate::connection_ui::dialog(s, bounds, touch), DIM);
     push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
-    push(crate::rex_ui::view(s, bounds, touch), DIM);
+    push(crate::rex_ui::view(s, bounds, touch, titlebar), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
     push(crate::chat::model_dialog(s, bounds, touch), DIM);
     push(crate::chat::archive_view(s, bounds, touch), DIM);
-    push(crate::chat::image_viewer(s, bounds, touch), DIM);
+    push(crate::chat::image_viewer(s, bounds, touch, titlebar), DIM);
     push(crate::decisions::view(s, bounds, touch), DIM);
     push(crate::chat::transfer::view(s, bounds, touch), DIM);
     push(crate::chat::markup::view(s, bounds, touch), DIM);
@@ -928,6 +931,10 @@ fn work_column(
     #[cfg(collie_webview)]
     if s.html.open() {
         return crate::local_html::view_with_toolbar(s, touch_controls, folded);
+    }
+    if let Some(reader) = crate::rex_ui::column(s, touch_controls) {
+        // The caller keys the column, so the reader keeps its own key inside it.
+        return col().w_full().grow(1.0).min_w(0.0).min_h(0.0).child(reader);
     }
     let tall_toolbar = tall_terminal_toolbar(s, short_landscape, touch_controls, height);
     let tight = tight_terminal(short_landscape, height);
@@ -1154,8 +1161,9 @@ fn terminal_workspace(
         folded,
     )
     .key("terminal-work-column");
+    // A file preview in the column covers Chat, so its composer waits until it closes.
     let touch_target = s.snapshot.selected.as_ref().filter(|_| {
-        (touch_entry || crate::chat::visible(s)) && !crate::chat::finding(s)
+        (touch_entry || crate::chat::visible(s)) && !crate::chat::finding(s) && !crate::rex_ui::in_column(s)
     });
     workspace_pane(
         col()
@@ -1433,7 +1441,11 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s, touch_controls, height))
         .children(crate::command_ui::leader::hint(s, width))
-        .children(dialog_layers(s, content_bounds, touch_controls, cx.is_reduced_motion(), keyboard_open));
+        .children(dialog_layers(
+            s, content_bounds, touch_controls, cx.is_reduced_motion(), keyboard_open,
+            // Only a reader at the window's top-left corner meets the buttons.
+            if content_bounds[0] < 1.0 && content_bounds[1] < 1.0 { cx.titlebar_inset() } else { 0.0 },
+        ));
     let view = view.children(popup_menu(s, appearance, touch_controls, content_bounds));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
