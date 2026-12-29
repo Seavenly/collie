@@ -374,7 +374,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                 )
                 .children(
                     (!disconnected && plan::active(d))
-                        .then(|| plan::footer(d, size).key("wf-approval")),
+                        .then(|| plan::footer(d, size, w < 360.).key("wf-approval")),
                 )
                 .children(
                     (!disconnected && d.editor.is_some())

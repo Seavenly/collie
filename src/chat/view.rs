@@ -526,14 +526,18 @@ fn request_card(q: &collie::hq::Question, title: &str, width: f32, touch: bool) 
             .child(text(&opt.text).truncate().min_w(0.).font(type_scale::control()).color(color(theme::TEXT)))
         })
         .collect::<Vec<_>>();
+    attention_bar("chat-request", open, options, touch)
+}
+
+fn attention_bar(key: &str, open: El, options: Vec<El>, touch: bool) -> El {
     // Touch options keep their 44-point targets inside the card.
     let height = if touch && !options.is_empty() { 52. } else { controls::target_size(touch, 40.) };
     // Desktop insets the card like the composer's field and buttons below it.
     let inset = if touch { 0. } else { 6. };
     let column = col().w_full().max_w(crate::chat::COLUMN_WIDTH).min_w(0.).px(inset);
-    row().key("chat-request-row").w_full().justify_center().pt(4.).pb(3.).child(column.child(
+    row().key(format!("{key}-row")).w_full().justify_center().pt(4.).pb(3.).child(column.child(
         row()
-            .key("chat-request-surface")
+            .key(format!("{key}-surface"))
             .w_full()
             .min_w(0.)
             .h(height)
@@ -981,12 +985,20 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     if c.archive {
         return body;
     }
-    if let Some(progress)=&a.workflow {
-        let owner=a.id.clone();
-        let id=progress.id.clone();
-        body=body.child(crate::ui::chrome_button("chat-workflow",&progress.title,false,move|s,tx|{
-            crate::workflows_ui::open_run(s,tx,&owner,&id)
-        }).h(controls::target_size(touch,32.)));
+    if let Some(progress) = &a.workflow {
+        let owner = a.id.clone();
+        let id = progress.id.clone();
+        body = body.child(if progress.is_proposal() {
+            let action = command_ui::plan_button("chat-workflow", owner, id)
+                .h_full()
+                .grow(1.);
+            attention_bar("chat-workflow", action, Vec::new(), touch)
+        } else {
+            chrome_button("chat-workflow", &progress.title, false, move |s, tx| {
+                crate::workflows_ui::open_run(s, tx, &owner, &id)
+            })
+            .h(controls::target_size(touch, 32.))
+        });
     }
     if !s.demo && c.error.is_none() && !c.generation.is_empty() && !ready(s) {
         body = body.child(ui::label("Waiting for a live connection to send").wrap());

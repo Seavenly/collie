@@ -60,7 +60,11 @@ pub struct Progress {
 }
 
 impl Progress {
+    pub fn is_proposal(&self) -> bool {
+        self.id.starts_with("proposal-") || self.id.starts_with("flock-plan-")
+    }
+
     pub fn awaiting_approval(&self) -> bool {
-        self.waiting || self.id.starts_with("proposal-") || self.id.starts_with("flock-plan-")
+        self.waiting || self.is_proposal()
     }
 }

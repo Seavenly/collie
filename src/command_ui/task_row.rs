@@ -174,6 +174,18 @@ static REPLY_ICON: rune::Icon = rune::Icon {
     body: r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M4 1.8h8q2.5 0 2.5 2.5v5q0 2.5-2.5 2.5H7L3.5 14v-2.3q-2-.4-2-2.4v-5q0-2.5 2.5-2.5ZM7.7 4 4.3 7l3.4 3V8.1q2.8-.3 4.1 1.5-.1-4.1-4.1-3.8Z"/>"#,
 };
 
+static TRAIL_PLAN_ICON: rune::Icon = rune::Icon {
+    name: "collie-trail-plan",
+    view: 16.0,
+    body: r#"<path d="M6 3.5h5.5a2.25 2.25 0 0 1 0 4.5h-7a2.25 2.25 0 0 0 0 4.5H10" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><circle cx="3.5" cy="3.5" r="2.25" fill="currentColor"/><circle cx="12.5" cy="12.5" r="2.25" fill="currentColor"/>"#,
+};
+
+fn trail_plan_icon(size: f32) -> El {
+    rune::icon(&TRAIL_PLAN_ICON, size)
+        .color(color(Group::NeedsYou.tone()))
+        .shrink_by(0.)
+}
+
 static WATCH_ICON: rune::Icon = rune::Icon {
     name: "collie-watch-eye",
     view: 24.0,
@@ -397,6 +409,16 @@ fn request_control(
     let open = move |s: &mut State, tx: &mut rune::Tx| {
         super::inspector::show_question(s, tx, &target, &id);
     };
+    attention_control(key, control, label, help, open)
+}
+
+fn attention_control(
+    key: String,
+    control: El,
+    label: &str,
+    help: &str,
+    open: impl Fn(&mut State, &mut rune::Tx) + Clone + 'static,
+) -> El {
     control
         .key(key)
         .role("button")
@@ -440,6 +462,47 @@ pub(crate) fn question_icon(size: f32) -> El {
         .shrink_by(0.0)
 }
 
+const PLAN_LABEL: &str = "Review trail plan";
+
+pub(crate) fn plan_button(key: &str, owner: String, id: String) -> El {
+    crate::ui::chrome_button(key, "", false, move |s, tx| {
+        crate::workflows_ui::open_run(s, tx, &owner, &id)
+    })
+    .label(PLAN_LABEL)
+    .min_w(0.)
+    .px(12.)
+    .gap(7.)
+    .radius(9.)
+    .items_center()
+    .justify_start()
+    .child(trail_plan_icon(16.))
+    .child(
+        text(PLAN_LABEL)
+            .font(crate::ui::type_scale::section())
+            .color(color(theme::TEXT))
+            .truncate()
+            .min_w(0.)
+            .grow(1.),
+    )
+    .child(crate::ui::label("›"))
+}
+
+fn plan_cue(tab: &Tab<'_>, size: f32) -> Option<El> {
+    let agent = tab.agent?;
+    let plan = agent.workflow.as_ref().filter(|w| w.is_proposal())?;
+    let owner = agent.id.clone();
+    let id = plan.id.clone();
+    Some(attention_control(
+        format!("task-trail-plan/{}", tab.block.block_id),
+        el().size(size + 4., size + 4.)
+            .center()
+            .child(trail_plan_icon(size)),
+        PLAN_LABEL,
+        PLAN_LABEL,
+        move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &id),
+    ))
+}
+
 fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
     let first = tab.questions.oldest_question?;
     let count = tab.questions.questions;
@@ -460,6 +523,13 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
 fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&String>) -> String {
     let status = tab.status_label();
     let mut detail = format!("{}, {status}", tab.title());
+    if tab
+        .agent
+        .and_then(|a| a.workflow.as_ref())
+        .is_some_and(|w| w.is_proposal())
+    {
+        detail.push_str(", trail plan awaiting review");
+    }
     if tab.agent.is_some_and(|a| a.deferred_restart.is_some()) {
         detail.push_str(", will restart when idle");
     }
@@ -771,6 +841,7 @@ pub(super) fn compact(
                 )
                 .children(pin_cue(s, tab, false, pt(9.0)))
                 .children(cue)
+                .children(plan_cue(tab, pt(13.)))
                 .children(shortcut.map(|number| {
                     text(number.to_string())
                         .key(format!("compact-task-number/{}", tab.block.block_id))
@@ -1032,6 +1103,7 @@ pub(super) fn view(
             .child(contents.w(0.0).grow(1.0))
             .children(pin_cue(s, tab, true, pt(10.5)))
             .children(question_cue(&target, tab, pt(14.0)))
+            .children(plan_cue(tab, pt(14.)))
             .children(pulls)
             .children(link.take())
             // Keep the restart mark on the right edge regardless of badge width.

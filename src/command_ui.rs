@@ -44,7 +44,7 @@ pub(crate) mod sidebar;
 pub(crate) mod split;
 pub(crate) mod tabs;
 mod task_row;
-pub(crate) use task_row::question_icon;
+pub(crate) use task_row::{plan_button, question_icon};
 pub(crate) mod terminal_tools;
 pub(crate) mod traffic;
 pub(crate) mod ui_scale;
@@ -1287,8 +1287,19 @@ impl<'a> Catalog<'a> {
                     (Some(Group::NeedsYou), reason)
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
-                } else if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.awaiting_approval()) {
-                    (Some(Group::NeedsYou), if agent.and_then(|a| a.workflow.as_ref()).is_some_and(|w| w.waiting) { "Trail needs you" } else { "Review trail plan" })
+                } else if let Some(workflow) = agent
+                    .and_then(|a| a.workflow.as_ref())
+                    .filter(|w| w.awaiting_approval())
+                {
+                    // The plan has its own action beside the task title.
+                    (
+                        Some(Group::NeedsYou),
+                        if workflow.is_proposal() {
+                            ""
+                        } else {
+                            "Trail needs you"
+                        },
+                    )
                 } else if agent.is_some_and(|a| a.workflow.is_some()) {
                     (Some(Group::Working), "")
                 } else if background == Some(hq::BackgroundPhase::Working) {

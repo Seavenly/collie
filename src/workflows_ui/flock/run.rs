@@ -143,7 +143,17 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     let deciding = decision::decision_title(p, false).is_some();
     let run_title = format!("{kind} · {title}");
     if !deciding {
-        body = body.child(heading(run_title.clone()).key("flock-run-title"));
+        body = body.child(
+            if feature && p.approval() {
+                text(title.to_owned())
+                    .font(crate::ui::type_scale::heading().lh(21.))
+                    .color(color(theme::TEXT))
+                    .wrap()
+            } else {
+                heading(run_title.clone())
+            }
+            .key("flock-run-title"),
+        );
     }
     let id = &v["id"];
     let revision = &v["revision"];
@@ -230,35 +240,42 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         return summary::gate(body, &v["gate"]);
     }
     if p.approval() {
+        let mut settings = col()
+            .w_full()
+            .gap(6.)
+            .padding(10.)
+            .radius(6.)
+            .fill(color(theme::FIELD));
         let execution = &v["execution"];
         if let Some(name) = execution["name"].as_str() {
-            body =
-                body.child(heading(format!("{name} · up to {} calls", execution["calls"])).wrap());
+            settings = settings
+                .child(heading(format!("{name} · up to {} calls", execution["calls"])).wrap());
         }
-        body=body.child(label(if feature{
+        settings=settings.child(label(if feature{
             "Build in a separate worktree and register a local review. Check all host commands before approving."
         }else{"Run eligible stories through Feature. Review the wave, checks and external updates before approving."}).wrap());
         if v["jira"] == true || v["jira_updates"] == true {
-            body = body.child(heading("Includes Jira updates"))
+            settings = settings.child(heading("Includes Jira updates"))
         }
         if v["unattended"] == true {
-            body = body.child(heading("Unattended · eligible stories start automatically"))
+            settings = settings.child(heading("Unattended · eligible stories start automatically"))
         }
         if v["gated"] == true {
-            body = body.child(heading("Wait for plan approval before building"))
+            settings = settings.child(heading("Wait for plan approval before building"))
         }
         if v["dirty"] == true {
-            body = body.child(
+            settings = settings.child(
                 label("The checkout has local edits. This build starts from the pinned commit.")
                     .wrap(),
             )
         }
-        body = body
+        settings = settings
             .child(label(value(&v["repo"])).wrap())
             .child(label(format!("Branch · {}", value(&v["branch"]))).wrap());
         if v["baseSha"].is_string() {
-            body = body.child(label(format!("Base · {:.12}", value(&v["baseSha"]))))
+            settings = settings.child(label(format!("Base · {:.12}", value(&v["baseSha"]))))
         }
+        body = body.child(settings);
         if !feature {
             body = body.child(heading("Wave limits")).child(
                 label(format!(
@@ -294,8 +311,8 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             body = projected_wave(body, v);
         }
         body = summary::gate(body, &v["gate"]);
-        body = if feature && v["brief"]["goal"] == v["goal"] {
-            summary::brief_details(body, &v["brief"])
+        body = if feature {
+            summary::preview(body, p, h)
         } else {
             summary::brief(body, &v["brief"])
         };
@@ -736,35 +753,32 @@ pub(in crate::workflows_ui) fn footer(
         }
         q["keys"] = json!(keys);
     }
-    let mut row = buttons().children(blocked.map(|hint| label(hint).wrap()));
-    if v["invitation"].is_string() {
-        let invitation = v["invitation"].clone();
-        row = row.child(
-            chrome_button("flock-dismiss", "Dismiss", false, move |s, tx| {
-                current(s).back();
-                send(s, tx, json!({"action":"flock_dismiss","id":invitation}));
-            })
-            .disable_action_if(d.pending.is_some())
-            .h(h),
+    let dismiss = v["invitation"].as_str().map(|id| {
+        let invitation = id.to_owned();
+        controls::secondary_button("flock-dismiss", "Dismiss", h >= 44., move |s, tx| {
+            current(s).back();
+            send(s, tx, json!({"action":"flock_dismiss","id":invitation}));
+        })
+        .disable_action_if(d.pending.is_some())
+        .h(h)
+    });
+    let approve = primary_button("flock-approve", title, move |s, tx| send(s, tx, q.clone()))
+        .h(h)
+        .disable_action_if(
+            blocked.is_some() || d.pending.is_some() || d.approval_ready_at.is_some(),
         );
-    }
+    let stacked = compact && dismiss.is_some();
+    let actions = plan::approval_actions(dismiss, approve, compact).px(16.);
     Some(
         col()
             .w_full()
             .child(divider())
-            .child(
-                row.child(
-                    primary_button("flock-approve", title, move |s, tx| send(s, tx, q.clone()))
-                        .h(h)
-                        .grow(1.)
-                        .disable_action_if(
-                            blocked.is_some()
-                                || d.pending.is_some()
-                                || d.approval_ready_at.is_some(),
-                        ),
-                )
-                .padding(12.),
-            )
+            .children(blocked.map(|hint| label(hint).wrap().px(16.)))
+            .child(if stacked {
+                actions.py(controls::action_inset(short))
+            } else {
+                actions.h(controls::action_row_height(h >= 44., h, short))
+            })
             .key("flock-footer"),
     )
 }

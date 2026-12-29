@@ -70,6 +70,81 @@ pub(super) fn gate(mut body: El, g: &V) -> El {
     }
     body
 }
+fn reading(s: &str) -> El {
+    text(s.to_owned())
+        .font(crate::ui::type_scale::body().lh(19.))
+        .color(color(theme::TEXT))
+        .wrap()
+}
+
+fn description(source: &str) -> El {
+    // Issue trackers often send plain text with standalone section names.
+    // Preserve unknown lines, including paths and literal markup.
+    let mut body = col().w_full().gap(6.).key("flock-description-body");
+    for line in source.lines().filter(|line| !line.trim().is_empty()) {
+        let name = line
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .trim_end_matches(':');
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "context"
+                | "goal"
+                | "acceptance criteria"
+                | "scope"
+                | "out of scope"
+                | "notes"
+                | "tests cover"
+                | "constraints"
+                | "background"
+                | "requirements"
+                | "testing"
+        ) || line.starts_with("# ")
+            || line.starts_with("## ")
+            || line.starts_with("### ")
+        {
+            body = body.child(
+                text(name.to_owned())
+                    .font(crate::ui::type_scale::section())
+                    .color(color(theme::ACCENT))
+                    .wrap()
+                    .pt(6.),
+            );
+        } else {
+            body = body.child(reading(line));
+        }
+    }
+    body
+}
+
+fn brief_section(title: &str, data: &V) -> El {
+    let mut section = col().w_full().gap(8.).pt(6.).child(heading(title));
+    let Some(items) = data.as_array() else {
+        return section.child(reading(&describe(data)));
+    };
+    for item in items {
+        let (mark, content) = match (item["id"].as_str(), item["text"].as_str()) {
+            (Some(id), Some(s)) => (id, s.to_owned()),
+            _ => ("•", describe(item)),
+        };
+        section = section.child(
+            row()
+                .w_full()
+                .gap(8.)
+                .child(
+                    text(mark.to_owned())
+                        .font(crate::ui::type_scale::section().lh(19.))
+                        .color(color(theme::ACCENT))
+                        .max_w(76.)
+                        .wrap(),
+                )
+                .child(reading(&content).w(0.).grow(1.)),
+        );
+    }
+    section
+}
+
 pub(super) fn brief(mut body: El, brief: &V) -> El {
     if present(&brief["goal"]) {
         body = body
@@ -79,8 +154,48 @@ pub(super) fn brief(mut body: El, brief: &V) -> El {
     brief_details(body, brief)
 }
 pub(super) fn brief_details(mut body: El, brief: &V) -> El {
+    if present(&brief["description"]) {
+        body = body
+            .child(heading("Description"))
+            .child(description(&describe(&brief["description"])));
+    }
+    structured(body, brief)
+}
+
+pub(super) fn preview(mut body: El, panel: &Panel, h: f32) -> El {
+    let brief = &panel.data["brief"];
+    if present(&brief["goal"]) && brief["goal"] != panel.data["goal"] {
+        body = body.child(brief_section("Goal", &brief["goal"]));
+    }
+    body = structured(body, brief);
+    if present(&brief["description"]) {
+        let source = describe(&brief["description"]);
+        if present(&brief["acceptance"]) && (source.len() > 480 || source.lines().count() > 5) {
+            let title = if panel.description_open {
+                "Hide full description"
+            } else {
+                "Show full description"
+            };
+            body = body.child(
+                controls::secondary_button("flock-description", title, h >= 44., |s, _| {
+                    let p = current(s);
+                    p.description_open = !p.description_open;
+                })
+                .h(h),
+            );
+            if !panel.description_open {
+                return body;
+            }
+        } else {
+            body = body.child(heading("Description"));
+        }
+        body = body.child(description(&source));
+    }
+    body
+}
+
+fn structured(mut body: El, brief: &V) -> El {
     for (key, title) in [
-        ("description", "Description"),
         ("acceptance", "Acceptance criteria"),
         ("areas", "Affected areas"),
         ("satisfied", "Already satisfied"),
@@ -98,9 +213,7 @@ pub(super) fn brief_details(mut body: El, brief: &V) -> El {
         ("verification", "Verification"),
     ] {
         if present(&brief[key]) {
-            body = body
-                .child(heading(title))
-                .child(label(describe(&brief[key])).wrap());
+            body = body.child(brief_section(title, &brief[key]));
         }
     }
     if present(&brief["context"]) {

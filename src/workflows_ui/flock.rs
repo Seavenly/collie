@@ -30,6 +30,7 @@ pub(super) struct Panel {
     story_filters: bool,
     review_more: bool,
     review_context: bool,
+    description_open: bool,
     details: bool,
     delivery: V,
 }
@@ -100,6 +101,7 @@ impl Panel {
             story_filters: false,
             review_more: false,
             review_context: false,
+            description_open: false,
             details: false,
             delivery: V::Null,
         }
@@ -221,6 +223,7 @@ impl Panel {
         self.finding = None;
         self.delivery = V::Null;
         self.details = false;
+        self.description_open = false;
     }
     pub(super) fn receive(&mut self, v: V) {
         if v["unchanged"] == true {

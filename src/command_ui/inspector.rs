@@ -496,12 +496,20 @@ fn activity(
     {
         let owner = agent.id.clone();
         let run = progress.id.clone();
-        task = task.child(chrome_button(
-            "task-workflow",
-            &progress.title,
-            false,
-            move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &run),
-        ).h(target_size(touch, 30.0)));
+        task = task.child(if progress.is_proposal() {
+            super::plan_button("task-workflow", owner, run)
+                .w_full()
+                .h(target_size(touch, 40.))
+                .fill(color(theme::FIELD))
+                .border(1., color(theme::BORDER))
+        } else {
+            chrome_button(
+                "task-workflow",
+                &progress.title,
+                false,
+                move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &run),
+            ).h(target_size(touch, 30.0))
+        });
     }
     if !block.warning.is_empty() {
         task = task.child(

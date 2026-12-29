@@ -8,6 +8,76 @@ use collie_protocol::chat::Kind;
 use rune::{Env, render::cpu_boot};
 use std::{path::Path, sync::Arc};
 
+fn feature_invitation(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
+    for (width, height) in [(1380., 880.), (510., 430.), (256., 700.)] {
+        rt.set_viewport((width, height), 1.);
+        rt.update(|s, tx| {
+            crate::workflows_ui::proof(s, serde_json::json!({
+                "flock":"feature", "operation":"feature_preview", "receipt":"demo", "invitation":"demo",
+                "goal":"Resume interrupted uploads when the phone switches networks without sending the same file twice.",
+                "repo":"/workspace/mobile", "branch":"feature/resume-uploads", "baseSha":"8d15862ea133",
+                "execution":{"name":"Default","calls":128}, "gated":true, "dirty":true,
+                "gate":{"suiteCmd":"cargo test --locked --workspace","timeoutSec":900},
+                "brief":{
+                    "description":"Context\nSwitching from Wi-Fi to cellular can interrupt large uploads.\nThe current client starts again at the beginning of the file.\nGoal\nContinue from the last confirmed chunk.\nAcceptance criteria\nRecover when the connection returns.\nNever create a duplicate.\nOut of scope\nChanging server storage.\nNotes\nKeep the progress indicator visible while waiting for a connection.",
+                    "acceptance":[{"id":"A1","text":"After reconnecting, send only the chunks the server has not acknowledged."},{"id":"A2","text":"If the last chunk reached the server before the interruption, show the completed upload without creating a duplicate."}],
+                    "constraints":["Keep the existing upload protocol.","Support both Wi-Fi and cellular connections."],
+                    "exclusions":["Changes to server storage."]
+                }
+            }));
+            tx.scroll_to_instant("flow-scroll", 0., 0.);
+        });
+        for _ in 0..10 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join(format!("feature-invitation-{width}.png")))?;
+        let dismiss = rt.presented("flock-dismiss").context("Missing Dismiss")?.0;
+        let approve = rt.presented("flock-approve").context("Missing approval")?.0;
+        ensure!(
+            (dismiss[2] - approve[2]).abs() <= 1.
+                && dismiss[3] == approve[3]
+                && approve[1] + approve[3] <= height,
+            "Unbalanced approval controls at {width}: {dismiss:?} {approve:?}"
+        );
+        ensure!(rt.find("flock-description-body").is_none());
+        rt.update(|_, tx| tx.scroll_into_view_in("flow-scroll", "flock-description"));
+        for _ in 0..12 {
+            step(rt);
+        }
+        tap(rt, "flock-description")?;
+        rt.update(|_, tx| tx.scroll_into_view_in("flow-scroll", "flock-description-body"));
+        for _ in 0..12 {
+            step(rt);
+        }
+        ensure!(
+            rt.find("flock-description-body").is_some(),
+            "Missing full description"
+        );
+        screenshot(rt, &dir.join(format!("feature-description-{width}.png")))?;
+        rt.update(crate::workflows_ui::close);
+        rt.update(|s, _| crate::workflows_ui::proof(s, serde_json::json!({
+            "receipt":"demo", "proposal":"proposal-demo", "fixture":true,
+            "program":"adhoc", "target":"input", "plan":"Summarize upload retries."
+        })));
+        for _ in 0..6 { step(rt); }
+        screenshot(rt, &dir.join(format!("workflow-invitation-{width}.png")))?;
+        let reject = rt
+            .presented("wf-reject")
+            .context("Missing workflow Dismiss")?
+            .0;
+        let start = rt
+            .presented("flow-start")
+            .context("Missing workflow approval")?
+            .0;
+        ensure!(
+            (reject[2] - start[2]).abs() <= 1. && start[2] > 120. && start[1] + start[3] <= height,
+            "Workflow controls at {width}: {reject:?} {start:?}"
+        );
+        rt.update(crate::workflows_ui::close);
+    }
+    Ok(())
+}
+
 pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
     let target = state.snapshot.selected.clone().context("Demo terminal")?;
@@ -939,6 +1009,60 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         }
     });
     for _ in 0..4 { step(&mut rt); }
+    for (width, id) in [(1380., "flock-plan-demo"), (390., "proposal-demo"), (256., "flock-plan-demo")] {
+        rt.update(move |s, _| {
+            let agent = s
+                .attention
+                .agents
+                .iter_mut()
+                .find(|a| a.id == "chat-demo")
+                .unwrap();
+            agent.workflow = Some(
+                serde_json::from_value(serde_json::json!({
+                    "id":id,"count":1,"title":"Review workflow plan"
+                }))
+                .unwrap(),
+            );
+        });
+        rt.set_viewport((width, 760.), 1.);
+        for _ in 0..6 {
+            step(&mut rt);
+        }
+        screenshot(&mut rt, &dir.join(format!("chat-trail-plan-{width}.png")))?;
+        let bar = rt
+            .presented("chat-workflow-surface")
+            .context("Missing trail plan bar")?
+            .0;
+        let composer = rt
+            .presented("compact-composer-controls")
+            .context("Missing composer")?
+            .0;
+        let inset = if width > 1000. { 6. } else { 0. };
+        ensure!(
+            (bar[0] - composer[0] - inset).abs() <= 1.
+                && (bar[2] - composer[2] + 2. * inset).abs() <= 1.,
+            "Plan should align with composer"
+        );
+        if width > 1000. {
+            let key = format!("task-trail-plan/{}", target.block);
+            ensure!(
+                rt.find(&format!("task-attention/{}", target.block))
+                    .is_none()
+            );
+            tap(&mut rt, &key)?;
+            ensure!(rt.state.workflows.is_some(), "Sidebar plan action");
+            rt.update(crate::workflows_ui::close);
+        }
+    }
+    feature_invitation(&mut rt, dir)?;
+    rt.update(|s, _| {
+        s.attention
+            .agents
+            .iter_mut()
+            .find(|a| a.id == "chat-demo")
+            .unwrap()
+            .workflow = None;
+    });
     rt.set_viewport((390., 760.), 1.);
     let structured = serde_json::from_value(serde_json::json!({
         "id":"chat-choice","agent":"chat-demo","session":target.session,"block":target.block,

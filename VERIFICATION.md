@@ -213,6 +213,14 @@ on and off. Loopback measurements do not represent carrier billing.
 
 ### Chat layout and interaction
 
+Inspect `chat-trail-plan-{1380,390,256}.png`. The pending plan bar should
+align with the composer. Its sidebar icon replaces the second line and
+opens the same plan without approving it. Compare `feature-invitation-*.png`
+and `feature-description-*.png` at desktop, short and cover widths. Check
+that host commands and criteria remain visible in the collapsed view,
+the full description expands in place, and the outlined Dismiss and filled
+Approve actions stay equal in size and clear of the scrolling content.
+
 Check the narrow and wide table captures for distinct rows, including
 wrapped cells. Compare `chat-table-start.png` and `chat-table-end.png`.
 A sideways swipe across a row should reveal the entire last column without

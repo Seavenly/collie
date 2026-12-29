@@ -3334,8 +3334,9 @@ Code also gets a launch-scoped plugin when available.
 In a managed Claude Code or Codex conversation, ask for a read-only
 investigation with independent questions and a synthesis. The embedded
 skill tells the agent how to collect bounded input, adapt the **Perspectives**
-or **Investigate** template and submit a draft. Open **Review workflow plan**
-from Chat, check the code, providers, evidence and limits, then start it
+or **Investigate** template and submit a draft. Open **Review trail plan**
+above the Chat composer or select the trail icon beside the agent in the sidebar.
+Check the code, providers, evidence and limits, then start the run
 or dismiss it. Select another execution profile to see its routes before
 approval. The program, evidence and 15-minute approval deadline stay
 fixed. Once started, a proposal links to its run until that run expires. The task opens the

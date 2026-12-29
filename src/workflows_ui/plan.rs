@@ -294,48 +294,60 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     body
 }
 
-pub(super) fn footer(d: &Dialog, h: f32) -> El {
+pub(super) fn approval_actions(dismiss: Option<El>, approve: El, compact: bool) -> El {
+    if compact && dismiss.is_some() {
+        return col()
+            .w_full()
+            .gap(6.)
+            .children(dismiss.map(|button| button.w_full()))
+            .child(approve.w_full());
+    }
+    // Equal padding keeps the two flex bases identical.
+    let fit = |button: El| button.px(10.).w(0.).min_w(0.).grow(1.);
+    row()
+        .w_full()
+        .gap(6.)
+        .items_center()
+        .children(dismiss.map(fit))
+        .child(fit(approve))
+}
+
+pub(super) fn footer(d: &Dialog, h: f32, compact: bool) -> El {
     let v = &d.detail;
     let proposal = v["proposal"].as_str();
-    let mut actions = row().w_full().gap(6.).items_center();
     let pending = d.pending.is_some();
-    if let Some(id) = proposal {
+    let dismiss = proposal.map(|id| {
         let id = id.to_owned();
-        actions = actions.child(
-            chrome_button("wf-reject", "Dismiss", false, move |s, tx| {
-                send(s, tx, json!({"action":"dismiss","id":id}))
-            })
-            .h(h)
-            .disable_action_if(pending),
-        );
-    }
-    let profile = value(&v["profile"]).to_owned();
-    actions = actions.child(
-        controls::icon_button(
-            "wf-refresh",
-            "Refresh plan and routes",
-            ActionIcon::Refresh,
-            h >= 44.,
-            move |s, tx| refresh(s, tx, &profile),
-        )
-        .disable_action_if(!can_refresh(d)),
-    );
-    actions = actions.child(
-        primary_button(
-            "flow-start",
-            if proposal.is_some() {
-                "Approve and start"
-            } else {
-                "Start workflow"
-            },
-            start,
-        )
-        .grow(1.)
-        .min_w(0.)
+        controls::secondary_button("wf-reject", "Dismiss", h >= 44., move |s, tx| {
+            send(s, tx, json!({"action":"dismiss","id":id}))
+        })
         .h(h)
-        .disable_action_if(!can_start(d)),
-    );
-    let mut footer = col().w_full().gap(7.).padding(12.);
+        .disable_action_if(pending)
+    });
+    let profile = value(&v["profile"]).to_owned();
+    let refresh_button = controls::icon_button(
+        "wf-refresh",
+        "Refresh plan and routes",
+        ActionIcon::Refresh,
+        h >= 44.,
+        move |s, tx| refresh(s, tx, &profile),
+    )
+    .disable_action_if(!can_refresh(d));
+    let title = if proposal.is_some() {
+        "Approve and start"
+    } else {
+        "Start workflow"
+    };
+    let approve = primary_button("flow-start", title, start)
+        .h(h)
+        .disable_action_if(!can_start(d));
+    let actions = row()
+        .w_full()
+        .gap(6.)
+        .items_center()
+        .child(refresh_button)
+        .child(approval_actions(dismiss, approve, compact).w(0.).grow(1.));
+    let mut footer = col().w_full().gap(7.).px(16.).py(10.);
     if pending {
         footer = footer.child(
             buttons()
