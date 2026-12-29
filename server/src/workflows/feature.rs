@@ -18,6 +18,7 @@ mod recovery;
 mod review;
 
 pub(super) use brief::section;
+pub(super) use review::partial_report;
 
 pub(super) fn store(root: &Path) -> Result<Connection> {
     let c = db(root)?;
@@ -213,6 +214,14 @@ impl Run {
         Ok(f)
     }
     fn save(&mut self) -> Result<()> {
+        match self["state"].as_str() {
+            Some("failed" | "cancelled" | "interrupted") => review::save_partial(self),
+            Some("queued") => {
+                self["partialReport"] = V::Null;
+                self["partialReportPath"] = V::Null;
+            }
+            _ => {}
+        }
         self.persist(trails::Change::Save)
     }
     fn persist(&mut self, change: trails::Change) -> Result<()> {

@@ -244,15 +244,52 @@ fn result(out: &V) -> Result<()> {
     ensure!(out["exit"] == 0, "Check failed: {command}\n{tail}");
     Ok(())
 }
+// The state root is shared by all Feature workers, including Epic children.
+// Wait outside the command timeout, without blocking cancellation or drain.
+fn slot(root: &Path, run: Option<&Run>) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("verification.lock"))?;
+    loop {
+        if let Some(run) = run {
+            run.active()?;
+            if shutdown::draining() {
+                return Err(shutdown::Paused.into());
+            }
+        } else {
+            ensure!(
+                !root.join("workflows.disabled").exists(),
+                "Trails is disabled"
+            );
+        }
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(200)),
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+}
+
 fn record(run: &mut Run, label: &str, tree: &str, cwd: &Path, cmd: &str) -> Result<V> {
-    run["checking"] = json!(label);
-    run.checkpoint(&format!("Check {label}"))?;
-    let mut item = process::check(
+    begin(run, label)?;
+    let _slot = slot(&run.root, Some(run))?;
+    let item = process::check(
         Some(run),
         cwd,
         cmd,
         run["gate"]["timeoutSec"].as_u64().unwrap_or(900),
     )?;
+    finish(run, label, tree, item)
+}
+
+fn begin(run: &mut Run, label: &str) -> Result<()> {
+    run["checking"] = json!(label);
+    run.checkpoint(&format!("Check {label}"))
+}
+
+fn finish(run: &mut Run, label: &str, tree: &str, mut item: V) -> Result<V> {
     run["checking"] = V::Null;
     item["label"] = json!(label);
     item["tree"] = json!(tree);
@@ -263,11 +300,87 @@ fn record(run: &mut Run, label: &str, tree: &str, cwd: &Path, cmd: &str) -> Resu
     } else {
         run["head"].clone()
     };
-    increment(&mut run["runStats"]["gateRuns"]);
+    if item["reusedFrom"].is_number() {
+        increment(&mut run["runStats"]["gateReuses"]);
+    } else {
+        increment(&mut run["runStats"]["gateRuns"]);
+    }
     push(&mut run["ledger"], item.clone());
     run.save()?;
     Ok(item)
 }
+// Only a real, successful execution followed by an integrity check can
+// supply proof. Never chain reuse records or look past a newer failure.
+fn proof(ledger: &[V], key: &str) -> Option<usize> {
+    let i = ledger
+        .iter()
+        .rposition(|v| v["checkKey"] == key && v["reusedFrom"].is_null())?;
+    let entry = &ledger[i];
+    (entry["validated"] == true && entry["exit"] == 0 && entry["timedOut"] == false).then_some(i)
+}
+
+fn suite(run: &mut Run, label: &str, head: &str, tree: &str, cmd: &str) -> Result<()> {
+    let wt = run.tree();
+    let external = commands(&run["gate"]["verifyCmds"])?
+        .iter()
+        .any(|s| s == cmd);
+    let key = hash(&json!([tree, cmd, run["gate"], run["reviewCycle"]]));
+    let validate = |run: &Run| -> Result<()> {
+        git::identity(run)?;
+        git::check_config(run)?;
+        git::verify_index(&wt, head, tree, &run["gate"])
+    };
+    if !external
+        && label != "baseline"
+        && let Some(i) = proof(array(&run["ledger"]), &key)
+    {
+        begin(run, label)?;
+        run.active()?;
+        validate(run)?;
+        finish(
+            run,
+            label,
+            tree,
+            json!({"command":cmd,"exit":0,"timedOut":false,"durationMs":0,
+            "checkKey":key,"reusedFrom":i}),
+        )?;
+        return Ok(());
+    }
+    for attempt in 0..=1 {
+        begin(run, label)?;
+        let _slot = slot(&run.root, Some(run))?;
+        validate(run)?;
+        let mut item = process::check(
+            Some(run),
+            &wt,
+            cmd,
+            run["gate"]["timeoutSec"].as_u64().unwrap_or(900),
+        )?;
+        let checked = validate(run);
+        if !external {
+            item["checkKey"] = json!(key);
+            item["validated"] = json!(checked.is_ok());
+        }
+        if attempt == 1 {
+            item["retryOf"] = json!(array(&run["ledger"]).len() - 1);
+        }
+        let item = finish(run, label, tree, item)?;
+        checked?;
+        if external || item["transient"].is_null() {
+            return result(&item);
+        }
+        if attempt == 1 {
+            // Preserve the candidate. A new builder is unlikely to resolve
+            // repeated resource failures on an identical tree.
+            if label == "slice" && run["pendingCommit"].is_null() {
+                run["recheck"] = run["slice"].clone();
+            }
+            return result(&item).context("Verification failed twice with a possible timing or environment issue. Inspect the check before resuming.");
+        }
+    }
+    unreachable!()
+}
+
 pub(super) fn baseline(run: &mut Run) -> Result<()> {
     git::clean(run)?;
     let wt = run.tree();
@@ -283,9 +396,8 @@ pub(super) fn baseline(run: &mut Run) -> Result<()> {
         run.save()?;
     }
     for command in checks(&run["gate"], true)? {
-        let r = record(run, "baseline", &tree, &wt, &command)?;
-        git::clean(run)?;
-        result(&r).context(super::BASELINE_FAILURE)?;
+        let head = text(run, "head")?.to_owned();
+        suite(run, "baseline", &head, &tree, &command).context(super::BASELINE_FAILURE)?;
     }
     Ok(())
 }
@@ -300,10 +412,8 @@ pub(super) fn candidate(root: &Path, q: &V, wt: &Path) -> Result<()> {
         .into_iter()
         .chain(checks(&gate, true)?)
     {
-        ensure!(
-            !root.join("workflows.disabled").exists(),
-            "Trails is disabled"
-        );
+        let _slot = slot(root, None)?;
+        git::verify_index(wt, &head, &tree, &gate)?;
         let r = process::check(None, wt, &cmd, timeout)?;
         git::verify_index(wt, &head, &tree, &gate)?;
         result(&r)?;
@@ -542,9 +652,7 @@ pub(super) fn green(run: &mut Run, id: &str, head: &str, tree: &str, verify: boo
         result(&r)?;
     }
     for cmd in checks(&run["gate"], verify)? {
-        let r = record(run, "slice", tree, &wt, &cmd)?;
-        git::verify_index(&wt, &head, tree, &run["gate"])?;
-        result(&r)?;
+        suite(run, "slice", head, tree, &cmd)?;
     }
     git::identity(run)?;
     git::check_config(run)?;
@@ -556,9 +664,8 @@ pub(super) fn final_checks(run: &mut Run) -> Result<()> {
     let wt = run.tree();
     let tree = git::tree_id(&wt, "HEAD")?;
     for cmd in checks(&run["gate"], true)? {
-        let item = record(run, "final", &tree, &wt, &cmd)?;
-        git::clean(run)?;
-        result(&item)?;
+        let head = text(run, "head")?.to_owned();
+        suite(run, "final", &head, &tree, &cmd)?;
     }
     Ok(())
 }
@@ -566,6 +673,25 @@ pub(super) fn final_checks(run: &mut Run) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_latest_validated_execution_is_reusable() {
+        let pass = json!({"checkKey":"one","validated":true,"exit":0,"timedOut":false});
+        let reused = json!({"checkKey":"one","reusedFrom":0,"exit":0,"timedOut":false});
+        assert_eq!(proof(&[pass.clone(), reused], "one"), Some(0));
+        assert_eq!(proof(std::slice::from_ref(&pass), "two"), None);
+        for invalid in [
+            json!({"exit":0}),
+            json!({"checkKey":"one","exit":0,"validated":false}),
+            json!({"checkKey":"one","validated":true,"exit":1,"timedOut":false}),
+            json!({"checkKey":"one","validated":true,"exit":0,"timedOut":true}),
+        ] {
+            assert_eq!(proof(std::slice::from_ref(&invalid), "one"), None);
+            if invalid["checkKey"] == "one" {
+                assert_eq!(proof(&[pass.clone(), invalid], "one"), None);
+            }
+        }
+    }
+
     #[test]
     fn package_tests_resolve_in_their_own_directory() -> Result<()> {
         let g = config(

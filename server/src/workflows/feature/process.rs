@@ -106,9 +106,55 @@ pub(super) fn check(run: Option<&Run>, cwd: &Path, shell: &str, timeout: u64) ->
     .env_remove("GIT_COMMON_DIR")
     .stdout(output.try_clone()?)
     .stderr(output.try_clone()?);
+    // Nested test runners can each default to all host CPUs. Respect
+    // existing host overrides and leave the approved command untouched.
+    for name in ["VITEST_MAX_WORKERS", "NODE_TEST_CONCURRENCY"] {
+        if std::env::var_os(name).is_none() {
+            cmd.env(name, "3");
+        }
+    }
     let started = Instant::now();
     let code = wait(cmd, timeout, run)?;
-    Ok(
-        json!({"command":shell,"exit":code,"timedOut":code.is_none(),"durationMs":started.elapsed().as_millis(),"tail":tail(&mut output)?}),
-    )
+    let mut item = json!({"command":shell,"exit":code,"timedOut":code.is_none(),"durationMs":started.elapsed().as_millis(),"tail":tail(&mut output)?});
+    if code != Some(0) {
+        // Runner summaries can bury the actual error. Keep the stored tail
+        // bounded and record only the recognized category from the larger log.
+        output.seek(SeekFrom::Start(
+            output.metadata()?.len().saturating_sub(65536),
+        ))?;
+        let mut buf = Vec::new();
+        output.take(65536).read_to_end(&mut buf)?;
+        item["transient"] = json!(transient(code, &String::from_utf8_lossy(&buf)));
+    }
+    Ok(item)
+}
+
+fn transient(code: Option<i32>, log: &str) -> Option<&'static str> {
+    if code.is_none() {
+        return Some("command timeout");
+    }
+    let log = log.to_ascii_lowercase();
+    if [
+        "test timed out in ",
+        "hook timed out in ",
+        "err_test_failure: test timed out",
+        "testtimeoutfailure",
+    ]
+    .iter()
+    .any(|s| log.contains(s))
+    {
+        Some("test timeout")
+    } else if [
+        "enotempty:",
+        "eaddrinuse:",
+        "resource temporarily unavailable",
+        "emfile:",
+    ]
+    .iter()
+    .any(|s| log.contains(s))
+    {
+        Some("resource contention")
+    } else {
+        None
+    }
 }

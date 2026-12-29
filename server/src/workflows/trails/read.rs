@@ -260,7 +260,14 @@ fn evidence(c: &Connection, id: &str, key: &str) -> Result<V> {
         &json!({"state":s["state"],"blockedBy":s["blockedBy"],"child":s["child"],
             "summary":s["summary"],"needsHuman":s["needsHuman"],"humanAction":s["humanAction"]})
     } else if key == "report" {
-        if run["error"].is_string() {
+        if table == "feature_runs" && run["partialReport"].is_string() {
+            &run["partialReport"]
+        } else if table == "feature_runs"
+            && matches!(label(&run["state"]), "failed" | "interrupted" | "cancelled")
+        {
+            // Older runs only stored an error. Render without altering history.
+            &json!(feature::partial_report(&run))
+        } else if run["error"].is_string() {
             &run["error"]
         } else {
             &run["report"]

@@ -115,8 +115,9 @@ impl Writer<'_> {
             self.close(&mut o.step, end)?;
             self.close(&mut o.attempt, end)?;
             self.close(&mut o.stage, end)?;
-            if !r["report"].is_null() || r["error"].is_string() {
-                self.put("report",json!({"kind":"step","title":if r["error"].is_string() {"Run error"}else{"Report"},
+            let partial = summary["kind"] == "feature" && r["partialReport"].is_string();
+            if partial || !r["report"].is_null() || r["error"].is_string() {
+                self.put("report",json!({"kind":"step","title":if partial {"Partial report"}else if r["error"].is_string() {"Run error"}else{"Report"},
                     "state":state,"stage":o.name,"finished":r["finished"].as_i64().or(self.at),"evidence":true,
                     "summary":summary["summary"]}))?;
             }
@@ -169,7 +170,11 @@ impl Writer<'_> {
             } else {
                 "complete"
             };
-            let summary = if item["timedOut"] == true {
+            let summary = if let Some(i) = item["reusedFrom"].as_u64() {
+                format!("Reused passing check #{} on the same tree", i + 1)
+            } else if item["retryOf"].is_number() && expected {
+                "Passed on retry".to_owned()
+            } else if item["timedOut"] == true {
                 "Timed out".to_string()
             } else if red && expected {
                 "Failed as expected before implementation".to_string()

@@ -154,6 +154,14 @@ inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure.
 
+Use static and suite commands for repeatable checks of repository content.
+Put checks that depend on live services, time or commit identity in
+`verify`. Collie can reuse passing suite and static results for the same
+tree and gate in one review cycle. It can retry a suspected timeout or
+resource failure once before stopping for inspection. Check `reusedFrom`
+and `retryOf` in the ledger. Read the partial report on a stopped run
+before recommending Resume. It does not certify the final tree.
+
 A malformed Feature builder handoff gets one read-only correction within
 the approved call budget. It does not repeat implementation or spend a
 slice retry. If correction fails, inspect the saved attempt before Resume.
