@@ -157,6 +157,7 @@ pub(super) fn verify(
                 .unwrap()
                 .parent;
             visible_controls(rt, &[&format!("trail-fold-{stage}")])?;
+            feature::long_map(rt, dir)?;
         }
         if kind == "feature" && width == 256 {
             compact_feature(rt, dir, id)?;

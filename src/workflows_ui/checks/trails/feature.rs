@@ -406,3 +406,66 @@ fn preview_recovery(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result
     visible_controls(rt, &["flock-preview"])?;
     Ok(())
 }
+
+pub(super) fn long_map(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result<()> {
+    use collie::hq::trails::Node;
+    let original = rt.state.trails.trace.as_ref().unwrap();
+    let count = original.nodes.len();
+    let original = original.run.clone();
+    rt.set_viewport((1740., 940.), 1.);
+    rt.update(|s, _| {
+        let trace = s.trails.trace.as_mut().unwrap();
+        trace.run.story = "DEMO-47".into();
+        trace.run.title = concat!(
+            "Add Playwright tests for status sync on the local stack ",
+            "with sandbox accounts and validate the resulting profile"
+        )
+        .into();
+        let mut history = Vec::new();
+        let stages = [
+            ("Setup", "failed"),
+            ("Setup", "complete"),
+            ("Plan", "complete"),
+            ("Build", "interrupted"),
+        ];
+        for (i, (title, state)) in stages.into_iter().enumerate() {
+            let key = format!("past-{i}");
+            history.push(Node {
+                key: key.clone(),
+                kind: "stage".into(),
+                title: title.into(),
+                state: state.into(),
+                ..Default::default()
+            });
+            history.push(Node {
+                key: format!("task-{i}"),
+                parent: key,
+                kind: "step".into(),
+                title: format!("{title} workspace"),
+                state: state.into(),
+                ..Default::default()
+            });
+        }
+        trace.nodes.splice(0..0, history);
+    });
+    for _ in 0..16 {
+        step(rt);
+    }
+    ensure!(rt.find("trail-card-task-0").is_none());
+    screenshot(rt, &dir.join("trails-history.png"))?;
+    tap(rt, "trail-fold-past-0")?;
+    ensure!(rt.find("trail-card-task-0").is_some());
+    screenshot(rt, &dir.join("trails-history-expanded.png"))?;
+    tap(rt, "trail-fold-past-0")?;
+    ensure!(rt.find("trail-card-task-0").is_none());
+    rt.update(move |s, _| {
+        let trace = s.trails.trace.as_mut().unwrap();
+        trace.run = original.clone();
+        trace.nodes.drain(..trace.nodes.len() - count);
+    });
+    rt.set_viewport((1100., 780.), 1.);
+    for _ in 0..16 {
+        step(rt);
+    }
+    Ok(())
+}

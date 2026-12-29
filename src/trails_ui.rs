@@ -68,6 +68,8 @@ struct Location {
     pages: Vec<i64>,
     #[serde(default)]
     folded: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    expanded: std::collections::BTreeSet<String>,
     #[serde(skip)]
     execution: controls::ListViewport,
     #[serde(skip)]
@@ -450,6 +452,31 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     }
     true
 }
+impl Location {
+    fn expand(&mut self, key: &str) {
+        self.folded.remove(key);
+        self.expanded.insert(key.to_owned());
+    }
+}
+
+fn run_name(run: &Run) -> String {
+    if run.kind != "feature" {
+        return run.title.clone();
+    }
+    let goal = run.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = if run.story.is_empty() || goal.starts_with(&run.story) {
+        goal
+    } else {
+        labels::pair(&run.story, &goal)
+    };
+    let Some((end, _)) = name.char_indices().nth(56) else {
+        return name;
+    };
+    let prefix = &name[..end];
+    let short = prefix.rsplit_once(' ').map_or(prefix, |(s, _)| s);
+    format!("{short}…")
+}
+
 fn heading(title: &str) -> El {
     text(title.split_whitespace().collect::<Vec<_>>().join(" "))
         .font(font(15., 600.))
