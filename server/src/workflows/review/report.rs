@@ -231,6 +231,9 @@ pub(super) fn project(v: &V) -> V {
     let total = select(&mut rows, urgency, max, &options["per_tier_caps"]);
     for f in &mut rows {
         f["dispute"] = dispute(f);
+        if let Some(status) = placement(f) {
+            f["placement"]["status"] = json!(status);
+        }
     }
     let mut blockers = vec![];
     if v["pin"]["replay"] == true || options["at_head"].is_string() {
@@ -411,6 +414,33 @@ pub(super) fn project(v: &V) -> V {
             .push(json!(e.to_string()));
     }
     view
+}
+
+// Where a finding posts. Only a finding on an added line posts inline. The
+// report, export and native client all show this same text.
+fn placement(f: &V) -> Option<String> {
+    let placed = &f["placement"];
+    let from = &placed["from"];
+    let status = if f["context"].is_string() {
+        if placed["state"] != "moved" {
+            return None;
+        }
+        format!(
+            "Moved to this changed line from {}:{}",
+            from["path"].as_str().unwrap_or_default(),
+            from["line"]
+        )
+    } else if placed["state"] == "outside" {
+        "Outside the diff · the reviewer confirmed it is about unchanged code · posts in the review body".to_owned()
+    } else {
+        "Not on a changed line · posts in the review body".to_owned()
+    };
+    Some(
+        match placed["evidence"].as_str().filter(|s| !s.trim().is_empty()) {
+            Some(evidence) => format!("{status} · {evidence}"),
+            None => status,
+        },
+    )
 }
 
 // Who settled a disputed finding, and both agents' positions on it. The
@@ -698,6 +728,68 @@ mod tests {
         assert_eq!(view["draft_blockers"], json!([]));
         assert_eq!(view["draft_total"], 1);
         assert_eq!(view["findings"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn placed_findings_post_inline_or_in_the_body_without_blocking_the_draft() {
+        let finding = |id: &str, line: u64, context: V, placement: V| {
+            json!({"id":id,"tier":"important","path":"a.rs","line":line,"body":id,"evidence":"e",
+                "context":context,"placement":placement})
+        };
+        let findings = json!([
+            finding(
+                "moved",
+                2,
+                json!("> 2 two"),
+                json!({"state":"moved",
+                "from":{"path":"a.rs","line":3},"evidence":"The call starts at a.rs:2"})
+            ),
+            finding(
+                "caller",
+                9,
+                V::Null,
+                json!({"state":"outside",
+                "from":{"path":"a.rs","line":9},"evidence":"a.rs:9 still calls the old API"})
+            ),
+            finding("inline", 2, json!("> 2 two"), V::Null),
+        ]);
+        let mut v = json!({"id":"one","pin":{"head":"a".repeat(40),"comparison":"b".repeat(40)},
+            "revision":1,"state":"complete","stale":false,"target":"org/repo#3",
+            "program":"quick","input":{"review":{}},
+            "report":{"audit_status":"applied","findings":findings,"contested":[],"missed":[]}});
+        v["steps"] = json!([{"state":"complete","role":"auditor","output":v["report"]}]);
+        let view = project(&v);
+        assert_eq!(view["posture"], "Changes requested");
+        assert_eq!(view["draft_blockers"], json!([]));
+        let status = |id: &str| {
+            view["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["id"] == id)
+                .unwrap()["placement"]["status"]
+                .clone()
+        };
+        assert_eq!(
+            status("moved"),
+            "Moved to this changed line from a.rs:3 · The call starts at a.rs:2"
+        );
+        assert!(
+            status("caller")
+                .as_str()
+                .unwrap()
+                .starts_with("Outside the diff")
+        );
+        assert!(status("inline").is_null());
+        // The finding about unchanged code posts in the body, the others inline.
+        let payload = draft::payload(&view).unwrap();
+        assert_eq!(payload["comments"].as_array().unwrap().len(), 2);
+        assert!(
+            payload["body"]
+                .as_str()
+                .unwrap()
+                .contains("`a.rs:9` **[important]** caller")
+        );
     }
 
     fn aligned(outcome: &str, resolved: bool) -> V {

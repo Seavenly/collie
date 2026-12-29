@@ -202,7 +202,9 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
             } else {
                 &mut report
             };
-            let mut missing = false;
+            // A finding without a changed-line anchor is not a coverage gap.
+            // The reviewer already placed it, and the draft posts it in the
+            // review body as a comment outside the diff.
             for group in ["findings", "contested", "missed"] {
                 for f in audit[group].as_array_mut().into_iter().flatten() {
                     f["context"] = json!(review::anchor(
@@ -210,17 +212,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                         f["path"].as_str().unwrap_or(""),
                         f["line"].as_u64().unwrap_or(0)
                     ));
-                    missing |= f["context"].is_null();
                 }
-            }
-            if missing {
-                active(root, id, |r| {
-                    r["snapshot"]["gaps"]
-                        .as_array_mut()
-                        .context("Missing coverage")?
-                        .push(json!("A finding could not be anchored to a changed line"));
-                    Ok(())
-                })?;
             }
         }
         let fresh = review::fresh(&run, &evidence).await.unwrap_or(false);

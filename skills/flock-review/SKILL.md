@@ -28,8 +28,11 @@ wait with the resulting run id. Check `collie-hq workflow review_report`
 with the run id for coverage gaps, open disputes and draft blockers.
 The reviewer and auditor align disputed findings themselves. Report
 agreed outcomes as settled and only open disputes, with both positions,
-as needing the user. Worker coverage notes and unavailable optional
-steps never make a review incomplete. Mention them without calling them
+as needing the user. The reviewer moves a finding cited off the changed
+lines onto its changed line, or confirms it concerns unchanged code. A
+draft posts the latter in the review body. It is not a gap. Worker
+coverage notes and unavailable optional steps never make a review
+incomplete. Mention them without calling them
 gaps. Separate unverified ledger entries from established regressions.
 Report open overview claims. A claim marked not rechecked has had no
 second check. Keep page observations local. Editing a Quick finding's text, tier or

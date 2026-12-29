@@ -78,6 +78,13 @@ pub(in crate::workflows) fn schema(schema: &mut V, job: &V) {
                 "id":text,"verdict":{"type":"string","enum":["accept","maintain"]},"evidence":text
             })),
         ),
+        Some("placement") => field(
+            schema,
+            "placements",
+            list(json!({
+                "id":text,"path":text,"line":{"type":"integer"},"outside":{"type":"boolean"},"evidence":text
+            })),
+        ),
         _ => {}
     }
 }
@@ -95,6 +102,19 @@ fn ids(items: &[V]) -> Result<BTreeSet<&str>> {
 }
 
 pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Result<()> {
+    // Only a finding on an added line can post inline. The program asks the
+    // reviewer to place any other finding before the review finishes.
+    for group in ["findings", "contested", "missed"] {
+        for f in out[group].as_array_mut().into_iter().flatten() {
+            let anchored = anchor(
+                &evidence["patch"],
+                f["path"].as_str().unwrap_or_default(),
+                f["line"].as_u64().unwrap_or(0),
+            )
+            .is_some();
+            f["anchored"] = json!(anchored);
+        }
+    }
     for f in out["findings"].as_array().into_iter().flatten() {
         ensure!(
             f["cluster"].as_str().is_some_and(|s| s.len() <= 240),
@@ -171,6 +191,7 @@ pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Resu
         Some("recheck") => recheck(out, &job["data"])?,
         Some("defence") => defend(out, &job["data"])?,
         Some("verdict") => rule(out, &job["data"])?,
+        Some("placement") => place(out, &job["data"], evidence)?,
         _ => {}
     }
     Ok(())
@@ -468,6 +489,64 @@ fn rule(out: &mut V, data: &V) -> Result<()> {
     Ok(())
 }
 
+/// A finding off the changed lines is either misplaced or about code the PR
+/// leaves unchanged. The reviewer says which. The server checks the line.
+/// A placement on an added line moves the finding there. An outside one
+/// stays at its cited line and posts in the review body. A claimed changed
+/// line that is not one keeps the original citation.
+fn place(out: &mut V, data: &V, evidence: &V) -> Result<()> {
+    let mut wanted = BTreeMap::new();
+    for f in data["findings"].as_array().context("Missing findings")? {
+        let id = f["id"].as_str().context("Missing finding ID")?;
+        ensure!(wanted.insert(id, f).is_none(), "Duplicate finding");
+    }
+    let given = out["placements"].take();
+    let mut placed = BTreeMap::new();
+    for p in given.as_array().context("Missing placements")? {
+        let id = p["id"].as_str().context("Missing placement ID")?;
+        let original = wanted.get(id).context("Unknown finding")?;
+        ensure!(present(&p["evidence"]), "Missing placement evidence");
+        let path = p["path"].as_str().unwrap_or_default();
+        let line = p["line"].as_u64().unwrap_or(0);
+        ensure!(valid_path(path) && line > 0, "Invalid placement");
+        let state = if anchor(&evidence["patch"], path, line).is_some() {
+            "moved"
+        } else if p["outside"] == true {
+            "outside"
+        } else {
+            "unplaced"
+        };
+        let (path, line) = if state == "unplaced" {
+            (original["path"].clone(), original["line"].clone())
+        } else {
+            (json!(path), json!(line))
+        };
+        ensure!(
+            placed
+                .insert(
+                    id,
+                    json!({"id":id,"state":state,"path":path,"line":line,
+                    "from":{"path":original["path"],"line":original["line"]},
+                    "evidence":p["evidence"]})
+                )
+                .is_none(),
+            "Duplicate placement"
+        );
+    }
+    ensure!(
+        placed.len() == wanted.len(),
+        "Every finding needs a placement"
+    );
+    out["findings"] = json!([]);
+    out["placements"] = json!(
+        wanted
+            .keys()
+            .filter_map(|id| placed.remove(id))
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,6 +769,7 @@ mod tests {
             ("defence", "positions"),
             ("verdict", "rulings"),
             ("recheck", "annotations"),
+            ("placement", "placements"),
         ] {
             let mut shape = json!({"required":[],"properties":{"findings":{"items":{"required":[],"properties":{}}}}});
             schema(&mut shape, &json!({"lens":lens}));
@@ -698,5 +778,64 @@ mod tests {
                 "{lens}"
             );
         }
+    }
+
+    #[test]
+    fn placement_moves_findings_onto_changed_lines_or_keeps_them_outside() {
+        let evidence = json!({"patch":"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,3 @@\n one\n+two\n three\n"});
+        let data = json!({"findings":[
+            {"id":"near","path":"a.rs","line":3},
+            {"id":"caller","path":"b.rs","line":9},
+            {"id":"wrong","path":"a.rs","line":1}]});
+        let mut out = json!({"findings":[],"placements":[
+            {"id":"near","path":"a.rs","line":2,"outside":false,"evidence":"The new call at a.rs:2"},
+            {"id":"caller","path":"b.rs","line":10,"outside":true,"evidence":"b.rs:10 still calls the old API"},
+            {"id":"wrong","path":"a.rs","line":3,"outside":false,"evidence":"Context line a.rs:3"}]});
+        validate(
+            &mut out,
+            &json!({"lens":"placement","data":data}),
+            &evidence,
+        )
+        .unwrap();
+        let by = |id: &str| {
+            out["placements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            (by("near")["state"].clone(), by("near")["line"].clone()),
+            (json!("moved"), json!(2))
+        );
+        assert_eq!(
+            (by("caller")["state"].clone(), by("caller")["line"].clone()),
+            (json!("outside"), json!(10))
+        );
+        // A claimed changed line that is not one keeps the original citation.
+        assert_eq!(
+            (by("wrong")["state"].clone(), by("wrong")["line"].clone()),
+            (json!("unplaced"), json!(1))
+        );
+        assert_eq!(by("wrong")["from"], json!({"path":"a.rs","line":1}));
+
+        let mut partial = json!({"findings":[],"placements":[
+            {"id":"near","path":"a.rs","line":2,"outside":false,"evidence":"a.rs:2"}]});
+        let err = validate(
+            &mut partial,
+            &json!({"lens":"placement","data":data}),
+            &evidence,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Every finding needs a placement"));
+        // Every validated finding records whether it can post inline.
+        let mut review = json!({"findings":[
+            {"id":"in","path":"a.rs","line":2,"cluster":""},
+            {"id":"off","path":"a.rs","line":3,"cluster":""}]});
+        validate(&mut review, &json!({"lens":null,"data":{}}), &evidence).unwrap();
+        assert_eq!(review["findings"][0]["anchored"], true);
+        assert_eq!(review["findings"][1]["anchored"], false);
     }
 }

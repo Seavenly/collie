@@ -216,6 +216,9 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         if let Some(status) = f["dispute"]["status"].as_str() {
             body = body.child(label(status.to_owned()).wrap());
         }
+        if let Some(status) = f["placement"]["status"].as_str() {
+            body = body.child(label(status.to_owned()).wrap());
+        }
         for position in f["dispute"]["positions"].as_array().into_iter().flatten() {
             body = body.child(
                 label(format!(

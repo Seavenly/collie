@@ -57,7 +57,8 @@ pub(super) fn render(mut body: El, d: &Dialog, h: f32) -> El {
                             .as_str()
                             .map(|reason| label(format!("Audit · {reason}")).wrap()),
                     )
-                    .children(alignment(f).map(|text| label(text).wrap()));
+                    .children(alignment(f).map(|text| label(text).wrap()))
+                    .children(placement(f).map(|text| label(text).wrap()));
                 if let Some(context) = f["context"].as_str() {
                     let key = format!("flow-location-{group}-{index}");
                     let active = d.anchor.as_ref() == Some(&key);
@@ -90,6 +91,24 @@ pub(super) fn render(mut body: El, d: &Dialog, h: f32) -> El {
             .child(label(artifact.to_string()).wrap())
     }
     body
+}
+
+/// Where a finding posts. Only one on an added line posts inline.
+fn placement(f: &V) -> Option<String> {
+    let placed = &f["placement"];
+    if f["context"].is_string() {
+        (placed["state"] == "moved").then(|| {
+            format!(
+                "Moved to this changed line from {}:{}",
+                value(&placed["from"]["path"]),
+                placed["from"]["line"]
+            )
+        })
+    } else if placed["state"] == "outside" {
+        Some("Outside the diff · posts in the review body".to_owned())
+    } else {
+        Some("Not on a changed line · posts in the review body".to_owned())
+    }
 }
 
 /// How the reviewer and auditor settled a disputed finding.

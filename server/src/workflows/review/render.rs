@@ -499,6 +499,9 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         if let Some(status) = f["dispute"]["status"].as_str() {
             notes.push(("Resolution", status.to_owned()));
         }
+        if let Some(status) = f["placement"]["status"].as_str() {
+            notes.push(("Placement", status.to_owned()));
+        }
         for position in f["dispute"]["positions"].as_array().into_iter().flatten() {
             notes.push((
                 text(&position["name"]),

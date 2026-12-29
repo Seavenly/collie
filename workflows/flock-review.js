@@ -129,6 +129,27 @@ if (audited.audit_status === "applied" && (audited.contested.length || audited.m
     audited.missed = missed;
   }
 }
+// Only a finding on an added line can post inline. The reviewer moves a
+// misplaced citation to the changed line, or confirms the defect lives in
+// unchanged code, which the draft posts in the review body.
+const placeable = [...audited.findings, ...audited.contested, ...audited.missed]
+  .filter(f => f.anchored === false);
+if (placeable.length) {
+  ctx.phase("Place findings");
+  const [placed] = ctx.parallel([{
+    role: "reviewer", lens: "placement",
+    task: "These findings cite a line that is not an added line in the patch, so they cannot post as inline comments. Give exactly one placement for every id. When the defect is introduced by changed code, set outside false and give the head path and added line where it starts. When the defect lives in code this PR leaves unchanged, set outside true and give the exact head path and line. Cite path:line in evidence. Do not change the finding itself. Return no findings.",
+    data: {findings: placeable.map(({id, tier, path, line, body, evidence}) => ({id, tier, path, line, body, evidence}))}
+  }]);
+  const placements = new Map((placed?.placements ?? []).map(p => [p.id, p]));
+  for (const f of placeable) {
+    const p = placements.get(f.id);
+    f.placement = p
+      ? {state: p.state, from: p.from, evidence: p.evidence}
+      : {state: "unplaced", from: {path: f.path, line: f.line}, evidence: "The placement step did not finish."};
+    if (p) Object.assign(f, {path: p.path, line: p.line});
+  }
+}
 let pageCheck = null;
 let corrected = false;
 if (plan.check && overview) {

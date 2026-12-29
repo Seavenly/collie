@@ -147,8 +147,10 @@ comparison and local report. Both depths have gaps against the original.
   maximum calls before launch. Keep raw findings, exclusions, verified
   issues, disputes, audit misses, escalation and coverage by lens. Let the
   reviewer and auditor align disputed findings and record both positions
-  for any they cannot settle. Only missing evidence or a failed core
-  step makes a review incomplete. Worker caveats stay coverage notes.
+  for any they cannot settle. Let the reviewer move a finding cited off
+  the changed lines, or confirm it concerns unchanged code. Only missing
+  evidence or a failed core step makes a review incomplete. Worker
+  caveats stay coverage notes.
 - Derive Markdown, HTML and the native report from one editable finding
   set. Preserve legacy and current page behavior, report links and
   links to pinned lines. Re-render after a correction. Keep private
@@ -157,7 +159,7 @@ comparison and local report. Both depths have gaps against the original.
 - Make the GitHub pending draft an explicit action. Apply urgency and
   comment limits to draft selection only. Resolve serious open disputes,
   verify an independent Quick audit, recheck head, anchor validity and
-  existing pending reviews. Move unanchored text into the body. Never
+  existing pending reviews. Post findings about unchanged code in the body. Never
   overwrite a pending draft, post a replay or submit a review automatically.
 - **Exit test** - Compare both implementations on identical pinned PRs
   with a known bug, a repair and a clean control. Score misses, false

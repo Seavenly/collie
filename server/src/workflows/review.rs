@@ -20,7 +20,7 @@ pub(super) fn native(run: &V) -> bool {
 /// aligns them, so its failure is reported without making the review partial.
 pub(super) fn core(step: &V) -> bool {
     match step["role"].as_str() {
-        Some("reviewer") => step["lens"] != "defence",
+        Some("reviewer") => !matches!(step["lens"].as_str(), Some("defence" | "placement")),
         Some("critic") => true,
         Some("verifier" | "auditor") => step["lens"].is_null(),
         _ => false,
@@ -456,6 +456,7 @@ mod tests {
             ("verifier", json!("overview")),
             ("verifier", json!("recheck")),
             ("reviewer", json!("defence")),
+            ("reviewer", json!("placement")),
             ("auditor", json!("verdict")),
         ] {
             let mut steps = reviewed.clone();

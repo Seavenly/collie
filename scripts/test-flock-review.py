@@ -159,6 +159,14 @@ def fake_provider(tool, home, pins):
                 dict(id="access", verdict="maintain", evidence="The upstream caller at src/auth.rs:1 checks sessions."),
                 dict(id="miss", verdict="accept", evidence="The defence shows the same line and cause."),
             ]
+    elif job.get("lens") == "placement":
+        # Move the misplaced citation onto its changed line. The suggestion
+        # is about code this PR leaves unchanged and stays outside the diff.
+        placements = {"access": dict(path="src/auth.rs", line=1, outside=False,
+                                     evidence="The inverted condition starts at src/auth.rs:1."),
+                      "suggestion": dict(path="src/auth.rs", line=30, outside=True,
+                                         evidence="src/auth.rs:30 handles expired sessions and is unchanged.")}
+        result["placements"] = [dict(placements[f["id"]], id=f["id"]) for f in job["data"]["findings"]]
     elif job.get("lens") == "recheck":
         pending = [n for n in job["data"]["annotations"] if n["state"] in ("changed", "kept")]
         assert pending and all(n["state"] != "reverted" for n in pending)
@@ -238,7 +246,7 @@ def fake_provider(tool, home, pins):
         result["escalate"] = False
         result["findings"] = [dict(finding, id="overview", body="Private page note")]
     else:
-        result["findings"] = [finding]
+        result["findings"] = [dict(finding, line=5) if (home / "misplaced").exists() else finding]
         if prompt["program"] == "full":
             result["findings"].append(dict(finding, id="suggestion", tier="recommended", line=30,
                                             body="Document the intended behavior for expired sessions."))
@@ -425,12 +433,12 @@ def exercise(home, server, artifacts):
         assert "error" in preview("quick", at_base=base)
         assert "error" in preview("full", lenses=["tests", "tests"])
         assert "error" in preview("full", at_base=base, at_head=head, prepare_draft=True)
-        # Each budget reserves a dispute defence and ruling, and an overview recheck.
-        assert preview("quick")["planned"] == {"codex": 7, "claude": 2}
-        assert preview("full")["planned"] == {"codex": 13, "claude": 2}
-        assert preview("full", lenses=["security", "tests"], no_ledger=True)["expected_calls"] == 11
-        assert preview("quick", urgency="hotfix")["expected_calls"] == 4
-        assert preview("full", page="legacy")["expected_calls"] == 11
+        # Each budget reserves a dispute defence and ruling, a placement and an overview recheck.
+        assert preview("quick")["planned"] == {"codex": 8, "claude": 2}
+        assert preview("full")["planned"] == {"codex": 14, "claude": 2}
+        assert preview("full", lenses=["security", "tests"], no_ledger=True)["expected_calls"] == 12
+        assert preview("quick", urgency="hotfix")["expected_calls"] == 5
+        assert preview("full", page="legacy")["expected_calls"] == 12
         print("PASS review scopes, replay restrictions and provider budgets")
         hook = dict(hook_event_name="SessionStart", source="startup", cwd=str(home), session_id=str(uuid.uuid4()))
         subprocess.run([server, "codex-hook"], env=env, input=json.dumps(hook), text=True, check=True,
@@ -440,7 +448,8 @@ def exercise(home, server, artifacts):
         plan = api("preview", program="full", owner=owner, target="demo/engine#7", profile="Work",
                    input=dict(review=dict(prepare_draft=True)))
         full = launch(plan)
-        assert len(full["steps"]) == 15 and full["report"]["corrected"]
+        assert len(full["steps"]) == 16 and full["report"]["corrected"]
+        assert not full["snapshot"]["gaps"] and full["state"] == "complete", full["snapshot"]
         doc = op("report", full)
         assert doc["draft_blockers"] and doc["draft_total"] == 1
         assert doc["title"] == "Simplify access checks"
@@ -452,7 +461,7 @@ def exercise(home, server, artifacts):
         assert doc["ledger_corrected"] and not doc["cluster"]
         assert 'href="#finding-1"' in doc["html"] and 'id="finding-1"' in doc["html"]
         for rendered in [doc["html"], doc["markdown"]]:
-            assert rendered.index("A finding could not be anchored") < rendered.index("Corrected walkthrough")
+            assert "Outside the diff · the reviewer confirmed it is about unchanged code" in rendered
             assert "originally misleading" in rendered and "Overview check · supported" in rendered
             assert "The original explanation omitted valid callers." in rendered
             assert "A valid session is rejected." in rendered and "96% confidence" in rendered
@@ -547,6 +556,16 @@ def exercise(home, server, artifacts):
         assert overridden["posture"] == "Changes requested" and "your decision" in overridden["markdown"]
         (home / "aligned").unlink()
         print("PASS agreed disputes apply without adjudication and remain open to override")
+        (home / "misplaced").touch()
+        placed_run = launch(preview("quick", no_audit=True, no_ledger=True, no_page_check=True))
+        assert [s["lens"] for s in placed_run["steps"] if s["role"] == "reviewer"] == [None, "placement"]
+        assert not placed_run["snapshot"]["gaps"] and placed_run["state"] == "complete", placed_run["snapshot"]
+        placed = op("report", placed_run)
+        row = next(f for f in placed["findings"] if f["id"] == "access")
+        assert row["line"] == 1 and row["context"] and row["placement"]["state"] == "moved", row
+        assert "Moved to this changed line from src/auth.rs:5" in placed["markdown"]
+        (home / "misplaced").unlink()
+        print("PASS a misplaced finding moves onto its changed line without making the review incomplete")
         (home / "delta").touch()
         incremental = launch(api("preview", program="quick", target="demo/engine#7", profile="Work",
                                  delta=True, input=dict(review=dict(urgency="hotfix"))))

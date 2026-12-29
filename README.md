@@ -3113,10 +3113,14 @@ When the audit strikes or adds findings, the reviewer concedes or defends
 each one with new evidence, and the auditor rules on each defence. Agreed
 outcomes are applied and labelled. Only a disagreement neither side
 concedes needs your restore or strike, with both positions shown. You can
-override an agreed outcome the same way. Missing evidence or a failed
-reviewer, critic, Full verifier or audit makes a review incomplete. Worker
-caveats appear as coverage notes, and a failed optional step is listed
-without changing the result.
+override an agreed outcome the same way. A finding that cites a line the
+PR did not add goes back to its reviewer once. The reviewer moves it to
+the changed line where the defect starts, or confirms it concerns
+unchanged code. A draft posts the latter in the review body under
+comments outside the diff. The report shows each move. Missing evidence
+or a failed reviewer, critic, Full verifier or audit makes a review
+incomplete. Worker caveats appear as coverage notes, and a failed
+optional step is listed without changing the result.
 
 The behavior ledger traces removed promises against the PR merge base or
 the explicit replay base. Repository rules come from the pinned target.
