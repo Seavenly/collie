@@ -50,12 +50,14 @@ if '-o' not in args and '--output-format' not in args:
 request = json.load(sys.stdin)
 role = request['role']
 prompt = request['task']
+correcting = prompt.startswith('Correct the builder handoff')
+writable = role == 'builder' and not correcting
 with (home / 'calls').open('a') as f:
     print(name, role, file=f)
 if name == 'codex':
-    assert args[args.index('--sandbox')+1] == ('workspace-write' if role == 'builder' else 'read-only')
+    assert args[args.index('--sandbox')+1] == ('workspace-write' if writable else 'read-only')
 else:
-    assert ('Write' in args[args.index('--tools')+1]) == (role == 'builder')
+    assert ('Write' in args[args.index('--tools')+1]) == writable
 assert args[args.index('--model')+1] == 'fixture-' + name
 if role == 'researcher':
     result = dict(questions=['What must remain compatible?'])
@@ -63,7 +65,16 @@ elif role == 'planner':
     result = dict(slices=[dict(title='Return 42', behavior='Update the answer', criteria=['A1'], verificationMode='test')])
     if mode == 'multi-stuck':
         result['slices'].append(dict(title='Add documentation', behavior='Write notes', verificationMode='verify'))
+elif correcting:
+    assert role == 'builder'
+    assert ('notes.md' if mode == 'final-handoff' else 'test_answer.py') in prompt
+    assert Path('answer.txt').read_text() == '42\n'
+    if mode == 'handoff-mutated':
+        Path('answer.txt').write_text('changed\n')
+    result = dict(completed='Updated',testPaths=[] if mode == 'final-handoff' else ['test_answer.py'])
 elif role == 'builder':
+    if mode == 'builder-offline':
+        sys.exit(1)
     assert not Path('.git').exists()
     if mode == 'blocked':
         (home / 'worker-started').touch()
@@ -104,22 +115,28 @@ elif role == 'auditor':
     if mode == 'review-outage':
         sys.exit(1)
     result = dict(findings=[])
-    if mode == 'final-repair' and not Path('notes.md').exists():
+    if mode in ('final-repair', 'final-handoff') and not Path('notes.md').exists():
         result['findings'].append(dict(title='Explain the answer',severity='important',evidence='No notes'))
 elif role == 'verifier':
-    finding = 'final-1' if mode == 'final-repair' else 'review-1'
+    finding = 'final-1' if mode in ('final-repair', 'final-handoff') else 'review-1'
     result = dict(decisions=[dict(id=finding,verdict='fix',reason='Document the answer')],
                   fixSlices=[dict(title='Document',behavior='repair evidence',verificationMode='verify')])
 elif role == 'explainer':
     result = dict(reportContent='Review the answer')
 else:
     raise ValueError(role)
+reply = json.dumps(result)
+if mode == 'final-handoff' and writable and Path('notes.md').exists():
+    reply = 'Updated notes.md'
+if role == 'builder' and mode.startswith('handoff-'):
+    if not correcting or mode == 'handoff-invalid':
+        reply = '{}' if mode == 'handoff-missing' else 'Updated answer.txt and test_answer.py'
 usage = dict(input_tokens=20,output_tokens=8)
 if name == 'codex':
-    Path(args[args.index('-o')+1]).write_text(json.dumps(result))
+    Path(args[args.index('-o')+1]).write_text(reply)
     print(json.dumps(dict(type='turn.completed',usage=usage)))
 else:
-    print(json.dumps(dict(result=json.dumps(result),usage=usage)))
+    print(json.dumps(dict(result=reply,usage=usage)))
 '''
 
 
@@ -207,6 +224,29 @@ def wait(key, state="complete"):
             assert current.get("state") == state, (current.get("stage"), current.get("error"), current.get("outcome"))
             return current
     return until(poll)
+
+
+def handoff_checks():
+    for profile, mode in [("Work", "handoff-invalid-json"), ("Personal", "handoff-missing")]:
+        run = wait(launch(mode, profile=profile, max_retries=0))
+        assert run["audit"]["clean"] and len(run["commits"]) == 1
+        assert run["runStats"]["builderAttempts"] == run["runStats"]["handoffCorrections"] == 1
+        assert [r["label"] for r in run["ledger"] if r["label"] in ("red", "green", "slice")] == ["red", "green", "slice"]
+        print("PASS one read-only correction preserves edits and verification", profile)
+    repaired = wait(launch("final-handoff", verify=["python3 test_answer.py"]))
+    assert repaired["audit"]["clean"] and len(repaired["commits"]) == 2
+    assert repaired["runStats"]["handoffCorrections"] == 1
+    print("PASS correct a final-review repair handoff without repeating the repair")
+    offline = wait(launch("builder-offline"), "failed")
+    assert offline["failureKind"] == "provider" and not offline["runStats"].get("handoffCorrections")
+    print("PASS provider failures do not trigger handoff correction")
+    for mode in ("handoff-invalid", "handoff-mutated"):
+        run = wait(launch(mode), "failed")
+        assert not run.get("commits") and run["failureKind"] == "provider"
+        assert run["runStats"]["builderAttempts"] == run["runStats"]["handoffCorrections"] == 1
+        assert git("rev-parse", "HEAD", cwd=run["worktree"]) == run["baseSha"]
+        assert "correction" in run["error"].lower(), run["error"]
+        print("PASS fail closed after one correction", mode)
 
 
 def hook_checks():
@@ -373,6 +413,8 @@ def exercise():
                        allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--handoff-only" in sys.argv:
+        return handoff_checks()
     if "--hooks-only" in sys.argv:
         return hook_checks()
     if "--restart-only" in sys.argv:

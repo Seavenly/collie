@@ -3233,7 +3233,12 @@ the full suite separately to run both. Read every proposed command.
 Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.
-Builders edit a staging copy. If Git confirms a pre-commit hook rejected
+Builders edit a staging copy. When a completed builder call returns an
+invalid handoff, the same builder gets one read-only request to correct
+the response within the approved call budget. Collie checks that the
+candidate tree stayed unchanged and runs the usual verification. Another
+invalid response stops the run for inspection.
+If Git confirms a pre-commit hook rejected
 an unchanged candidate, Collie returns that candidate and the diagnostics
 to the builder within the approved retry limit. It reruns verification
 and the hook before accepting the repair. For standalone Features with

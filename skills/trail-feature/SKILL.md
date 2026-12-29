@@ -40,6 +40,11 @@ inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure.
 
+If a builder finishes with an invalid handoff, Collie requests a correction
+once with read-only tools. This counts against the provider budget. The
+candidate must remain unchanged and pass the usual checks. If correction
+fails, inspect the saved attempt before recommending Resume.
+
 A confirmed pre-commit rejection can return the unchanged candidate and
 diagnostics to the builder for repair and fresh verification within the
 approved retry limit. If a commit is still pending, inspect the hook output

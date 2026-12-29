@@ -32,7 +32,7 @@ pub(super) fn suggest_formatter(repo: &Path, base: &str, gate: &mut V) -> Result
     Ok(())
 }
 
-fn commands(v: &V) -> Result<Vec<String>> {
+pub(super) fn commands(v: &V) -> Result<Vec<String>> {
     let values = match v {
         V::Null => vec![],
         V::String(s) if s.trim().is_empty() => vec![],

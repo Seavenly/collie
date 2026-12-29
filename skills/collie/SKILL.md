@@ -152,7 +152,13 @@ repository and story (or matching goal without a story). A changed
 repository or base invalidates an unstarted plan. If the baseline fails,
 inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
-a replacement just to retry a transient failure. Feature can repair an
+a replacement just to retry a transient failure.
+
+A malformed Feature builder handoff gets one read-only correction within
+the approved call budget. It does not repeat implementation or spend a
+slice retry. If correction fails, inspect the saved attempt before Resume.
+
+Feature can repair an
 unchanged candidate rejected by a pre-commit hook within its approved
 retry limit. Check the preview for inferred oxfmt formatting on changed
 files. Inspect any pending commit before recommending Resume. If only
