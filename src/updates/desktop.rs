@@ -8,7 +8,15 @@ use std::{
     process::Command,
 };
 
-pub(super) fn install(release: &Release) -> Result<String> {
+/// A verified update. On Linux it is already in place; on macOS the new app waits beside the
+/// installed one until [`Installed::switch`], just before Collie restarts.
+pub(super) struct Installed {
+    pub(super) note: String,
+    #[cfg(target_os = "macos")]
+    staged: Option<Staged>,
+}
+
+pub(super) fn install(release: &Release) -> Result<Installed> {
     let asset = release
         .asset(super::target())
         .context("Missing desktop package")?;
@@ -74,7 +82,7 @@ pub(super) fn install(release: &Release) -> Result<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn activate(exe: &Path, binary: &Path, _version: &str) -> Result<String> {
+fn activate(exe: &Path, binary: &Path, _version: &str) -> Result<Installed> {
     let backup = exe.with_file_name(format!(
         "{}.previous",
         exe.file_name()
@@ -86,14 +94,16 @@ fn activate(exe: &Path, binary: &Path, _version: &str) -> Result<String> {
     fs::hard_link(exe, &staging)?;
     fs::rename(staging, &backup)?;
     fs::rename(binary, exe)?;
-    Ok(format!(
-        "Installed. Quit and reopen Collie. Previous version saved at {}",
-        backup.display()
-    ))
+    Ok(Installed {
+        note: format!(
+            "Installed. Quit and reopen Collie. Previous version saved at {}",
+            backup.display()
+        ),
+    })
 }
 
 #[cfg(target_os = "macos")]
-fn activate(exe: &Path, binary: &Path, version: &str) -> Result<String> {
+fn activate(exe: &Path, binary: &Path, version: &str) -> Result<Installed> {
     let app = exe
         .ancestors()
         .nth(3)
@@ -102,8 +112,16 @@ fn activate(exe: &Path, binary: &Path, version: &str) -> Result<String> {
         app.extension().is_some_and(|e| e == "app"),
         "Open the installed Collie app"
     );
-    let dest = app.with_file_name(format!("Collie {version}.app"));
-    ensure!(!dest.exists(), "Destination already exists");
+    // Beside the installed app, so putting it in place is a rename on the same volume. One left
+    // by an update that Collie quit before restarting into is stale by now.
+    let parent = app.parent().context("Open the installed Collie app")?;
+    for entry in fs::read_dir(parent)?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(STAGE) && !entry.path().is_symlink() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let dir = tempfile::Builder::new().prefix(STAGE).tempdir_in(parent)?;
+    let dest = dir.path().join("Collie.app");
     let root = binary.parent().unwrap();
     let status = Command::new("bash")
         .env("COLLIE_REQUIRE_SIGN_IDENTITY", "1")
@@ -124,10 +142,134 @@ fn activate(exe: &Path, binary: &Path, version: &str) -> Result<String> {
                 .success(),
         "Check local signing identity and application permissions"
     );
-    Ok(format!(
-        "Verified. Open {} to switch versions.",
-        dest.display()
-    ))
+    Ok(Installed {
+        note: format!("Collie {version} is ready. Restarting…"),
+        staged: Some(Staged {
+            app: app.to_path_buf(),
+            dir,
+        }),
+    })
+}
+
+/// A verified app waiting to replace the installed one.
+#[cfg(target_os = "macos")]
+pub(super) struct Staged {
+    app: std::path::PathBuf,
+    dir: tempfile::TempDir,
+}
+
+/// Where an update waits beside the installed app.
+#[cfg(target_os = "macos")]
+const STAGE: &str = ".collie-update.";
+
+/// How many replaced apps to keep, the same as `scripts/dev-install.py`.
+#[cfg(target_os = "macos")]
+const KEEP: usize = 3;
+
+#[cfg(target_os = "macos")]
+impl Installed {
+    /// The update still waiting to go in place, which the next restart uses.
+    pub(super) fn staged(&mut self) -> Option<Staged> {
+        self.staged.take()
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Staged {
+    /// Moves the running app to the previous apps that `scripts/dev-install.py` also keeps, so
+    /// either can be opened to go back, and puts the update in its place. Collie restarts right
+    /// after, so it never runs long from a bundle that has moved.
+    pub(super) fn switch(self) -> Result<std::path::PathBuf> {
+        let home = std::env::var_os("HOME").context("Missing home folder")?;
+        let backups = Path::new(&home).join(".cache/collie/previous-apps");
+        let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        let stamp = format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}",
+            now.year(), u8::from(now.month()), now.day(), now.hour(), now.minute(), now.second()
+        );
+        replace(&self.app, &self.dir.path().join("Collie.app"), &backups, crate::CLIENT_VERSION, &stamp)
+    }
+}
+
+/// Moves `app` into `backups` and `staged` into its place, putting `app` back if that fails.
+#[cfg(target_os = "macos")]
+fn replace(app: &Path, staged: &Path, backups: &Path, label: &str, stamp: &str) -> Result<std::path::PathBuf> {
+    fs::create_dir_all(backups)?;
+    let previous = backups.join(format!("Collie {label} {stamp}.app"));
+    ensure!(!previous.exists(), "A previous app with this name already exists");
+    fs::rename(app, &previous).context("Couldn't move the current Collie aside")?;
+    if let Err(error) = fs::rename(staged, app) {
+        fs::rename(&previous, app).context("Couldn't restore the current Collie")?;
+        return Err(error).context("Couldn't put the update in place");
+    }
+    prune(backups);
+    Ok(previous)
+}
+
+/// Keeps the newest replaced apps. Names end in their timestamp, as dev-install's do.
+#[cfg(target_os = "macos")]
+fn prune(backups: &Path) {
+    let Ok(entries) = fs::read_dir(backups) else {
+        return;
+    };
+    let mut apps: Vec<_> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && !p.is_symlink()
+                && p.extension().is_some_and(|e| e == "app")
+                && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Collie "))
+        })
+        .collect();
+    let stamp = |p: &std::path::PathBuf| {
+        p.file_stem().map(|n| n.to_string_lossy().rsplit(' ').next().unwrap_or_default().to_owned())
+    };
+    apps.sort_by_key(stamp);
+    for old in &apps[..apps.len().saturating_sub(KEEP)] {
+        let _ = fs::remove_dir_all(old);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+
+    fn bundle(path: &Path, text: &str) -> Result<()> {
+        fs::create_dir_all(path.join("Contents"))?;
+        fs::write(path.join("Contents/version"), text)?;
+        Ok(())
+    }
+
+    #[test]
+    fn replace_keeps_the_running_app_and_the_newest_backups() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (app, backups) = (temp.path().join("Collie.app"), temp.path().join("previous"));
+        for stamp in ["20260101-000000", "20260102-000000", "20260103-000000"] {
+            bundle(&backups.join(format!("Collie 0.1.0 {stamp}.app")), "old")?;
+        }
+        bundle(&app, "current")?;
+        bundle(&temp.path().join("stage/Collie.app"), "update")?;
+        let previous = replace(&app, &temp.path().join("stage/Collie.app"), &backups, "0.2.0", "20260104-000000")?;
+        assert_eq!(fs::read_to_string(app.join("Contents/version"))?, "update");
+        assert_eq!(fs::read_to_string(previous.join("Contents/version"))?, "current");
+        let mut kept: Vec<_> = fs::read_dir(&backups)?.flatten().map(|e| e.file_name()).collect();
+        kept.sort();
+        assert_eq!(kept, ["Collie 0.1.0 20260102-000000.app", "Collie 0.1.0 20260103-000000.app",
+                          "Collie 0.2.0 20260104-000000.app"]);
+        Ok(())
+    }
+
+    #[test]
+    fn replace_puts_the_app_back_when_the_update_is_missing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let app = temp.path().join("Collie.app");
+        bundle(&app, "current")?;
+        let failed = replace(&app, &temp.path().join("missing.app"), &temp.path().join("previous"), "0.2.0", "1");
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(app.join("Contents/version"))?, "current");
+        Ok(())
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

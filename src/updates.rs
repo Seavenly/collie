@@ -45,6 +45,12 @@ pub(crate) struct Updates {
     checked: Option<time::OffsetDateTime>,
     retries: BTreeMap<String, Receiver<Event>>,
     desktop_staged: bool,
+    /// A verified macOS update that waits for drafts to save before Collie restarts into it.
+    #[cfg(target_os = "macos")]
+    restart: Option<desktop::Staged>,
+    /// Set once the update is verified, so the next poll restarts into it without a click.
+    #[cfg(target_os = "macos")]
+    restart_due: bool,
     releases: Vec<Release>,
     rex: Option<String>,
     hosts: BTreeMap<String, (servers::Config, Result<host::Status, String>)>,
@@ -57,7 +63,7 @@ enum Event {
     Rex(Option<String>),
     Host(String, servers::Config, Result<host::Status, String>),
     #[cfg(not(target_os = "android"))]
-    Done(Result<String, String>),
+    Done(Result<desktop::Installed, String>),
 }
 type SendEvent = mpsc::Sender<Event>;
 
@@ -169,6 +175,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         _ => unreachable!(),
     });
     changed |= poll_operation(s, start_next);
+    #[cfg(target_os = "macos")]
+    if std::mem::take(&mut s.updates.restart_due) {
+        restart(s, tx);
+    }
     if s.updates.pending.is_some() || !s.updates.retries.is_empty() || s.updates.operation.is_some()
     {
         tx.wake_after(Duration::from_millis(150));
@@ -210,8 +220,19 @@ fn poll_operation(s: &mut State, next: fn(&mut State)) -> bool {
             #[cfg(not(target_os = "android"))]
             Ok(Event::Done(result)) => {
                 s.updates.desktop_staged = result.is_ok();
-                s.updates.result = result.unwrap_or_else(|e| format!("Desktop update failed. {e}"));
                 s.updates.operation = None;
+                match result {
+                    #[allow(unused_mut)]
+                    Ok(mut installed) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            s.updates.restart = installed.staged();
+                            s.updates.restart_due = s.updates.restart.is_some();
+                        }
+                        s.updates.result = installed.note;
+                    }
+                    Err(e) => s.updates.result = format!("Desktop update failed. {e}"),
+                }
             }
             Ok(_) => unreachable!(),
             Err(mpsc::TryRecvError::Empty) => break,
@@ -476,6 +497,35 @@ fn device(s: &mut State, release: &Release, tx: &mut Tx) {
         });
         tx.wake_after(Duration::from_millis(150));
     }
+}
+
+/// Puts a verified update in place and starts Collie again from it, as Quit and reopen would.
+/// Drafts still saving keep Collie open; Restart in Updates tries again once they save.
+#[cfg(target_os = "macos")]
+pub(super) fn restart(s: &mut State, tx: &mut Tx) {
+    if crate::command_ui::CommandView::wait_for_drafts_before_close(s, tx) {
+        state(s).result = "Update ready. Restart once drafts save.".into();
+        return;
+    }
+    let Some(staged) = state(s).restart.take() else {
+        return;
+    };
+    match staged.switch() {
+        Ok(previous) => {
+            state(s).result = format!("Restarting… Previous version saved at {}", previous.display());
+            tx.relaunch();
+        }
+        Err(e) => {
+            state(s).desktop_staged = false;
+            state(s).result = format!("Desktop update failed. {e:#}");
+        }
+    }
+}
+
+/// Whether a verified update waits for Restart.
+#[cfg(target_os = "macos")]
+pub(super) fn restart_ready(s: &State) -> bool {
+    s.updates.restart.is_some()
 }
 
 impl Updates {

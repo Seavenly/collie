@@ -298,6 +298,14 @@ fn device_section(body: El, s: &State, h: f32, width: f32) -> El {
         .iter()
         .find(|r| !r.tag.starts_with("server-") && r.asset(target()).is_some());
     let mut title = section_title("This device", h);
+    #[cfg(target_os = "macos")]
+    if super::restart_ready(s) {
+        title = title.child(
+            primary_button("update-restart", "Restart", |s, tx| super::restart(s, tx))
+                .h(h)
+                .disable_action_if(u.operation.is_some()),
+        );
+    }
     if let Some(r) = release.filter(|r| r.newer(crate::CLIENT_VERSION) && !u.desktop_staged) {
         let asset = r
             .compressed_apk()
