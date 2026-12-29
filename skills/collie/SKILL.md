@@ -116,6 +116,9 @@ or inspect an agent and read the relevant part of its transcript.
 For a saved review, share the run’s `data.run.report` link. Inspecting
 that link returns the saved HTML path and the related trail. The report
 step link opens execution evidence, while the report link opens the HTML.
+Trails may display an older export with updated formatting from the saved
+run. Flow diagrams and timing charts illustrate review claims. Check the
+cited evidence and any disputes before treating a claim as verified.
 Use the exact reference when linking back in Chat. A host tag identifies a
 server, never an address to connect to. On a host mismatch use the named
 host through an existing authorized connection. Never substitute a local ID.

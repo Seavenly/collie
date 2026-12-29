@@ -61,3 +61,60 @@ nav a, .note a, .attention a { font-family: inherit; font-weight: 600 }
 .attention { color: var(--danger) }
 .note a, .attention a, .effort b { margin-inline: .25rem }
 :target { scroll-margin-top: .75rem; outline: 2px solid var(--accent); outline-offset: .25rem }
+
+/* Compare both revisions on the same scale, including the quiet intervals. */
+:root { --before: #73768c; --after: #3862c9; --good: #167462 }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #13151b; --panel: #1d2028; --line: #363b48; --text: #eff1f8;
+    --muted: #afb6c7; --before: #969fb5; --after: #8aaeff; --accent: #a3bfff; --good: #74dbbd;
+  }
+}
+header h2 { display: inline-block; font-size: .91rem; border-left: 3px solid var(--accent); padding-left: .6rem }
+header { padding-bottom: .4rem }
+.lead { font-size: 1.06rem; line-height: 1.6 }
+.jump { position: sticky; top: 0; z-index: 1; background: var(--page); border-block: 1px solid var(--line); margin: 1.25rem 0 }
+:target { scroll-margin-top: 5rem }
+figure { border: 1px solid var(--line); border-radius: .7rem; background: var(--panel); margin: 1.2rem 0; padding: clamp(.75rem, 3vw, 1.35rem) }
+figcaption { font-weight: 600; margin-bottom: 1rem }
+figcaption a, .return { display: block; font: 600 .84rem system-ui; margin: .35rem 0 }
+figure > div { --tone: var(--before); margin-top: .75rem }
+figure > div:last-child { --tone: var(--after); padding-top: .75rem; border-top: 1px solid var(--line) }
+figure b, .comparison b { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--tone) }
+figure ol { padding: 0; list-style: none; margin: .35rem 0 0; font-size: .9rem }
+.timeline li { display: grid; grid-template-columns: minmax(6rem, 21%) 1fr 7rem; align-items: center; gap: .75rem; margin: .38rem 0 }
+.timeline i { display: block; background: var(--line); height: .62rem; border-radius: 2px }
+.timeline i i { background: var(--tone) }
+.timeline small { text-align: right; font: .82rem ui-monospace, monospace; color: var(--muted) }
+.flow ol { display: flex; align-items: stretch; gap: 1.5rem }
+.flow li { position: relative; flex: 1; border: 1px solid var(--tone); border-radius: .4rem; display: grid; place-items: center; text-align: center; padding: .6rem }
+.flow li + li::before { position: absolute; content: "→"; right: 100%; width: 1.5rem; color: var(--tone) }
+.topics { grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: .5rem; font-size: .92rem }
+.topics a { text-decoration: none; color: var(--text) }
+.topics a:hover { text-decoration: underline }
+.topics li::marker { color: var(--accent); font-weight: 700 }
+#changes article { background: transparent; border: 0; border-top: 1px solid var(--line); padding: 1.5rem 0 .5rem }
+#changes h3 { font-size: 1.2rem }
+.comparison p { background: var(--panel); border: none; border-top: 3px solid var(--tone); --tone: var(--before) }
+.comparison p + p { --tone: var(--after) }
+.comparison b { margin-bottom: .4rem }
+.attention { border-left: 3px solid currentColor; padding-left: .8rem; margin: 1rem 0 }
+.struck { color: var(--muted); text-decoration: line-through }
+.excerpt { padding: .55rem 0; border-radius: .45rem; white-space: pre }
+.excerpt code { display: block; width: max-content; min-width: 100% }
+.excerpt span { display: block; padding: 0 .85rem; border-left: 3px solid transparent }
+.excerpt small { font: inherit; color: var(--muted); user-select: none }
+.added b, .focus b { color: var(--good) }
+.removed b { color: var(--danger) }
+.focus { background: color-mix(in srgb, var(--after) 18%, transparent); border-color: var(--after) !important }
+@media(max-width: 40rem) {
+  .topics { grid-template-columns: 1fr }
+  .timeline li { grid-template-columns: 1fr auto; gap: .2rem; margin: .6rem 0 }
+  .timeline li > i { grid-row: 2; grid-column: 1 / -1 }
+  .flow ol { flex-direction: column }
+  .flow li + li::before { content: "↓"; top: -1.55rem; right: calc(50% - .75rem) }
+  .jump { position: static }
+}
+.attention summary { color: var(--danger); font-weight: 600 }
+.finding-body { margin-top: .5rem; white-space: pre-wrap }
+p code, .finding-body code { font-size: .9em; color: var(--accent); background: var(--line); border-radius: .2rem; padding: .06em .2em }

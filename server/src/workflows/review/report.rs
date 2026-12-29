@@ -611,6 +611,20 @@ fn edit(v: &mut V, q: &V) -> Result<()> {
     Ok(())
 }
 
+/// Upgrade the presentation of an older export in memory only. Keep the
+/// original if its underlying run or a usable new projection is unavailable.
+pub(in crate::workflows) fn display_html(c: &Connection, id: &str, saved: String) -> String {
+    if !saved.contains(render::VERSION)
+        && let Ok(v) = run(c, id)
+        && let Ok(mut view) = rendered(&v)
+        && let V::String(html) = view["html"].take()
+        && html.len() <= 2_800_000
+    {
+        return html;
+    }
+    saved
+}
+
 pub(in crate::workflows) fn rendered(v: &V) -> Result<V> {
     let mut view = project(v);
     let reason = match render::report(&view) {

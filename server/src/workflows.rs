@@ -606,6 +606,7 @@ fn trail_query(root: &Path, c: &mut Connection, q: &V) -> Result<V> {
         let (file, _) = trail_report(root, id).context("Review report unavailable")?;
         let mut html = String::new();
         file.take(2_800_001).read_to_string(&mut html)?;
+        let html = review::display_html(c, id, html);
         let result = json!({"id":id, "html":html});
         ensure!(
             result.to_string().len() <= 3 * 1024 * 1024 && html.len() <= 2_800_000,

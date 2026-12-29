@@ -215,11 +215,14 @@ def fake_provider(tool, home, pins):
             assert not job.get("data") or set(job["data"]) == {"entries"}
             items = [
                 dict(id="sessions", title="Who can enter a protected page?", path="src/auth.rs", line=1,
+                     diagram=[dict(side=side, label=label, interval_ms="")
+                              for side, label in [("before","Signed in"),("before","Enter"),
+                                                  ("after","Anonymous"),("after","Enter")]],
                      before="Only signed-in visitors could enter.", after="Anonymous visitors can enter.",
                      decision="Restore the condition or explicitly change the access policy.",
                      declared="undeclared", raised_by="", proof="The unit check reports a failure on the guard."),
                 dict(id="rules", title="Which rules govern this review?", path="AGENTS.md", line=1,
-                     before="The base policy requires authentication.", after="The new file removes that rule.",
+                     diagram=[], before="The base policy requires authentication.", after="The new file removes that rule.",
                      decision="Review the policy change separately from the guard.",
                      declared="undeclared", raised_by="", proof="The base file still requires authentication."),
             ]
@@ -459,6 +462,7 @@ def exercise(home, server, artifacts):
         assert doc["title"] == "Simplify access checks"
         assert [item["corrected"] for item in doc["items"]] == [True, False]
         assert doc["diff_base"] == (home / "ancestor").read_text() != base
+        assert 'class="flow"' in doc["html"] and "Signed in" in doc["html"]
         assert "Unverified guarantees" in doc["html"] and "Changed or lost guarantees" not in doc["html"]
         assert "Check the upstream caller." in doc["html"] and "Kept" in doc["html"]
         assert f"/blob/{doc['diff_base']}/src/auth.rs#L1" in doc["html"]
@@ -497,6 +501,12 @@ def exercise(home, server, artifacts):
         assert (folder / "review.md").read_text() == refreshed["markdown"]
         assert api("trails_report", id=full["id"])["html"] == refreshed["html"]
         assert api("trails_inspect", id=full["id"])["hasReport"]
+        # Opening an older report upgrades only the displayed copy.
+        export = folder / "overview.html"
+        export.write_text("<html>Earlier renderer</html>")
+        assert api("trails_report", id=full["id"])["html"] == refreshed["html"]
+        assert export.read_text() == "<html>Earlier renderer</html>"
+        export.write_text(refreshed["html"])
         with sqlite3.connect(state / "attention.sqlite3") as db:
             assert db.execute("SELECT count(*) FROM review_links WHERE agent=?", [owner]).fetchone()[0] == 1
         leaked = op("edit", refreshed, finding="access", body="token = '" + "x" * 24 + "'")

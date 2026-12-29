@@ -66,7 +66,7 @@ fn resolved(q: &V) -> Result<V> {
     let audit = o["no_audit"] != true && o["no_codex"] != true;
     let lenses = o.get("lenses").cloned().unwrap_or_else(|| json!(LENSES));
     Ok(
-        json!({"format":3,"full":full,"lenses":lenses,"page":page,"overview":overview,"ledger":ledger,"check":check,"audit":audit}),
+        json!({"format":4,"full":full,"lenses":lenses,"page":page,"overview":overview,"ledger":ledger,"check":check,"audit":audit}),
     )
 }
 

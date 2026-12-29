@@ -193,11 +193,12 @@ pub(super) async fn call(
             cmd.env(key, v);
         }
     }
+    let format = run["input"]["review_plan"]["format"].as_u64();
     let structured = matches!(run["program"].as_str(), Some("quick" | "full"))
-        && run["input"]["review_plan"]["format"] == 3;
+        && matches!(format, Some(3 | 4));
     let mut shape = schema();
     if structured {
-        review::structure::schema(&mut shape, job);
+        review::structure::schema(&mut shape, job, format == Some(4));
     }
     let schema = shape.to_string();
     if demo {

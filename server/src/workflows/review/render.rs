@@ -5,6 +5,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt::Write;
 #[path = "render_items.rs"]
 mod items;
+#[path = "figures.rs"]
+mod figures;
 
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -257,6 +259,8 @@ fn route(v: &V) -> String {
     )
 }
 
+pub(super) const VERSION: &str = r#"<meta name="collie-review" content="2">"#;
+
 pub(super) fn report(v: &V) -> Result<(String, String)> {
     let target = text(&v["target"]);
     let head = sha(&v["head"])?;
@@ -287,7 +291,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     }
     let mut md = format!("# {}\n\n{}\n", literal(&title), literal(&info));
     let mut html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{}</title><style>{}</style></head><body><main><header><div class="brand">Collie · Trails Review · {}</div><h1>{}</h1><div class="meta">{}</div><h2>{}</h2></header>"#,
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">{VERSION}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{}</title><style>{}</style></head><body><main><header><div class="brand">Collie · Trails Review · {}</div><h1>{}</h1><div class="meta">{}</div><h2>{}</h2></header>"#,
         esc(&title),
         include_str!("report.css"),
         esc(target),
@@ -368,6 +372,9 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     } else if v["page"] != "legacy" {
         overview(v, &mut md, &mut html)?;
     }
+    if structured {
+        html.push_str("<details><summary>Review reasoning and vote history</summary>");
+    }
     section(
         &mut md,
         &mut html,
@@ -419,6 +426,9 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         v["draft_total"],
         text(&v["urgency"])
     );
+    if structured {
+        html.push_str("</details>");
+    }
     writeln!(md, "\n## Findings\n\n{totals}")?;
     write!(
         html,
@@ -474,11 +484,22 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         )?;
         write!(
             html,
-            r#"<article id="finding-{n}"><div class="row"><strong class="tier {}">{n}. {}</strong>{html_file}<span class="meta">{}</span></div><p>{}</p>"#,
-            esc(tier),
+            r#"<article id="finding-{n}"><div class="row"><strong class="tier {}">{n}. {}</strong>{html_file}<span class="meta">{}</span></div><div class="finding-body">{}</div>"#,
+            esc(if f["excluded"] == "Struck" {
+                "struck"
+            } else {
+                tier
+            }),
             esc(tier),
             esc(&selection),
-            esc(text(&f["body"]))
+            if f["excluded"] == "Struck" {
+                format!(
+                    "<details><summary>Withdrawn finding</summary><p>{}</p></details>",
+                    figures::inline(text(&f["body"]))
+                )
+            } else {
+                figures::inline(text(&f["body"]))
+            }
         )?;
         let mut notes: Vec<(&str, String)> = vec![];
         for (name, value) in [
@@ -508,19 +529,26 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
                 text(&position["evidence"]).to_owned(),
             ));
         }
-        for (name, message) in notes {
-            writeln!(md, "**{name}**\n\n{}\n", literal(&message))?;
+        if !notes.is_empty() {
+            html.push_str("<details><summary>Evidence and review history</summary>");
+        }
+        for (name, message) in &notes {
+            writeln!(md, "**{name}**\n\n{}\n", literal(message))?;
             write!(
                 html,
-                r#"<p class="note"><b>{name}</b> {}</p>"#,
-                esc(&message)
+                r#"<p class="note"><b>{}</b> {}</p>"#,
+                esc(name),
+                esc(message)
             )?;
+        }
+        if !notes.is_empty() {
+            html.push_str("</details>");
         }
         if let Some(context) = f["context"].as_str() {
             for row in context.lines() {
                 writeln!(md, "    {row}")?;
             }
-            write!(html, "<pre><code>{}</code></pre>", esc(context))?;
+            figures::excerpt(&mut html, context)?;
         }
         html.push_str("</article>");
     }

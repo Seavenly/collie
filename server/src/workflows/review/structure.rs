@@ -14,7 +14,7 @@ fn list(properties: V) -> V {
         "required":required,"properties":properties}})
 }
 
-pub(in crate::workflows) fn schema(schema: &mut V, job: &V) {
+pub(in crate::workflows) fn schema(schema: &mut V, job: &V, figures: bool) {
     let text = json!({"type":"string"});
     let finding = &mut schema["properties"]["findings"]["items"];
     field(finding, "confidence", json!({"type":"number"}));
@@ -38,15 +38,22 @@ pub(in crate::workflows) fn schema(schema: &mut V, job: &V) {
                 json!({"type":"string","enum":["Light","Standard","Deep"]}),
             );
             field(schema, "reason", text.clone());
-            field(
-                schema,
-                "items",
-                list(json!({
-                    "id":text,"title":text,"before":text,"after":text,"decision":text,
-                    "declared":{"type":"string","enum":["declared","partly","undeclared","unknown"]},
-                    "raised_by":text,"proof":text,"path":text,"line":{"type":"integer"}
-                })),
-            );
+            let mut items = list(json!({
+                "id":text,"title":text,"before":text,"after":text,"decision":text,
+                "declared":{"type":"string","enum":["declared","partly","undeclared","unknown"]},
+                "raised_by":text,"proof":text,"path":text,"line":{"type":"integer"}
+            }));
+            if figures {
+                field(
+                    &mut items["items"],
+                    "diagram",
+                    list(json!({
+                        "side":{"type":"string","enum":["before","after"]},
+                        "label":text,"interval_ms":text
+                    })),
+                );
+            }
+            field(schema, "items", items);
             field(
                 schema,
                 "absences",
@@ -804,6 +811,24 @@ mod tests {
     }
 
     #[test]
+    fn diagrams_belong_only_to_new_walkthroughs_and_corrections() {
+        for lens in ["walkthrough", "correction"] {
+            for figures in [false, true] {
+                let mut shape = json!({"required":[],"properties":{"findings":{"items":{"required":[],"properties":{}}}}});
+                schema(&mut shape, &json!({"lens":lens}), figures);
+                let item = &shape["properties"]["items"]["items"];
+                assert_eq!(
+                    item["required"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("diagram")),
+                    figures
+                );
+            }
+        }
+    }
+
+    #[test]
     fn new_lenses_declare_their_structured_fields() {
         for (lens, key) in [
             ("defence", "positions"),
@@ -812,7 +837,7 @@ mod tests {
             ("placement", "placements"),
         ] {
             let mut shape = json!({"required":[],"properties":{"findings":{"items":{"required":[],"properties":{}}}}});
-            schema(&mut shape, &json!({"lens":lens}));
+            schema(&mut shape, &json!({"lens":lens}), true);
             assert!(
                 shape["required"].as_array().unwrap().contains(&json!(key)),
                 "{lens}"

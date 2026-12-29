@@ -3,11 +3,12 @@
 const plan = ctx.input.data.review_plan;
 const page = plan.overview && plan.page === "v2";
 
-const format = " Put a short takeaway in summary. List every absence assertion in absences with a unique short id, claim and evidence (empty array if none). Rank 1 to 10 items by consequence with stable unique short ids. Each needs a title, before and after behavior, decision or tradeoff, declaration status against PR intent, changed head path and added line, and proof naming a test run, assertion read, or evidence gap. Set raised_by to the prior commenter only if confirmed, otherwise empty. Rate effort Light, Standard or Deep with reason based on blast radius, reversibility, architecture and tests.";
+const format = " Put the main behavior change and most consequential uncertainty in at most two sentences in summary. Keep each field concise. Leave check history in the annotations. List every absence assertion in absences with a unique short id, claim and evidence (empty array if none). Rank 1 to 10 items by consequence with stable unique short ids. Each needs a title, before and after behavior, decision or tradeoff, declaration status against PR intent, changed head path and added line, and proof naming a test run, assertion read, or evidence gap. Set raised_by to the prior commenter only if confirmed, otherwise empty. Rate effort Light, Standard or Deep with reason based on blast radius, reversibility, architecture and tests.";
+const figures = " For a change best explained visually, supply diagram rows for before and after. Prefer a diagram for the leading change when supported. For a flow, list ordered steps for each side, with a short label and empty interval_ms. For a timeline, give each named interval as start-end in whole milliseconds from a common zero (for example 0-250). Use at most six rows per side, labels up to 60 characters, no markup. Use only evidence-backed facts also explained in the text. Leave diagram empty for simple edits or uncertain relationships.";
 const overviewJob = ledger => ({
   role: "explainer", lens: page ? "walkthrough" : "legacy",
   task: page
-    ? "Independently explain the PR to a maintainer new to this subsystem. Describe the actual before and after behavior, public contracts, design choices, tradeoffs, risks, test evidence and questions. Trace each removed or weakened guarantee from the ledger, name deliberate changes and mark concerns already raised in prior threads. Cite paths and lines, qualify unsupported absence claims and give an effort estimate. Return no review verdict or findings." + format
+    ? "Independently explain the PR to a maintainer new to this subsystem. Describe the actual before and after behavior, public contracts, design choices, tradeoffs, risks, test evidence and questions. Trace each removed or weakened guarantee from the ledger, name deliberate changes and mark concerns already raised in prior threads. Cite paths and lines, qualify unsupported absence claims and give an effort estimate. Return no review verdict or findings." + format + figures
     : "Write a concise walkthrough for a maintainer new to the code. Explain design decisions and tradeoffs with path and line references. Put the walkthrough in summary, not findings.",
   data: ledger ? {entries: ledger.entries} : undefined
 });
@@ -160,14 +161,14 @@ if (plan.check && overview) {
   };
   [pageCheck] = ctx.parallel([{
     role: "verifier", lens: "overview",
-    task: "Check the overview against the diff and audit. Return one annotation with verdict and evidence for every key: takeaway, effort (including reason), item.<id> for each item, absence.<id> for each absence, ledger.<id> for every entry. Check proof, declaration, prior attribution and contradictions. Treat unproven absence as unsupported. Set finding to the related audited id or empty. Return only consequential missed outcomes in findings, local only.",
+    task: "Check the overview against the diff and audit. Include diagram labels, order and timing in each item check. Return one annotation with verdict and evidence for every key: takeaway, effort (including reason), item.<id> for each item, absence.<id> for each absence, ledger.<id> for every entry. Check proof, declaration, prior attribution and contradictions. Treat unproven absence as unsupported. Set finding to the related audited id or empty. Return only consequential missed outcomes in findings, local only.",
     data: {...original, audited}
   }]);
   if (pageCheck?.annotations.some(note => note.verdict !== "supported")) {
     ctx.phase("Correct the overview");
     const [replacement] = ctx.parallel([{
       role: "explainer", lens: "correction",
-      task: "Check each disputed key against the code. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. For disputed claims you keep unchanged, give a response with the annotation id and evidence-based reason in responses. Return no findings." + format,
+      task: "Check each disputed key against the code, including its diagram. Correct or remove unsupported diagram rows. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. For disputed claims you keep unchanged, give a response with the annotation id and evidence-based reason in responses. Return no findings." + format + figures,
       data: {...original, corrections: pageCheck}
     }]);
     if (replacement) {
@@ -183,7 +184,7 @@ if (plan.check && overview) {
         ctx.phase("Recheck the overview");
         const [recheck] = ctx.parallel([{
           role: "verifier", lens: "recheck",
-          task: "Recheck the overview claims you disputed. For every annotation whose state is changed or kept, return one annotation with the same id. A changed claim was revised after your check. A kept claim is unchanged and reason gives the explainer's evidence for keeping it. Use supported when the claim now holds against the diff and audit. Otherwise give the remaining problem with concrete path:line evidence. Set finding to the related audited id or empty. Return no findings.",
+          task: "Recheck the overview claims you disputed, including any diagram changes. For every annotation whose state is changed or kept, return one annotation with the same id. A changed claim was revised after your check. A kept claim is unchanged and reason gives the explainer's evidence for keeping it. Use supported when the claim now holds against the diff and audit. Otherwise give the remaining problem with concrete path:line evidence. Set finding to the related audited id or empty. Return no findings.",
           data: {
             items: overview.items, takeaway: overview.summary, absences: overview.absences,
             effort: overview.effort, reason: overview.reason, entries: ledger?.entries ?? [],

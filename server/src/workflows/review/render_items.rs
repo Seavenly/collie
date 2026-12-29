@@ -3,7 +3,44 @@ use super::*;
 
 pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<()> {
     let items = v["items"].as_array().context("Missing overview items")?;
-    section(md, html, "What changed", text(&v["overview"]))?;
+    let overview = text(&v["overview"]);
+    writeln!(md, "\n## What changed\n\n{}", literal(overview))?;
+    let (lead, rest) = overview.split_once("\n\n").unwrap_or((overview, ""));
+    write!(html, r#"<p class="lead">{}</p>"#, esc(lead))?;
+    if !rest.is_empty() {
+        write!(
+            html,
+            "<details><summary>Full walkthrough</summary><p>{}</p></details>",
+            esc(rest)
+        )?;
+    }
+    let notes = v["page_check"]["annotations"].as_array();
+    let open = notes
+        .into_iter()
+        .flatten()
+        .filter(|n| n["state"] == "open")
+        .collect::<Vec<_>>();
+    if !open.is_empty() {
+        html.push_str(r#"<details class="attention"><summary>Disputed claims ("#);
+        write!(html, "{})</summary>", open.len())?;
+        for note in open {
+            let id = text(&note["id"]);
+            let name = items
+                .iter()
+                .find(|item| format!("item.{}", text(&item["id"])) == id)
+                .map(|item| text(&item["title"]))
+                .unwrap_or(id);
+            let evidence = note["recheck"]["evidence"]
+                .as_str()
+                .unwrap_or(text(&note["evidence"]));
+            write!(html, "<p><b>{}</b> {}</p>", esc(name), esc(evidence))?;
+        }
+        html.push_str("</details>");
+    }
+    if let Some((_, figure)) = featured(v) {
+        write!(html, r#"<div id="picture">{figure}</div>"#)?;
+    }
+    html.push_str("<details><summary>Review effort and overview checks</summary>");
     annotation(v, md, html, "takeaway")?;
     let effort = text(&v["effort"]);
     writeln!(md, "\n**Review effort** {}", literal(effort))?;
@@ -13,7 +50,9 @@ pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<
         esc(effort)
     )?;
     annotation(v, md, html, "effort")?;
-    html.push_str(r#"<nav aria-label="Key changes"><ol class="topics">"#);
+    html.push_str(
+        r#"</details><h2>Key changes</h2><nav aria-label="Key changes"><ol class="topics">"#,
+    );
     for (i, item) in items.iter().take(4).enumerate() {
         write!(
             html,
@@ -24,6 +63,26 @@ pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<
     }
     html.push_str("</ol></nav>");
     Ok(())
+}
+
+// A disputed diagram must stay beside its evidence, never in the lead.
+fn featured(v: &V) -> Option<(usize, String)> {
+    let notes = v["page_check"]["annotations"].as_array()?;
+    v["items"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .find_map(|(i, item)| {
+            let key = format!("item.{}", text(&item["id"]));
+            let note = notes.iter().find(|n| n["id"] == key)?;
+            if note["state"] == "aligned"
+                || (note["verdict"] == "supported" && note["state"] != "open")
+            {
+                Some((i, figures::diagram(item, i + 1)?))
+            } else {
+                None
+            }
+        })
 }
 
 pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
@@ -40,6 +99,7 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
         writeln!(md, "\n{status}")?;
         write!(html, r#"<p class="note">{status}</p>"#)?;
     }
+    let lead = featured(v).map(|(i, _)| i);
     for (index, item) in items.iter().enumerate() {
         let n = index + 1;
         let title = text(&item["title"]);
@@ -81,9 +141,15 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
         }
         write!(
             html,
-            r#"<span class="meta">{}</span></div><div class="comparison">"#,
+            r#"<span class="meta">{}</span></div>"#,
             esc(&label)
         )?;
+        if lead == Some(index) {
+            html.push_str(r##"<a class="return" href="#picture">See comparison above</a>"##);
+        } else if let Some(chart) = figures::diagram(item, n) {
+            html.push_str(&chart);
+        }
+        html.push_str(r#"<div class="comparison">"#);
         for (name, key) in [
             ("Before", "before"),
             ("After", "after"),
@@ -97,7 +163,13 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             } else {
                 " "
             };
-            write!(html, "<p><b>{name}</b>{gap}{}</p>", esc(body))?;
+            if key == "proof" {
+                html.push_str("<details><summary>Proof and verification</summary>");
+            }
+            write!(html, "<p><b>{name}</b>{gap}{}</p>", figures::inline(body))?;
+            if key == "proof" {
+                html.push_str("</details>");
+            }
             if key == "after" {
                 html.push_str("</div>");
             }
@@ -139,6 +211,9 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             } else {
                 "attention"
             };
+            if class == "note" {
+                html.push_str("<details><summary>Overview check</summary>");
+            }
             write!(
                 html,
                 r#"<p class="{class}"><b>{}</b> {}"#,
@@ -158,6 +233,9 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
                 write!(html, r##"<a href="#finding-{n}">Finding {n}</a>"##)?;
             }
             html.push_str("</p>");
+            if class == "note" {
+                html.push_str("</details>");
+            }
         }
         html.push_str("</article>");
     }
@@ -195,6 +273,10 @@ pub(super) fn ledger(v: &V, md: &mut String, html: &mut String) -> Result<()> {
         }
         writeln!(md, "\n### {label}")?;
         write!(html, "<h3>{label}</h3>")?;
+        let quiet = statuses.contains(&"noise");
+        if quiet {
+            html.push_str("<details><summary>Show retained and inapplicable entries</summary>");
+        }
         for entry in group {
             let path = text(&entry["path"]);
             let line = entry["old_line"].as_u64().unwrap_or_default();
@@ -221,12 +303,23 @@ pub(super) fn ledger(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             annotation(v, md, html, &format!("ledger.{}", text(&entry["id"])))?;
             html.push_str("</article>");
         }
+        if quiet {
+            html.push_str("</details>");
+        }
     }
     Ok(())
 }
 
 pub(super) fn checks(v: &V, md: &mut String, html: &mut String) -> Result<()> {
-    for a in v["absences"].as_array().into_iter().flatten() {
+    let notes = v["absences"].as_array().filter(|a| !a.is_empty());
+    if let Some(rows) = notes {
+        write!(
+            html,
+            "<details><summary>Absence checks ({})</summary>",
+            rows.len()
+        )?;
+    }
+    for a in notes.into_iter().flatten() {
         section(
             md,
             html,
@@ -234,6 +327,9 @@ pub(super) fn checks(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             &format!("{}\n{}", text(&a["claim"]), text(&a["evidence"])),
         )?;
         annotation(v, md, html, &format!("absence.{}", text(&a["id"])))?;
+    }
+    if notes.is_some() {
+        html.push_str("</details>");
     }
     Ok(())
 }
