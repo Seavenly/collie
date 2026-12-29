@@ -464,27 +464,33 @@ pub(crate) fn question_icon(size: f32) -> El {
 
 const PLAN_LABEL: &str = "Review trail plan";
 
-pub(crate) fn plan_button(key: &str, owner: String, id: String) -> El {
-    crate::ui::chrome_button(key, "", false, move |s, tx| {
+pub(crate) fn trail_button(key: &str, agent: &collie::hq::Agent) -> Option<El> {
+    let progress = agent.workflow.as_ref()?;
+    let owner = agent.id.clone();
+    let id = progress.id.clone();
+    let label = if progress.is_proposal() { PLAN_LABEL } else { &progress.title };
+    let group = if progress.awaiting_approval() { Group::NeedsYou } else { Group::Working };
+    Some(crate::ui::chrome_button(key, "", false, move |s, tx| {
         crate::workflows_ui::open_run(s, tx, &owner, &id)
     })
-    .label(PLAN_LABEL)
+    .label(label)
     .min_w(0.)
     .px(12.)
     .gap(7.)
     .radius(9.)
     .items_center()
     .justify_start()
-    .child(trail_icon(16., Group::NeedsYou))
+    .child(trail_icon(16., group))
     .child(
-        text(PLAN_LABEL)
+        text(label)
+            .help_when_truncated(label)
             .font(crate::ui::type_scale::section())
             .color(color(theme::TEXT))
             .truncate()
             .min_w(0.)
             .grow(1.),
     )
-    .child(crate::ui::label("›"))
+    .child(crate::ui::label("›")))
 }
 
 fn plan_cue(tab: &Tab<'_>, size: f32) -> Option<El> {

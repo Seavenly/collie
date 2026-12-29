@@ -44,7 +44,7 @@ pub(crate) mod sidebar;
 pub(crate) mod split;
 pub(crate) mod tabs;
 mod task_row;
-pub(crate) use task_row::{plan_button, question_icon};
+pub(crate) use task_row::{question_icon, trail_button};
 pub(crate) mod terminal_tools;
 pub(crate) mod traffic;
 pub(crate) mod ui_scale;

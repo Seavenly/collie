@@ -1039,8 +1039,14 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             step(&mut rt);
         }
     }
-    rt.set_system_reduced_motion(false);
-    for (width, id) in [(1380., "flock-plan-demo"), (390., "proposal-demo"), (256., "flock-plan-demo")] {
+    for (width, id, state, title) in [
+        (1380., "feature-demo", "setup", "Feature · setup"),
+        (390., "feature-demo", "setup", "Feature · setup"),
+        (256., "feature-demo", "setup", "Feature · setup"),
+        (1380., "flock-plan-demo", "plan", "Review workflow plan"),
+        (390., "proposal-demo", "plan", "Review workflow plan"),
+        (256., "flock-plan-demo", "plan", "Review workflow plan"),
+    ] {
         rt.update(move |s, _| {
             let agent = s
                 .attention
@@ -1050,7 +1056,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 .unwrap();
             agent.workflow = Some(
                 serde_json::from_value(serde_json::json!({
-                    "id":id,"count":1,"title":"Review workflow plan"
+                    "id":id,"count":1,"title":title
                 }))
                 .unwrap(),
             );
@@ -1059,10 +1065,10 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         for _ in 0..6 {
             step(&mut rt);
         }
-        screenshot(&mut rt, &dir.join(format!("chat-trail-plan-{width}.png")))?;
+        screenshot(&mut rt, &dir.join(format!("chat-trail-{state}-{width}.png")))?;
         let bar = rt
             .presented("chat-workflow-surface")
-            .context("Missing trail plan bar")?
+            .context("Missing trail bar")?
             .0;
         let composer = rt
             .presented("compact-composer-controls")
@@ -1072,9 +1078,11 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         ensure!(
             (bar[0] - composer[0] - inset).abs() <= 1.
                 && (bar[2] - composer[2] + 2. * inset).abs() <= 1.,
-            "Plan should align with composer"
+            "Trail {state} should align with composer at {width}"
         );
-        if width > 1000. {
+        if state == "setup" {
+            ensure!(shown(&rt, title), "Missing active trail title");
+        } else if width > 1000. {
             let key = format!("task-trail-plan/{}", target.block);
             ensure!(
                 rt.find(&format!("task-attention/{}", target.block))
@@ -1085,6 +1093,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             rt.update(crate::workflows_ui::close);
         }
     }
+    rt.set_system_reduced_motion(false);
     feature_invitation(&mut rt, dir)?;
     rt.update(|s, _| {
         s.attention

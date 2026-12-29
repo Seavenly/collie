@@ -985,20 +985,8 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
     if c.archive {
         return body;
     }
-    if let Some(progress) = &a.workflow {
-        let owner = a.id.clone();
-        let id = progress.id.clone();
-        body = body.child(if progress.is_proposal() {
-            let action = command_ui::plan_button("chat-workflow", owner, id)
-                .h_full()
-                .grow(1.);
-            attention_bar("chat-workflow", action, Vec::new(), touch)
-        } else {
-            chrome_button("chat-workflow", &progress.title, false, move |s, tx| {
-                crate::workflows_ui::open_run(s, tx, &owner, &id)
-            })
-            .h(controls::target_size(touch, 32.))
-        });
+    if let Some(action) = command_ui::trail_button("chat-workflow", a) {
+        body = body.child(attention_bar("chat-workflow", action.h_full().grow(1.), Vec::new(), touch));
     }
     if !s.demo && c.error.is_none() && !c.generation.is_empty() && !ready(s) {
         body = body.child(ui::label("Waiting for a live connection to send").wrap());

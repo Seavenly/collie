@@ -527,6 +527,12 @@ Keep the selected option and typed context separate and bound to the same
 question revision. Show selection with a checkmark, independent of the
 recommendation star. Tapping the selected option clears it. Never replace
 typed text or open the keyboard just because an option was selected.
+Align Chat action bars above the composer with the composer controls. Use
+the shared `attention_bar` for decisions, trail plans and active trail
+progress, including setup. Keep the same centered column, desktop inset,
+rounded border and touch target as the trail changes state. Truncate
+long titles within the bar and show the full title on hover.
+
 Use the sidebar reply icon beside the question above the draft. Give the
 collapsed request the same rounded background and border as the reading
 jumps. Keep the full 44-point tap target around the inset row. Open Collie

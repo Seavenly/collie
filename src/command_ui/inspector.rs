@@ -491,25 +491,14 @@ fn activity(
             tab.agent
                 .and_then(|agent| crate::task_cleanup_ui::recovery_button(s, agent, touch)),
         );
-    if let Some(agent) = tab.agent
-        && let Some(progress) = &agent.workflow
-    {
-        let owner = agent.id.clone();
-        let run = progress.id.clone();
-        task = task.child(if progress.is_proposal() {
-            super::plan_button("task-workflow", owner, run)
+    if let Some(action) = tab.agent.and_then(|a| super::trail_button("task-workflow", a)) {
+        task = task.child(
+            action
                 .w_full()
                 .h(target_size(touch, 40.))
                 .fill(color(theme::FIELD))
-                .border(1., color(theme::BORDER))
-        } else {
-            chrome_button(
-                "task-workflow",
-                &progress.title,
-                false,
-                move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &run),
-            ).h(target_size(touch, 30.0))
-        });
+                .border(1., color(theme::BORDER)),
+        );
     }
     if !block.warning.is_empty() {
         task = task.child(

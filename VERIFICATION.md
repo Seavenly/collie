@@ -213,8 +213,8 @@ on and off. Loopback measurements do not represent carrier billing.
 
 ### Chat layout and interaction
 
-Inspect `chat-trail-plan-{1380,390,256}.png`. The pending plan bar should
-align with the composer. Its sidebar icon replaces the second line and
+Inspect `chat-trail-{plan,setup}-{1380,390,256}.png`. Both bars should
+align with the composer before and after approval. The pending plan’s sidebar icon replaces the second line and
 opens the same plan without approving it. Compare `feature-invitation-*.png`
 and `feature-description-*.png` at desktop, short and cover widths. Check
 that host commands and criteria remain visible in the collapsed view,
