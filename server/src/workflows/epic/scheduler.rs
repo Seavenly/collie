@@ -21,9 +21,11 @@ pub(super) fn active(root: &Path, run: &V) -> Result<()> {
 pub(super) fn spawn(root: &Path, run: V, lease: fs::File) -> Result<V> {
     let root = root.to_path_buf();
     let initial = run.clone();
+    let work = crate::workflows::shutdown::Work::track();
     thread::Builder::new()
         .name("flock-epic".into())
         .spawn(move || {
+            let _work = work;
             let _lease = lease;
             let mut run = run;
             if let Err(err) = drive(&root, &mut run) {
@@ -238,6 +240,9 @@ fn dispatch(root: &Path, run: &mut V) -> Result<()> {
         }
     }
     for key in keys {
+        if crate::workflows::shutdown::draining() {
+            return Ok(());
+        }
         let key = key.as_str().unwrap();
         let row = &mut run["stories"][key];
         row["state"] = "running".into();
@@ -343,10 +348,16 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
     }
     // A preview may be approved minutes later. Dispatch never reads the
     // original UI fields or treats a changed branch as approved.
+    if crate::workflows::shutdown::draining() {
+        return Ok(());
+    }
     dispatch(root, run)?;
     let mut idle = 0u32;
     loop {
         active(root, run)?;
+        if crate::workflows::shutdown::draining() {
+            return Ok(());
+        }
         let changed = children::poll(root, run, false)?;
         children::invalidate(run);
         let (running, slots) = capacity(run);

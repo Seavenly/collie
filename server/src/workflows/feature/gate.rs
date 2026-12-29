@@ -216,6 +216,7 @@ fn result(out: &V) -> Result<()> {
     Ok(())
 }
 fn record(run: &mut Run, label: &str, tree: &str, cwd: &Path, cmd: &str) -> Result<V> {
+    run["checking"] = json!(label);
     run.checkpoint(&format!("Check {label}"))?;
     let mut item = process::check(
         Some(run),
@@ -223,6 +224,7 @@ fn record(run: &mut Run, label: &str, tree: &str, cwd: &Path, cmd: &str) -> Resu
         cmd,
         run["gate"]["timeoutSec"].as_u64().unwrap_or(900),
     )?;
+    run["checking"] = V::Null;
     item["label"] = json!(label);
     item["tree"] = json!(tree);
     item["at"] = json!(now());

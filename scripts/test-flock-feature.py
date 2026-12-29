@@ -81,6 +81,12 @@ elif role == 'builder':
         fail = mode in ('stuck', 'multi-stuck') or (mode == 'retry' and 'Attempt 1.' in prompt)
         Path('answer.txt').write_text('41\n' if fail else '42\n')
         result = dict(completed='Updated',testPaths=['test_answer.py'])
+        if mode == 'hook-repair' and 'Attempt 1.' not in prompt:
+            assert 'answer.txt: fixture lint requires trailing space' in prompt
+            assert Path('candidate.txt').read_text() == 'preserve me'
+            Path('answer.txt').write_text('42 \n')
+        elif mode == 'hook-repair':
+            Path('candidate.txt').write_text('preserve me')
         if mode == 'partial-focus':
             Path('tests').mkdir(exist_ok=True)
             Path('tests/test_extra.py').write_text(Path('test_answer.py').read_text())
@@ -203,6 +209,121 @@ def wait(key, state="complete"):
     return until(poll)
 
 
+def hook_checks():
+    hooks = repo / ".git/hooks"
+    pre = hooks / "pre-commit"
+    msg = hooks / "commit-msg"
+    def install(path, body):
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o700)
+    lint = """echo attempt >> "$HOME/hook-log"
+if ! grep -qx '42 ' answer.txt; then
+    echo 'answer.txt: fixture lint requires trailing space' >&2
+    exit 1
+fi"""
+    install(pre, lint)
+    result = wait(launch("hook-repair"))
+    assert result["runStats"]["builderAttempts"] == 2 and result["runStats"]["retries"] == 1
+    assert len(result["commits"]) == 1 and result["audit"]["clean"]
+    assert [r["exit"] for r in result["ledger"] if r["label"] == "slice"] == [0, 0]
+    assert (home / "hook-log").read_text().splitlines() == ["attempt", "attempt"]
+    print("PASS pre-commit rejection returns the exact candidate and diagnostics for verified repair")
+    exhausted = wait(launch(max_retries=0))
+    assert exhausted["runStats"]["builderAttempts"] == 1 and exhausted["stuck"]["s1"]
+    assert not exhausted.get("pendingCommit") and not exhausted.get("commits")
+    print("PASS rejected commit respects the approved retry cap")
+    install(pre, "echo edited > answer.txt; exit 1")
+    edited = wait(launch(), "failed")
+    assert edited["pendingCommit"] and edited["runStats"]["builderAttempts"] == 1
+    assert (Path(edited["worktree"]) / "answer.txt").read_text().strip() == "edited"
+    print("PASS hook edits preserved for inspection")
+    install(pre, "echo staged > answer.txt; git add answer.txt; exit 1")
+    staged = wait(launch(), "failed")
+    assert staged["pendingCommit"] and staged["runStats"]["builderAttempts"] == 1
+    assert subprocess.check_output(["git", "show", ":answer.txt"], cwd=staged["worktree"]) == b"staged\n"
+    print("PASS hook changes to the index preserved for inspection")
+    pre.unlink()
+    install(msg, "echo 'husky - pre-commit script failed (code 1)' >&2; exit 1")
+    spent = wait(launch("retry"), "failed")
+    assert spent["pendingCommit"] and spent["runStats"]["retries"] == 1
+    blocked = wait(launch("hook-repair"), "failed")
+    assert blocked["pendingCommit"] and blocked["runStats"]["builderAttempts"] == 1
+    print("PASS unrelated Git errors cannot masquerade as a pre-commit rejection")
+    # Older runs counted an interrupted builder call in the attempt number
+    # but did not store a retry counter. No failed gate consumed the budget.
+    with sqlite3.connect(state / "workflows.sqlite3") as conn:
+        conn.execute("""UPDATE feature_runs SET body=json_set(
+            json_remove(body,'$.attempts.s1.retry'),'$.attempts.s1.number',2)
+            WHERE id IN (?,?)""", (blocked["id"], spent["id"]))
+    msg.unlink()
+    install(pre, lint)
+    api("feature_resume", id=spent["id"], revision=spent["revision"])
+    exhausted = wait(spent["id"])
+    assert exhausted["stuck"]["s1"] and exhausted["runStats"]["builderAttempts"] == 2
+    print("PASS Resume counts a previous failed check against the legacy retry budget")
+    api("feature_resume", id=blocked["id"], revision=blocked["revision"])
+    restored = wait(blocked["id"])
+    assert len(restored["commits"]) == 1 and restored["runStats"]["builderAttempts"] == 2
+    print("PASS Resume revalidates previously pending commits and routes hook failures to repair")
+
+
+def restart_checks():
+    # A short in-flight check can finish, but no planner should start until relaunch.
+    short = 'touch "$HOME/in-baseline"; sleep 1; touch "$HOME/finished-baseline"; python3 test_answer.py'
+    key = launch(gated=True, gate=dict(gate, suiteCmd=short))
+    until((home / "in-baseline").exists)
+    process.terminate()
+    process.wait(timeout=12)
+    assert (home / "finished-baseline").exists() and not (home / "calls").exists()
+    start()
+    pending = wait(key, "waiting")
+    assert pending["restartCount"] == 1 and len(pending["ledger"]) == 1
+    process.terminate()
+    process.wait(timeout=12)
+    start()
+    assert wait(key, "waiting")["revision"] == pending["revision"]
+    print("PASS graceful drain lets a short check finish and preserves human approval")
+
+    # The suite is also the baseline. Block only with the builder's edits staged.
+    marker = home / "checking-slice"
+    check = """if grep -q 42 answer.txt && [ ! -e "$HOME/checking-slice" ]; then
+        touch "$HOME/checking-slice"
+        sleep 30
+        touch "$HOME/stray-check"
+    fi
+    python3 test_answer.py"""
+    for mode in ("terminate", "crash", "edited", "policy"):
+        changed = mode in ("edited", "policy")
+        marker.unlink(missing_ok=True)
+        key = launch(gate=dict(gate, suiteCmd=check, timeoutSec=60))
+        until(marker.exists)
+        run = api("feature_inspect", id=key)
+        assert run["step"] == "Check slice" and run["runStats"]["builderAttempts"] == 1
+        if mode == "terminate":
+            process.terminate()
+        else:
+            process.kill()
+        process.wait(timeout=12)
+        if mode == "policy":
+            path = Path(run["runDir"]) / "gate.json"
+        elif mode == "edited":
+            path = Path(run["worktree"]) / "answer.txt"
+        if changed:
+            path.write_text("user edit")
+        start()
+        if changed:
+            stopped = wait(key, "interrupted")
+            assert path.read_text() == "user edit"
+            assert stopped["runStats"]["builderAttempts"] == 1
+            print("PASS changed checkpoint pauses for inspection", mode)
+        else:
+            restored = wait(key)
+            assert restored["runStats"]["builderAttempts"] == 1 and len(restored["commits"]) == 1
+            assert restored["commits"][0]["tree"] == run["gateTree"]
+            print("PASS restart rechecks the saved candidate without invoking a second builder", mode)
+    assert not (home / "stray-check").exists()
+
+
 def exercise():
     revision = None
     for name, primary, auditor in [("Work", "codex", "codex"), ("Personal", "claude", "claude"),
@@ -213,6 +334,10 @@ def exercise():
                        allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--hooks-only" in sys.argv:
+        return hook_checks()
+    if "--restart-only" in sys.argv:
+        return restart_checks()
     assert "error" in preview(gate={})
     assert "error" in preview(gate=dict(gate, normalizeCmds=["format-all"]))
     assert "error" in preview(context=["../mode"])

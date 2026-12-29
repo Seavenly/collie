@@ -491,7 +491,7 @@ fn activity(
             tab.agent
                 .and_then(|agent| crate::task_cleanup_ui::recovery_button(s, agent, touch)),
         );
-    if let Some(action) = tab.agent.and_then(|a| super::trail_button(s, "task-workflow", a)) {
+    if let Some(action) = tab.agent.and_then(|a| super::trail_button("task-workflow", a)) {
         task = task.child(
             action
                 .w_full()

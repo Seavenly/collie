@@ -3231,9 +3231,14 @@ the full suite separately to run both. Read every proposed command.
 Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.
-Builders edit a staging copy. Inspect failures and unverified work in the
-result. Use `/trail-feature --review-only feature-ID` to reopen a run
-and confirm a fresh review. Keep the worktree until review is complete.
+Builders edit a staging copy. If Git confirms a pre-commit hook rejected
+an unchanged candidate, Collie returns that candidate and the diagnostics
+to the builder within the approved retry limit. It reruns verification
+and the hook before accepting the repair. Hook edits or uncertain Git
+failures leave the pending commit for inspection.
+Inspect failures and unverified work in the result.
+Use `/trail-feature --review-only feature-ID` to reopen a run and
+confirm a fresh review. Keep the worktree until review is complete.
 Jira updates require explicit opt-in. Feature leaves publishing to you.
 
 **Epic** reuses the Epic workspace. Start with a dry run, then remove
@@ -3410,5 +3415,15 @@ A new preview expires after 15 minutes for Feature and Epic. An approved
 run waiting for a decision survives that deadline.
 Creating `workflows.disabled` in the server state directory blocks new
 previews and starts. Inspect and cancel existing runs before downgrading.
-A restart marks interrupted work for explicit retry. Existing Review
-actions remain available independently.
+On a managed stop Collie closes admission and gives running Trails up to
+seven seconds to checkpoint. Short checks can finish. After four seconds
+a supervised Feature check can stop and release its worktree.
+On startup, standalone Features revalidate their owner, profile, approved
+checks, branch, commit and checkout. A safe baseline or staged verification
+can run again. A saved builder candidate does not need a second builder call.
+Clean checkpoints between stages can also continue. Waiting approvals stay
+pending. Changes to the checkout, an uncertain commit or delivery, an active
+provider call, and interrupted Epic or script execution require inspection.
+In **Needs you**, an amber Trail icon opens an interruption and a red icon
+opens a failure. Chat shows the latest issue until the run resumes or a
+newer run takes its place. Inspect the saved state before selecting **Resume**.

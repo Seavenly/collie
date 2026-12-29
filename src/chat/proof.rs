@@ -1135,10 +1135,45 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.update(|s, _| {
         let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
         agent.workflow = None;
-        agent.feature_failure = Some(collie::hq::FeatureFailure {
+        agent.trail_issue = Some(collie::hq::TrailIssue {
+            interrupted: false,
             id: "feature-demo".into(), revision: 12,
             title: "DEV-1002 · Baseline test timed out (30s)".into(),
         });
+    });
+    rt.set_viewport((1380., 760.), 1.);
+    for _ in 0..8 { step(&mut rt); }
+    let cue = format!("task-trail-plan/{}", target.block);
+    ensure!(rt.presented(&cue).is_some(), "Failed Trail missing in sidebar");
+    tap(&mut rt, &cue)?;
+    ensure!(rt.state.workflows.is_some());
+    rt.update(crate::workflows_ui::close);
+    rt.update(|s, _| {
+        let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+        let issue = agent.trail_issue.as_mut().unwrap();
+        issue.interrupted = true;
+        issue.title = "DEV-1002 · Build interrupted · Review and resume".into();
+    });
+    for width in [1380., 390.] {
+        rt.set_viewport((width, 760.), 1.);
+        for _ in 0..8 { step(&mut rt); }
+        ensure!(rt.presented("chat-workflow-surface").is_some());
+        if rt.state.compact_layout {
+            tap(&mut rt, "mobile-sessions")?;
+            for _ in 0..24 { step(&mut rt); }
+        }
+        ensure!(rt.presented(&cue).is_some() && rt.find(&format!("task-attention/{}", target.block)).is_none());
+        screenshot(&mut rt, &dir.join(format!("interrupted-{width}.png")))?;
+        if rt.state.compact_layout {
+            rt.key(rune::Key::Escape.into());
+            step(&mut rt);
+        }
+    }
+    rt.update(|s, _| {
+        let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+        let issue = agent.trail_issue.as_mut().unwrap();
+        issue.interrupted = false;
+        issue.title = "DEV-1002 · Baseline test timed out (30s)".into();
     });
     for width in [1380., 390., 256.] {
         rt.set_viewport((width, 760.), 1.);
@@ -1161,7 +1196,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         rt.update(crate::workflows_ui::close);
     }
     rt.update(|s, _| {
-        s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().feature_failure = None;
+        s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().trail_issue = None;
     });
     rt.set_viewport((390., 760.), 1.);
     let structured = serde_json::from_value(serde_json::json!({

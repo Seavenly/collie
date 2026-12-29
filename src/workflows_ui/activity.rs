@@ -77,12 +77,6 @@ impl Watch {
         self.notices.iter().any(|(_, event)| event["id"] == *id)
     }
 
-    pub(crate) fn viewed_failure(&self, host: &str, failure: &collie::hq::FeatureFailure) -> bool {
-        self.feeds.get(host).is_some_and(|feed| {
-            feed.seen.iter().any(|(id, rev)| id == &failure.id && *rev >= failure.revision)
-        })
-    }
-
     pub(crate) fn seen(&mut self, host: &str, run: &V) {
         let feed = self.feeds.entry(host.into()).or_default();
         feed.mark(value(&run["id"]), run["revision"].as_u64().unwrap_or(0));

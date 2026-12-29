@@ -70,5 +70,6 @@ async fn serve(port: u16) -> Result<()> {
         _ = terminate.recv() => (),
         _ = tokio::signal::ctrl_c() => (),
     }
+    collie_server::drain_workflows().await;
     Ok(())
 }

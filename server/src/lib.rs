@@ -32,6 +32,7 @@ mod transcript;
 pub mod usage;
 mod waits;
 mod workflows;
+pub use workflows::shutdown::drain_workflows;
 mod workspace;
 
 use anyhow::{Result, ensure};

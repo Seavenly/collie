@@ -35,6 +35,9 @@ fn wait(mut cmd: Command, timeout: u64, run: Option<&Run>) -> Result<Option<i32>
             && check.elapsed() >= Duration::from_millis(200)
         {
             run.active()?;
+            if shutdown::stop_check() && run["checking"].is_string() {
+                return Err(shutdown::Paused.into());
+            }
             check = Instant::now();
         }
         thread::sleep(if start.elapsed() < Duration::from_millis(50) {

@@ -13,11 +13,12 @@ mod gate;
 mod git;
 mod handoff;
 mod process;
+mod recovery;
 mod review;
 
 pub(super) use brief::section;
 
-fn store(root: &Path) -> Result<Connection> {
+pub(super) fn store(root: &Path) -> Result<Connection> {
     let c = db(root)?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS feature_previews(
@@ -38,12 +39,22 @@ pub(super) fn recover(root: &Path) -> Result<()> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in ids {
         let mut run = Run::load(root, &id)?;
-        let Ok(_lock) = run.lock() else { continue };
+        let Ok(lock) = run.lock() else { continue };
         if matches!(run["state"].as_str(), Some("running" | "queued")) {
-            run["state"] = json!("interrupted");
-            run["error"] =
-                json!("Server restarted. Check the worktree and resume the last unfinished stage.");
-            run.save()?;
+            match recovery::prepare(&mut run) {
+                Ok(()) => {
+                    if let Err(e) = run.spawn(lock) {
+                        eprintln!("Unable to restart {id}: {e:#}");
+                    }
+                }
+                Err(reason) => {
+                    run["state"] = json!("interrupted");
+                    run["error"] = json!(format!(
+                        "Server restarted. {reason} Inspect the run before resuming."
+                    ));
+                    run.save()?;
+                }
+            }
         }
     }
     Ok(())
@@ -231,7 +242,11 @@ impl Run {
     }
     fn checkpoint(&mut self, step: &str) -> Result<()> {
         self["step"] = json!(step);
-        self.persist(trails::Change::Checkpoint)
+        self.persist(trails::Change::Checkpoint)?;
+        if shutdown::draining() {
+            return Err(shutdown::Paused.into());
+        }
+        Ok(())
     }
     fn active(&self) -> Result<()> {
         ensure!(
@@ -283,10 +298,19 @@ impl Run {
         self.check_profile()?;
         if self["stage"] != "setup" && self["stage"] != "interview" {
             git::identity(self)?;
-            git::reconcile(self)?;
+            if git::pending_build(self) {
+                git::check_config(self)?;
+            } else {
+                git::reconcile(self)?;
+            }
         }
         while self["state"] == "running" {
             self.active()?;
+            if shutdown::draining() {
+                self["parked"] = json!(true);
+                self.save()?;
+                return Ok(());
+            }
             self["failureKind"] = json!("gate");
             match text(self, "stage")? {
                 "interview" => brief::interview(self)?,
@@ -307,9 +331,11 @@ impl Run {
         let result = self.value.clone();
         let id = self.id().to_owned();
         let root = self.root.clone();
+        let work = shutdown::Work::track();
         let start = thread::Builder::new()
             .name(format!("flock-{id}"))
             .spawn(move || {
+                let _work = work;
                 let _lock = lock;
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute()))
@@ -317,6 +343,9 @@ impl Run {
                             Err(anyhow::anyhow!("Feature controller stopped unexpectedly"))
                         });
                 if let Err(error) = result {
+                    if error.is::<shutdown::Paused>() {
+                        return;
+                    }
                     self["state"] = json!("failed");
                     self["error"] = json!(format!("{error:#}"));
                     self["agentApproved"] = json!(false);
@@ -449,6 +478,9 @@ fn failed_baseline(run: &V) -> bool {
 
 // Only project known labels and numeric durations. Commands and logs stay in the inspector.
 pub(super) fn failure_title(stage: &str, error: &str) -> String {
+    if stage == "build" && error.contains("pre-commit script failed") {
+        return "Commit blocked by pre-commit checks".into();
+    }
     if stage == "setup" && error.starts_with(BASELINE_FAILURE) {
         if let Some(ms) = error
             .split_once("Test timed out in ")
@@ -579,6 +611,8 @@ fn control(root: &Path, q: &V, action: &str) -> Result<V> {
         _ => bail!("Unknown feature operation"),
     }
     flock::resume(root, id)?;
+    run["parked"] = V::Null;
+    run["checking"] = V::Null;
     run["state"] = json!("queued");
     run["error"] = V::Null;
     run["failureKind"] = V::Null;

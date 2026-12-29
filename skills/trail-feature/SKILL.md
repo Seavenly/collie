@@ -39,6 +39,19 @@ repository or base invalidates an unstarted plan. If the baseline fails,
 inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure.
+
+A confirmed pre-commit rejection can return the unchanged candidate and
+diagnostics to the builder for repair and fresh verification within the
+approved retry limit. If a commit is still pending, inspect the hook output
+and worktree first. Resume can retry the commit to confirm the rejection.
+Never bypass a hook, reset the index or discard hook edits.
+
+After a server restart, inspect the existing run before proposing more
+work. Collie can resume a verified Feature checkpoint and rerun approved
+checks. A waiting decision still needs the user. If interrupted, explain
+the last step and any changed files or unresolved effects. Direct the user
+to the Trail icon in **Needs you** to inspect the run before resuming.
+Never recreate a run or replay a delivery to recover from a restart.
 Surface failing stages, unverified commits, uncovered acceptance, open
 findings and deferred checks before the summary. Use the existing run
 for review-only work. Do not push, create a PR or remove the worktree.
