@@ -66,6 +66,36 @@ pub(in crate::workflows) fn progress(c: &Connection, snapshot: &mut V) -> Result
     Ok(())
 }
 
+// Only surface the newest feature for a conversation. A later successful
+// run must not uncover an earlier failure when it leaves the active list.
+pub(in crate::workflows) fn failures(c: &Connection, snapshot: &mut V) -> Result<()> {
+    let mut query = c.prepare(
+        "SELECT id,revision,json_extract(body,'$.stage'),json_extract(body,'$.story'),
+        substr(json_extract(body,'$.error'),1,8192) FROM feature_runs WHERE id=(
+        SELECT id FROM flock_history WHERE owner=? AND program='Feature' ORDER BY seq DESC LIMIT 1)
+        AND state='failed' AND json_extract(body,'$.parent') IS NULL",
+    )?;
+    for agent in snapshot["agents"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["workflow"].is_null())
+    {
+        let mut rows = query.query([agent["id"].as_str()])?;
+        if let Some(row) = rows.next()? {
+            let stage: String = row.get(2)?;
+            let error: Option<String> = row.get(4)?;
+            let mut title = feature::failure_title(&stage, error.as_deref().unwrap_or_default());
+            if let Some(story) = row.get::<_, Option<String>>(3)?.filter(|s| !s.is_empty()) {
+                title = format!("{story} · {title}");
+            }
+            agent["feature_failure"] =
+                json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,u64>(1)?,"title":title});
+        }
+    }
+    Ok(())
+}
+
 // Use a shared insertion sequence so page cursors stay stable when a long
 // running Feature or Epic receives new checkpoints. Never page over reports.
 fn history_index(c: &Connection) -> Result<()> {
@@ -74,7 +104,8 @@ fn history_index(c: &Connection) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS flock_history(
         seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,state TEXT NOT NULL,
         program TEXT,target TEXT,profile TEXT,owner TEXT,created INTEGER,head TEXT);
-        CREATE INDEX IF NOT EXISTS flock_history_state ON flock_history(state,seq);",
+        CREATE INDEX IF NOT EXISTS flock_history_state ON flock_history(state,seq);
+        CREATE INDEX IF NOT EXISTS flock_history_owner ON flock_history(owner,program,seq);",
     )?;
     let mut seed = Vec::new();
     for (table, head) in [

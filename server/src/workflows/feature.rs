@@ -334,6 +334,46 @@ impl Run {
     }
 }
 
+// A confirmed pin mismatch invalidates both ways of opening the plan.
+// Never hold the database writer lock while invoking Git.
+pub(super) fn validate_preview(c: &mut Connection, preview: &V) -> Result<()> {
+    ensure!(
+        current_preview(c, preview)?,
+        "Repository or base changed. This plan was retired. Preview the feature again."
+    );
+    Ok(())
+}
+
+fn current_preview(c: &mut Connection, preview: &V) -> Result<bool> {
+    // An unavailable checkout does not prove a changed base.
+    if git::matches_base(preview)? {
+        return Ok(true);
+    }
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    revoke(&tx, text(preview, "receipt")?)?;
+    tx.commit()?;
+    Ok(false)
+}
+
+pub(super) fn revoke(c: &Connection, receipt: &str) -> Result<()> {
+    c.execute("DELETE FROM feature_previews WHERE receipt=?", [receipt])?;
+    flock::admitted(c, receipt)
+}
+
+pub(super) fn retire_stale(root: &Path) -> Result<()> {
+    let mut c = db(root)?;
+    let plans = c.prepare(
+        "SELECT body FROM flock_plans WHERE expires>? AND json_extract(body,'$.flock')='feature'"
+    )?.query_map([now()], |r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for raw in plans {
+        let plan: V = serde_json::from_str(&raw)?;
+        if let Err(error) = current_preview(&mut c, &plan) {
+            eprintln!("Could not validate pending feature: {error:#}");
+        }
+    }
+    Ok(())
+}
+
 fn launch(root: &Path, q: &V) -> Result<V> {
     let receipt = text(q, "receipt")?;
     let key = q["key"].as_str().unwrap_or(receipt);
@@ -352,13 +392,13 @@ fn launch(root: &Path, q: &V) -> Result<V> {
             params![receipt, now()],
             |r| r.get(0),
         )
-        .context("Preview expired or already started. Reopen the feature.")?;
+        .context("Preview expired, replaced or already started. Open the latest plan.")?;
     let mut run = Run {
         root: root.to_owned(),
         value: serde_json::from_str(&body)?,
     };
+    validate_preview(&mut c, &run)?;
     run.check_profile()?;
-    git::check_base(&run)?;
     run["revision"] = json!(1);
     run["created"] = json!(now());
     run["updated"] = run["created"].clone();
@@ -389,6 +429,52 @@ fn launch(root: &Path, q: &V) -> Result<V> {
     run.spawn(lock)
 }
 
+const BASELINE_FAILURE: &str = "Baseline did not pass. No builder launched.";
+
+// Existing runs predate the retry control. Require the recorded failed check
+// as well as its context so install and checkout failures stay distinct.
+fn failed_baseline(run: &V) -> bool {
+    run["state"] == "failed"
+        && run["stage"] == "setup"
+        && run["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with(BASELINE_FAILURE))
+        && run["ledger"]
+            .as_array()
+            .and_then(|items| items.last())
+            .is_some_and(|check| {
+                check["label"] == "baseline" && (check["timedOut"] == true || check["exit"] != 0)
+            })
+}
+
+// Only project known labels and numeric durations. Commands and logs stay in the inspector.
+pub(super) fn failure_title(stage: &str, error: &str) -> String {
+    if stage == "setup" && error.starts_with(BASELINE_FAILURE) {
+        if let Some(ms) = error
+            .split_once("Test timed out in ")
+            .and_then(|(_, s)| s.split_once("ms"))
+            .and_then(|(n, _)| n.parse::<u32>().ok())
+        {
+            return format!("Baseline test timed out ({}s)", ms as f64 / 1000.);
+        }
+        if error
+            .strip_prefix(BASELINE_FAILURE)
+            .is_some_and(|cause| cause.starts_with(": Check timed out:"))
+        {
+            return "Baseline check timed out".into();
+        }
+        return "Baseline check failed".into();
+    }
+    match stage {
+        "setup" => "Feature setup failed",
+        "build" => "Feature build failed",
+        "plan" => "Feature planning failed",
+        "review" | "final-review" => "Feature review failed",
+        _ => "Feature run failed",
+    }
+    .into()
+}
+
 fn control(root: &Path, q: &V, action: &str) -> Result<V> {
     let id = text(q, "id")?;
     if action == "feature_inspect"
@@ -410,10 +496,17 @@ fn control(root: &Path, q: &V, action: &str) -> Result<V> {
     }
     let mut run = Run::load(root, id)?;
     if action == "feature_inspect" {
+        if failed_baseline(&run) {
+            run["baselineFailure"] = json!(failure_title("setup", text(&run, "error")?));
+        }
         run["ownerExpired"] = json!(run.stale_owner()?);
         return Ok(run.value);
     }
-    if !q["revision"].is_null() || action == "feature_decide" || q["reauthorize"] == true {
+    if (action == "feature_resume" && failed_baseline(&run))
+        || !q["revision"].is_null()
+        || action == "feature_decide"
+        || q["reauthorize"] == true
+    {
         ensure!(
             q["revision"] == run["revision"],
             "Feature changed. Reload the latest state."
@@ -440,6 +533,13 @@ fn control(root: &Path, q: &V, action: &str) -> Result<V> {
             brief::decide(&mut run, q)?;
         }
         "feature_resume" => {
+            if failed_baseline(&run) {
+                ensure!(
+                    run["head"] == run["baseSha"],
+                    "The approved base no longer matches the run."
+                );
+                git::clean(&run)?;
+            }
             if state == "complete" {
                 build::continue_stuck(&mut run)?;
             } else {

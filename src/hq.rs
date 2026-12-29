@@ -205,6 +205,13 @@ pub struct ReviewLaunch {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct FeatureFailure {
+    pub id: String,
+    pub revision: u64,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Agent {
     pub id: String,
     pub provider: Provider,
@@ -236,6 +243,8 @@ pub struct Agent {
     pub deferred_restart: Option<String>,
     #[serde(default)]
     pub workflow: Option<workflows::Progress>,
+    #[serde(default)]
+    pub feature_failure: Option<FeatureFailure>,
     #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,

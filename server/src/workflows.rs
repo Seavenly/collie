@@ -523,6 +523,7 @@ pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
     }
     flock::activity::progress(&c, snapshot)?;
     proposals::pending(&c, snapshot)?;
+    flock::activity::failures(&c, snapshot)?;
     Ok(())
 }
 fn owner_current(root: &Path, owner: &str) -> Result<bool> {
@@ -1010,6 +1011,19 @@ pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 pub(crate) fn start(root: std::sync::Arc<std::path::PathBuf>) {
+    // Attention snapshots stay read-only and never wait on repository I/O.
+    let plans = root.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let path = plans.clone();
+            if let Ok(Err(error)) =
+                tokio::task::spawn_blocking(move || feature::retire_stale(&path)).await
+            {
+                eprintln!("Checking pending feature plans: {error:#}");
+            }
+        }
+    });
     tokio::spawn(async move {
         loop {
             if let Err(e) = engine::serve(&root).await {

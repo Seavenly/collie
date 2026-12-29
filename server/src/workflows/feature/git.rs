@@ -51,9 +51,12 @@ pub(super) fn revision(path: &Path, base: &str) -> Result<String> {
 pub(super) fn pin(repo: &Path, base: &str) -> Result<V> {
     Ok(json!({"identity":repository_id(repo)?,"sha":revision(repo,base)?}))
 }
+pub(super) fn matches_base(run: &V) -> Result<bool> {
+    Ok(pin(Path::new(text(run, "repo")?), text(run, "base")?)? == run["pin"])
+}
 pub(super) fn check_base(run: &Run) -> Result<()> {
     ensure!(
-        pin(Path::new(text(run, "repo")?), text(run, "base")?)? == run["pin"],
+        matches_base(run)?,
         "Repository or base changed. Preview the feature again."
     );
     Ok(())

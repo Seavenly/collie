@@ -147,6 +147,13 @@ to approve it in Trails. Do not start or approve generated work, publish
 a review, move a remote branch, update Jira or waive a condition on the
 user's behalf.
 
+A new feature proposal replaces the previous plan for the same task,
+repository and story (or matching goal without a story). A changed
+repository or base invalidates an unstarted plan. If the baseline fails,
+inspect the failed run. The user can open the failure in Chat and choose
+**Retry baseline** on the same approved commit and checks. Do not propose
+a replacement just to retry a transient failure.
+
 For Trails Review, inspect the current review report after edits. Flag
 unverified guarantees, open or missing overview checks, stale audits
 and draft blockers. Keep page observations local. A pending review

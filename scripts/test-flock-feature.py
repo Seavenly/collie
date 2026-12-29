@@ -227,6 +227,11 @@ def exercise():
     assert preview()["dirty"]
     failed = wait(launch(gate=dict(suiteCmd="false")), "failed")
     assert "Baseline" in failed["error"] and not (home / "calls").exists()
+    assert failed["baselineFailure"] == "Baseline check failed"
+    edit = Path(failed["worktree"]) / "answer.txt"
+    edit.write_text("user edit")
+    assert "error" in api("feature_resume", id=failed["id"], revision=failed["revision"])
+    assert edit.read_text() == "user edit"
     changed = wait(launch(gate=dict(gate, install="echo unexpected > answer.txt")), "failed")
     assert "Install changed" in changed["error"] and not (home / "calls").exists()
     timeout = wait(launch(gate=dict(suiteCmd="sleep 3 && touch $HOME/late-task", timeoutSec=1)), "failed")
@@ -472,7 +477,9 @@ def exercise():
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="flock-feature-") as directory:
-        home = Path(directory)
+        # Match the canonical evidence path even when macOS TMPDIR starts with /var.
+        home = Path(directory).resolve()
+        directory = str(home)
         SERVER = home / "collie-server"
         shutil.copy(Path(sys.argv[1]).resolve(), SERVER)
         state = home / "state"

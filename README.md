@@ -3258,6 +3258,13 @@ A tracked agent can propose a trail directly from its terminal. Collie
 resolves the Rex session from `REX_BLOCK` when `REX_SESSION` is absent.
 Approve the resulting proposal in Trails to start the run.
 
+A new feature proposal replaces the previous plan for the same task,
+repository and story (or matching goal without a story). A changed
+repository or base invalidates an unstarted plan. If the baseline fails,
+inspect the failed run. The user can open the failure in Chat and choose
+**Retry baseline** on the same approved commit and checks. Do not propose
+a replacement just to retry a transient failure.
+
 ### Open a review report
 
 On a Quick or Full review with a saved HTML report, choose **Open report**

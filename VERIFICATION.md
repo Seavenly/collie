@@ -922,6 +922,7 @@ collie-build-safe python3 scripts/test-flock-review.py "$server" artifacts/flock
 # For parity with a saved review-flow run, supply a trusted reference checkout
 # and an existing run with out/overview.items.json. Keep the output private.
 # python3 scripts/test-review-page.py "$claude_config" "$reference_run" "$captures/parity" --screenshots
+# Includes replaced and stale feature approvals, Chat failures and pinned baseline retries.
 collie-build-safe python3 scripts/test-flock-proposals.py "$server"
 collie-build-safe python3 scripts/test-flock-feature.py "$server"
 collie-build-safe python3 scripts/test-flock-epic.py "$server"

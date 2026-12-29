@@ -250,7 +250,7 @@ pub(super) fn baseline(run: &mut Run) -> Result<()> {
     for command in checks(&run["gate"], true)? {
         let r = record(run, "baseline", &tree, &wt, &command)?;
         git::clean(run)?;
-        result(&r).context("Baseline did not pass. No builder launched.")?;
+        result(&r).context(super::BASELINE_FAILURE)?;
     }
     Ok(())
 }

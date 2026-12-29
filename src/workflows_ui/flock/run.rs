@@ -27,7 +27,7 @@ pub(super) fn action(key: &str, title: &str, h: f32, q: V) -> El {
         send(s, tx, request)
     };
     let control = format!("flock-{key}");
-    if matches!(key, "approve" | "wave-start") {
+    if matches!(key, "approve" | "wave-start" | "retry-baseline") {
         primary_button(&control, title, dispatch).h(h)
     } else if key == "revise" {
         controls::secondary_button(&control, title, h >= 44., dispatch).h(h)
@@ -364,6 +364,27 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             ));
         }
         body = body.child(status);
+        let baseline = feature && state == "failed" && v["baselineFailure"].is_string();
+        if baseline {
+            let sha: String = value(&v["baseSha"]).chars().take(9).collect();
+            body = body.child(heading(value(&v["baselineFailure"]).to_owned()))
+                .child(label(format!("No builder ran. Retry the approved checks on {sha} and continue if they pass.")).wrap());
+            let mut controls = buttons();
+            if v["ownerExpired"] != true || p.delivery["reauthorize"] == true {
+                controls = controls.child(action(
+                    "retry-baseline", "Retry baseline", h,
+                    json!({"action":"feature_resume","id":id,"revision":revision}),
+                ));
+            }
+            let expanded = p.delivery["showFailure"] == true;
+            body = body.child(controls.child(controls::secondary_button(
+                "flock-failure-log", if expanded { "Hide log" } else { "Show log" }, touch,
+                move |s, _| current(s).delivery["showFailure"] = json!(!expanded),
+            ).h(h)));
+            if expanded {
+                body = body.child(code(value(&v["error"])).key("flock-baseline-output"));
+            }
+        }
         if !feature {
             let repo = value(&v["repo"]);
             let location = if deciding {
@@ -392,7 +413,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             "githubWarning",
             "deliveryError",
         ] {
-            if deciding && key == "summary" {
+            if deciding && key == "summary" || baseline && key == "error" {
                 continue;
             }
             if let Some(text) = v[key].as_str().filter(|t| !t.is_empty()) {
@@ -444,7 +465,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             ));
         }
         if matches!(state, "failed" | "interrupted" | "cancelled")
-            && (!feature || v["question"].is_null())
+            && !baseline && (!feature || v["question"].is_null())
             || !feature && state == "waiting" && (v["stage"] != "wave" || v["ownerExpired"] == true)
             || feature
                 && state == "complete"

@@ -193,7 +193,11 @@ pub(super) fn dispatch(root: &Path, q: &V) -> Result<V> {
                 |r| r.get(0),
             )
             .context("Plan expired or dismissed")?;
-        return Ok(serde_json::from_str(&raw)?);
+        let plan: V = serde_json::from_str(&raw)?;
+        if plan["flock"] == "feature" {
+            feature::validate_preview(&mut c, &plan)?;
+        }
+        return Ok(plan);
     }
     if root.join("workflows.disabled").exists() {
         ensure!(
@@ -266,6 +270,30 @@ pub(super) fn propose(root: &Path, q: &V, mut response: V) -> Result<V> {
     let mut c = db(root)?;
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute("DELETE FROM flock_plans WHERE expires<=?", [now()])?;
+    if response["flock"] == "feature" {
+        // A story can be reworded or repinned. Without a story, require the
+        // same goal so independent work in this conversation survives.
+        let receipts = tx
+            .prepare(
+                "SELECT json_extract(body,'$.receipt') FROM flock_plans
+            WHERE owner=?1 AND json_extract(body,'$.flock')='feature'
+            AND json_extract(body,'$.repo')=?2 AND json_extract(body,'$.story') IS ?3
+            AND (?3 IS NOT NULL OR trim(json_extract(body,'$.goal'))=trim(?4))",
+            )?
+            .query_map(
+                params![
+                    owner,
+                    response["repo"].as_str(),
+                    response["story"].as_str(),
+                    response["goal"].as_str()
+                ],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for receipt in receipts {
+            feature::revoke(&tx, &receipt)?;
+        }
+    }
     ensure!(
         tx.query_row("SELECT count(*) FROM flock_plans", [], |r| r
             .get::<_, usize>(0))?

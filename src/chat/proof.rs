@@ -1096,12 +1096,35 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.set_system_reduced_motion(false);
     feature_invitation(&mut rt, dir)?;
     rt.update(|s, _| {
-        s.attention
-            .agents
-            .iter_mut()
-            .find(|a| a.id == "chat-demo")
-            .unwrap()
-            .workflow = None;
+        let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+        agent.workflow = None;
+        agent.feature_failure = Some(collie::hq::FeatureFailure {
+            id: "feature-demo".into(), revision: 12,
+            title: "DEV-1002 · Baseline test timed out (30s)".into(),
+        });
+    });
+    for width in [1380., 390., 256.] {
+        rt.set_viewport((width, 760.), 1.);
+        for _ in 0..10 { step(&mut rt); }
+        ensure!(rt.presented("chat-workflow-surface").is_some());
+        screenshot(&mut rt, &dir.join(format!("baseline-chat-{width}.png")))?;
+        rt.update(|s, tx| {
+            crate::workflows_ui::proof(s, serde_json::json!({
+                "flock":"feature","operation":"feature_inspect","id":"feature-demo","revision":12,
+                "goal":"Recover interrupted uploads","baseSha":"455b12517c89","stage":"setup","state":"failed",
+                "baselineFailure":"Baseline test timed out (30s)",
+                "error":"Test timed out in 30000ms."
+            }));
+            tx.scroll_to_instant("flow-scroll", 0., 0.);
+        });
+        for _ in 0..10 { step(&mut rt); }
+        ensure!(rt.presented("flock-retry-baseline").is_some() && rt.find("flock-resume").is_none());
+        screenshot(&mut rt, &dir.join(format!("baseline-retry-{width}.png")))?;
+        tap(&mut rt, "flock-failure-log")?;
+        rt.update(crate::workflows_ui::close);
+    }
+    rt.update(|s, _| {
+        s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().feature_failure = None;
     });
     rt.set_viewport((390., 760.), 1.);
     let structured = serde_json::from_value(serde_json::json!({

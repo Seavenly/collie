@@ -464,14 +464,25 @@ pub(crate) fn question_icon(size: f32) -> El {
 
 const PLAN_LABEL: &str = "Review trail plan";
 
-pub(crate) fn trail_button(key: &str, agent: &collie::hq::Agent) -> Option<El> {
-    let progress = agent.workflow.as_ref()?;
+pub(crate) fn trail_button(s: &State, key: &str, agent: &collie::hq::Agent) -> Option<El> {
     let owner = agent.id.clone();
-    let id = progress.id.clone();
-    let label = if progress.is_proposal() { PLAN_LABEL } else { &progress.title };
-    let group = if progress.awaiting_approval() { Group::NeedsYou } else { Group::Working };
+    let (id, label, group, failed) = if let Some(progress) = &agent.workflow {
+        let label = if progress.is_proposal() { PLAN_LABEL } else { &progress.title };
+        let group = if progress.awaiting_approval() { Group::NeedsYou } else { Group::Working };
+        (progress.id.clone(), label, group, false)
+    } else {
+        let failure = agent.feature_failure.as_ref()?;
+        if s.flow_watch.viewed_failure(collie::server_id::server_of(&owner), failure) {
+            return None;
+        }
+        (failure.id.clone(), failure.title.as_str(), Group::NeedsYou, true)
+    };
     Some(crate::ui::chrome_button(key, "", false, move |s, tx| {
-        crate::workflows_ui::open_run(s, tx, &owner, &id)
+        if failed {
+            crate::workflows_ui::run_actions(s, tx, collie::server_id::server_of(&owner), &id)
+        } else {
+            crate::workflows_ui::open_run(s, tx, &owner, &id)
+        }
     })
     .label(label)
     .min_w(0.)
@@ -485,7 +496,7 @@ pub(crate) fn trail_button(key: &str, agent: &collie::hq::Agent) -> Option<El> {
         text(label)
             .help_when_truncated(label)
             .font(crate::ui::type_scale::section())
-            .color(color(theme::TEXT))
+            .color(color(if failed { theme::ERROR_TEXT } else { theme::TEXT }))
             .truncate()
             .min_w(0.)
             .grow(1.),

@@ -13,7 +13,8 @@ import uuid
 
 source = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
-    home = Path(tmp)
+    home = Path(tmp).resolve()
+    tmp = str(home)
     server = Path(shutil.copy(source, home / "collie-server"))
     hq = home / "collie-hq"
     hq.symlink_to(server)
@@ -34,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
     git("init", "--bare", "-b", "main", str(home / "remote"))
     git("remote", "add", "origin", str(home / "remote"))
     git("push", "-u", "origin", "main")
-    for tool in ("codex", "claude", "tuicr-reviews", "gh"):
+    for tool in ("codex", "claude", "tuicr-reviews", "gh", "acli"):
         shutil.copyfile(Path(__file__).with_name("test-flock-epic.py"), home / tool)
         (home / tool).chmod(0o700)
     def cli(*args, data=None, deny=False):
@@ -125,6 +126,26 @@ print(json.dumps({"results":[{"query": block, "status":"resolved",
         git("commit", "-m", "Baseline")
         params = dict(repo=str(repo), profile="Primary", goal="Return 42", acceptance=["Return 42"],
                       gate=dict(suiteCmd="python3 test_answer.py", focusedTestCmd="python3 {files}"), gated=True)
+        def propose(**changes):
+            proposal = json.loads(cli("workflow", "feature_preview", "-", data=dict(params, **changes)))
+            return api("flock_plan", id=proposal["proposal"])
+        stale = propose()
+        git("commit", "--allow-empty", "-m", "Move main")
+        assert "base changed" in api("feature_start", receipt=stale["receipt"])["error"]
+        assert not api("list")["proposals"], "Rejected plan still invites approval"
+        git("reset", "--soft", "HEAD^")
+        assert "error" in api("feature_start", receipt=stale["receipt"])
+        other = propose(goal="Unrelated feature")
+        old = propose()
+        replacement = propose(gate=dict(params["gate"], timeoutSec=60))
+        assert {p["id"] for p in api("list")["proposals"]} == {other["invitation"], replacement["invitation"]}
+        assert "error" in api("feature_start", receipt=old["receipt"])
+        assert "error" in api("flock_plan", id=old["invitation"])
+        api("flock_dismiss", id=other["invitation"])
+        git("commit", "--allow-empty", "-m", "Move again")
+        assert "base changed" in api("flock_plan", id=replacement["invitation"])["error"]
+        assert not api("list")["proposals"]
+        print("PASS stale approvals revoked, matching features replaced and unrelated plans retained")
         def quota(stale):
             with sqlite3.connect(state / "workflows.sqlite3") as db:
                 at = int(time.time())
@@ -140,19 +161,39 @@ print(json.dumps({"results":[{"query": block, "status":"resolved",
         quota(True)
         assert "error" in api("feature_start", receipt=preview["receipt"])
         quota(False)
-        proposal = json.loads(cli("workflow", "feature_preview", "-", data=params))
+        check = 'if [ ! -f "$HOME/allow-baseline" ]; then echo "Test timed out in 30000ms."; exit 1; fi; python3 test_answer.py'
+        proposal = json.loads(cli("workflow", "feature_preview", "-", data=dict(params, gate=dict(params["gate"], suiteCmd=check))))
         with_invitation = api("flock_plan", id=proposal["proposal"])
         run = api("feature_start", receipt=with_invitation["receipt"])
         assert run["id"] == proposal["run"] and not api("list")["proposals"]
         def settled(expected):
-            for _ in range(500):
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
                 result = api("feature_inspect", id=run["id"])
                 if result.get("state") not in ("queued","running"):
                     assert result.get("state") == expected, (result.get("state"), result.get("error"))
                     return result
-                time.sleep(.05)
-            raise TimeoutError(expected)
+                time.sleep(.2)
+            raise TimeoutError((expected, result.get("stage")))
+        failed = settled("failed")
+        assert failed["baselineFailure"] == "Baseline test timed out (30s)"
+        def failures():
+            req = urllib.request.Request(url + "/v1/attention?scope=live", headers={
+                "Authorization": "Bearer " + (state / "token").read_text().strip()})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return [a["feature_failure"] for a in json.load(response)["agents"] if "feature_failure" in a]
+        notices = failures()
+        assert notices == [dict(id=run["id"], revision=failed["revision"], title=failed["baselineFailure"])], notices
+        assert "error" in api("feature_resume", id=run["id"])
+        assert "error" in api("feature_resume", id=run["id"], revision=failed["revision"]-1)
+        git("commit", "--allow-empty", "-m", "Move main after approval")
+        (home / "allow-baseline").touch()
+        retry = api("feature_resume", id=run["id"], revision=failed["revision"])
+        assert retry.get("id") == run["id"], retry.get("error")
         paused = settled("waiting")
+        assert paused["head"] == failed["baseSha"] and paused["gate"] == failed["gate"]
+        assert not failures()
+        print("PASS failed baseline in Chat, revision guard, retry on the original approved base")
         quota(True)
         resumed = api("feature_decide", id=run["id"], decision="approve", revision=paused["revision"])
         assert resumed.get("id") == run["id"], resumed.get("error")
@@ -161,6 +202,24 @@ print(json.dumps({"results":[{"query": block, "status":"resolved",
         assert all(row["provider"] == "claude" for row in result["usage"]["items"])
         assert all(line.startswith("claude ") for line in (home / "calls").read_text().splitlines())
         print("PASS missing executable, insufficient parent budget, pinned fallback across quota expiry and exact proposal-to-run link")
+        config = home / ".config/collie"
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "epic.json").write_text('{"jira":"acli"}')
+        (home / "jira.json").write_text(json.dumps({"J-2": dict(key="J-2", fields=dict(summary="Return 42"))}))
+        first = propose(story="J-2")
+        unattended = propose(story="J-2", goal="Reworded goal")
+        assert [p["id"] for p in api("list")["proposals"]] == [unattended["invitation"]]
+        assert "error" in api("feature_start", receipt=first["receipt"])
+        print("PASS reworded story supersedes previous proposal")
+        git("commit", "--allow-empty", "-m", "Move before opening plan")
+        for _ in range(80):
+            if not api("list")["proposals"]:
+                break
+            time.sleep(.5)
+        else:
+            raise AssertionError("Unopened stale invitation survived the background check")
+        assert "error" in api("feature_start", receipt=unattended["receipt"])
+        print("PASS unopened stale invitation retired automatically")
     finally:
         process.terminate()
         process.wait(timeout=10)

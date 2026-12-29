@@ -693,7 +693,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     tx.focus_when_shown("flow-back", tx.by_keys());
                 }
             }
-            Ok(Err(e)) => d.error = Some(e),
+            Ok(Err(e)) => {
+                if d.native.data["operation"] == "feature_preview"
+                    && (e.starts_with("Repository or base changed")
+                        || e.starts_with("Preview expired")
+                        || e.contains("Feature preview was already consumed"))
+                {
+                    d.expired = true;
+                    d.deadline = None;
+                }
+                d.error = Some(e);
+            }
             Err(_) => d.error = Some("Connection closed".into()),
         }
         d.pending = None;

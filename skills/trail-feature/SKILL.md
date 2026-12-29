@@ -32,6 +32,13 @@ worker. The host manages the worktree, checks, commits and local review.
 Show the proposal ID. Stop for approval in Trails. Never start or approve
 a proposed build yourself. Use `collie-hq workflow feature_list` and
 `collie-hq workflow feature_inspect` with the run id for follow-up.
+
+A new feature proposal replaces the previous plan for the same task,
+repository and story (or matching goal without a story). A changed
+repository or base invalidates an unstarted plan. If the baseline fails,
+inspect the failed run. The user can open the failure in Chat and choose
+**Retry baseline** on the same approved commit and checks. Do not propose
+a replacement just to retry a transient failure.
 Surface failing stages, unverified commits, uncovered acceptance, open
 findings and deferred checks before the summary. Use the existing run
 for review-only work. Do not push, create a PR or remove the worktree.
