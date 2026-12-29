@@ -272,21 +272,27 @@ fn local(utc: time::OffsetDateTime) -> time::OffsetDateTime {
     utc.to_offset(time::UtcOffset::local_offset_at(utc).unwrap_or(time::UtcOffset::UTC))
 }
 
+/// A 12-hour clock: "3:34 PM".
 fn clock(at: time::OffsetDateTime) -> String {
-    format!("{:02}:{:02}", at.hour(), at.minute())
+    let half = if at.hour() < 12 { "AM" } else { "PM" };
+    let hour = match at.hour() % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    format!("{hour}:{:02} {half}", at.minute())
 }
 
 fn day(at: time::OffsetDateTime) -> String {
     format!("{:.3} {}", at.month().to_string(), at.day())
 }
 
-/// The full date, for the hover label: "Dec 24, 2026 · 15:34".
+/// The full date, for the hover label: "Dec 24, 2026 · 3:34 PM".
 fn full_time(at: time::OffsetDateTime) -> String {
     format!("{}, {} · {}", day(at), at.year(), clock(at))
 }
 
 /// The stamp under a sent message, as short as it can be relative to today:
-/// "15:34", "Yesterday 15:34", "Dec 24 · 15:34", or "Dec 24, 2025 · 15:34".
+/// "3:34 PM", "Yesterday 3:34 PM", "Dec 24 · 3:34 PM", or "Dec 24, 2025 · 3:34 PM".
 fn sent_label(at: time::OffsetDateTime, today: time::Date) -> String {
     let date = at.date();
     if date == today {
@@ -1106,13 +1112,16 @@ mod tests {
             OffsetDateTime::new_in_offset(d, Time::from_hms(h, min, 9).unwrap(), UtcOffset::from_hms(offset, 0, 0).unwrap())
         };
         let sent = at(day(2026, December, 24), 15, 34, -5);
-        assert_eq!(sent_label(sent, day(2026, December, 24)), "15:34");
-        assert_eq!(sent_label(sent, day(2026, December, 25)), "Yesterday 15:34");
-        assert_eq!(sent_label(sent, day(2026, December, 29)), "Dec 24 · 15:34");
-        assert_eq!(sent_label(sent, day(2027, January, 2)), "Dec 24, 2026 · 15:34");
+        assert_eq!(sent_label(sent, day(2026, December, 24)), "3:34 PM");
+        assert_eq!(sent_label(sent, day(2026, December, 25)), "Yesterday 3:34 PM");
+        assert_eq!(sent_label(sent, day(2026, December, 29)), "Dec 24 · 3:34 PM");
+        assert_eq!(sent_label(sent, day(2027, January, 2)), "Dec 24, 2026 · 3:34 PM");
         let late = at(day(2026, December, 31), 23, 5, -5);
-        assert_eq!(sent_label(late, day(2027, January, 1)), "Yesterday 23:05");
-        assert_eq!(full_time(at(day(2026, March, 7), 9, 4, 0)), "Mar 7, 2026 · 09:04");
+        assert_eq!(sent_label(late, day(2027, January, 1)), "Yesterday 11:05 PM");
+        assert_eq!(full_time(at(day(2026, March, 7), 9, 4, 0)), "Mar 7, 2026 · 9:04 AM");
+        let today = day(2026, March, 7);
+        assert_eq!(sent_label(at(today, 0, 15, 0), today), "12:15 AM");
+        assert_eq!(sent_label(at(today, 12, 0, 0), today), "12:00 PM");
     }
 
     #[test]
