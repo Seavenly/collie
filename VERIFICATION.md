@@ -876,7 +876,9 @@ feature and epic previews and checks that approval stays in Collie.
 
 In the connected review proof check **Open report** in the execution
 header and **overview.html** plus its copy control in Report details.
-Both entry points should load the saved HTML and return to the same step.
+Both entry points should keep Trails active, load the saved HTML and
+return to the same step. Check that wide layouts retain the Runs list,
+compact layouts use the whole pane and Back dismisses the report first.
 Check the narrow document icon and the PR number at 125% scale. Paste
 the copied link into Chat and verify it opens the run’s report. Compare
 `/step/report`, which should select the step. The review fixture covers

@@ -84,6 +84,17 @@ pub(super) fn verify(
                     "trail-open-report",
                 ],
             )?;
+            #[cfg(collie_webview)]
+            if width < 720 {
+                tap(rt, "trail-open-report")?;
+                wait(rt, crate::local_html::trail_document_loaded)?;
+                ensure!(rt.state.trails.open && rt.find("trail-list").is_none());
+                visible_controls(rt, &["browser-toolbar", "show-terminal"])?;
+                screenshot(rt, &dir.join(format!("trails-report-{width}.png")))?;
+                android_back(rt);
+                wait(rt, |s| s.trails.open && !s.html.open())?;
+                visible_controls(rt, &["trail-open-report", &active])?;
+            }
             if width == 1100 {
                 visible_controls(rt, &["trail-report-html", "trail-copy-report"])?;
                 let clipboard = rune::clipboard::memory();
@@ -99,7 +110,15 @@ pub(super) fn verify(
                     for key in ["trail-open-report", "trail-report-html"] {
                         tap(rt, key)?;
                         wait(rt, crate::local_html::trail_document_loaded)?;
-                        ensure!(crate::local_html::close_report_label(&rt.state) == "Trails");
+                        ensure!(rt.state.trails.open, "Opening {key} left Trails");
+                        visible_controls(rt, &["trail-list", "browser-toolbar", "show-terminal"])?;
+                        ensure!(rt.find("trail-graph").is_none());
+                        if key == "trail-open-report" {
+                            screenshot(rt, &dir.join("trails-report-view.png"))?;
+                        }
+                        ensure!(
+                            crate::local_html::close_report_label(&rt.state) == "Back to trail"
+                        );
                         let copied = rune::clipboard::memory();
                         rt.use_clipboard(&copied);
                         rt.key(rune::Key::Text("y".into()).into());
@@ -108,8 +127,14 @@ pub(super) fn verify(
                             copied.text().is_some_and(|v| v.as_str() == address),
                             "Viewer lost the run-owned link"
                         );
-                        tap(rt, "show-terminal")?;
-                        wait(rt, |s| s.trails.open)?;
+                        if key == "trail-open-report" {
+                            rt.key(rune::Key::Escape.into());
+                            step(rt);
+                        } else {
+                            tap(rt, "show-terminal")?;
+                        }
+                        wait(rt, |s| s.trails.open && !s.html.open())?;
+                        visible_controls(rt, &["trail-graph", "trail-report-html"])?;
                         ensure!(crate::trails_ui::resume(&rt.state)["location"] == location);
                     }
                 }

@@ -23,6 +23,7 @@ fn filters(s: &State, touch: bool) -> El {
                 if s.trails.scope == scope {
                     return;
                 }
+                s.hide_report();
                 s.trails.scope = scope.clone();
                 s.trails.search();
                 s.trails.history.clear();
@@ -229,6 +230,7 @@ fn tile(s: &State, host: &str, r: &Run, compact: bool, fits: &mut impl FnMut(&st
     .unwrap_or_default();
     let detail = status(&r.state, &r.stage);
     let button = chrome_button(&run_key(host, &r.id), "", selected, move |s, tx| {
+        s.hide_report();
         if s.trails.location.address.as_ref() != Some(&a) {
             s.trails.select(a.clone(), false);
         }

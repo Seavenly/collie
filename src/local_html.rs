@@ -112,6 +112,7 @@ enum Placement {
     #[default]
     Command,
     Review,
+    Trails,
 }
 
 #[derive(Default)]
@@ -128,7 +129,6 @@ enum Mode {
 
 struct TrailReport {
     address: String,
-    from_trails: bool,
     file: TrailFile,
 }
 
@@ -240,6 +240,10 @@ impl View {
         self.task_binding()
             .filter(|_| self.placement == Placement::Command)
             .map(|binding| &binding.target)
+    }
+
+    pub(super) fn in_trails(&self) -> bool {
+        self.placement == Placement::Trails
     }
 
     pub(super) fn in_review(&self) -> bool {
@@ -371,7 +375,9 @@ fn native_cover(s: &State) -> Cover {
 impl View {
     fn compact_toolbar(&self) -> bool {
         self.folded_toolbar
-            || (self.toolbar_width > 0.0 && self.toolbar_width < 360.0 && matches!(self.mode, Mode::Task(_)))
+            || (self.toolbar_width > 0.0
+                && self.toolbar_width < 360.0
+                && matches!(self.mode, Mode::Task(_) | Mode::Trail(_)))
     }
 
     fn find_in_actions(&self) -> bool {
@@ -429,8 +435,9 @@ pub(super) fn cover_watch(s: &State) -> Option<El> {
 }
 
 pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
-    if matches!(&s.html.mode, Mode::Trail(page) if page.from_trails) {
-        s.restore_trails(tx);
+    if s.html.in_trails() {
+        s.hide_report();
+        crate::trails_ui::focus_after_report(s, tx);
         return;
     }
     if s.show_review_diff(tx) {
@@ -474,6 +481,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if (s.html.task_binding().is_some() || matches!(s.html.mode, Mode::Trail(_)))
+        && !(s.html.in_trails() && tx.focused().is_some_and(|key| key.starts_with("trail")))
         && event.mods == Default::default()
         && matches!(&event.key,rune::Key::Text(k) if k=="y")
     {
@@ -572,11 +580,8 @@ fn can_reload(s: &State) -> bool {
 
 fn reload(s: &mut State, tx: &mut Tx) {
     if let Mode::Trail(page) = &s.html.mode {
-        let (address, from_trails) = (page.address.clone(), page.from_trails);
+        let address = page.address.clone();
         crate::command_ui::references::open(s, &address, tx);
-        if let Mode::Trail(page) = &mut s.html.mode {
-            page.from_trails = from_trails;
-        }
         return;
     }
     if let Mode::Rex(page) = &s.html.mode {
@@ -1486,8 +1491,9 @@ pub(crate) fn open_trail_report(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Host disconnected"))?;
     let pending = worker.trail_report(server, id.to_owned())?;
-    let from_trails = s.trails.open;
-    s.show_command(tx);
+    if !s.trails.open {
+        s.show_command(tx);
+    }
     s.compact_drawer = None;
     s.html.hide();
     s.html.discard_parked_report();
@@ -1496,10 +1502,12 @@ pub(crate) fn open_trail_report(
         s,
         Mode::Trail(TrailReport {
             address: address.into(),
-            from_trails,
             file: TrailFile::Loading(pending),
         }),
     );
+    if s.trails.open {
+        s.html.placement = Placement::Trails;
+    }
     s.html.status = Status::Loading;
     tx.focus_when_shown("show-terminal", false);
     tx.wake_after(std::time::Duration::from_millis(30));
@@ -1603,6 +1611,7 @@ pub(super) fn can_return(s: &State, binding: &Binding) -> bool {
                 && matches!(source, Source::Published { .. })
         }
         Placement::Command => binding.current(s),
+        Placement::Trails => false,
     };
     live || parked_matches(s, binding, &source, placement)
 }
@@ -1912,8 +1921,8 @@ pub(crate) fn close_report_label(s: &State) -> &'static str {
     if s.android.editing && s.html.showing_local() {
         return "Close HTML";
     }
-    if matches!(&s.html.mode, Mode::Trail(page) if page.from_trails) {
-        return "Trails";
+    if s.html.in_trails() {
+        return "Back to trail";
     }
     if crate::chat::active(s) && matches!(s.html.mode, Mode::Rex(_) | Mode::Web(_) | Mode::Trail(_))
     {
@@ -2280,7 +2289,11 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
     }
     let destination = close_report_label(s);
     let return_button = action("show-terminal", if folded { "" } else { destination }, return_to_terminal)
-        .label(destination).help(format!("Return to {destination}"))
+        .label(destination).help(if view.in_trails() {
+            destination.to_owned()
+        } else {
+            format!("Return to {destination}")
+        })
         .shortcut_hint(if view.in_review() {
             browser_chord(if cfg!(target_os = "android") {
                 "["

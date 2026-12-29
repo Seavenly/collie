@@ -3255,9 +3255,11 @@ Approve the resulting proposal in Trails to start the run.
 On a Quick or Full review with a saved HTML report, choose **Open report**
 in the execution header (the document icon on small screens). The final
 **Report** step also lists **overview.html** with a copy button. Press
-**Y** in the viewer to copy the report link. **Escape** returns to Trails
-when opened there. A standalone run needs no agent session. Agent-owned
-reviews still publish to the task as well.
+**Y** in the viewer to copy the report link. Reports opened from Trails
+stay in that workspace, with the Runs sidebar visible on wide screens.
+**Back to trail** or **Escape** restores the selected step. A standalone
+run needs no agent session. Agent-owned reviews still publish to the task
+as well.
 
 The link `collie://<host>/trail/<run-id>/report` follows the run’s saved
 HTML as the review is edited. The separate `/step/report` link opens the

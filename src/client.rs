@@ -1170,6 +1170,10 @@ impl State {
     }
 
     fn hide_trails(&mut self, tx: &mut Tx) {
+        #[cfg(collie_webview)]
+        if self.html.in_trails() {
+            self.hide_report();
+        }
         use command_ui::navigation::Layout;
         self.trails.open = false;
         match self.trails_origin.take() {
@@ -1181,6 +1185,10 @@ impl State {
     }
 
     fn show_command(&mut self, tx: &mut Tx) {
+        #[cfg(collie_webview)]
+        if self.html.in_trails() {
+            self.hide_report();
+        }
         self.expanded_terminal_draft = None;
         self.draft_drag = 0.0;
         self.take_active_menu_trigger();

@@ -379,7 +379,27 @@ fn track_focus(pane: Pane) -> impl Fn(&mut State, bool, &mut Tx) {
     }
 }
 
+#[cfg(collie_webview)]
+pub(crate) fn focus_after_report(s: &mut State, tx: &mut Tx) {
+    let pane = s.trails.location.pane;
+    s.trails.pane(pane, tx);
+}
+
 pub(crate) fn cycle_focus(s: &mut State, tx: &mut Tx) {
+    #[cfg(collie_webview)]
+    if s.html.in_trails() {
+        let runs = s.trails.layout.get() == Layout::Wide && !s.trails.hide_runs;
+        let in_list = tx.focused().is_some_and(|key| key.starts_with("trail"));
+        tx.focus_when_shown(
+            if runs && !in_list {
+                "trails-query"
+            } else {
+                "show-terminal"
+            },
+            true,
+        );
+        return;
+    }
     let t = &mut s.trails;
     t.pane(
         match t.location.pane {
@@ -397,6 +417,11 @@ fn parent(t: &mut Trails, tx: &mut Tx) {
     }
 }
 pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
+    #[cfg(collie_webview)]
+    if s.html.in_trails() {
+        crate::local_html::return_to_terminal(s, tx);
+        return true;
+    }
     let t = &mut s.trails;
     if t.filters && t.visible(Pane::Runs) {
         t.filters = false;
@@ -485,6 +510,10 @@ pub(crate) fn view(s: &State, width: f32, height: f32, touch: bool, keyboard_ope
     // Keep the pane paths stable as the window crosses each breakpoint.
     // Scroll offsets and keyboard focus belong to the pane, not its layout.
     let panes = row().key("trail-panes").grow(1.).min_h(0.).w_full();
+    #[cfg(collie_webview)]
+    if layout != Layout::Wide && s.html.in_trails() {
+        return root.child(panes.child(crate::local_html::view(s, touch)));
+    }
     if layout != Layout::Wide {
         // When the keyboard leaves less than one row, reserve the remaining
         // space for the editor and scrollable results until it closes.
@@ -580,6 +609,10 @@ pub(crate) fn view(s: &State, width: f32, height: f32, touch: bool, keyboard_ope
         wide = wide
             .child(runs::view(s, touch, false, left).w(left))
             .child(line());
+    }
+    #[cfg(collie_webview)]
+    if s.html.in_trails() {
+        return root.child(wide.child(crate::local_html::view(s, touch)));
     }
     let mut center = width - left - right;
     if !t.hide_runs {
