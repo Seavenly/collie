@@ -673,6 +673,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     d.opening_run = None;
                 }
+                if plan::active(d)
+                    && v["id"].is_string()
+                    && v["state"].is_string()
+                    && let Some(source) = d.detail["regenerate"].as_str()
+                    && s.trails.showing(&d.host, source)
+                {
+                    s.workflows = None;
+                    crate::trails_ui::report_started(s, tx);
+                    return true;
+                }
                 d.native.leave_finding(Some(&v), tx);
                 let creating = d.creating_trail() || d.editor.is_some();
                 let receipt = v["receipt"].is_string() && v["id"].is_null();

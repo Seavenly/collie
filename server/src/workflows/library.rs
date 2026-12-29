@@ -7,7 +7,7 @@ pub(super) fn templates() -> V {
 pub(super) fn finished(c: &Connection, r: &V) -> Result<()> {
     let mut item = evaluation::summary(r);
     item.as_object_mut().unwrap().remove("gaps");
-    for k in ["program", "target", "owner", "created"] {
+    for k in ["program", "target", "owner", "created", "regenerate"] {
         item[k] = r[k].clone()
     }
     c.execute(

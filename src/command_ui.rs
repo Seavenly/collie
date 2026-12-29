@@ -1545,19 +1545,24 @@ fn reported_provider(block: &Block) -> Option<Provider> {
         })
 }
 
-/// What keeps a Claude task working after its own turn ended (HQ heard its Stop).
+/// Work that can continue after the main agent ends its turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Background<'a> {
-    /// Background agents it started (subagents, or workflows that run them) are still
-    /// running: work, but not the main agent's. `title` is the first one's task, and
-    /// `workflows` says whether every one of them is a workflow.
+    /// The first task supplies the title for a group of running tasks.
     Agents {
         count: usize,
-        workflows: bool,
+        kind: BackgroundKind,
         title: &'a str,
     },
     /// Only background shells are running, such as one following a PR: watching, not work.
     Shells { title: &'a str },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundKind {
+    Trail,
+    ClaudeWorkflow,
+    Subagent,
 }
 
 /// What a background task ID says Claude Code delegated, as it reports them: a subagent is
@@ -1596,7 +1601,7 @@ fn background_work<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option
         }
         return Some(Background::Agents {
             count: workflow.count,
-            workflows: true,
+            kind: BackgroundKind::Trail,
             title: &workflow.title,
         });
     }
@@ -1621,7 +1626,11 @@ fn background_work<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option
     if let Some((first, _)) = agents.first() {
         return Some(Background::Agents {
             count: agents.len(),
-            workflows: agents.iter().all(|(_, kind)| *kind == Delegated::Workflow),
+            kind: if agents.iter().all(|(_, kind)| *kind == Delegated::Workflow) {
+                BackgroundKind::ClaudeWorkflow
+            } else {
+                BackgroundKind::Subagent
+            },
             title: first.title.as_str(),
         });
     }
@@ -2775,7 +2784,7 @@ mod tests {
             })).unwrap());
             assert!(matches!(
                 background_work(&block, Some(&agent)),
-                Some(Background::Agents { count: 1, workflows: true, title: "quick · step 2" })
+                Some(Background::Agents { count: 1, kind: BackgroundKind::Trail, title: "quick · step 2" })
             ));
             agent.workflow.as_mut().unwrap().id = "proposal-test".into();
             assert!(background_work(&block, Some(&agent)).is_none());
@@ -2822,7 +2831,7 @@ mod tests {
             background_work(&delegated, Some(&claude("idle"))),
             Some(Background::Agents {
                 count: 2,
-                workflows: false,
+                kind: BackgroundKind::Subagent,
                 title: "Research ABC-1 brief"
             })
         );
@@ -2837,7 +2846,7 @@ mod tests {
             background_work(&workflow, Some(&claude("idle"))),
             Some(Background::Agents {
                 count: 1,
-                workflows: true,
+                kind: BackgroundKind::ClaudeWorkflow,
                 title: "Review PR 42"
             })
         );
@@ -2849,7 +2858,7 @@ mod tests {
             background_work(&both, Some(&claude("idle"))),
             Some(Background::Agents {
                 count: 2,
-                workflows: false,
+                kind: BackgroundKind::Subagent,
                 ..
             })
         ));

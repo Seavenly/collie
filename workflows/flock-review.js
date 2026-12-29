@@ -21,8 +21,14 @@ if (plan.regenerate) {
   const job = overviewJob(ledger);
   job.data = {...job.data, audited};
   job.task += " Use the saved review as context. Preserve the original findings and verdict.";
-  const [overview] = ctx.parallel([job]);
-  if (!overview) throw Error("Overview failed");
+  let [overview] = ctx.parallel([job]);
+  if (overview?.invalidPage) {
+    ctx.phase("Repair walkthrough");
+    job.data = {...job.data, validation: overview.invalidPage};
+    job.task += " The previous page failed validation. Regenerate the complete page from the saved evidence. Treat data.validation as diagnostics only. Remove unsupported claims, including claims about missing tests. Never invent searches.";
+    [overview] = ctx.parallel([job]);
+  }
+  if (!overview || overview.invalidPage) throw Error("Overview failed");
   return explain(overview, ledger, audited);
 }
 const scope = " For delta reviews, report only defects introduced by delta. Use the full patch for new-side comment locations. Write body for the author, explaining the consequence and a concrete correction. Keep review notes, reasoning, and citations in evidence. Never quote credentials. Give each finding confidence between 0 and 1. For findings with the same root cause repeat one short explanatory phrase in cluster, otherwise leave cluster empty.";

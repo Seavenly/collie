@@ -73,8 +73,6 @@ struct Location {
     #[serde(skip)]
     panned: std::rc::Rc<std::cell::Cell<bool>>,
     #[serde(skip)]
-    pan_x: std::rc::Rc<std::cell::Cell<f32>>,
-    #[serde(skip)]
     details: controls::ListViewport,
 }
 #[derive(Default, PartialEq, Clone)]
@@ -257,12 +255,7 @@ impl Trails {
                 Pane::Execution => ("trail-graph", self.location.execution.offset()),
                 Pane::Details => ("trail-inspector", self.location.details.offset()),
             };
-            let x = if pane == Pane::Execution {
-                self.location.pan_x.get()
-            } else {
-                0.
-            };
-            tx.scroll_to_instant(key, x, offset);
+            tx.scroll_to_instant(key, 0., offset);
             if pane == Pane::Execution
                 && !self.paused
                 && let Some(n) = self.focus()
@@ -285,13 +278,17 @@ impl Trails {
     }
 }
 fn report_action(s: &mut State, tx: &mut Tx, copy: bool) {
-    let Some(address) = s.trails.location.address.as_ref() else {
+    let Some(address) = s.trails.location.address.clone() else {
         return;
     };
+    report_version(s, tx, &address.host, &address.id, copy);
+}
+
+fn report_version(s: &mut State, tx: &mut Tx, host: &str, id: &str, copy: bool) {
     let Some(url) = crate::command_ui::references::url(
         s,
-        &address.host,
-        collie_protocol::reference::Entity::TrailReport(&address.id),
+        host,
+        collie_protocol::reference::Entity::TrailReport(id),
     ) else {
         crate::command_ui::navigation::set_feedback(s, "Reconnect to the review host.".into(), tx);
         return;
@@ -307,6 +304,19 @@ fn report_action(s: &mut State, tx: &mut Tx, copy: bool) {
     } else {
         crate::command_ui::references::open(s, &url, tx);
     }
+}
+
+pub(crate) fn report_started(s: &mut State, tx: &mut Tx) {
+    let t = &mut s.trails;
+    t.refresh();
+    t.location.pages.clear();
+    t.location.folded.remove("report");
+    t.reset_node(Some("report".into()));
+    t.paused = true;
+    t.location.panned.set(false);
+    t.pane(Pane::Details, tx);
+    tx.scroll_to_instant("trail-inspector", 0., 0.);
+    t.reveal(tx);
 }
 
 fn open_report(s: &mut State, tx: &mut Tx) {
@@ -621,11 +631,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32, touch: bool, keyboard_ope
     if !t.hide_details {
         center -= f32::from(pane_resize::DIVIDER_THICKNESS);
     }
-    wide = wide.child(
-        graph::view(s, center, height, touch)
-            .min_w(0.)
-            .grow(1.),
-    );
+    wide = wide.child(graph::view(s, center, height, touch).min_w(0.).grow(1.));
     if !t.hide_details {
         let handle = pane_resize::handle("trail-resize", "Resize step details", limits.edge)
             .on_drag(move |s: &mut State, gesture, tx| {

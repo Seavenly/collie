@@ -8,6 +8,16 @@ pub(in crate::workflows) fn request(c: &Connection, q: &V) -> Result<V> {
         "Preview report regeneration in Trails"
     );
     let source = report::run(c, q["regenerate"].as_str().context("Choose a review")?)?;
+    let active: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM trail_runs WHERE json_extract(body,'$.regenerate')=?
+         AND state IN ('queued','running','cancelling'))",
+        [source["id"].as_str()],
+        |r| r.get(0),
+    )?;
+    ensure!(
+        !active,
+        "This report is already updating. Follow progress in Report history."
+    );
     let mut options = source["input"]["review"].clone();
     options["no_ledger"] = json!(!source["report"]["ledger"]["entries"].is_array());
     options["page"] = json!("v2");
@@ -54,6 +64,24 @@ pub(in crate::workflows) fn finish(root: &Path, job: &V, mut output: V) -> Resul
     let mut c = db(root)?;
     let mut original = source(&c, job)?;
     let plan = &job["input"]["review_plan"];
+    let source_id = original["id"].as_str().context("Missing review ID")?;
+    let initial = if original["regenerated_by"].is_null() {
+        // Retain the exact first export. Older jobs already have their own copies.
+        if let Ok((file, _)) = trail_report(root, source_id) {
+            use std::io::Read;
+            let mut html = String::new();
+            file.take(2_800_001).read_to_string(&mut html)?;
+            ensure!(
+                html.len() <= 2_800_000,
+                "Previous report too large to archive"
+            );
+            Some(html)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     ensure!(
         output["overview"]["page"].is_object(),
         "No usable overview returned"
@@ -78,16 +106,39 @@ pub(in crate::workflows) fn finish(root: &Path, job: &V, mut output: V) -> Resul
     let mut current = read(&tx, job["id"].as_str().context("Missing job")?)?;
     ensure!(current["state"] == "running", "Regeneration stopped");
     source(&tx, job)?;
+    let steps = current["steps"]
+        .as_array()
+        .context("Missing report steps")?;
+    // Only a rejected first walkthrough can be superseded. A failed check
+    // or correction must still prevent publication.
+    let required = match steps.as_slice() {
+        [first, retry, ..] if first["pageRejected"] == true && retry["lens"] == "walkthrough" => {
+            &steps[1..]
+        }
+        _ => steps.as_slice(),
+    };
     ensure!(
-        current["steps"]
-            .as_array()
-            .is_some_and(|s| s.iter().all(|step| step["state"] == "complete")),
+        !required.is_empty() && required.iter().all(|step| step["state"] == "complete"),
         "Report step failed. The previous report is unchanged."
     );
     current["state"] = json!("complete");
     current["finished"] = json!(now());
     current["summary"] = json!("Regenerated from saved evidence. Findings and verdict unchanged.");
     current["report"] = json!({"summary":current["summary"],"original":original["id"]});
+    if let Some(html) = initial {
+        tx.execute(
+            "INSERT INTO trail_report_versions VALUES(?,?,?,?)",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                original["id"].as_str(),
+                original["finished"]
+                    .as_i64()
+                    .or(original["created"].as_i64())
+                    .unwrap_or_default(),
+                html
+            ],
+        )?;
+    }
     write(&tx, &mut original)?;
     write(&tx, &mut current)?;
     tx.commit()?;

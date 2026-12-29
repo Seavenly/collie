@@ -68,6 +68,12 @@ pub(super) async fn read(root: &Path, db: &mut Connection, url: &str) -> Result<
             }
             ("terminal", json!({"session":session,"block":block}))
         }
+        Entity::TrailReport(id)
+            if let Some(snapshot) = crate::workflows::archived_report(root, id)? =>
+        {
+            add(Entity::Trail(snapshot["run"].as_str().unwrap(), None));
+            ("report", snapshot)
+        }
         Entity::TrailReport(id) => {
             let (file, path) =
                 crate::workflows::trail_report(root, id).context("Trail report unavailable")?;
@@ -79,6 +85,9 @@ pub(super) async fn read(root: &Path, db: &mut Connection, url: &str) -> Result<
         }
         Entity::Trail(id, step) => {
             let mut data = crate::workflows::inspect_reference(root, id, step.as_deref(), false)?;
+            if let Some(source) = data["run"]["regenerate"].as_str() {
+                add(Entity::Trail(source, Some("report".into())));
+            }
             if data["hasReport"] == true {
                 add(Entity::TrailReport(id));
                 data["run"]["report"] = json!(Entity::TrailReport(id).url(&local));

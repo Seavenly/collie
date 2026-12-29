@@ -101,8 +101,11 @@ fn resize_with_evidence(
             let card = rt.presented(&format!("trail-card-{step_key}")).unwrap().0;
             let viewport = rt.presented("trail-graph").unwrap().0;
             ensure!(
-                card[0] < viewport[0] + viewport[2] / 2.,
-                "Map reset its horizontal position at pass {i}"
+                card[0] >= viewport[0]
+                    && card[0] + card[2] <= viewport[0] + viewport[2]
+                    && card[1] >= viewport[1]
+                    && card[1] + card[3] <= viewport[1] + viewport[3],
+                "Wrapped map lost the selected worker at pass {i}"
             );
         }
     }
@@ -212,6 +215,21 @@ pub(super) fn review_map(
         .clone();
     let fold = format!("trail-fold-{other}");
     screenshot(rt, &dir.join("trails-resize-map.png"))?;
+    let viewport = rt.presented("trail-graph").unwrap().0;
+    let canvas = rt.presented("trail-canvas").unwrap().0;
+    ensure!(
+        canvas[2] <= viewport[2] + 1. && canvas[3] > viewport[3],
+        "Long map should wrap vertically"
+    );
+    ensure!(
+        rt.presented(&fold).unwrap().0[1] > rt.presented(&card).unwrap().0[1] + 68.,
+        "The next batch belongs on a new row"
+    );
+    let reveal = fold.clone();
+    rt.update(move |_, tx| tx.scroll_center_in_instant("trail-graph", reveal.clone()));
+    for _ in 0..8 {
+        step(rt);
+    }
     visible_controls(rt, &[&fold])?;
     ensure!(crate::trails_ui::resume(&rt.state)["location"]["node"] == step_key);
     tap(rt, "trail-toggle-runs")?;

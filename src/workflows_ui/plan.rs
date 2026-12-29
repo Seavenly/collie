@@ -158,7 +158,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     }
     let plan = &v["input"]["review_plan"];
     if v["regenerate"].is_string() {
-        body = body.child(label("Update the original trail’s overview and diagrams using saved evidence. Keep its findings, verdict and audit unchanged.").wrap());
+        body = body.child(label("Update the original trail’s overview and diagrams using saved evidence. Keep its findings, verdict and audit unchanged. Includes one retry if the walkthrough fails validation. Follow progress in Report history.").wrap());
         if plan["check"] != true {
             body = body.child(heading("Page check disabled"));
         }

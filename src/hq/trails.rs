@@ -22,7 +22,17 @@ pub struct Address {
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct ReportAttempt {
+    pub id: String,
+    pub state: String,
+    pub created: i64,
+    pub error: String,
+}
+
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
+    pub report_history: Vec<ReportAttempt>,
+    pub original_review: String,
     pub id: String,
     pub kind: String,
     pub title: String,
@@ -88,6 +98,20 @@ impl Run {
             id,
             kind,
             title,
+            original_review: string(v, "regenerate"),
+            report_history: v["reportHistory"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    Some(ReportAttempt {
+                        id: item["id"].as_str()?.to_owned(),
+                        state: string(item, "state"),
+                        created: item["created"].as_i64().unwrap_or_default(),
+                        error: string(item, "error"),
+                    })
+                })
+                .collect(),
             repo: string(v, "repo"),
             profile: string(v, "profile"),
             state: string(v, "state"),

@@ -153,7 +153,10 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
                         feed.next = now
                     }
                     for event in v["events"].as_array().into_iter().flatten() {
-                        if feed.viewed(event)
+                        if event["regenerate"]
+                            .as_str()
+                            .is_some_and(|id| s.trails.showing(&host, id))
+                            || feed.viewed(event)
                             || s.workflows.as_ref().is_some_and(|d| {
                                 d.host == host
                                     && (d.detail["id"] == event["id"]
@@ -217,7 +220,11 @@ pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {
     let (host, event) = s.flow_watch.notices.front()?.clone();
     let title = format!(
         "{} · {} · {}",
-        value(&event["program"]),
+        if event["regenerate"].is_string() {
+            "Report update"
+        } else {
+            value(&event["program"])
+        },
         value(&event["target"]),
         value(&event["state"])
     );
@@ -232,6 +239,16 @@ pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {
             .child(
                 chrome_button("flow-result", &title, false, move |s, tx| {
                     s.flow_watch.notices.pop_front();
+                    if let Some(source) = event["regenerate"].as_str() {
+                        crate::trails_ui::open_reference(
+                            s,
+                            tx,
+                            &host,
+                            source,
+                            Some("report".into()),
+                        );
+                        return;
+                    }
                     show(s, tx, None, Some(&host));
                     s.workflows.as_mut().unwrap().open_id = Some(value(&event["id"]).into());
                 })

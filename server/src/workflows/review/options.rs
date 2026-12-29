@@ -104,10 +104,12 @@ fn counts(plan: &V) -> BTreeMap<&'static str, u64> {
         jobs.insert("verifier", u64::from(full) + 2 * u64::from(check));
     }
     if plan["overview"] == true {
-        // One correction at most, only if the page check reports a problem.
+        // Fresh reviews may need a ledger. Regeneration reuses that ledger
+        // and instead reserves a single retry for page validation errors.
+        // A separate correction requires an enabled page check.
         jobs.insert(
             "explainer",
-            1 + u64::from(plan["ledger"] == true && plan["regenerate"] != true) + u64::from(check),
+            1 + u64::from(plan["ledger"] == true || plan["regenerate"] == true) + u64::from(check),
         );
     }
     jobs
@@ -218,12 +220,12 @@ mod tests {
             };
             assert_eq!(
                 jobs(json!({})),
-                BTreeMap::from([("explainer", 2), ("verifier", 2)])
+                BTreeMap::from([("explainer", 3), ("verifier", 2)])
             );
             for disabled in ["no_page_check", "no_codex"] {
                 assert_eq!(
                     jobs(json!({(disabled):true})),
-                    BTreeMap::from([("explainer", 1)])
+                    BTreeMap::from([("explainer", 2)])
                 );
             }
         }

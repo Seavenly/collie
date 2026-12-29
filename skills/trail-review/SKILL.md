@@ -34,7 +34,9 @@ labels and timings as part of the associated claim. Distinguish expected
 timings from measured behavior and preserve unresolved checks.
 
 For a presentation update on a saved snapshot, use **Run actions →
-Regenerate report** in Trails. Leave approval to the user. Check the
+Regenerate report** in Trails. Leave approval to the user. Follow the
+original Report step and its history. The approved budget includes one
+walkthrough validation retry. Failed updates keep the last report. Check the
 original trail report for the updated overview and any unresolved claims.
 A new PR head requires a new review.
 

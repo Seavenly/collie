@@ -12,6 +12,12 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
         seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
         state TEXT NOT NULL, revision INTEGER NOT NULL, version INTEGER NOT NULL,
         legacy INTEGER NOT NULL, body TEXT NOT NULL, active TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS report_source ON trail_runs(json_extract(body,'$.regenerate'),seq);
+    CREATE TABLE IF NOT EXISTS trail_report_versions(
+        id TEXT PRIMARY KEY, source TEXT NOT NULL, created INTEGER NOT NULL, html TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS report_versions_source ON trail_report_versions(source);
+    CREATE TRIGGER IF NOT EXISTS expire_report_versions AFTER DELETE ON trail_runs
+    BEGIN DELETE FROM trail_report_versions WHERE source=old.id OR id=old.id; END;
     CREATE INDEX IF NOT EXISTS trail_state ON trail_runs(state,seq);
     CREATE INDEX IF NOT EXISTS trail_position ON trail_runs(seq + CASE WHEN state='waiting' THEN (2<<50)
         WHEN state IN ('queued','running','cancelling') THEN (1<<50) ELSE 0 END);

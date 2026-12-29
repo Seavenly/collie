@@ -32,9 +32,23 @@ fn list(c: &Connection, q: &V) -> Result<V> {
     )?;
     // Three disjoint, exactly representable cursor ranges keep pending
     // decisions ahead of active and historical runs across page boundaries.
-    let mut statement=c.prepare("SELECT seq + CASE WHEN state='waiting' THEN (2<<50)
+    // Group before filtering and paging so a busy report moves its review
+    // into Running exactly once. Direct references to jobs remain valid.
+    let mut statement=c.prepare("WITH reviews AS (
+        SELECT t.id,max(t.seq,coalesce(j.seq,0)) AS seq,
+            coalesce(j.state,t.state) AS state,
+            CASE WHEN j.id IS NULL THEN t.body ELSE json_set(t.body,
+                '$.state',j.state,'$.stage','Regenerating report',
+                '$.created',json_extract(j.body,'$.created'),
+                '$.updated',json_extract(j.body,'$.updated')) END AS body
+        FROM trail_runs t LEFT JOIN trail_runs j ON j.seq=(
+            SELECT seq FROM trail_runs WHERE ?8 AND json_extract(body,'$.regenerate')=t.id
+            AND state IN ('running','queued','cancelling') ORDER BY seq DESC LIMIT 1)
+        WHERE NOT ?8 OR json_extract(t.body,'$.regenerate') IS NULL
+            OR NOT EXISTS (SELECT 1 FROM trail_runs p WHERE p.id=json_extract(t.body,'$.regenerate'))
+    ) SELECT seq + CASE WHEN state='waiting' THEN (2<<50)
         WHEN state IN ('queued','running','cancelling') THEN (1<<50) ELSE 0 END AS position,body
-        FROM trail_runs WHERE position<?1
+        FROM reviews WHERE position<?1
         AND (?2='' OR state=?2 OR (?2='active' AND state IN ('running','queued','cancelling')))
         AND (?3='' OR json_extract(body,'$.kind')=?3)
         AND (?4='' OR json_extract(body,'$.repo')=?4)
@@ -51,7 +65,8 @@ fn list(c: &Connection, q: &V) -> Result<V> {
         label(&q["repo"]),
         label(&q["profile"]),
         query,
-        PAGE + 1
+        PAGE + 1,
+        q["groupReports"] == true
     ])?;
     let (runs, next) = page(&mut rows, false)?;
     Ok(json!({"runs":runs,"next":next,"waiting":waiting}))
@@ -79,7 +94,14 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
         })
         .transpose()?;
     let before = anchor.or_else(|| q["before"].as_i64()).unwrap_or(i64::MAX);
-    let cursor = format!("{stream}:{id}:{before}:{version}");
+    // Include job progress in the cursor without changing review approval revisions.
+    let job_seq: i64 = c.query_row(
+        "SELECT coalesce(max(seq),0) FROM trail_runs WHERE json_extract(body,'$.regenerate')=?",
+        [id],
+        |r| r.get(0),
+    )?;
+    let grouped = q["groupReports"] == true;
+    let cursor = format!("{stream}:{id}:{before}:{version}:{job_seq}:{grouped}");
     if q["since"] == cursor {
         return Ok(json!({"id":id,"cursor":cursor,"unchanged":true}));
     }
@@ -103,9 +125,56 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
     let mut rows = statement.query(params![id, before, PAGE + 1])?;
     let (mut events, next) = page(&mut rows, true)?;
     events.reverse();
+    if job_seq > 0 {
+        let history = report_history(c, id)?;
+        if grouped && let Some(report) = events.iter_mut().find(|n| n["key"] == "report") {
+            let latest = &history[0];
+            match label(&latest["state"]) {
+                "running" | "queued" | "cancelling" => {
+                    report["title"] = json!("Regenerate report");
+                    report["state"] = latest["state"].clone();
+                    report["started"] = latest["created"].clone();
+                    report["finished"] = V::Null;
+                }
+                "failed" | "interrupted" => {
+                    report["title"] = json!("Report update failed");
+                    report["state"] = latest["state"].clone();
+                }
+                _ => {}
+            }
+        }
+        run["reportHistory"] = json!(history);
+    }
     Ok(
         json!({"id":id,"run":run,"events":events,"anchor":anchor,"next":next,"cursor":cursor,"legacy":legacy}),
     )
+}
+
+fn report_history(c: &Connection, id: &str) -> Result<Vec<V>> {
+    // Read compact snapshots, loading diagnostics only for failed attempts.
+    let mut stmt = c.prepare(
+        "SELECT id,state,json_extract(body,'$.created'),
+            CASE WHEN state IN ('failed','interrupted') THEN coalesce(
+                (SELECT json_extract(s.value,'$.error') FROM runs r, json_each(r.body,'$.steps') s
+                 WHERE r.id=t.id AND json_extract(s.value,'$.state')='failed'
+                 ORDER BY s.key DESC LIMIT 1), json_extract(body,'$.summary')) END
+         FROM trail_runs t WHERE json_extract(body,'$.regenerate')=?
+         ORDER BY state IN ('queued','running','cancelling') DESC, seq DESC LIMIT 64",
+    )?;
+    let mut history = stmt.query_map([id], |row| {
+        let reason = row.get::<_,Option<String>>(3)?.unwrap_or_default();
+        let message = if reason.contains("claims an absence") && reason.starts_with("Review page:") {
+            "The walkthrough claimed something was missing without evidence. The previous report is unchanged."
+        } else {&reason};
+        Ok(json!({"id":row.get::<_,String>(0)?,"state":row.get::<_,String>(1)?,
+            "created":row.get::<_,Option<i64>>(2)?,"error":short(message,200)}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let first = c.query_row(
+        "SELECT id,created FROM trail_report_versions WHERE source=?", [id],
+        |r|Ok(json!({"id":r.get::<_,String>(0)?,"state":"original","created":r.get::<_,i64>(1)?}))
+    ).optional()?;
+    history.extend(first);
+    Ok(history)
 }
 
 fn page(rows: &mut rusqlite::Rows<'_>, events: bool) -> Result<(Vec<V>, Option<i64>)> {

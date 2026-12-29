@@ -104,7 +104,7 @@ pub(super) fn wait_through_reconnect(
     })
 }
 
-fn wait_for(
+pub(super) fn wait_for(
     rt: &mut Runtime<State>,
     timeout: Duration,
     recover: bool,

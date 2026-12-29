@@ -616,10 +616,21 @@ fn trail_query(root: &Path, c: &mut Connection, q: &V) -> Result<V> {
     let id = q["id"].as_str().unwrap_or("");
     if q["action"] == "trails_report" {
         use std::io::Read;
-        let (file, _) = trail_report(root, id).context("Review report unavailable")?;
-        let mut html = String::new();
-        file.take(2_800_001).read_to_string(&mut html)?;
-        let html = review::display_html(c, id, html);
+        let html = if let Some(snapshot) = c
+            .query_row(
+                "SELECT html FROM trail_report_versions WHERE id=?",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            snapshot
+        } else {
+            let (file, _) = trail_report(root, id).context("Review report unavailable")?;
+            let mut html = String::new();
+            file.take(2_800_001).read_to_string(&mut html)?;
+            review::display_html(c, id, html)
+        };
         let result = json!({"id":id, "html":html});
         ensure!(
             result.to_string().len() <= 3 * 1024 * 1024 && html.len() <= 2_800_000,
@@ -633,6 +644,13 @@ fn trail_query(root: &Path, c: &mut Connection, q: &V) -> Result<V> {
         result["hasReport"] = json!(trail_report(root, id).is_ok());
     }
     Ok(result)
+}
+
+pub(crate) fn archived_report(root: &Path, id: &str) -> Result<Option<V>> {
+    Ok(db(root)?.query_row(
+        "SELECT source,created,length(CAST(html AS blob)) FROM trail_report_versions WHERE id=?",
+        [id], |r|Ok(json!({"run":r.get::<_,String>(0)?,"created":r.get::<_,i64>(1)?,
+            "bytes":r.get::<_,u64>(2)?,"version":id}))).optional()?)
 }
 
 pub(crate) fn inspect_reference(
@@ -652,7 +670,10 @@ pub(crate) fn inspect_reference(
 
 fn command(root: &Path, mut q: V) -> Result<V> {
     let _request = shutdown::Work::track();
-    ensure!(!shutdown::draining(), "Server restarting. Reconnect to Trails.");
+    ensure!(
+        !shutdown::draining(),
+        "Server restarting. Reconnect to Trails."
+    );
     let mut c = db(root)?;
     ensure!(within_depth(&q, 32), "Request exceeds nesting limit");
     if matches!(q["action"].as_str(), Some("preview" | "propose"))

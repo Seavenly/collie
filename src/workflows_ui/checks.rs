@@ -409,8 +409,12 @@ pub(crate) fn flock_proof(
         }
         Ok(())
     };
+    // These waits include real Git operations and provider subprocesses.
+    let wait_run = |rt: &mut rune::Runtime<State>, check: &dyn Fn(&State) -> bool| {
+        crate::proof::wait_for(rt, std::time::Duration::from_secs(35), false, check)
+    };
     let response = |rt: &mut rune::Runtime<State>, state: &str| -> anyhow::Result<()> {
-        wait(rt, |s| {
+        wait_run(rt, &|s| {
             s.workflows.as_ref().is_some_and(|d| {
                 d.error.is_some()
                     || d.pending.is_none()
@@ -646,7 +650,7 @@ pub(crate) fn flock_proof(
         );
         capture(rt, "review-plan")?;
         tap(rt, "flow-start")?;
-        wait(rt, |s| {
+        wait_run(rt, &|s| {
             s.workflows.as_ref().is_some_and(|d| {
                 d.error.is_some()
                     || d.detail["state"] == "complete"
@@ -662,7 +666,7 @@ pub(crate) fn flock_proof(
         wait(rt, ready)?;
         let preview = &rt.state.workflows.as_ref().unwrap().detail;
         ensure!(preview["regenerate"] == id && preview["routes"]["reviewer"].is_null());
-        ensure!(preview["expected_calls"] == 4);
+        ensure!(preview["expected_calls"] == 5);
         wait(rt, |s| {
             s.workflows
                 .as_ref()
@@ -670,23 +674,43 @@ pub(crate) fn flock_proof(
         })?;
         capture(rt, "regenerate-plan")?;
         tap(rt, "flow-start")?;
-        wait(rt, |s| {
-            s.workflows.as_ref().is_some_and(|d| {
-                d.error.is_some() || d.detail["id"].is_string() && !busy(&d.detail)
-            })
+        wait_run(rt, &|s| {
+            s.workflows.is_none()
+                && s.trails.trace.as_ref().is_some_and(|t| {
+                    t.run.id == id
+                        && t.has_report
+                        && t.run.report_history.iter().any(|a| a.state == "complete")
+                })
         })?;
         ensure!(
-            rt.state.workflows.as_ref().unwrap().detail["state"] == "complete",
-            "Regeneration failed"
+            rt.find("trail-report-history").is_some(),
+            "Missing report history"
         );
         capture(rt, "regenerate-result")?;
-        tap(rt, "flow-original")?;
-        wait(rt, |s| {
-            s.trails
+        ensure!(
+            rt.find("flow-completion").is_none(),
+            "A regeneration notice covered the original review"
+        );
+        #[cfg(collie_webview)]
+        {
+            let version = rt
+                .state
+                .trails
                 .trace
                 .as_ref()
-                .is_some_and(|t| t.run.id == id && t.has_report)
-        })?;
+                .unwrap()
+                .run
+                .report_history
+                .iter()
+                .find(|a| a.state == "original")
+                .context("Missing original report")?;
+            let key = format!("trail-history-{}", version.id);
+            crate::proof::tap(rt, &key)?;
+            wait(rt, crate::local_html::trail_document_loaded)?;
+            ensure!(rt.state.trails.open);
+            crate::proof::tap(rt, "show-terminal")?;
+            wait(rt, |s| s.trails.open && !s.html.open())?;
+        }
         tap(rt, "trail-actions")?;
         wait(rt, |s| {
             s.workflows

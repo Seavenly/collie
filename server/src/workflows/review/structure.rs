@@ -151,6 +151,15 @@ fn ids(items: &[V]) -> Result<BTreeSet<&str>> {
     Ok(result)
 }
 
+#[derive(Debug)]
+pub(in crate::workflows) struct InvalidPage(pub String);
+impl std::fmt::Display for InvalidPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for InvalidPage {}
+
 pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Result<()> {
     // Only a finding on an added line can post inline. The program asks the
     // reviewer to place any other finding before the review finishes.
@@ -265,7 +274,7 @@ pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Resu
         _ => {}
     }
     if out["page"].is_object() {
-        page::validate(out, job)?;
+        page::validate(out, job).map_err(|e| InvalidPage(format!("{e:#}")))?;
     }
     Ok(())
 }

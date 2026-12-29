@@ -7,7 +7,7 @@ use collie::{
 };
 use rune::{Color, El, Key, PopupItem, PopupMenu, col, el, row, text};
 
-use super::{Background, Group, LinkedPulls, Tab, navigation, order, sidebar};
+use super::{Background, BackgroundKind, Group, LinkedPulls, Tab, navigation, order, sidebar};
 use crate::{
     State,
     review_ui::PullStatus,
@@ -1018,7 +1018,7 @@ pub(super) fn view(
             status = status.child(approval_preview(&target, question, pt(10.5)));
         } else if let Some(Background::Agents {
             count,
-            workflows,
+            kind,
             title,
         }) = tab.background.filter(|_| subagent_line(tab))
         {
@@ -1029,7 +1029,7 @@ pub(super) fn view(
             } else {
                 format!("{count} running · {title}")
             };
-            let marker = if workflows {
+            let marker = if kind == BackgroundKind::Trail {
                 let noun = if count == 1 { "Trail" } else { "Trails" };
                 let description = format!("{noun} · {line}");
                 trail_icon(pt(13.), Group::Working.tone())
@@ -1037,7 +1037,13 @@ pub(super) fn view(
                     .label(&description)
                     .help(description)
             } else {
-                text(if count == 1 { "subagent" } else { "subagents" })
+                let label = match (kind == BackgroundKind::ClaudeWorkflow, count == 1) {
+                    (true, true) => "workflow",
+                    (true, false) => "workflows",
+                    (false, true) => "subagent",
+                    (false, false) => "subagents",
+                };
+                text(label)
                     .key(format!("task-subagents/{}", tab.block.block_id))
                     .font(font(pt(10.5), 600.0))
                     .color(color(Group::Working.tone()))

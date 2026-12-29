@@ -384,6 +384,8 @@ picker square. Omit pills under Space headings. Keep status and shortcuts
 aligned, with decisions and PR marks at the trailing edge. Use the same
 trailing Trail icon for proposals and runs awaiting input. Keep the specific
 action above the Chat composer and omit the extra sidebar line.
+Reserve the running Trail icon for Collie runs. Label Claude Code’s native
+background workflows `workflow` or `workflows` beside the running count.
 Use amber for interrupted Trails and error text color for failures. Keep
 the icon and Chat action available after inspection until the issue clears.
 Name the outcome in the accessible label and Chat, even when color is unavailable. Reserve second
@@ -592,7 +594,14 @@ selected host until the user chooses All hosts. Reserve a full touch row
 for results on short screens. Remove group headings and trim toolbar
 padding before moving paging controls into the scrollable list.
 
-Read the execution map from left to right. Label stages above their steps.
+Keep report regeneration on the original review in Runs. Show progress,
+versions and failure details on its Report step. Keep the last successful
+report available during updates.
+
+Read each row of the execution map from left to right. Center short runs.
+Wrap long runs down the viewport, preferring stage boundaries. Connect each
+row to the left edge of the next through a clear gutter. Label stages above
+their steps and mark continuations without duplicating controls.
 Fork vertically only for workers in the same recorded batch under one parent.
 Bring paths together before the next group. Keep the contour backdrop quiet
 and use the active theme for cards, paths and selection. The map shows
