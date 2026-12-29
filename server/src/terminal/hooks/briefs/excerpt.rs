@@ -36,7 +36,7 @@ fn prompt(row: &Value, blocks: &[Value]) -> Option<String> {
         "<user-memory-input",
     ];
     (!hidden.iter().any(|p| text.trim_start().starts_with(p)))
-        .then(|| crate::transcript::slash_command(&text).unwrap_or(text))
+        .then(|| crate::transcript::slash_command(&text).map_or(text, |(typed, _)| typed))
 }
 
 fn tool(block: &Value) -> String {

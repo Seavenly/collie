@@ -695,13 +695,17 @@ mod tests {
             )?;
         }
         let page = page(&mut file, "abc", false, "fixture".into(), Cursor::default())?;
-        let texts: Vec<_> = page.entries.iter().map(|e| e.text.as_str()).collect();
+        let texts: Vec<_> = page
+            .entries
+            .iter()
+            .map(|e| (e.title.as_str(), e.text.as_str()))
+            .collect();
         assert_eq!(
             texts,
             [
-                "/i-have-adhd give me an overview\nof where we stand",
-                "/clear",
-                "Why does <command-name>/x</command-name> show?",
+                ("/i-have-adhd", "/i-have-adhd give me an overview\nof where we stand"),
+                ("/clear", "/clear"),
+                ("", "Why does <command-name>/x</command-name> show?"),
             ]
         );
         Ok(())

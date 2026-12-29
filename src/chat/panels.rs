@@ -505,7 +505,8 @@ fn search_excerpt(c: &Chat, e: &Entry, query: &mut LiteralQuery) -> (String, Opt
     if query.is_empty() {
         return (excerpt, None);
     }
-    if query.matches(&e.title) {
+    // A prompt's title is the slash command it starts with, already in the excerpt.
+    if e.kind != Kind::User && query.matches(&e.title) {
         excerpt = format!("{} · {excerpt}", e.title);
     }
     let Some(range) = query.first_range(&excerpt) else {
