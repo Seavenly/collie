@@ -570,6 +570,57 @@ fn seal(c: &Connection, draft: &mut V, pin: &V, expires: i64) -> Result<()> {
     Ok(())
 }
 
+// The saved review belongs to the run, independently of task publication.
+// Resolve only the fixed file under a canonical UUID, never a caller-supplied path.
+pub(crate) fn trail_report(root: &Path, id: &str) -> Result<(std::fs::File, std::path::PathBuf)> {
+    use rustix::fs::{Mode, OFlags, openat};
+    ensure!(
+        uuid::Uuid::parse_str(id)?.to_string() == id,
+        "Invalid review ID"
+    );
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let base = std::fs::File::open(root)?;
+    let reviews = openat(
+        base,
+        "flock-reviews",
+        flags | OFlags::DIRECTORY,
+        Mode::empty(),
+    )?;
+    let run = openat(reviews, id, flags | OFlags::DIRECTORY, Mode::empty())?;
+    let file = std::fs::File::from(openat(run, "overview.html", flags, Mode::empty())?);
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() > 0,
+        "Review report unavailable"
+    );
+    Ok((
+        file,
+        root.join("flock-reviews").join(id).join("overview.html"),
+    ))
+}
+
+fn trail_query(root: &Path, c: &mut Connection, q: &V) -> Result<V> {
+    let id = q["id"].as_str().unwrap_or("");
+    if q["action"] == "trails_report" {
+        use std::io::Read;
+        let (file, _) = trail_report(root, id).context("Review report unavailable")?;
+        let mut html = String::new();
+        file.take(2_800_001).read_to_string(&mut html)?;
+        let result = json!({"id":id, "html":html});
+        ensure!(
+            result.to_string().len() <= 3 * 1024 * 1024 && html.len() <= 2_800_000,
+            "Report too large"
+        );
+        return Ok(result);
+    }
+    let mut result = trails::query(c, q)?;
+    if q["action"] == "trails_inspect" {
+        // Publication can finish after the last event or expire without a new one.
+        result["hasReport"] = json!(trail_report(root, id).is_ok());
+    }
+    Ok(result)
+}
+
 pub(crate) fn inspect_reference(
     root: &Path,
     id: &str,
@@ -582,7 +633,7 @@ pub(crate) fn inspect_reference(
     } else {
         json!({"action":"trails_inspect","id":id,"step":step})
     };
-    trails::query(&mut c, &request)
+    trail_query(root, &mut c, &request)
 }
 
 fn command(root: &Path, mut q: V) -> Result<V> {
@@ -614,7 +665,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
     let action = q["action"].as_str().context("Missing action")?;
     let id = q["id"].as_str().unwrap_or("");
     if action.starts_with("trails_") {
-        return trails::query(&mut c, &q);
+        return trail_query(root, &mut c, &q);
     }
     if action.starts_with("feature_")
         || action.starts_with("epic_")
@@ -1073,6 +1124,24 @@ pub(crate) use worker::{fixture, supervise};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_lookup_rejects_links_outside_the_run() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let folder = root.path().join("flock-reviews").join(&id);
+        std::fs::create_dir_all(&folder)?;
+        let page = folder.join("overview.html");
+        let other = root.path().join("overview.html");
+        std::fs::write(&other, "private")?;
+        std::os::unix::fs::symlink(&other, &page)?;
+        assert!(trail_report(root.path(), &id).is_err());
+        std::fs::remove_file(&page)?;
+        std::fs::remove_dir(&folder)?;
+        std::os::unix::fs::symlink(root.path(), &folder)?;
+        assert!(trail_report(root.path(), &id).is_err());
+        Ok(())
+    }
 
     #[test]
     fn plugin_stays_inside_the_server_state() -> Result<()> {

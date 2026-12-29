@@ -28,7 +28,7 @@ impl HtmlPage {
         self.0.path().join("index.html")
     }
 
-    fn stage(bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn stage(bytes: &[u8]) -> Result<Self> {
         let mut builder = tempfile::Builder::new();
         builder.prefix("rex-page-");
         #[cfg(target_os = "android")]

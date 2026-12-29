@@ -68,8 +68,21 @@ pub(super) async fn read(root: &Path, db: &mut Connection, url: &str) -> Result<
             }
             ("terminal", json!({"session":session,"block":block}))
         }
+        Entity::TrailReport(id) => {
+            let (file, path) =
+                crate::workflows::trail_report(root, id).context("Trail report unavailable")?;
+            add(Entity::Trail(id, None));
+            (
+                "report",
+                json!({"run":id,"path":path,"bytes":file.metadata()?.len()}),
+            )
+        }
         Entity::Trail(id, step) => {
             let mut data = crate::workflows::inspect_reference(root, id, step.as_deref(), false)?;
+            if data["hasReport"] == true {
+                add(Entity::TrailReport(id));
+                data["run"]["report"] = json!(Entity::TrailReport(id).url(&local));
+            }
             if let Some(epic) = data["run"]["epic"].as_str() {
                 add(Entity::Epic(epic));
             }

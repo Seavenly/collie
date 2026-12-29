@@ -123,6 +123,22 @@ enum Mode {
     Web(WebLink),
     Rex(RexPage),
     Task(Report),
+    Trail(TrailReport),
+}
+
+struct TrailReport {
+    address: String,
+    from_trails: bool,
+    file: TrailFile,
+}
+
+enum TrailFile {
+    Loading(collie::hq::task_cleanup::Pending<collie::worker::download::HtmlPage>),
+    // Keep the private staging directory alive until the viewer closes.
+    Loaded {
+        _document: collie::worker::download::HtmlPage,
+    },
+    Unavailable,
 }
 
 struct RexPage {
@@ -413,6 +429,10 @@ pub(super) fn cover_watch(s: &State) -> Option<El> {
 }
 
 pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
+    if matches!(&s.html.mode, Mode::Trail(page) if page.from_trails) {
+        s.restore_trails(tx);
+        return;
+    }
     if s.show_review_diff(tx) {
         return;
     }
@@ -453,7 +473,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.html.open() || covered(s) {
         return false;
     }
-    if s.html.task_binding().is_some()
+    if (s.html.task_binding().is_some() || matches!(s.html.mode, Mode::Trail(_)))
         && event.mods == Default::default()
         && matches!(&event.key,rune::Key::Text(k) if k=="y")
     {
@@ -551,6 +571,14 @@ fn can_reload(s: &State) -> bool {
 }
 
 fn reload(s: &mut State, tx: &mut Tx) {
+    if let Mode::Trail(page) = &s.html.mode {
+        let (address, from_trails) = (page.address.clone(), page.from_trails);
+        crate::command_ui::references::open(s, &address, tx);
+        if let Mode::Trail(page) = &mut s.html.mode {
+            page.from_trails = from_trails;
+        }
+        return;
+    }
     if let Mode::Rex(page) = &s.html.mode {
         let (target, link) = (page.target.clone(), page.link.clone());
         crate::rex_ui::preview(s, &target, &link, tx);
@@ -788,6 +816,7 @@ pub(crate) fn displayed_report_page_revision(binding: &Binding, path: &str) -> O
 
 pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
     match &s.html.mode {
+        Mode::Trail(_) => Some("Copy report link"),
         Mode::Task(report) if report.binding.current(s) => Some("Copy report link"),
         Mode::Web(_) | Mode::Rex(_) => Some("Copy page address"),
         _ => None,
@@ -796,6 +825,13 @@ pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
 
 pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
     match &s.html.mode {
+        Mode::Trail(report) => {
+            crate::command_ui::navigation::copy_and_announce(
+                tx,
+                report.address.clone(),
+                "Report link copied",
+            );
+        }
         Mode::Task(report) if report.binding.current(s) => {
             let current_page = native::page_url();
             let page = current_page
@@ -829,6 +865,11 @@ pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
         }
         _ => {}
     }
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn trail_document_loaded(s: &State) -> bool {
+    matches!(&s.html.mode, Mode::Trail(page) if matches!(page.file, TrailFile::Loaded { .. }))
 }
 
 pub(super) fn page_ready(s: &State) -> bool {
@@ -1433,6 +1474,63 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
     s.html.focus_request = None;
 }
 
+pub(crate) fn open_trail_report(
+    s: &mut State,
+    tx: &mut Tx,
+    server: &str,
+    id: &str,
+    address: &str,
+) -> anyhow::Result<()> {
+    let worker = s
+        .hq_worker
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Host disconnected"))?;
+    let pending = worker.trail_report(server, id.to_owned())?;
+    let from_trails = s.trails.open;
+    s.show_command(tx);
+    s.compact_drawer = None;
+    s.html.hide();
+    s.html.discard_parked_report();
+    native::clear();
+    enter_browser(
+        s,
+        Mode::Trail(TrailReport {
+            address: address.into(),
+            from_trails,
+            file: TrailFile::Loading(pending),
+        }),
+    );
+    s.html.status = Status::Loading;
+    tx.focus_when_shown("show-terminal", false);
+    tx.wake_after(std::time::Duration::from_millis(30));
+    Ok(())
+}
+
+fn poll_trail_report(page: &mut TrailReport, tx: &mut Tx) -> Status {
+    use std::sync::mpsc::TryRecvError;
+    let result = match &page.file {
+        TrailFile::Loading(pending) => pending.try_recv(),
+        TrailFile::Loaded { .. } => return native::status(),
+        TrailFile::Unavailable => return Status::Missing,
+    };
+    match result {
+        Err(TryRecvError::Empty) => {
+            tx.wake_after(std::time::Duration::from_millis(40));
+            Status::Loading
+        }
+        Ok(Ok(document)) if native::open_rex_page(&document.path()) => {
+            page.file = TrailFile::Loaded {
+                _document: document,
+            };
+            Status::Loading
+        }
+        _ => {
+            page.file = TrailFile::Unavailable;
+            Status::Missing
+        }
+    }
+}
+
 pub(super) fn show_web(s: &mut State, link: &WebLink) {
     s.html.discard_parked_report();
     if !native::open_web(&link.url) {
@@ -1587,7 +1685,12 @@ fn mark_report_drafts(s: &mut State) {
 }
 
 fn refresh_page_caption(s: &mut State) -> bool {
-    if s.html.status != Status::Ready || !matches!(s.html.mode, Mode::Task(_) | Mode::Web(_) | Mode::Rex(_)) {
+    if s.html.status != Status::Ready
+        || !matches!(
+            s.html.mode,
+            Mode::Task(_) | Mode::Web(_) | Mode::Rex(_) | Mode::Trail(_)
+        )
+    {
         return false;
     }
     let epoch = page_epoch();
@@ -1731,7 +1834,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Some(Shortcut::Shortcuts | Shortcut::Palette) | None => {}
     }
     let source_changed = refresh_task(s, tx);
-    let status = native::status();
+    let status = if let Mode::Trail(page) = &mut s.html.mode {
+        poll_trail_report(page, tx)
+    } else {
+        native::status()
+    };
     let status_changed = s.html.status != status;
     s.html.status = status;
     let caption_changed = refresh_page_caption(s);
@@ -1805,7 +1912,11 @@ pub(crate) fn close_report_label(s: &State) -> &'static str {
     if s.android.editing && s.html.showing_local() {
         return "Close HTML";
     }
-    if crate::chat::active(s) && matches!(s.html.mode, Mode::Rex(_) | Mode::Web(_)) {
+    if matches!(&s.html.mode, Mode::Trail(page) if page.from_trails) {
+        return "Trails";
+    }
+    if crate::chat::active(s) && matches!(s.html.mode, Mode::Rex(_) | Mode::Web(_) | Mode::Trail(_))
+    {
         return "Chat";
     }
     if s.html.in_review() && !s.review.report_only() {
@@ -1975,6 +2086,12 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
                 reports::updated(modified),
             )
         }
+        Mode::Trail(_) => (
+            view.page_caption
+                .clone()
+                .unwrap_or_else(|| "Review report".into()),
+            None,
+        ),
         Mode::ConfiguredReport => ("Remote HTML preview".into(), None),
         Mode::Web(link) | Mode::Rex(RexPage { link, .. }) => view.page_caption.clone().map_or_else(
             || {
@@ -1988,6 +2105,9 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         _ => ("Local HTML preview".into(), None),
     };
     let issue = match &view.mode {
+        Mode::Trail(page) if matches!(page.file, TrailFile::Unavailable) => Some(
+            "Review report unavailable. Check the host connection or whether the report has expired.",
+        ),
         Mode::Task(Report {
             source: Source::Offline,
             ..

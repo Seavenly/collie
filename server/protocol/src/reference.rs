@@ -13,6 +13,7 @@ pub fn valid_host(value: &str) -> bool {
 pub enum Entity<'a> {
     Agent(&'a str),
     Terminal(&'a str, &'a str),
+    TrailReport(&'a str),
     Trail(&'a str, Option<String>),
     Decision(&'a str),
     Epic(&'a str),
@@ -82,6 +83,11 @@ impl<'a> Reference<'a> {
                         return None;
                     }
                     (run, Some(decoded.into_owned()))
+                } else if let Some(run) = value.strip_suffix("/report") {
+                    return uuid(run).then_some(Self {
+                        host,
+                        entity: TrailReport(run),
+                    });
                 } else {
                     (value, None)
                 };
@@ -104,6 +110,7 @@ impl Entity<'_> {
             Terminal(s, b) => format!("terminal/{s}/{b}"),
             Decision(id) => format!("decision/{id}"),
             Epic(key) => format!("epic/{key}"),
+            TrailReport(id) => format!("trail/{id}/report"),
             Trail(id, None) => format!("trail/{id}"),
             Trail(id, Some(key)) => format!("trail/{id}/step/{}", encode(key)),
             Report(link) => link.address().strip_prefix("collie://")?.to_owned(),
@@ -124,6 +131,8 @@ mod tests {
             Entity::Terminal(uuid, uuid),
             Entity::Decision("a01"),
             Entity::Epic("DEV-123"),
+            Entity::TrailReport(uuid),
+            Entity::Trail(uuid, Some("report".into())),
             Entity::Trail("feature-123", None),
             Entity::Trail("feature-123", Some("a/b:# 1.α".into())),
             Entity::Report(

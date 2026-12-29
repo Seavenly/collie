@@ -501,6 +501,10 @@ impl Trails {
             return true;
         }
         if v["unchanged"] == true {
+            if let Some(trace) = &mut self.trace {
+                let available = v["hasReport"] == true;
+                return std::mem::replace(&mut trace.has_report, available) != available;
+            }
             return false;
         }
         let trace = if modern {

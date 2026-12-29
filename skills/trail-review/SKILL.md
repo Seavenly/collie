@@ -26,6 +26,8 @@ Report the proposal ID and stop for approval in Collie. Use
 `collie-hq workflow proposal` with the id after approval, then inspect or
 wait with the resulting run id. Check `collie-hq workflow review_report`
 with the run id for coverage gaps, open disputes and draft blockers.
+When sharing the review, inspect the trail and include `data.run.report`
+if present. It opens the saved HTML even for a standalone run.
 The reviewer and auditor align disputed findings themselves. Report
 agreed outcomes as settled and only open disputes, with both positions,
 as needing the user. The reviewer moves a finding cited off the changed

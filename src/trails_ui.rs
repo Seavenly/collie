@@ -284,6 +284,35 @@ impl Trails {
         );
     }
 }
+fn report_action(s: &mut State, tx: &mut Tx, copy: bool) {
+    let Some(address) = s.trails.location.address.as_ref() else {
+        return;
+    };
+    let Some(url) = crate::command_ui::references::url(
+        s,
+        &address.host,
+        collie_protocol::reference::Entity::TrailReport(&address.id),
+    ) else {
+        crate::command_ui::navigation::set_feedback(s, "Reconnect to the review host.".into(), tx);
+        return;
+    };
+    if copy {
+        crate::command_ui::navigation::copy_with_feedback(
+            s,
+            url,
+            "Copied",
+            "Report link copied",
+            tx,
+        );
+    } else {
+        crate::command_ui::references::open(s, &url, tx);
+    }
+}
+
+fn open_report(s: &mut State, tx: &mut Tx) {
+    report_action(s, tx, false);
+}
+
 pub(crate) fn open(s: &mut State, tx: &mut Tx, host: &str, id: Option<&str>) {
     s.show_trails(tx);
     let t = &mut s.trails;

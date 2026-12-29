@@ -81,6 +81,12 @@ fn route(s: &mut State, reference: Reference, url: &str, tx: &mut Tx) -> Result<
                 );
             }
         }
+        Entity::TrailReport(id) => {
+            #[cfg(collie_webview)]
+            crate::local_html::open_trail_report(s, tx, &server, id, url)?;
+            #[cfg(not(collie_webview))]
+            anyhow::bail!("Report viewer unavailable for {id}");
+        }
         Entity::Trail(id, step) => {
             crate::trails_ui::open_reference(s, tx, &server, id, step);
         }

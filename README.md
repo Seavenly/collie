@@ -1606,6 +1606,7 @@ remain readable. Older hosts can still supply their original copy formats.
 | Agent conversation | `agent/<full-agent-id>` |
 | Rex terminal | `terminal/<session-uuid>/<block-uuid>` |
 | Workflow | `trail/<run-id>` |
+| Saved review report | `trail/<run-id>/report` |
 | Recorded step | `trail/<run-id>/step/<encoded-step-key>` |
 | Decision or request | `decision/<question-id>` |
 | Epic | `epic/<issue-key>` |
@@ -3244,6 +3245,20 @@ and [Epic](skills/trail-epic/SKILL.md) instructions through
 `collie-hq workflow trail-epic`. No dotfile installation is required.
 Terminal discovery differs by provider. Use Collie Chat for the local
 shortcuts. Existing JavaScript programs retain their read-only worker API.
+
+### Open a review report
+
+On a Quick or Full review with a saved HTML report, choose **Open report**
+in the execution header (the document icon on small screens). The final
+**Report** step also lists **overview.html** with a copy button. Press
+**Y** in the viewer to copy the report link. **Escape** returns to Trails
+when opened there. A standalone run needs no agent session. Agent-owned
+reviews still publish to the task as well.
+
+The link `collie://<host>/trail/<run-id>/report` follows the run’s saved
+HTML as the review is edited. The separate `/step/report` link opens the
+execution step. Inspecting the run with `collie-hq inspect` returns the
+HTML link under `data.run.report` while the export is retained.
 
 ### Practice and custom workflows
 

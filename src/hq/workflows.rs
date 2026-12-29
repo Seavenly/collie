@@ -19,6 +19,24 @@ impl Worker {
         })
     }
 
+    pub fn trail_report(
+        &self,
+        host: &str,
+        id: String,
+    ) -> anyhow::Result<Pending<crate::worker::download::HtmlPage>> {
+        request(self.client_for(host)?, move |client| {
+            let query = serde_json::json!({"action":"trails_report", "id":id});
+            let response = client.post("/v1/workflows", Some(query), Duration::from_secs(30))?;
+            let value: Value = decode(response, 3 * 1024 * 1024)?;
+            anyhow::ensure!(value["id"] == id, "Review report unavailable");
+            let html = value["html"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("Review report unavailable"))?;
+            crate::worker::download::HtmlPage::stage(html.as_bytes())
+        })
+    }
+
     pub fn workflow(&self, host: &str, query: Value) -> anyhow::Result<Pending<Value>> {
         request(self.client_for(host)?, move |client| {
             let response = client.post("/v1/workflows", Some(query), Duration::from_secs(100))?;

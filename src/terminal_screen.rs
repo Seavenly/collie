@@ -1462,6 +1462,8 @@ mod tests {
         for path in [
             "trail/feature-123",
             "trail/feature-123/step/a%2Fb",
+            "trail/aabbbccc-0000-1111-2222-333344445555/report",
+            "trail/aabbbccc-0000-1111-2222-333344445555/step/report",
             "agent/0123456789abcdef0123456789abcdef",
             "decision/abc123",
             "epic/DEV-12",

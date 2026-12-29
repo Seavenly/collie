@@ -871,6 +871,14 @@ first publication, wrong-host rejection, agent lookup and decisions.
 
 ## Trails and built-in workflows
 
+In the connected review proof check **Open report** in the execution
+header and **overview.html** plus its copy control in Report details.
+Both entry points should load the saved HTML and return to the same step.
+Check the narrow document icon and the PR number at 125% scale. Paste
+the copied link into Chat and verify it opens the run’s report. Compare
+`/step/report`, which should select the step. The review fixture covers
+standalone inspection, task publication, and missing exports.
+
 In both Claude Code and Codex Chat, verify that `/trails` opens the
 workspace on the task host and `/collie-workflows` opens the catalog.
 Choose each `/trail-*` suggestion and submit each typed command. Inspect

@@ -401,6 +401,9 @@ pub(super) fn review_keyboard(
         .collect::<Vec<_>>();
     rt.update(|_, tx| tx.focus("trail-live", true));
     step(rt);
+    rt.key(rune::Key::Tab.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "trail-open-report"));
     for _ in 0..2 {
         rt.key(rune::Key::Tab.into());
         step(rt);

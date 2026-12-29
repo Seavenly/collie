@@ -113,6 +113,9 @@ on the originating host. Pass the complete URL as one literal argument.
 Read `type`, `data` and `related`. Follow only links needed for the question.
 For example, inspect a trail and follow the failed step to its evidence,
 or inspect an agent and read the relevant part of its transcript.
+For a saved review, share the run’s `data.run.report` link. Inspecting
+that link returns the saved HTML path and the related trail. The report
+step link opens execution evidence, while the report link opens the HTML.
 Use the exact reference when linking back in Chat. A host tag identifies a
 server, never an address to connect to. On a host mismatch use the named
 host through an existing authorized connection. Never substitute a local ID.

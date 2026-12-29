@@ -210,6 +210,32 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 )
                 .wrap(),
             );
+        if trace.has_report && n.key == "report" {
+            body = body.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(4.)
+                    .child(
+                        controls::settings_link(
+                            "trail-report-html",
+                            "overview.html",
+                            "HTML",
+                            height,
+                            open_report,
+                        )
+                        .w(0.)
+                        .grow(1.),
+                    )
+                    .child(controls::icon_button(
+                        "trail-copy-report",
+                        "Copy report link",
+                        ActionIcon::Copy,
+                        touch,
+                        |s, tx| report_action(s, tx, true),
+                    )),
+            );
+        }
         body = field(body, "Result", &n.summary);
         body = field(body, "Blocked by", &n.blocked_by.join(", "));
         if !n.child.is_empty() {
@@ -237,6 +263,18 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     body = body
         .child(divider().key("trail-run-rule"))
         .child(heading("Run").key("trail-run-heading"));
+    if trace.has_report
+        && t.layout.get() == Layout::Single
+        && node.is_none_or(|n| n.key != "report")
+    {
+        body = body.child(controls::settings_link(
+            "trail-open-report",
+            "Open report",
+            "",
+            height,
+            open_report,
+        ));
+    }
     body = field(body, "Target", &r.title);
     if r.replay {
         body = body.child(label("Replay · Draft delivery disabled").wrap());

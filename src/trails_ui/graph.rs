@@ -243,6 +243,25 @@ fn latest(r: Option<&Run>, touch: bool) -> El {
 
 fn with_action(t: &Trails, mut head: El, touch: bool) -> El {
     if let (Some(a), Some(trace)) = (t.location.address.clone(), &t.trace) {
+        if trace.has_report
+            && !(t.layout.get() == Layout::Single && t.location.pane == Pane::Details)
+        {
+            head = head.child(if t.layout.get() == Layout::Wide {
+                primary_button("trail-open-report", "Open report", open_report).h(if touch {
+                    44.
+                } else {
+                    32.
+                })
+            } else {
+                controls::icon_button(
+                    "trail-open-report",
+                    "Open report",
+                    ActionIcon::Document,
+                    touch,
+                    open_report,
+                )
+            });
+        }
         let waiting = trace.run.group() == 0;
         let show = move |s: &mut State, tx: &mut Tx| {
             if s.trails.showing(&a.host, &a.id) && s.trails.trace.is_some() {

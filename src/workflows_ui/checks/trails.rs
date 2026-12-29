@@ -76,7 +76,44 @@ pub(super) fn verify(
         visible_controls(rt, &["trail-actions", &active])?;
         screenshot(rt, &dir.join(format!("{name}-{width}.png")))?;
         if kind == "review" {
-            visible_controls(rt, &["trail-jump-report", "trail-stages-prev"])?;
+            visible_controls(
+                rt,
+                &[
+                    "trail-jump-report",
+                    "trail-stages-prev",
+                    "trail-open-report",
+                ],
+            )?;
+            if width == 1100 {
+                visible_controls(rt, &["trail-report-html", "trail-copy-report"])?;
+                let clipboard = rune::clipboard::memory();
+                rt.use_clipboard(&clipboard);
+                tap(rt, "trail-copy-report")?;
+                step(rt);
+                let expected = format!("/trail/{id}/report");
+                let address = clipboard.text().context("Missing report link")?.to_string();
+                ensure!(address.ends_with(&expected));
+                #[cfg(collie_webview)]
+                {
+                    let location = crate::trails_ui::resume(&rt.state)["location"].clone();
+                    for key in ["trail-open-report", "trail-report-html"] {
+                        tap(rt, key)?;
+                        wait(rt, crate::local_html::trail_document_loaded)?;
+                        ensure!(crate::local_html::close_report_label(&rt.state) == "Trails");
+                        let copied = rune::clipboard::memory();
+                        rt.use_clipboard(&copied);
+                        rt.key(rune::Key::Text("y".into()).into());
+                        step(rt);
+                        ensure!(
+                            copied.text().is_some_and(|v| v.as_str() == address),
+                            "Viewer lost the run-owned link"
+                        );
+                        tap(rt, "show-terminal")?;
+                        wait(rt, |s| s.trails.open)?;
+                        ensure!(crate::trails_ui::resume(&rt.state)["location"] == location);
+                    }
+                }
+            }
             ensure!(rt.find("trail-stages-next").is_none());
             browse_stages(rt, dir, width)?;
         } else if kind == "feature" {

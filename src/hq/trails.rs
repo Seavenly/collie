@@ -195,6 +195,7 @@ pub struct Trace {
     pub cursor: Option<String>,
     pub older: Option<i64>,
     pub legacy: bool,
+    pub has_report: bool,
 }
 impl Trace {
     pub fn read(v: &V) -> Option<Self> {
@@ -210,6 +211,7 @@ impl Trace {
             cursor: v["cursor"].as_str().map(str::to_owned),
             older: v["next"].as_i64(),
             legacy: v["legacy"] == true,
+            has_report: v["hasReport"] == true,
         })
     }
     pub fn focus(&self) -> Option<&Node> {

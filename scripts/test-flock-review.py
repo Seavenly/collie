@@ -495,6 +495,8 @@ def exercise(home, server, artifacts):
         assert page.read_text() == refreshed["html"]
         folder = state / "flock-reviews" / full["id"]
         assert (folder / "review.md").read_text() == refreshed["markdown"]
+        assert api("trails_report", id=full["id"])["html"] == refreshed["html"]
+        assert api("trails_inspect", id=full["id"])["hasReport"]
         with sqlite3.connect(state / "attention.sqlite3") as db:
             assert db.execute("SELECT count(*) FROM review_links WHERE agent=?", [owner]).fetchone()[0] == 1
         leaked = op("edit", refreshed, finding="access", body="token = '" + "x" * 24 + "'")
@@ -642,6 +644,20 @@ def exercise(home, server, artifacts):
         (home / "pending").unlink()
         quick = launch(preview("quick", no_ledger=True, no_page_check=True))
         chosen = op("edit", quick, finding="access", resolution="restore")
+        # The standalone report must survive without task publication.
+        assert not quick.get("owner")
+        host = (state / "reference-host").read_text()
+        trail = f"collie://{host}/trail/{quick['id']}"
+        def inspect(link):
+            return json.loads(subprocess.check_output([server, "inspect", link], env=env))
+        report = trail + "/report"
+        assert report in inspect(trail)["related"]
+        assert inspect(trail + "/step/report")["data"]["run"]["report"] == report
+        saved = inspect(report)
+        assert saved["related"] == [trail] and saved["type"] == "report"
+        assert Path(saved["data"]["path"]).read_text() == api("trails_report", id=quick["id"])["html"]
+        assert "error" in api("trails_report", id="../" + quick["id"])
+        print("PASS standalone review HTML, report reference and step backlinks")
         draft = op("preview_draft", chosen)
         (home / "lost-reply").touch()
         assert "error" in op("post", chosen, receipt=draft["receipt"], confirm=True)
@@ -668,6 +684,8 @@ def exercise(home, server, artifacts):
         broken = op("edit", op("report", full), max_comments=9)
         assert broken["html"] is None and "Could not render" in broken["markdown"]
         assert "Review unavailable" in page.read_text() and not (folder / "overview.html").exists()
+        assert not api("trails_inspect", id=full["id"])["hasReport"]
+        assert "error" in api("trails_report", id=full["id"])
         print("PASS failed render replaces prior task publication")
         paired_controls(home, env, launch, preview, op, api)
     finally:
