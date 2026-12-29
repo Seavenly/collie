@@ -64,6 +64,14 @@ impl Progress {
         self.id.starts_with("proposal-") || self.id.starts_with("flock-plan-")
     }
 
+    pub fn action_label(&self) -> &str {
+        if self.is_proposal() {
+            "Review trail plan"
+        } else {
+            &self.title
+        }
+    }
+
     pub fn awaiting_approval(&self) -> bool {
         self.waiting || self.is_proposal()
     }

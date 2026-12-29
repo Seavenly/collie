@@ -381,7 +381,9 @@ resume layout with provider metadata on narrow screens.
 Keep the default Space unmarked on task rows. Give other Spaces a short,
 quietly tinted pill before the title. Use the same identity color as the
 picker square. Omit pills under Space headings. Keep status and shortcuts
-aligned, with decisions and PR marks at the trailing edge. Reserve second
+aligned, with decisions and PR marks at the trailing edge. Use the same
+trailing Trail icon for proposals and runs awaiting input. Keep the specific
+action above the Chat composer and omit the extra sidebar line. Reserve second
 lines for task state and omit repeated host labels for a single host.
 Keep single-line rows in the Sessions drawer at least 32 points high.
 In the full desktop sidebar, the pill opens the move picker. When the

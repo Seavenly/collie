@@ -1040,6 +1040,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         }
     }
     for (width, id, state, title) in [
+        (1380., "feature-demo", "waiting", "Feature · plan needs you"),
+        (390., "epic-demo", "waiting", "Epic · wave needs you"),
         (1380., "feature-demo", "setup", "Feature · setup"),
         (390., "feature-demo", "setup", "Feature · setup"),
         (256., "feature-demo", "setup", "Feature · setup"),
@@ -1056,7 +1058,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 .unwrap();
             agent.workflow = Some(
                 serde_json::from_value(serde_json::json!({
-                    "id":id,"count":1,"title":title
+                    "id":id,"count":1,"title":title,"waiting":state == "waiting"
                 }))
                 .unwrap(),
             );
@@ -1080,7 +1082,22 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 && (bar[2] - composer[2] + 2. * inset).abs() <= 1.,
             "Trail {state} should align with composer at {width}"
         );
-        if state == "setup" {
+        if state == "waiting" {
+            ensure!(shown(&rt, title), "Keep the specific action above the composer");
+            if rt.state.compact_layout {
+                tap(&mut rt, "mobile-sessions")?;
+                for _ in 0..6 { step(&mut rt); }
+                screenshot(&mut rt, &dir.join("chat-trail-waiting-drawer.png"))?;
+            }
+            ensure!(rt.presented(&format!("task-trail-plan/{}", target.block)).is_some(),
+                "Missing Trail attention icon at {width}");
+            ensure!(rt.find(&format!("task-attention/{}", target.block)).is_none(),
+                "Trail attention should not add a second row");
+            if rt.state.compact_layout {
+                rt.key(rune::Key::Escape.into());
+                step(&mut rt);
+            }
+        } else if state == "setup" {
             ensure!(shown(&rt, title), "Missing active trail title");
         } else if width > 1000. {
             let key = format!("task-trail-plan/{}", target.block);

@@ -462,12 +462,10 @@ pub(crate) fn question_icon(size: f32) -> El {
         .shrink_by(0.0)
 }
 
-const PLAN_LABEL: &str = "Review trail plan";
-
 pub(crate) fn trail_button(s: &State, key: &str, agent: &collie::hq::Agent) -> Option<El> {
     let owner = agent.id.clone();
     let (id, label, group, failed) = if let Some(progress) = &agent.workflow {
-        let label = if progress.is_proposal() { PLAN_LABEL } else { &progress.title };
+        let label = progress.action_label();
         let group = if progress.awaiting_approval() { Group::NeedsYou } else { Group::Working };
         (progress.id.clone(), label, group, false)
     } else {
@@ -504,18 +502,19 @@ pub(crate) fn trail_button(s: &State, key: &str, agent: &collie::hq::Agent) -> O
     .child(crate::ui::label("›")))
 }
 
-fn plan_cue(tab: &Tab<'_>, size: f32) -> Option<El> {
+fn trail_cue(tab: &Tab<'_>, size: f32) -> Option<El> {
     let agent = tab.agent?;
-    let plan = agent.workflow.as_ref().filter(|w| w.is_proposal())?;
+    let progress = agent.workflow.as_ref().filter(|w| w.awaiting_approval())?;
+    let label = progress.action_label();
     let owner = agent.id.clone();
-    let id = plan.id.clone();
+    let id = progress.id.clone();
     Some(attention_control(
         format!("task-trail-plan/{}", tab.block.block_id),
         el().size(size + 4., size + 4.)
             .center()
             .child(trail_icon(size, Group::NeedsYou)),
-        PLAN_LABEL,
-        PLAN_LABEL,
+        label,
+        label,
         move |s, tx| crate::workflows_ui::open_run(s, tx, &owner, &id),
     ))
 }
@@ -540,12 +539,11 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
 fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&String>) -> String {
     let status = tab.status_label();
     let mut detail = format!("{}, {status}", tab.title());
-    if tab
-        .agent
-        .and_then(|a| a.workflow.as_ref())
-        .is_some_and(|w| w.is_proposal())
+    if let Some(progress) = tab.agent.and_then(|a| a.workflow.as_ref())
+        .filter(|w| w.awaiting_approval())
     {
-        detail.push_str(", trail plan awaiting review");
+        detail.push_str(", ");
+        detail.push_str(progress.action_label());
     }
     if tab.agent.is_some_and(|a| a.deferred_restart.is_some()) {
         detail.push_str(", will restart when idle");
@@ -858,7 +856,7 @@ pub(super) fn compact(
                 )
                 .children(pin_cue(s, tab, false, pt(9.0)))
                 .children(cue)
-                .children(plan_cue(tab, pt(13.)))
+                .children(trail_cue(tab, pt(13.)))
                 .children(shortcut.map(|number| {
                     text(number.to_string())
                         .key(format!("compact-task-number/{}", tab.block.block_id))
@@ -1123,7 +1121,7 @@ pub(super) fn view(
             .child(contents.w(0.0).grow(1.0))
             .children(pin_cue(s, tab, true, pt(10.5)))
             .children(question_cue(&target, tab, pt(14.0)))
-            .children(plan_cue(tab, pt(14.)))
+            .children(trail_cue(tab, pt(14.)))
             .children(pulls)
             .children(link.take())
             // Keep the restart mark on the right edge regardless of badge width.
