@@ -6,6 +6,9 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     let v = &p.data;
     let id = &v["id"];
     let revision = &v["revision"];
+    if let Some(editor) = &p.finding {
+        return editor.view(h, v);
+    }
     let mut body = col().w_full().gap(10.);
     if let Some(target) = v["target"].as_str() {
         body = body.child(heading(target.to_owned()));
@@ -35,15 +38,16 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
                 )))
                 .child(summary::markdown(value(&comment["body"])));
         }
-        body = body.child(
-            buttons().child(
-                chrome_button("flock-payload", "Exact request", p.details, |s, _| {
-                    let panel = current(s);
-                    panel.details = !panel.details;
-                })
-                .h(h),
-            ),
-        );
+        body = body.child(controls::settings_disclosure(
+            "flock-payload",
+            "Exact request",
+            p.details,
+            h,
+            |s, _| {
+                let p = current(s);
+                p.details = !p.details;
+            },
+        ));
         if p.details {
             body = body.child(code(&show(payload)));
         }
@@ -76,30 +80,6 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     if let Some(title) = v["title"].as_str() {
         body = body.child(label(title.to_owned()).wrap());
     }
-    if let Some(observed) = v["census"]["observed"].as_u64() {
-        let count = v["census"]["reported"].as_u64().map_or_else(
-            || observed.to_string(),
-            |total| format!("{observed} of {total}"),
-        );
-        body = body.child(label(format!("{count} files in scope")).wrap());
-    }
-    if let Some(effort) = v["effort"].as_str() {
-        body = body.child(label(effort.to_string()).wrap());
-    }
-    if v["votes"].is_object() {
-        let counts = ["kept", "strengthened", "lowered", "contested", "raised"]
-            .iter()
-            .filter_map(|key| {
-                v["votes"][key]
-                    .as_u64()
-                    .filter(|n| *n > 0)
-                    .map(|n| format!("{n} {key}"))
-            })
-            .collect::<Vec<_>>();
-        if !counts.is_empty() {
-            body = body.child(label(counts.join(" · ")).wrap());
-        }
-    }
     let agreed = v["alignment"]["agreed"].as_u64().unwrap_or_default();
     let unresolved = v["alignment"]["open"].as_u64().unwrap_or_default();
     if agreed + unresolved > 0 {
@@ -112,22 +92,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         }
         body = body.child(label(text).key("flock-alignment").wrap());
     }
-    if let Some(text) = overview_states(&v["page_check"]) {
-        body = body.child(label(text).key("flock-overview-check").wrap());
-    }
-    let mut bar = buttons().child(label("Draft urgency"));
-    for key in ["standard", "fast", "hotfix"] {
-        bar = bar.child(
-            action(
-                &format!("urgency-{key}"),
-                key,
-                h,
-                json!({"action":"review_edit","id":id,"revision":revision,"urgency":key}),
-            )
-            .disabled(v["urgency"] == key),
-        );
-    }
-    body = body.child(bar).child(heading(format!(
+    body = body.child(heading(format!(
         "{} · {} draft {}",
         value(&v["posture"]),
         v["draft_total"],
@@ -168,6 +133,69 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
         blockers = blockers.child(label(show(blocker)).wrap());
     }
     body = body.child(blockers);
+    let mut bar = controls::segmented_group("Draft urgency").flex_wrap();
+    for (key, title) in [
+        ("standard", "Standard"),
+        ("fast", "Fast"),
+        ("hotfix", "Hotfix"),
+    ] {
+        let selected = v["urgency"] == key;
+        let q = json!({"action":"review_edit","id":id,"revision":revision,"urgency":key});
+        bar = bar.child(controls::segment(
+            "flock-urgency",
+            &format!("flock-urgency-{key}"),
+            title,
+            selected,
+            h >= 44.,
+            move |s, tx| {
+                if !selected {
+                    send(s, tx, q.clone());
+                }
+            },
+        ));
+    }
+    body = body.child(buttons().child(label("Draft urgency")).child(bar));
+    body = body.child(controls::settings_disclosure(
+        "flock-review-context",
+        "Review details",
+        p.review_context,
+        h,
+        |s, _| {
+            let p = current(s);
+            p.review_context = !p.review_context;
+        },
+    ));
+    if p.review_context {
+        let mut context = col().key("review-context").w_full().gap(6.);
+        if let Some(observed) = v["census"]["observed"].as_u64() {
+            let count = v["census"]["reported"].as_u64().map_or_else(
+                || observed.to_string(),
+                |total| format!("{observed} of {total}"),
+            );
+            context = context.child(label(format!("{count} files in scope")).wrap());
+        }
+        if let Some(effort) = v["effort"].as_str() {
+            context = context.child(label(effort.to_string()).wrap());
+        }
+        if v["votes"].is_object() {
+            let counts = ["kept", "strengthened", "lowered", "contested", "raised"]
+                .iter()
+                .filter_map(|key| {
+                    v["votes"][key]
+                        .as_u64()
+                        .filter(|n| *n > 0)
+                        .map(|n| format!("{n} {key}"))
+                })
+                .collect::<Vec<_>>();
+            if !counts.is_empty() {
+                context = context.child(label(counts.join(" · ")).wrap());
+            }
+        }
+        if let Some(text) = overview_states(&v["page_check"]) {
+            context = context.child(label(text).key("flock-overview-check").wrap());
+        }
+        body = body.child(context);
+    }
     if matches!(value(&v["delivery"]["state"]), "sending" | "unknown") {
         body = body.child(buttons().child(action(
             "reconcile",
@@ -184,7 +212,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     } else if v["draft_blockers"].as_array().is_some_and(Vec::is_empty)
         && v["draft_total"].as_u64().unwrap_or(0) > 0
     {
-        body = body.child(buttons().child(action(
+        body = body.child(buttons().key("flock-draft-actions").child(action(
             "draft",
             "Preview GitHub draft",
             h,
@@ -193,7 +221,10 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     }
     for (i, f) in v["findings"].as_array().into_iter().flatten().enumerate() {
         let key = value(&f["id"]).to_string();
-        body = body
+        let mut item = col()
+            .key(format!("flock-finding-{key}"))
+            .w_full()
+            .gap(10.)
             .child(divider())
             .child(heading(format!(
                 "{} · {}:{}",
@@ -201,26 +232,28 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
                 value(&f["path"]),
                 f["line"]
             )))
-            .child(label(value(&f["body"])).wrap())
-            .child(label(value(&f["evidence"])).wrap());
+            .child(label(value(&f["body"])).color(color(theme::TEXT)).wrap());
+        if let Some(evidence) = f["evidence"].as_str().filter(|s| !s.trim().is_empty()) {
+            item = item.child(label(format!("Private evidence · {evidence}")).wrap());
+        }
         if let Some(confidence) = f["confidence"].as_f64() {
-            body = body
+            item = item
                 .child(label(format!("Reviewer confidence · {:.0}%", confidence * 100.)).wrap());
         }
         if let Some(reason) = f["excluded"].as_str() {
-            body = body.child(label(format!("Excluded · {reason}")).wrap());
+            item = item.child(label(format!("Excluded · {reason}")).wrap());
         }
         if f["audit"].is_object() {
-            body = body.child(label(value(&f["audit"]["evidence"])).wrap())
+            item = item.child(label(value(&f["audit"]["evidence"])).wrap())
         }
         if let Some(status) = f["dispute"]["status"].as_str() {
-            body = body.child(label(status.to_owned()).wrap());
+            item = item.child(label(status.to_owned()).wrap());
         }
         if let Some(status) = f["placement"]["status"].as_str() {
-            body = body.child(label(status.to_owned()).wrap());
+            item = item.child(label(status.to_owned()).wrap());
         }
         for position in f["dispute"]["positions"].as_array().into_iter().flatten() {
-            body = body.child(
+            item = item.child(
                 label(format!(
                     "{} · {}",
                     value(&position["name"]),
@@ -230,73 +263,65 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             );
         }
         if f["group"] == "missed" {
-            body = body.child(label("Local audit observation"));
+            body = body.child(item.child(label("Local audit observation")));
             continue;
         }
-        let mut q = json!({"action":"review_edit","id":id,"revision":revision,"finding":key});
-        let mut bar = buttons();
+        let q = json!({"action":"review_edit","id":id,"revision":revision,"finding":key});
+        let mut bar = buttons().key("finding-actions");
         if f["group"] == "contested" {
             for resolve in ["restore", "strike"] {
                 let mut edit = q.clone();
                 edit["resolution"] = json!(resolve);
                 bar = bar.child(
-                    action(&format!("{resolve}-{i}"), resolve, h, edit)
-                        .disabled(f["resolution"] == resolve),
+                    action(
+                        &format!("{resolve}-{i}"),
+                        if resolve == "restore" {
+                            "Restore"
+                        } else {
+                            "Strike"
+                        },
+                        h,
+                        edit,
+                    )
+                    .disable_action_if(f["resolution"] == resolve && f["resolved_by"] == "user"),
                 )
             }
         }
-        let mut draft = q.clone();
-        draft["draft"] = json!(f["draft"] == false);
-        bar = bar.child(action(
-            &format!("draft-{i}"),
-            if f["draft"] == false {
-                "Include in draft"
-            } else {
-                "Exclude from draft"
-            },
-            h,
-            draft,
-        ));
-        let selected = p.selected.as_ref() == Some(&key);
-        let text = value(&f["body"]).to_string();
-        body = body.child(
+        if f["in_draft"] == true || f["excluded"] == "Excluded by reviewer" {
+            let mut draft = q;
+            draft["draft"] = json!(f["draft"] == false);
+            bar = bar.child(action(
+                &format!("draft-{i}"),
+                if f["draft"] == false {
+                    "Include in draft"
+                } else {
+                    "Exclude from draft"
+                },
+                h,
+                draft,
+            ));
+        }
+        item = item.child(
             bar.child(
-                chrome_button(&format!("flock-edit-{i}"), "Edit", selected, move |s, _| {
+                chrome_button(&format!("flock-edit-{i}"), "Edit", false, move |s, tx| {
                     let p = current(s);
-                    p.selected = (!selected).then(|| key.clone());
-                    p.finding = TextEdit::new(&text);
+                    let finding = &p.data["findings"][i];
+                    if finding["id"] == key {
+                        p.finding = Some(Editor {
+                            id: key.clone(),
+                            index: i,
+                            text: TextEdit::new(value(&finding["body"])),
+                            tier: value(&finding["tier"]).to_owned(),
+                        });
+                        tx.scroll_to_instant("flow-scroll", 0., 0.);
+                        tx.focus_when_shown("flock-field-finding", tx.by_keys());
+                    }
                 })
                 .h(h),
             ),
         );
-        if selected {
-            body = body.child(field!(p, "Comment for the author", finding, true));
-            let mut tiers = buttons();
-            for tier in ["critical", "important", "recommended", "nit"] {
-                let mut edit = q.clone();
-                edit["tier"] = json!(tier);
-                tiers = tiers.child(
-                    action(&format!("tier-{tier}"), tier, h, edit).disabled(f["tier"] == tier),
-                );
-            }
-            q["body"] = json!(p.finding.text.trim());
-            body = body.child(tiers).child(
-                buttons().child(
-                    action("correct", "Save comment", h, q)
-                        .disabled(p.finding.text.trim().is_empty() || q_is_same(f, p)),
-                ),
-            );
-        }
+        body = body.child(item);
     }
-    body = body.child(
-        buttons().child(
-            chrome_button("flock-markdown", "Markdown report", p.details, |s, _| {
-                let p = current(s);
-                p.details = !p.details;
-            })
-            .h(h),
-        ),
-    );
     if let Some(checks) = v["ci_annotations"].as_array().filter(|a| !a.is_empty()) {
         body = body.child(heading("CI annotations"));
         for issue in checks.iter().take(25) {
@@ -336,6 +361,16 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
                 .child(label(value(&lens["summary"]).to_owned()).wrap());
         }
     }
+    body = body.child(controls::settings_disclosure(
+        "flock-markdown",
+        "Markdown report",
+        p.details,
+        h,
+        |s, _| {
+            let p = current(s);
+            p.details = !p.details;
+        },
+    ));
     if p.details {
         body = body.child(summary::markdown(value(&v["markdown"])))
     }
@@ -370,6 +405,117 @@ fn overview_states(check: &V) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Overview check · {}", parts.join(" · ")))
 }
 
-fn q_is_same(f: &V, p: &Panel) -> bool {
-    value(&f["body"]) == p.finding.text.trim()
+/// The entire edit stays local until the user saves it against this report revision.
+pub(super) struct Editor {
+    id: String,
+    index: usize,
+    text: TextEdit,
+    tier: String,
+}
+
+impl Editor {
+    fn error(&self) -> Option<&'static str> {
+        let text = self.text.text.trim();
+        if text.is_empty() {
+            Some("Enter a comment for the author.")
+        } else if text.len() > 8192 {
+            Some("Shorten the comment to 8,192 bytes or fewer.")
+        } else if text.contains('\0') {
+            Some("Remove the null character from the comment.")
+        } else {
+            None
+        }
+    }
+
+    fn view(&self, h: f32, report: &V) -> El {
+        let finding = &report["findings"][self.index];
+        let mut tiers = controls::segmented_group("Severity").flex_wrap();
+        for (tier, title) in [
+            ("critical", "Critical"),
+            ("important", "Important"),
+            ("recommended", "Recommended"),
+            ("nit", "Nit"),
+        ] {
+            let selected = self.tier == tier;
+            tiers = tiers.child(
+                controls::segment(
+                    "flock-severity",
+                    &format!("flock-tier-{tier}"),
+                    title,
+                    selected,
+                    h >= 44.,
+                    move |s, _| {
+                        if let Some(editor) = &mut current(s).finding {
+                            editor.tier = tier.into();
+                        }
+                    },
+                )
+                .h(h),
+            );
+        }
+        let input = text_input(&self.text, font(14., 400.))
+            .key("flock-field-finding")
+            .label("Comment for the author")
+            .w_full()
+            .padding(8.)
+            .min_h(h)
+            .fill(color(theme::FIELD))
+            .color(color(theme::TEXT))
+            .on_edit(|s: &mut State| &mut current(s).finding.as_mut().unwrap().text);
+        col().w_full().gap(10.)
+            .child(heading(format!("{} · line {}", value(&finding["path"]), finding["line"])))
+            .child(label("Comment for the author"))
+            .child(auto_grow(input, 3, 10).key("flock-field-finding-container"))
+            .children(self.error().map(|e| label(e).key("finding-error").wrap()))
+            .child(label("Severity"))
+            .child(tiers)
+            .child(label("Saving updates this report. Creating a pending GitHub review requires separate approval.").wrap())
+    }
+
+    pub(super) fn footer(&self, d: &Dialog, h: f32, compact: bool) -> El {
+        let report = &d.native.data;
+        let original = &report["findings"][self.index];
+        let mut q = json!({"action":"review_edit","id":report["id"],"revision":report["revision"],"finding":self.id});
+        let body = self.text.text.trim();
+        let changed_body = value(&original["body"]).trim() != body;
+        let changed_tier = original["tier"] != self.tier;
+        if changed_body {
+            q["body"] = json!(body);
+        }
+        if changed_tier {
+            q["tier"] = json!(self.tier);
+        }
+        let disabled =
+            d.pending.is_some() || self.error().is_some() || !(changed_body || changed_tier);
+        col().w_full().key("finding-footer").child(divider()).child(
+            buttons()
+                .padding(10.)
+                .child(
+                    primary_button(
+                        "flock-correct",
+                        if compact { "Save" } else { "Save changes" },
+                        move |s, tx| send(s, tx, q.clone()),
+                    )
+                    .label("Save changes")
+                    .h(h)
+                    .disable_action_if(disabled),
+                )
+                .child(
+                    controls::secondary_button("flock-cancel-edit", "Cancel", h >= 44., back)
+                        .h(h)
+                        .disable_action_if(d.pending.is_some()),
+                ),
+        )
+    }
+
+    pub(super) fn restore(&self, report: &V, tx: &mut Tx) {
+        if let Some(i) = report["findings"]
+            .as_array()
+            .and_then(|items| items.iter().position(|f| f["id"] == self.id))
+        {
+            let key = format!("flock-edit-{i}");
+            tx.focus_when_shown(&key, tx.by_keys());
+            tx.scroll_into_view_in("flow-scroll", key);
+        }
+    }
 }

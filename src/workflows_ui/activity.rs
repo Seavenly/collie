@@ -2,6 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, VecDeque};
 #[derive(Default)]
 struct Feed {
+    source: Option<collie::hq::usage::Source>,
     waiting: usize,
     stream: Option<String>,
     cursor: Option<i64>,
@@ -10,6 +11,19 @@ struct Feed {
     seen: VecDeque<(String, u64)>,
 }
 impl Feed {
+    fn disconnect(&mut self) {
+        self.pending = None;
+        self.source = None;
+        self.next = 0;
+        self.waiting = 0;
+        // Only the server's stream ID identifies a durable event cursor.
+        // A new reader can reconnect to the very same store.
+        if self.stream.is_none() {
+            self.cursor = None;
+            self.seen.clear();
+        }
+    }
+
     fn viewed(&self, event: &V) -> bool {
         self.seen.iter().any(|(id, revision)| {
             event["id"] == *id && event["revision"].as_u64().unwrap_or(0) <= *revision
@@ -43,6 +57,7 @@ impl Watch {
         let feed = self.feeds.entry(host.to_owned()).or_default();
         if feed.stream.as_deref() != Some(stream) {
             *feed = Feed {
+                source: feed.source.take(),
                 stream: Some(stream.to_owned()),
                 cursor: initial["cursor"].as_i64(),
                 ..Default::default()
@@ -54,11 +69,7 @@ impl Watch {
         self.epoch = epoch;
         self.notices.clear();
         for feed in self.feeds.values_mut() {
-            feed.pending = None;
-            feed.next = 0;
-            if feed.stream.is_none() {
-                feed.cursor = None
-            }
+            feed.disconnect();
         }
     }
     #[cfg(feature = "desktop")]
@@ -79,19 +90,15 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
         s.flow_watch.reconnect(s.snapshot.connection_epoch)
     }
     let Some(worker) = &s.hq_worker else {
-        return changed_host;
+        let changed = changed_host || !s.flow_watch.notices.is_empty() || s.trails.waiting > 0;
+        s.trails.waiting = 0;
+        s.flow_watch.notices.clear();
+        for feed in s.flow_watch.feeds.values_mut() {
+            feed.disconnect();
+        }
+        return changed;
     };
     let now = crate::ui::unix_time();
-    let watch = &s.flow_watch;
-    if watch.epoch == s.snapshot.connection_epoch
-        && !watch.feeds.is_empty()
-        && watch
-            .feeds
-            .values()
-            .all(|f| f.pending.is_none() && f.next > now)
-    {
-        return false;
-    }
     let mut hosts = crate::servers::list(s)
         .into_iter()
         .filter(|v| v.enabled && v.hq)
@@ -102,10 +109,24 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
     }
     let watch = &mut s.flow_watch;
     let mut changed = changed_host;
+    let count = watch.notices.len();
     watch.notices.retain(|(host, _)| hosts.contains(host));
+    changed |= count != watch.notices.len();
     watch.feeds.retain(|k, _| hosts.contains(k));
     for host in hosts {
         let feed = watch.feeds.entry(host.clone()).or_default();
+        if feed
+            .source
+            .as_ref()
+            .is_some_and(|source| !source.current(worker, &host))
+        {
+            feed.disconnect();
+            watch.notices.retain(|(h, _)| h != &host);
+            changed = true;
+        }
+        if feed.source.is_none() {
+            feed.source = worker.usage_source(&host);
+        }
         if let Some(rx) = &feed.pending {
             match rx.try_recv() {
                 Err(TryRecvError::Empty) => {
@@ -161,14 +182,16 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
             feed.pending = None;
         }
         if now >= feed.next {
-            feed.next = now + 10;
             if worker.supports_workflows(&host) || feed.stream.is_some() {
+                feed.next = now + 10;
                 feed.pending = worker
                     .workflow(
                         &host,
                         json!({"action":"events","after":feed.cursor,"stream":feed.stream}),
                     )
                     .ok();
+            } else {
+                feed.next = now + 1;
             }
         }
         tx.wake_after(if feed.pending.is_some() {
@@ -331,7 +354,7 @@ pub(super) fn history(mut body: El, d: &Dialog, h: f32) -> El {
                         h >= 44.,
                         |s, tx| search(s, tx, false),
                     )
-                    .disabled(d.pending.is_some()),
+                    .disable_action_if(d.pending.is_some()),
                 ),
         )
         .child(
@@ -638,7 +661,7 @@ pub(super) fn capacity(mut body: El, d: &Dialog, v: &V, h: f32) -> El {
         chrome_button("wf-limits", "Check account limits", false, |s, tx| {
             send(s, tx, json!({"action":"limits"}))
         })
-        .disabled(d.pending.is_some())
+        .disable_action_if(d.pending.is_some())
         .h(h),
     )
 }
@@ -660,6 +683,10 @@ pub(super) fn verify_notices() {
     watch.seen("work", &first);
     assert!(watch.feeds["work"].viewed(&next));
     assert_eq!(watch.notices.len(), 1);
+    watch.reconnect(2);
+    assert_eq!(watch.feeds["work"].cursor, Some(1));
+    assert!(watch.feeds["work"].viewed(&next));
+    assert!(watch.notices.is_empty());
     watch.baseline("work", &json!({"stream":"replacement","cursor":0}));
     assert!(!watch.feeds["work"].viewed(&first));
 }

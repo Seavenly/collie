@@ -292,6 +292,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             "Trails",
             vec![
                 focus(),
+                shortcut("Move through runs or steps", "Up / Down"),
+                shortcut("Move between map groups", "Left / Right"),
+                shortcut("Open run or inspect step", "Enter"),
+                shortcut("Clear search while typing", "Esc"),
                 shortcut("Go back", "Esc"),
                 shortcut("Open Flock", format!("{PRIMARY}B")),
             ],

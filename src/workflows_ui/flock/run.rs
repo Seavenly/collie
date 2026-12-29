@@ -12,7 +12,7 @@ fn section(mut body: El, v: &V, key: &str, title: &str) -> El {
     body
 }
 pub(super) fn action(key: &str, title: &str, h: f32, q: V) -> El {
-    chrome_button(&format!("flock-{key}"), title, false, move |s, tx| {
+    let dispatch = move |s: &mut State, tx: &mut Tx| {
         let mut request = q.clone();
         let p = current(s);
         if p.data["ownerExpired"] == true
@@ -25,8 +25,15 @@ pub(super) fn action(key: &str, title: &str, h: f32, q: V) -> El {
             request["reauthorize"] = json!(true);
         }
         send(s, tx, request)
-    })
-    .h(h)
+    };
+    let control = format!("flock-{key}");
+    if matches!(key, "approve" | "wave-start") {
+        primary_button(&control, title, dispatch).h(h)
+    } else if key == "revise" {
+        controls::secondary_button(&control, title, h >= 44., dispatch).h(h)
+    } else {
+        chrome_button(&control, title, false, dispatch).h(h)
+    }
 }
 fn route_details(mut body: El, plan: &V) -> El {
     let p = &plan["execution"];
@@ -34,11 +41,18 @@ fn route_details(mut body: El, plan: &V) -> El {
         return body;
     }
     body = body
-        .child(heading(format!(
-            "{} · up to {} calls",
-            value(&p["name"]),
-            p["calls"]
-        )))
+        .child(heading(
+            if plan["receipt"].is_string()
+                && matches!(
+                    value(&plan["operation"]),
+                    "feature_preview" | "epic_preview"
+                )
+            {
+                "Worker routes".to_owned()
+            } else {
+                format!("{} · up to {} calls", value(&p["name"]), p["calls"])
+            },
+        ))
         .child(
             label(format!(
                 "{} simultaneous workers · {}s per worker",
@@ -57,90 +71,6 @@ fn route_details(mut body: El, plan: &V) -> El {
     }
     body = section(body, p, "switched", "Fallback routes");
     section(body, p, "provider_calls", "Provider limits")
-}
-fn decision(mut body: El, d: &Dialog, h: f32) -> El {
-    let p = &d.native;
-    let v = &p.data;
-    let feature = v["flock"] == "feature";
-    if feature {
-        body = summary::plan(body, v);
-        body = body.child(field!(p, "Answer or request a change", answer, true));
-        let mut row = buttons();
-        for (decision, caption) in [("approve", "Approve and continue"), ("revise", "Revise")] {
-            let q = json!({"action":"feature_decide","id":v["id"],"revision":v["revision"],"decision":decision,"text":p.answer.text});
-            row = row.child(
-                action(decision, caption, h, q)
-                    .disabled(decision == "revise" && p.answer.text.trim().is_empty()),
-            );
-        }
-        body = body.child(row);
-    } else if v["stage"] == "wave" {
-        body = body.child(heading("Choose stories to launch"));
-        let mut selected = vec![];
-        for key in v["wave"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(V::as_str)
-        {
-            let key = key.to_owned();
-            let active = p.delivery["skip"][&key] != true;
-            if active {
-                selected.push(key.clone())
-            }
-            let story = &v["stories"][&key];
-            let edit_key = key.clone();
-            body = body
-                .child(
-                    buttons().child(
-                        controls::setting_switch(
-                            &format!("flock-wave-{key}"),
-                            &key.clone(),
-                            active,
-                            move |s, _| {
-                                current(s).delivery["skip"][&key] = json!(active);
-                            },
-                        )
-                        .h(h),
-                    ),
-                )
-                .child(label(value(&story["summary"])).wrap());
-            body = summary::brief(body, &story["brief"]);
-            if active && let Some(edit) = p.wave_goals.get(&edit_key) {
-                let container = format!("flock-edit-{edit_key}");
-                body = body.child(label("Goal for this build")).child(
-                    auto_grow(
-                        text_input(edit, crate::ui::mono())
-                            .key(&format!("flock-goal-{edit_key}"))
-                            .label(format!("Goal for {edit_key}"))
-                            .w_full()
-                            .padding(8.)
-                            .fill(color(theme::FIELD))
-                            .color(color(theme::TEXT))
-                            .on_edit(move |s: &mut State| {
-                                current(s).wave_goals.get_mut(&edit_key).unwrap()
-                            }),
-                        2,
-                        8,
-                    )
-                    .key(container),
-                );
-            }
-        }
-        let edits = p
-            .wave_goals
-            .iter()
-            .filter(|(key, e)| {
-                selected.contains(key)
-                    && e.text != value(&v["stories"][key.as_str()]["brief"]["goal"])
-            })
-            .map(|(k, e)| (k, &e.text))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let q = json!({"edits":edits,"action":"epic_decide","id":v["id"],"revision":v["revision"],"decision":"approve","keys":selected});
-        body=body.child(buttons().child(action("wave-start","Launch selected",h,q).disabled(selected.is_empty()))
-            .child(action("wave-reject","Defer wave",h,json!({"action":"epic_decide","id":v["id"],"revision":v["revision"],"decision":"reject"}))));
-    }
-    body
 }
 fn projected_wave(mut body: El, run: &V) -> El {
     let ready = run["ready"].as_array().map_or(&[][..], Vec::as_slice);
@@ -189,6 +119,9 @@ fn projected_wave(mut body: El, run: &V) -> El {
 pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     let p = &d.native;
     let v = &p.data;
+    if let Some(body) = decision::completion_body(p) {
+        return body;
+    }
     if v["flock"] == "review" {
         return findings::view(d, h);
     }
@@ -200,14 +133,18 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         value(&v["epic"])
     };
     let mut body = col()
-        .key(&format!(
+        .key(format!(
             "flock-{}-{}",
             value(&v["state"]),
             value(&v["stage"])
         ))
         .w_full()
-        .gap(10.)
-        .child(heading(format!("{kind} · {title}")));
+        .gap(10.);
+    let deciding = decision::decision_title(p, false).is_some();
+    let run_title = format!("{kind} · {title}");
+    if !deciding {
+        body = body.child(heading(run_title.clone()).key("flock-run-title"));
+    }
     let id = &v["id"];
     let revision = &v["revision"];
     let action_name = value(&v["operation"]);
@@ -301,6 +238,15 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         body=body.child(label(if feature{
             "Build in a separate worktree and register a local review. Check all host commands before approving."
         }else{"Run eligible stories through Feature. Review the wave, checks and external updates before approving."}).wrap());
+        if v["jira"] == true || v["jira_updates"] == true {
+            body = body.child(heading("Includes Jira updates"))
+        }
+        if v["unattended"] == true {
+            body = body.child(heading("Unattended · eligible stories start automatically"))
+        }
+        if v["gated"] == true {
+            body = body.child(heading("Wait for plan approval before building"))
+        }
         if v["dirty"] == true {
             body = body.child(
                 label("The checkout has local edits. This build starts from the pinned commit.")
@@ -312,9 +258,6 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             .child(label(format!("Branch · {}", value(&v["branch"]))).wrap());
         if v["baseSha"].is_string() {
             body = body.child(label(format!("Base · {:.12}", value(&v["baseSha"]))))
-        }
-        if !d.host.is_empty() {
-            body = body.child(label(format!("Host · {}", d.host)).wrap());
         }
         if !feature {
             body = body.child(heading("Wave limits")).child(
@@ -347,35 +290,38 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 body = body.child(heading(warning.to_owned()));
             }
         }
-        body = summary::gate(body, &v["gate"]);
-        body = summary::brief(body, &v["brief"]);
         if !feature {
             body = projected_wave(body, v);
         }
+        body = summary::gate(body, &v["gate"]);
+        body = if feature && v["brief"]["goal"] == v["goal"] {
+            summary::brief_details(body, &v["brief"])
+        } else {
+            summary::brief(body, &v["brief"])
+        };
         let questions = lines(&v["questions"]);
         if !questions.is_empty() {
             body = body
                 .child(heading("Open questions"))
                 .child(label(questions).wrap());
         }
-        if v["jira"] == true || v["jira_updates"] == true {
-            body = body.child(heading("Includes Jira updates"))
-        }
-        if v["unattended"] == true {
-            body = body.child(heading("Unattended · eligible stories start automatically"))
-        }
-        if v["gated"] == true {
-            body = body.child(heading("Wait for plan approval before building"))
-        }
         body = route_details(body, v);
     } else {
         let state = value(&v["state"]);
-        let mut status = buttons()
-            .children(
-                p.busy()
-                    .then(|| controls::activity_ring(14., color(theme::ACCENT), None)),
-            )
-            .child(heading(format!("{} · {}", state, value(&v["stage"]))));
+        let mut status = if deciding {
+            row()
+                .w_full()
+                .items_center()
+                .gap(4.)
+                .child(heading(run_title).w(0.).grow(1.))
+        } else {
+            buttons()
+                .children(
+                    p.busy()
+                        .then(|| controls::activity_ring(14., color(theme::ACCENT), None)),
+                )
+                .child(heading(crate::trails_ui::status(state, value(&v["stage"]))))
+        };
         if state != "dry-run" && v["dry_run"] != true {
             status = status.child(controls::icon_button(
                 "flock-refresh",
@@ -388,47 +334,38 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 },
             ));
         }
-        if p.busy() || state == "waiting" {
-            let q = json!({"action":format!("{}_cancel",value(&v["flock"])),"id":id});
+        if matches!(state, "queued" | "running" | "waiting") {
             status = status.child(controls::icon_button(
                 "flock-stop",
                 "Stop run",
                 ActionIcon::Stop,
                 touch,
-                move |s, tx| send(s, tx, q.clone()),
+                |s, tx| {
+                    current(s).confirmation = Some(decision::Confirmation::Stop);
+                    tx.focus_when_shown("flock-stop-keep", tx.by_keys());
+                },
             ));
         }
         body = body.child(status);
         if !feature {
-            body = body.child(label(value(&v["repo"]).to_owned()).wrap());
+            let repo = value(&v["repo"]);
+            let location = if deciding {
+                repo.trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(repo)
+            } else {
+                repo
+            };
+            body = body.child(label(location.to_owned()).wrap());
             if state == "dry-run" {
                 body = projected_wave(body, v);
             }
         }
         if let Some(key) = p.delivery["done"].as_str() {
-            let story = &v["stories"][key];
-            if story["state"] != "done"
-                && (story["label"] == "human-only"
-                    || story["label"] == "human-gate"
-                        && (story["landed"] == true || story["jiraDone"] == true))
-            {
-                body = body
-                    .child(heading(format!("Confirm human completion · {key}")))
-                    .child(label(value(&story["summary"]).to_owned()).wrap())
-                    .child(buttons().child(action(
-                        "done-request",
-                        "Confirm landing and human action",
-                        h,
-                        json!({"action":"epic_done","id":id,"revision":revision,"story":key}),
-                    )));
-            } else {
-                body = body.child(
-                    label(format!(
-                        "{key} has no eligible human gate. Check the story and landing status."
-                    ))
-                    .wrap(),
-                );
-            }
+            body = body.child(label(format!(
+                "{key} cannot be marked done. Check the story, landing status and pending deliveries."
+            )).wrap());
         }
         for key in [
             "summary",
@@ -438,11 +375,14 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             "githubWarning",
             "deliveryError",
         ] {
+            if deciding && key == "summary" {
+                continue;
+            }
             if let Some(text) = v[key].as_str().filter(|t| !t.is_empty()) {
                 body = body.child(label(text).wrap());
             }
         }
-        if let Some(n) = v["usage"]["calls"].as_u64().filter(|_| state != "dry-run") {
+        if !deciding && let Some(n) = v["usage"]["calls"].as_u64().filter(|_| state != "dry-run") {
             body = body.child(
                 label(format!(
                     "{} · {n} {} recorded",
@@ -474,9 +414,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 return body;
             }
         }
-        if state == "waiting" && (feature || v["ownerExpired"] != true) {
-            body = decision(body, d, h);
-        }
+        body = decision::body(body, p, h);
         let mut actions = buttons();
         if !feature && v["delivery"].is_object() && matches!(state, "failed" | "interrupted") {
             body=body.child(heading("Delivery could not be confirmed"))
@@ -497,22 +435,6 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 && v["unfinished"].as_array().is_some_and(|a| !a.is_empty())
         {
             actions=actions.child(action("resume","Resume",h,json!({"action":format!("{}_resume",value(&v["flock"])),"id":id,"revision":revision})));
-        }
-        if feature
-            && v["baseline"] == true
-            && v["stageStatus"]["build"].is_object()
-            && v["pendingCommit"].is_null()
-            && v["question"].is_null()
-            && !matches!(value(&v["stage"]), "plan" | "build" | "interview")
-            && matches!(state, "complete" | "failed" | "interrupted" | "cancelled")
-        {
-            body = body.child(field!(p, "Reviewer instructions · optional", answer, true));
-            actions = actions.child(action(
-                "review-only",
-                "Review again",
-                h,
-                json!({"action":"feature_review","id":id,"revision":revision,"text":p.answer.text}),
-            ));
         }
         if !feature && matches!(state, "waiting" | "interrupted" | "failed") {
             if v["unattended"] == true {
@@ -557,31 +479,16 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     json!({"action":"epic_cleanup","id":id,"revision":revision}),
                 ));
             }
-            let queued = v["outbox"].as_array().is_some_and(|rows| !rows.is_empty());
-            if children || delivery || queued {
+            if let Some(reason) = decision::finish_blocker(v) {
                 if p.delivery["finish"] == true {
-                    body = body.child(
-                        label(if children {
-                            "Wait for active stories before closing this epic."
-                        } else if delivery {
-                            "Resolve the pending delivery before closing this epic."
-                        } else {
-                            "Resume to send queued Jira updates before closing this epic."
-                        })
-                        .wrap(),
-                    );
+                    body = body.child(label(reason).wrap());
                 }
-            } else if p.delivery["finish"] == true {
-                actions = actions.child(action(
-                    "finish-confirm",
-                    "Confirm close-out",
-                    h,
-                    json!({"action":"epic_finish","id":id,"revision":revision}),
-                ));
             } else {
                 actions = actions.child(
-                    chrome_button("flock-finish", "Finish epic", false, |s, _| {
-                        current(s).delivery["finish"] = json!(true)
+                    chrome_button("flock-finish", "Finish epic", false, |s, tx| {
+                        let d = s.workflows.as_mut().unwrap();
+                        d.native.request_finish(tx);
+                        d.guard_approval(tx);
                     })
                     .h(h),
                 );
@@ -589,43 +496,55 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         }
         body = body.child(actions);
         body = summary::outcome(body, v);
-        if state == "complete" && feature {
-            if let (Some(slug), Some(base), Some(head)) = (
+        if state == "complete"
+            && feature
+            && let (Some(slug), Some(base), Some(head)) = (
                 v["localReviewId"].as_str(),
                 v["baseSha"].as_str(),
                 v["reviewedHead"].as_str(),
-            ) {
-                let range = collie::review::PinnedRange {
-                    base: base.to_owned(),
-                    head: head.to_owned(),
-                };
-                let slug = slug.to_owned();
-                let host = d.host.clone();
-                body = body.child(
-                    buttons().child(
-                        primary_button("flock-open-local", "Open local review", move |s, tx| {
-                            if s.review
-                                .worker
-                                .as_ref()
-                                .is_some_and(|w| w.primary_server() == host)
-                            {
-                                close(s, tx);
-                                s.open_epic_local_review(slug.clone(), Some(range.clone()), tx);
-                            } else {
-                                s.workflows.as_mut().unwrap().error = Some(
-                                    "Connect Review to the host that owns this worktree.".into(),
-                                );
-                            }
-                        })
-                        .h(h),
-                    ),
-                );
-            }
-            for (k, t) in [("reviewSlug", "Local review"), ("worktree", "Worktree")] {
-                if let Some(text) = v[k].as_str() {
-                    body = body.child(heading(t)).child(label(text.to_owned()).wrap());
-                }
-            }
+            )
+        {
+            let range = collie::review::PinnedRange {
+                base: base.to_owned(),
+                head: head.to_owned(),
+            };
+            let slug = slug.to_owned();
+            let host = d.host.clone();
+            body = body.child(
+                buttons().child(
+                    primary_button("flock-open-local", "Open local review", move |s, tx| {
+                        if s.review
+                            .worker
+                            .as_ref()
+                            .is_some_and(|w| w.primary_server() == host)
+                        {
+                            close(s, tx);
+                            s.open_epic_local_review(slug.clone(), Some(range.clone()), tx);
+                        } else {
+                            s.workflows.as_mut().unwrap().error =
+                                Some("Connect Review to the host that owns this worktree.".into());
+                        }
+                    })
+                    .h(h),
+                ),
+            );
+        }
+        if feature
+            && v["baseline"] == true
+            && v["stageStatus"]["build"].is_object()
+            && v["pendingCommit"].is_null()
+            && v["question"].is_null()
+            && !matches!(value(&v["stage"]), "plan" | "build" | "interview")
+            && matches!(state, "complete" | "failed" | "interrupted" | "cancelled")
+        {
+            body = body.child(label("Reviewer instructions · optional").wrap())
+                .child(field!(p, h, "Instructions", answer, true))
+                .child(buttons().child(action(
+                "review-only",
+                "Review again",
+                h,
+                json!({"action":"feature_review","id":id,"revision":revision,"text":p.answer.text}),
+            )));
         }
     }
     for (key, story) in v["stories"].as_object().into_iter().flatten() {
@@ -662,21 +581,22 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             ));
         }
         if !p.approval() && matches!(value(&v["state"]), "waiting" | "interrupted" | "failed") {
-            if (story["label"] == "human-only"
-                || story["label"] == "human-gate"
-                    && (story["landed"] == true || story["jiraDone"] == true))
-                && story["state"] != "done"
-            {
-                controls = controls.child(action(
-                    &format!("done-{key}"),
-                    if story["label"] == "human-gate" && story["landed"] != true {
-                        "Confirm landing and human action"
-                    } else {
-                        "Confirm human work done"
-                    },
-                    h,
-                    json!({"action":"epic_done","id":id,"revision":revision,"story":key}),
-                ));
+            if decision::can_complete(v, story) {
+                let story_key = key.clone();
+                controls = controls.child(
+                    chrome_button(
+                        &format!("flock-done-{key}"),
+                        "Mark done…",
+                        false,
+                        move |s, tx| {
+                            let d = s.workflows.as_mut().unwrap();
+                            d.native.request_done(&story_key, tx);
+                            d.guard_approval(tx);
+                        },
+                    )
+                    .label(format!("Mark {key} done"))
+                    .h(h),
+                );
             }
             if story["state"] == "needs-human" && story["label"] != "human-only" {
                 controls = controls.child(action(
@@ -708,7 +628,6 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     );
     if p.details {
         if let Some(run_id) = id.as_str().filter(|_| !p.approval()) {
-            let copy = run_id.to_owned();
             body = body
                 .child(
                     row()
@@ -716,23 +635,17 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                         .items_center()
                         .gap(6.)
                         .child(heading("Run ID").grow(1.))
-                        .child(controls::icon_button(
-                            "flock-copy-id",
-                            "Copy run ID",
-                            ActionIcon::Copy,
-                            touch,
-                            move |_, tx| {
-                                crate::command_ui::navigation::copy_and_announce(
-                                    tx,
-                                    copy.clone(),
-                                    "Run ID copied",
-                                )
-                            },
-                        )),
+                        .child(controls::copy_run_id("flock-copy-id", run_id, touch)),
                 )
                 .child(code(run_id));
         }
+        if deciding {
+            body = section(body, v, "summary", "Run summary");
+            body = section(body, v, "profile", "Profile");
+            body = section(body, v, "repo", "Repository");
+        }
         for (key, title) in [
+            ("reviewSlug", "Local review"),
             ("worktree", "Worktree"),
             ("brief", "Approved brief"),
             ("plan", "Plan"),
@@ -755,10 +668,18 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     }
     body
 }
-pub(in crate::workflows_ui) fn footer(d: &Dialog, h: f32) -> Option<El> {
+pub(in crate::workflows_ui) fn footer(
+    d: &Dialog,
+    h: f32,
+    compact: bool,
+    short: bool,
+) -> Option<El> {
     let v = &d.native.data;
+    if let Some(editor) = &d.native.finding {
+        return Some(editor.footer(d, h, compact));
+    }
     if !d.native.approval() {
-        return None;
+        return decision::footer(d, h, compact, short);
     }
     if d.expired {
         return Some(
@@ -786,7 +707,7 @@ pub(in crate::workflows_ui) fn footer(d: &Dialog, h: f32) -> Option<El> {
         _ => return None,
     };
     let mut q = json!({"action":op,"receipt":v["receipt"],"id":v["id"],"revision":v["revision"],"confirm":true});
-    let mut blocked = false;
+    let mut blocked = None;
     if let Some(items) = v["items"].as_array() {
         let mut keys = vec![];
         q["dispositions"] = d.native.delivery["dispositions"].clone();
@@ -802,16 +723,20 @@ pub(in crate::workflows_ui) fn footer(d: &Dialog, h: f32) -> Option<El> {
                 .flatten()
                 .filter_map(V::as_str)
             {
-                blocked |= !matches!(
+                if !matches!(
                     value(&q["dispositions"][key][issue]),
                     "follow-up" | "waived"
-                );
+                ) {
+                    blocked = Some("Choose follow-up or waive for each outstanding issue.");
+                }
             }
         }
-        blocked |= !items.is_empty() && keys.is_empty();
+        if !items.is_empty() && keys.is_empty() {
+            blocked = Some("Select at least one story to continue.");
+        }
         q["keys"] = json!(keys);
     }
-    let mut row = buttons();
+    let mut row = buttons().children(blocked.map(|hint| label(hint).wrap()));
     if v["invitation"].is_string() {
         let invitation = v["invitation"].clone();
         row = row.child(
@@ -819,17 +744,27 @@ pub(in crate::workflows_ui) fn footer(d: &Dialog, h: f32) -> Option<El> {
                 current(s).back();
                 send(s, tx, json!({"action":"flock_dismiss","id":invitation}));
             })
+            .disable_action_if(d.pending.is_some())
             .h(h),
         );
     }
     Some(
-        row.child(
-            primary_button("flock-approve", title, move |s, tx| send(s, tx, q.clone()))
-                .h(h)
-                .grow(1.)
-                .disabled(blocked || d.pending.is_some()),
-        )
-        .padding(12.)
-        .key("flock-footer"),
+        col()
+            .w_full()
+            .child(divider())
+            .child(
+                row.child(
+                    primary_button("flock-approve", title, move |s, tx| send(s, tx, q.clone()))
+                        .h(h)
+                        .grow(1.)
+                        .disable_action_if(
+                            blocked.is_some()
+                                || d.pending.is_some()
+                                || d.approval_ready_at.is_some(),
+                        ),
+                )
+                .padding(12.),
+            )
+            .key("flock-footer"),
     )
 }

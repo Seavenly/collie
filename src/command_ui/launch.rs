@@ -620,7 +620,7 @@ pub(crate) fn view(
             editor
                 .key(PROMPT_SCROLL)
                 .on_layout_tx(move |s: &mut State, _, tx| {
-                    if (!touch || keyboard_open) && tx.focused() == Some(PROMPT)
+                    if tx.focused() == Some(PROMPT)
                         && s.launch.prompt.focus == s.launch.prompt.text.len()
                     {
                         tx.scroll_to_bottom_instant(PROMPT_SCROLL);

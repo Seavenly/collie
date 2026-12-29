@@ -1,4 +1,7 @@
 //! Desktop capture cases and connected workflow journeys.
+mod hosts;
+mod pages;
+mod trails;
 use super::*;
 pub(crate) fn attached(s: &State) -> bool {
     s.workflows
@@ -85,6 +88,10 @@ pub(crate) fn live_proof(
         step(rt)
     }
     tap(rt, "flow-discard")?;
+    for _ in 0..32 {
+        step(rt);
+    }
+    tap(rt, "wf-discard-confirm")?;
     wait(rt, ready)?;
     ensure!(
         rt.state.workflows.as_ref().unwrap().catalog["config"]["profiles"]["Trial"].is_null(),
@@ -141,7 +148,8 @@ pub(crate) fn live_proof(
         open(s, tx);
     });
     wait(rt, ready)?;
-    wait(rt, |s| s.flow_watch.has_notice(&id))?;
+    wait(rt, |s| s.flow_watch.has_notice(&id))
+        .context("Missing completion notice after reconnect")?;
     tap(rt, "flow-close")?;
     tap(rt, "flow-result")?;
     wait(rt, |s| {
@@ -210,6 +218,14 @@ pub(crate) fn live_proof(
         rt.state.trails.trace.as_ref().unwrap().legacy != rich,
         "Expected host-appropriate history"
     );
+    if !rich {
+        let trace = rt.state.trails.trace.as_ref().unwrap();
+        ensure!(trace.focus().is_some_and(|n| n.key == "step-1"));
+        ensure!(
+            rt.find("trail-stages").is_none(),
+            "Snapshot repeated the final role"
+        );
+    }
     screenshot(
         rt,
         &dir.join(if rich {
@@ -265,6 +281,9 @@ pub(crate) fn author_proof(
     );
     screenshot(rt, &dir.join("workflow-preview.png"))?;
     bottom(rt);
+    wait(rt, |s| {
+        s.workflows.as_ref().unwrap().approval_ready_at.is_none()
+    })?;
     tap(rt, "flow-start")?;
     wait(rt, |s| {
         s.workflows.as_ref().unwrap().detail["state"] == "complete"
@@ -278,6 +297,10 @@ pub(crate) fn author_proof(
     tap(rt, "wf-name")?;
     rt.ime(rune::Ime::Commit("Example".into()));
     step(rt);
+    ensure!(
+        rt.find("flow-trail").is_none() && rt.find("wf-origin").is_none(),
+        "Report navigation can dismiss unsaved program changes"
+    );
     bottom(rt);
     tap(rt, "flow-save")?;
     wait(rt, |s| {
@@ -334,251 +357,6 @@ pub(crate) fn author_proof(
     Ok(())
 }
 
-// Enter through a real cross-workspace link and return to the exact same
-// run through its action surface. Cover both narrow pane navigation and
-// desktop tab reachability without seeding a second, synthetic timeline.
-fn trace_proof(
-    rt: &mut rune::Runtime<State>,
-    dir: &std::path::Path,
-    kind: &str,
-    id: &str,
-) -> anyhow::Result<()> {
-    use crate::proof::{android_back, screenshot, step, tap, visible_controls, wait};
-    use anyhow::{Context, ensure};
-
-    wait(rt, |s| {
-        s.trails.open
-            && s.trails
-                .trace
-                .as_ref()
-                .is_some_and(|trace| trace.run.id == id && !trace.nodes.is_empty())
-    })
-    .with_context(|| format!("Missing {kind} execution for {id}"))?;
-    let trace = rt.state.trails.trace.as_ref().unwrap();
-    ensure!(
-        !trace.legacy && trace.run.kind == kind,
-        "Unexpected execution for {id}"
-    );
-    if kind != "review" {
-        ensure!(trace.run.state == "waiting", "Expected a gated {kind}");
-    }
-
-    let active = format!("trail-node-{}", trace.focus().unwrap().key);
-    let tabs = [
-        "workspace-command",
-        "show-trails",
-        "show-today",
-        "show-review",
-        "show-epic",
-    ];
-    let name = if kind == "feature" {
-        "trails".to_owned()
-    } else {
-        format!("trails-{kind}")
-    };
-    for width in [390, 256, 1100] {
-        rt.set_viewport((width as f32, 780.), 1.);
-        for _ in 0..16 {
-            step(rt);
-        }
-        if width < 720 {
-            visible_controls(rt, &["trail-runs", "trail-execution", "trail-details"])?;
-            tap(rt, "trail-execution")?;
-        } else {
-            visible_controls(rt, &tabs)?;
-        }
-        visible_controls(rt, &["trail-actions", &active])?;
-        screenshot(rt, &dir.join(format!("{name}-{width}.png")))?;
-        if kind == "feature" && width == 256 {
-            tap(rt, "mobile-sessions")?;
-            for _ in 0..16 {
-                step(rt);
-            }
-            visible_controls(rt, &tabs)?;
-            screenshot(rt, &dir.join("trails-drawer-256.png"))?;
-            android_back(rt);
-            ensure!(rt.state.compact_drawer.is_none() && rt.state.trails.open);
-            tap(rt, "trail-details")?;
-            android_back(rt);
-            ensure!(
-                rt.state.trails.open,
-                "Back from the inspector must stay in Trails"
-            );
-            visible_controls(rt, &["trail-actions"])?;
-            rt.set_viewport((664., 800.), 1.);
-            rt.set_display_features([rune::DisplayFeature::hinge(
-                [320., 0., 24., 800.],
-                rune::DisplayFeatureOrientation::Vertical,
-                rune::DisplayFeatureState::Flat,
-            )]);
-            for _ in 0..12 {
-                step(rt);
-            }
-            tap(rt, "trail-runs")?;
-            tap(rt, "trails-query")?;
-            rt.set_keyboard_inset(340.);
-            for _ in 0..12 {
-                step(rt);
-            }
-            let query = rt
-                .presented("trails-query")
-                .context("Missing folded search")?
-                .0;
-            ensure!(
-                query[0] + query[2] <= 320.5
-                    && query[1] + query[3] <= 460.5
-                    && crate::proof::focused(rt, "trails-query"),
-                "Folded search crossed hinge or lost focus {query:?}"
-            );
-            visible_controls(
-                rt,
-                &[
-                    "trail-runs",
-                    "trail-execution",
-                    "trail-details",
-                    "trail-new",
-                    "trails-query",
-                ],
-            )?;
-            screenshot(rt, &dir.join("trails-folded-search.png"))?;
-            rt.set_keyboard_inset(0.);
-            rt.set_display_features([]);
-            step(rt);
-            tap(rt, "trail-execution")?;
-        }
-    }
-    if kind == "feature" {
-        let selected = rt.state.snapshot.selected.clone();
-        rt.key(crate::proof::app_chord('b'));
-        step(rt);
-        ensure!(
-            !rt.state.trails.open,
-            "The Flock shortcut must leave Trails"
-        );
-        rt.key(crate::proof::app_chord('j'));
-        step(rt);
-        ensure!(
-            rt.state.trails.open
-                && rt.state.snapshot.selected == selected
-                && rt
-                    .state
-                    .trails
-                    .trace
-                    .as_ref()
-                    .is_some_and(|t| t.run.id == id),
-            "Returning to Trails should retain the selected run and terminal"
-        );
-    }
-    let step_key = rt
-        .state
-        .trails
-        .trace
-        .as_ref()
-        .and_then(|trace| {
-            trace.nodes.iter().find(|n| match kind {
-                "epic" => !n.child.is_empty(),
-                "feature" => n.kind == "decision" && n.evidence,
-                _ => n.role == "reviewer" && n.evidence,
-            })
-        })
-        .with_context(|| format!("Missing inspectable {kind} step"))?
-        .key
-        .clone();
-    let key = format!("trail-node-{step_key}");
-    rt.update(|_, tx| tx.scroll_center_in_instant("trail-graph", key.clone()));
-    for _ in 0..8 {
-        step(rt);
-    }
-    tap(rt, &key)?;
-    if kind == "review" {
-        rt.set_viewport((1440., 900.), 1.);
-        for _ in 0..12 {
-            step(rt);
-        }
-        tap(rt, "trail-toggle-runs")?;
-        for _ in 0..12 {
-            step(rt);
-        }
-        visible_controls(rt, &[&key, "trail-resize", "trail-toggle-details"])?;
-        rt.update(|_, tx| tx.focus("trail-graph", true));
-        step(rt);
-        rt.key(rune::Key::Down.into());
-        step(rt);
-        ensure!(
-            crate::trails_ui::resume(&rt.state)["location"]["node"] != step_key,
-            "Review map did not move to the next worker"
-        );
-        rt.key(rune::Key::Up.into());
-        step(rt);
-        ensure!(
-            crate::trails_ui::resume(&rt.state)["location"]["node"] == step_key,
-            "Review map lost the selected worker"
-        );
-        screenshot(rt, &dir.join("trails-parallel.png"))?;
-        tap(rt, "trail-toggle-details")?;
-        for _ in 0..12 {
-            step(rt);
-        }
-        visible_controls(rt, &[&key])?;
-        screenshot(rt, &dir.join("trails-map.png"))?;
-        tap(rt, "trail-toggle-details")?;
-        tap(rt, "trail-toggle-runs")?;
-        rt.set_viewport((1100., 780.), 1.);
-        for _ in 0..12 {
-            step(rt);
-        }
-    }
-    if kind == "epic" {
-        rt.update(|_, tx| tx.scroll_into_view_in("trail-inspector", "trail-child"));
-        for _ in 0..16 {
-            step(rt);
-        }
-        tap(rt, "trail-child")?;
-        wait(rt, |s| {
-            s.trails.trace.as_ref().is_some_and(|t| t.run.parent == id)
-        })?;
-        screenshot(rt, &dir.join("trails-child.png"))?;
-        tap(rt, "trail-up")?;
-        wait(rt, |s| {
-            s.trails.trace.as_ref().is_some_and(|t| t.run.id == id)
-        })?;
-        ensure!(
-            rt.find("trail-child").is_some(),
-            "Back lost the parent story"
-        );
-    } else {
-        rt.update(|_, tx| tx.scroll_into_view_in("trail-inspector", "trail-evidence"));
-        for _ in 0..16 {
-            step(rt);
-        }
-        tap(rt, "trail-evidence")?;
-        wait(rt, |s| s.trails.has_evidence())?;
-        tap(rt, "trail-linear")?;
-        for _ in 0..8 {
-            step(rt);
-        }
-        screenshot(rt, &dir.join(format!("trails-{kind}-evidence.png")))?;
-        tap(rt, "trail-linear")?;
-        tap(rt, "trail-live")?;
-    }
-    tap(rt, "trail-actions")?;
-    wait(rt, |s| {
-        s.workflows.as_ref().is_some_and(|d| {
-            d.error.is_some()
-                || d.pending.is_none()
-                    && d.open_id.is_none()
-                    && (d.detail["id"] == id || d.native.data["id"] == id)
-        })
-    })?;
-    let d = rt.state.workflows.as_ref().unwrap();
-    ensure!(
-        d.error.is_none(),
-        "Opening actions for {id} failed: {:?}",
-        d.error
-    );
-    Ok(())
-}
-
 pub(crate) fn flock_proof(
     rt: &mut rune::Runtime<State>,
     dir: &std::path::Path,
@@ -598,6 +376,9 @@ pub(crate) fn flock_proof(
     let plans: V = serde_json::from_str(input)?;
     activity::verify_notices();
     let worker = collie::hq::Worker::from_environment(|| {})?.context("Missing test HQ")?;
+    if let Some(second) = plans["secondary"].as_str() {
+        return hosts::verify(rt, dir, worker, second);
+    }
     rt.update(move |s, _| {
         s.hq_worker = Some(worker);
     });
@@ -607,6 +388,9 @@ pub(crate) fn flock_proof(
             .is_some_and(|w| w.supports_flock(w.primary_server()))
     })
     .context("Task host did not advertise native workflows")?;
+    if plans["pages"] == true {
+        return pages::verify(rt, dir, value(&plans["replacement"]));
+    }
     rt.update(open);
     let ready = |s: &State| {
         s.workflows
@@ -646,6 +430,22 @@ pub(crate) fn flock_proof(
         );
         Ok(())
     };
+    let approve_preview = |rt: &mut rune::Runtime<State>| -> anyhow::Result<()> {
+        tap(rt, "flock-approve")?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            d.pending.is_none() && d.native.approval(),
+            "Repeated tap approved {}",
+            d.native.data["operation"]
+        );
+        for _ in 0..32 {
+            step(rt);
+        }
+        if rt.state.workflows.as_ref().unwrap().native.data["operation"] == "epic_preview" {
+            capture(rt, "epic-approval")?;
+        }
+        tap(rt, "flock-approve")
+    };
     if plans["wave"].is_object() {
         tap(rt, "flock-epic")?;
         let wave = plans["wave"].clone();
@@ -653,10 +453,48 @@ pub(crate) fn flock_proof(
         tap(rt, "flow-profile-Work")?;
         tap(rt, "flock-preview")?;
         response(rt, "approval")?;
-        capture(rt, "epic-approval")?;
-        tap(rt, "flock-approve")?;
+        approve_preview(rt)?;
         response(rt, "waiting")?;
         capture(rt, "wave-approval")?;
+        rt.set_viewport((256., 360.), 1.);
+        for _ in 0..8 {
+            step(rt);
+        }
+        crate::proof::visible_controls(rt, &["flock-wave-start", "flock-wave-reject"])?;
+        screenshot(rt, &dir.join("wave-small.png"))?;
+        crate::proof::visible_controls(rt, &["flock-wave-DEMO-11"])?;
+        let reject_point = rt
+            .find("flock-wave-reject")
+            .context("Missing wave rejection")?;
+        tap(rt, "flock-wave-reject")?;
+        crate::proof::visible_controls(rt, &["flock-wave-keep", "flock-wave-confirm"])?;
+        ensure!(ready(&rt.state) && crate::proof::focused(rt, "flock-wave-keep"));
+        screenshot(rt, &dir.join("wave-reject-small.png"))?;
+        rt.pointer_down(reject_point.0, reject_point.1);
+        rt.pointer_up(reject_point.0, reject_point.1);
+        step(rt);
+        ensure!(ready(&rt.state), "Repeated tap confirmed rejection");
+        if rt.find("flock-wave-keep").is_some() {
+            tap(rt, "flock-wave-keep")?;
+        }
+        ensure!(rt.find("flock-goal-DEMO-11").is_some());
+        rt.set_viewport((390., 780.), 1.);
+        tap(rt, "flock-wave-DEMO-11")?;
+        ensure!(rt.find("flock-goal-DEMO-11").is_none());
+        tap(rt, "flock-wave-start")?;
+        ensure!(
+            rt.state
+                .workflows
+                .as_ref()
+                .is_some_and(|d| d.pending.is_none() && d.error.is_none()),
+            "An empty wave was submitted"
+        );
+        capture(rt, "wave-empty")?;
+        tap(rt, "flock-wave-DEMO-11")?;
+        rt.update(|_, tx| tx.scroll_into_view_in("flow-scroll", "flock-wave-start"));
+        for _ in 0..16 {
+            step(rt);
+        }
         tap(rt, "flock-wave-start")?;
         response(rt, "waiting")?;
         capture(rt, "wave-result")?;
@@ -679,9 +517,97 @@ pub(crate) fn flock_proof(
         }
         screenshot(rt, &dir.join("epic-workspace.png"))?;
         crate::proof::tap(rt, "epic-flock")?;
-        trace_proof(rt, dir, "epic", value(&wave_id))?;
+        trails::verify(rt, dir, "epic", value(&wave_id))?;
         response(rt, "waiting")?;
         ensure!(rt.state.workflows.as_ref().unwrap().native.data["epic"] == "DEMO-10");
+        rt.set_viewport((390., 780.), 1.);
+        let done = "flock-done-DEMO-13";
+        rt.update(|_, tx| tx.scroll_center_in_instant("flow-scroll", done));
+        for _ in 0..16 {
+            step(rt);
+        }
+        let (x, y) = rt.find(done).context("Missing human-only story action")?;
+        screenshot(rt, &dir.join("trails-epic-human.png"))?;
+        crate::proof::tap(rt, done)?;
+        ensure!(
+            ready(&rt.state) && rt.find("flock-done-confirm").is_some(),
+            "One tap dispatched human completion"
+        );
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        step(rt);
+        ensure!(ready(&rt.state));
+        if rt.find("flock-done-keep").is_some() {
+            rt.key(rune::Key::Escape.into());
+            step(rt);
+        }
+        ensure!(crate::proof::focused(rt, done));
+        tap(rt, done)?;
+        for _ in 0..32 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join("trails-human-confirm.png"))?;
+        // Hold a simulated write so Escape and Back run between the request and reply.
+        let (reply, pending) = std::sync::mpsc::channel();
+        rt.update(move |s, _| {
+            let d = s.workflows.as_mut().unwrap();
+            d.reading = false;
+            d.pending = Some(pending);
+        });
+        step(rt);
+        rt.key(rune::Key::Escape.into());
+        step(rt);
+        ensure!(
+            rt.find("flock-done-confirm").is_some(),
+            "Escape dismissed a pending write"
+        );
+        crate::proof::tap(rt, "flow-back")?;
+        ensure!(
+            rt.find("flock-done-confirm").is_some(),
+            "Back dismissed a pending write"
+        );
+        reply
+            .send(Err("Epic changed. Reopen it before deciding.".into()))
+            .unwrap();
+        step(rt);
+        ensure!(
+            rt.find("flock-done-confirm").is_none(),
+            "Rejected confirmation still actionable"
+        );
+        crate::proof::visible_controls(rt, &["flock-refresh"])?;
+        screenshot(rt, &dir.join("trails-stale-decision.png"))?;
+        tap(rt, "flock-refresh")?;
+        response(rt, "waiting")?;
+        tap(rt, done)?;
+        for _ in 0..32 {
+            step(rt);
+        }
+        tap(rt, "flock-done-confirm")?;
+        response(rt, "waiting")?;
+        let data = &rt.state.workflows.as_ref().unwrap().native.data;
+        ensure!(data["stories"]["DEMO-13"]["humanDone"] == true);
+        rt.update(|_, tx| tx.scroll_center_in_instant("flow-scroll", "flock-finish"));
+        for _ in 0..16 {
+            step(rt);
+        }
+        let (x, y) = rt.find("flock-finish").context("Missing Finish epic")?;
+        crate::proof::tap(rt, "flock-finish")?;
+        crate::proof::visible_controls(rt, &["flock-finish-keep", "flock-finish-confirm"])?;
+        ensure!(crate::proof::focused(rt, "flock-finish-keep"));
+        screenshot(rt, &dir.join("trails-epic-finish.png"))?;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        step(rt);
+        ensure!(
+            ready(&rt.state)
+                && rt.state.workflows.as_ref().unwrap().native.data["state"] == "waiting",
+            "A repeated tap closed the epic"
+        );
+        if rt.find("flock-finish-keep").is_some() {
+            rt.key(rune::Key::Escape.into());
+            step(rt);
+        }
+        ensure!(crate::proof::focused(rt, "flock-finish"));
         let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
         tap(rt, "flow-close")?;
         let request =
@@ -694,13 +620,17 @@ pub(crate) fn flock_proof(
             "Reopening must require confirmation"
         );
         capture(rt, "finish")?;
+        tap(rt, "flock-finish-confirm")?;
+        response(rt, "complete")?;
+        let closed = &rt.state.workflows.as_ref().unwrap().native.data;
+        ensure!(closed["stage"] == "finished" && value(&closed["report"]).contains("Follow-up"));
         return Ok(());
     }
     if let Some(target) = plans["review"].as_str() {
         rt.update(|s, _| {
             let d = s.workflows.as_mut().unwrap();
             d.repo = TextEdit::new(target);
-            d.native.repo = TextEdit::new(value(&plans["checkout"]));
+            d.review_checkout = value(&plans["checkout"]).to_owned();
         });
         tap(rt, "wf-pr")?;
         tap(rt, "flow-program-full")?;
@@ -726,7 +656,7 @@ pub(crate) fn flock_proof(
         capture(rt, "review-result")?;
         let id = rt.state.workflows.as_ref().unwrap().detail["id"].clone();
         tap(rt, "flow-trail")?;
-        trace_proof(rt, dir, "review", value(&id))?;
+        trails::verify(rt, dir, "review", value(&id))?;
         tap(rt, "flock-report")?;
         wait(rt, ready)?;
         capture(rt, "findings")?;
@@ -737,12 +667,71 @@ pub(crate) fn flock_proof(
             .iter()
             .position(|f| f["id"] == "access")
             .context("Missing contested finding")?;
+        tap(rt, &format!("flock-edit-{i}"))?;
+        ensure!(
+            crate::proof::focused(rt, "flock-field-finding"),
+            "Edit lost keyboard focus"
+        );
+        tap(rt, "flock-correct")?;
+        ensure!(
+            ready(&rt.state) && rt.find("flock-field-finding").is_some(),
+            "Saving an unchanged finding dispatched an edit"
+        );
+        tap(rt, "flock-field-finding")?;
+        let mut select_all = crate::proof::app_chord('a');
+        select_all.mods.shift = false;
+        rt.key(select_all);
+        step(rt);
+        rt.paste("Check the anonymous case. Signed-out visitors can open a protected page.");
+        step(rt);
+        tap(rt, "flock-tier-critical")?;
+        ensure!(
+            ready(&rt.state) && rt.find("flock-field-finding").is_some(),
+            "Choosing severity submitted the unsaved comment"
+        );
+        capture(rt, "finding-editor")?;
+        tap(rt, "flock-cancel-edit")?;
+        ensure!(crate::proof::focused(rt, &format!("flock-edit-{i}")));
+        let before = &rt.state.workflows.as_ref().unwrap().native.data;
+        let revision = before["revision"]
+            .as_u64()
+            .context("Missing report revision")?;
+        ensure!(before["findings"][i]["tier"] == "important");
+        tap(rt, &format!("flock-edit-{i}"))?;
+        let mut select_all = crate::proof::app_chord('a');
+        select_all.mods.shift = false;
+        rt.key(select_all);
+        step(rt);
+        rt.paste("Check the anonymous case. Signed-out visitors can open a protected page.");
+        step(rt);
+        tap(rt, "flock-tier-critical")?;
+        tap(rt, "flock-correct")?;
+        wait(rt, ready)?;
+        let after = &rt.state.workflows.as_ref().unwrap().native.data;
+        ensure!(
+            after["revision"] == revision + 1
+                && after["findings"][i]["tier"] == "critical"
+                && value(&after["findings"][i]["body"])
+                    == "Check the anonymous case. Signed-out visitors can open a protected page.",
+            "Comment and severity did not save together"
+        );
+        ensure!(crate::proof::focused(rt, &format!("flock-edit-{i}")));
         tap(rt, &format!("flock-restore-{i}"))?;
         wait(rt, ready)?;
         tap(rt, "flock-draft")?;
         response(rt, "approval")?;
         capture(rt, "pending")?;
-        tap(rt, "flock-approve")?;
+        tap(rt, "flock-payload")?;
+        rt.key(rune::Key::Escape.into());
+        step(rt);
+        ensure!(
+            crate::proof::focused(rt, "flock-draft"),
+            "Preview lost the draft action"
+        );
+        ensure!(rt.find("flock-draft").is_some() && rt.find("flock-approve").is_none());
+        tap(rt, "flock-draft")?;
+        response(rt, "approval")?;
+        approve_preview(rt)?;
         response(rt, "pending")?;
         return capture(rt, "posted");
     }
@@ -786,6 +775,11 @@ pub(crate) fn flock_proof(
     capture(rt, "profiles")?;
     tap(rt, "wf-run")?;
     tap(rt, "flock-feature")?;
+    tap(rt, "flock-preview")?;
+    ensure!(
+        ready(&rt.state) && rt.state.workflows.as_ref().unwrap().error.is_none(),
+        "Incomplete feature submitted a preview"
+    );
     let mut feature = plans[0].clone();
     feature["context"] = json!(["missing.md"]);
     feature["exclusions"] = json!(["Keep the interface"]);
@@ -799,7 +793,16 @@ pub(crate) fn flock_proof(
             .is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains("missing.md")))
     })?;
     rt.update(|s, _| s.workflows.as_mut().unwrap().native.clear_context());
+    rt.update(|_, tx| tx.scroll_center_in_instant("flow-scroll", "flock-field-context-container"));
+    for _ in 0..8 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["flock-field-context"])?;
     tap(rt, "flock-field-context")?;
+    ensure!(
+        crate::proof::focused(rt, "flock-field-context"),
+        "Context field lost focus"
+    );
     rt.ime(rune::Ime::Commit("answer.txt".into()));
     step(rt);
     screenshot(rt, &dir.join("corrected-context.png"))?;
@@ -840,12 +843,12 @@ pub(crate) fn flock_proof(
     wait(rt, ready)?;
     tap(rt, "flock-preview")?;
     response(rt, "approval")?;
-    tap(rt, "flock-approve")?;
+    approve_preview(rt)?;
     response(rt, "waiting")?;
     capture(rt, "plan")?;
     let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
     tap(rt, "flow-trail")?;
-    trace_proof(rt, dir, "feature", value(&id))?;
+    trails::verify(rt, dir, "feature", value(&id))?;
     tap(rt, "flock-approve")?;
     response(rt, "complete")?;
     capture(rt, "result")?;
@@ -854,7 +857,7 @@ pub(crate) fn flock_proof(
     capture(rt, "details")?;
     let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
     tap(rt, "flow-close")?;
-    rt.update(|s, tx| open(s, tx));
+    rt.update(open);
     wait(rt, ready)?;
     step(rt);
     tap(rt, &format!("flock-run-{}", value(&id)))?;
@@ -867,6 +870,10 @@ pub(crate) fn flock_proof(
     capture(rt, "epic")?;
     tap(rt, "flock-preview")?;
     response(rt, "dry-run")?;
+    ensure!(
+        rt.find("flow-trail").is_none(),
+        "Dry run exposed an execution link"
+    );
     ensure!(
         rt.find("flock-ranked-0-DEMO-11").is_some() && rt.find("flock-ranked-1-DEMO-1").is_some(),
         "Dry run must rank the dependency first"

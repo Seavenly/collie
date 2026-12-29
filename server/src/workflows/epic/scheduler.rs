@@ -43,9 +43,15 @@ pub(super) fn spawn(root: &Path, run: V, lease: fs::File) -> Result<V> {
     Ok(initial)
 }
 
-pub(super) fn cancel(root: &Path, id: &str) -> Result<V> {
+pub(super) fn cancel(root: &Path, id: &str, revision: &V) -> Result<V> {
     for _ in 0..5 {
         let mut run = store::load(root, id)?;
+        // Stop can race a scheduler save. Recheck the confirmed revision on
+        // every retry so an older decision cannot stop a later wave.
+        ensure!(
+            revision.is_null() || *revision == run["revision"],
+            "Epic changed. Reopen it before stopping."
+        );
         if run["state"] == "complete" {
             return Ok(run);
         }

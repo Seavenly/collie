@@ -371,9 +371,9 @@ fn directory(s: &State, servers: &[Server], narrow: bool, touch: bool) -> El {
     }
     if let Some(server) = servers.iter().find(|item| item.primary && item.hq) {
         let source = if server.enabled {
-            format!("Today and Review use {}.", server.name)
+            format!("Today, Review and Epic use {}.", server.name)
         } else {
-            format!("Connect {} to use Today and Review.", server.name)
+            format!("Connect {} to use Today, Review and Epic.", server.name)
         };
         body = body.child(
             label(source)
@@ -491,20 +491,20 @@ fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
     body = body.child(divider());
     if !server.hq {
         body = body.child(
-            label("Terminal only. Connect Collie Server to use Today and Review.")
+            label("Terminal only. Connect Collie Server to use Today, Review and Epic.")
                 .w_full()
                 .wrap_anywhere(),
         );
     } else if server.primary {
         body = body.child(
-            label("Primary server for Today and Review.")
+            label("Primary server for Today, Review and Epic.")
                 .w_full()
                 .wrap_anywhere(),
         );
     } else {
         body = body
             .child(
-                label("Use this server for Today and Review?")
+                label("Use this server for Today, Review and Epic?")
                     .w_full()
                     .wrap_anywhere(),
             )
@@ -615,8 +615,10 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             let name = find(id).map_or("", |item| item.name.as_str());
             let fallback = if find(id).is_some_and(|item| item.primary && item.hq) {
                 match servers.first().filter(|home| home.hq) {
-                    Some(home) => format!(" Today and Review will use {}.", home.name),
-                    None => " Choose a new primary server to use Today and Review.".to_string(),
+                    Some(home) => format!(" Today, Review and Epic will use {}.", home.name),
+                    None => {
+                        " Choose a new primary server to use Today, Review and Epic.".to_string()
+                    }
                 }
             } else {
                 String::new()

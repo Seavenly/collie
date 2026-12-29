@@ -2609,7 +2609,7 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if event.key == rune::Key::Escape && s.workflows.is_some() {
-        workflows_ui::close(s, tx);
+        workflows_ui::escape(s, tx);
         return true;
     }
     if event.key == rune::Key::Escape && s.usage.is_some() {

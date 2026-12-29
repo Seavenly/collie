@@ -913,13 +913,49 @@ Inspect `artifacts/flock/trails-{256,390,1100}.png`, the corresponding
 `trails-epic-*` and `trails-review-*` captures, and the 256-point drawer.
 Verify all five destinations remain reachable, the active step is visible,
 long revisions stay inside Details and the decision action remains available
-while inspecting older work. Check the linear view and evidence for a
-reviewer and a plan. Follow an Epic child and return to the same story.
+while inspecting older work. Inspect `trails-details-256.png` for a pinned
+Decision action and check that Back returns to the same execution.
+Check the linear view and evidence for a reviewer and a plan. Follow an Epic child and return to the same story.
 Check `trails-parallel.png` and `trails-map.png` for six distinct review
-paths, the following two-worker batch and the selected reviewer. Collapse
+paths, the following two-worker batch and the selected reviewer. Check
+`trails-map-folded.png` for the collapsed stage boundary and unchanged
+reviewer selection. Compare the Paper and Graphite captures. Collapse
 and reopen Details, and resize it across the map-to-list threshold.
 Verify that a selected attempt stays still while another finishes. Closing
 the workspace must leave the run active.
+
+At 125% scale, inspect the Runs, Execution and Details captures at 256,
+390 and 1040 pixels. Check `trails-short-keyboard.png` for an editable
+search field and a tappable result. In `trails-decision-keyboard.png`,
+verify that the keyboard leaves room for a response and both actions.
+Check the short list and step captures from the 140-run fixture for a
+complete row, the run title on older steps and usable paging controls.
+The two-host journey must ask for a destination when starting a trail
+from All hosts and prevent submission after a host replacement.
+Inspect the three 1040-pixel captures at 125%. Execution should share the
+screen with Runs or Details, then fill the screen on its own tab. Resize
+across 740 and 950 logical points and check the selected step, scroll
+position and keyboard focus. Hide and restore the raw evidence pane.
+Use Home, End and the arrow keys in the stage bar, then Enter to jump.
+Browse to each end using the stage bar arrows. Open reviewer evidence,
+swipe partway through the stage bar and resize. Check
+`trails-resized-stages.png` for whole buttons and the same findings.
+
+Compare `trails-offline.png`, `trails-resumed.png` and
+`trails-changed-history.png`. Resume the selected step only when the
+history matches. A replacement history with reused identifiers must
+require a new selection. Check that incoming runs leave the reading
+position stable and that search never opens a result from a prior query.
+
+Open Library from a Feature draft and edit a profile. Check the role
+label in `trails-model-keyboard.png` and confirm that Back and Discard
+protect unsaved changes. Compare `trails-source-short.png` and
+`trails-program-error.png`. The last line or start of the error and
+both actions should be visible above the keyboard. Preview a program
+with its own input, change the profile and check the new receipt.
+Verify that a repeated tap cannot approve a preview, discard edits,
+delete a program or close an Epic. A stale Stop request must leave the
+newer wave active.
 
 Repeat the connected proof with the previous server binary and this client
 to exercise snapshot fallback. Then pair the previous client with this

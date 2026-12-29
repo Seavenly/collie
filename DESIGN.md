@@ -576,25 +576,64 @@ Group runs by attention, then by recency within each group. Show the host
 on every row. Keep the decision action above the selected execution so an
 older attempt never hides a current request. The dialog owns confirmation
 and uses the current host revision. Selecting a step only inspects it.
+Make the destination explicit before launch. Keep search scoped to the
+selected host until the user chooses All hosts. Reserve a full touch row
+for results on short screens. Remove group headings and trim toolbar
+padding before moving paging controls into the scrollable list.
 
 Read the execution map from left to right. Label stages above their steps.
 Fork vertically only for workers in the same recorded batch under one parent.
 Bring paths together before the next group. Keep the contour backdrop quiet
 and use the active theme for cards, paths and selection. The map shows
 recorded order and grouping, without inferring future work or duration from
-spacing. Repeat the state in text. Use the shared
-status colors and include the attempt number for retries. Show counts
-only for known sets. In linear mode, preserve order and selection.
+spacing. Keep a shared horizontal route through each group. Size each
+stage background to its own workers. Give folded stages the same visible
+boundary as standalone steps. On tall panes, offer direct jumps to stages
+and standalone results. Keep the selected step when revisiting its stage.
+When the stage bar overflows, fit whole buttons between the edge arrows.
+Swiping and browsing the bar should leave evidence and live following
+alone. Realign on resize without snapping a manual swipe in progress.
+Repeat the state in text. Use the shared status colors and include the
+attempt number for retries. Show counts
+only for known sets. In linear mode, preserve order and selection. Give
+stage rows a quiet background and indent their steps along a shared rail.
+Keep status, provider and elapsed time on a second line so step names
+can use the full row. Use the same decision title in Execution and Details.
 
 Start with Runs, Execution and Details side by side on wide screens.
 Allow either side pane to collapse and Details to resize. When Execution
 has less than 480 points, use the list without changing the preferred view.
-Below 950
-logical points, use a single pane and keep its switcher above the content.
+From 740 to 949 logical points, keep Execution visible. Show Runs or
+Details beside it, and let Execution use the full width when selected.
+Below 740 points, show one pane at a time. Keep the pane switcher above
+the content unless a short keyboard viewport needs the space for search.
+Preserve the reading position when resizing or reopening a pane.
+On phones, use the selected run and its action in place of
+repeating the active tab title in Execution and Details. Keep a second
+toolbar when navigation or paging needs the space. Allow requests up to
+three lines in the list and show the full wording in Details.
 Keep each pane scrollable. Back from Details returns to Execution. Back
 from a child returns to the parent step. Follow changes without taking
 keyboard focus. Pause following when the user selects a step or scrolls
 away. Keep a return-to-live control next to the view toggle.
+
+Lead Details with the result or blocker. Keep identifiers and paths in a
+technical disclosure and make the full evidence selectable. Show when
+the host has returned only part of the evidence. A changed step or host
+must never display evidence from its predecessor.
+
+Treat search and filters as separate choices. Keep the query when clearing
+filters and keep filters when clearing the query. Keep rows still as new
+runs arrive while someone reads older history. When a host replaces its
+history, require a fresh selection before opening any matching identifier.
+
+Keep the destination visible in launch and approval dialogs. Use short
+segments for a few unambiguous options. Use a searchable picker when
+names would be clipped or the list would crowd out the form. Back out of
+one layer at a time, restoring the draft and focus to the invoking control.
+Keep actions within reach above the keyboard. Protect confirmations from
+a repeated tap on the control that opened them. Identify the affected
+item before discarding edits, deleting a program or closing an Epic.
 
 ## Today
 
