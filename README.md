@@ -3233,6 +3233,20 @@ the full suite separately to run both. Read every proposed command.
 Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.
+In a live Collie Chat, send a standalone message such as `Resume DEV-1001`,
+`Retry baseline for DEV-1001` or `Resume DEV-1001 and DEV-1002`. You can
+dictate the message. Chat acts on Send and delivers the message to the agent.
+If a story has several runs, use the exact `collie://HOST/trail/feature-ID`
+link instead. Use `Resume both` when the preceding message names the two
+targets you already mentioned. Questions about whether to resume, quoted
+commands and additional instructions remain ordinary messages.
+
+This works for failed or interrupted standalone Feature Trails on the Chat
+host. Collie binds a single-use request to the conversation and current run
+revisions for 30 seconds. Each run still uses the usual Resume checks. See
+`chatResumes` in Feature inspection for the conversation, action, time and
+prior revision. Plan approvals and detaching an owner still require the UI.
+
 Builders edit a staging copy. When a completed builder call returns an
 invalid handoff, the same builder gets one read-only request to correct
 the response within the approved call budget. Collie checks that the

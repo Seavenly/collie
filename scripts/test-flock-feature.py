@@ -226,6 +226,62 @@ def wait(key, state="complete"):
     return until(poll)
 
 
+def chat_resume_checks():
+    conversation = uuid.uuid4().hex
+    with sqlite3.connect(state / "attention.sqlite3") as db:
+        db.execute("INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title) VALUES(?,?,?,?,?,?,?)",
+                   (conversation, "codex", uuid.uuid4().hex, "session:test", "block:test", str(repo), "Chat"))
+    host = (state / "reference-host").read_text().strip()
+    def prepare(*names, verb="resume", source=conversation, server=host):
+        return api("feature_chat_targets", names=names, verb=verb, host=server, conversation=source)
+    def resume(plan):
+        return api("feature_chat_resume", receipt=plan["receipt"])
+
+    ids = [wait(launch(gated=True, gate=dict(gate, suiteCmd='test -f "$HOME/pass-baseline"')), "failed")["id"]
+           for _ in range(2)]
+    def story(key, value):
+        with sqlite3.connect(state / "workflows.sqlite3") as db:
+            db.execute("UPDATE feature_runs SET body=json_set(body,'$.story',?) WHERE id=?", (value, key))
+    story(ids[0], "CHAT-1")
+    story(ids[1], "CHAT-1")
+    assert "error" in prepare("CHAT-1")
+    story(ids[1], "CHAT-2")
+    assert "error" in prepare(ids[0], "CHAT-1")
+    assert "error" in prepare(ids[0], server="other")
+    assert "error" in prepare(ids[0], source="inactive")
+    assert "error" in prepare(ids[0], verb="approve")
+    for action in ("feature_chat_targets", "feature_chat_resume", "feature_resume"):
+        result = subprocess.run([SERVER, "workflow", action, "{}"], env=env, capture_output=True, text=True)
+        assert result.returncode and "Approve Trails" in result.stderr
+    print("PASS Chat refuses ambiguous stories, duplicate targets, wrong host, inactive conversation and CLI requests")
+    expired = prepare(ids[0])
+    with sqlite3.connect(state / "workflows.sqlite3") as db:
+        db.execute("UPDATE feature_chat_receipts SET expires=0")
+    assert "error" in resume(expired)
+    stale = prepare(*ids)
+    with sqlite3.connect(state / "workflows.sqlite3") as db:
+        db.execute("UPDATE feature_runs SET body=json_set(body,'$.revision',revision+1),revision=revision+1 WHERE id=?", (ids[1],))
+    assert "error" in resume(stale)
+    assert all(api("feature_inspect", id=key)["state"] == "failed" for key in ids)
+    print("PASS stale pair and expired authorization start nothing")
+    retry = prepare("CHAT-1", verb="retry baseline")
+    assert resume(retry)["results"][0]["queued"]
+    wait(ids[0], "failed")
+    assert "error" in resume(retry)
+    print("PASS baseline retry is single-use even after a repeat failure")
+    (home / "pass-baseline").touch()
+    plan = prepare("CHAT-1", ids[1])
+    assert all(row["queued"] for row in resume(plan)["results"])
+    for key in ids:
+        run = wait(key, "waiting")
+        audit = run["chatResumes"][-1]
+        assert audit["conversation"] == conversation and audit["action"] == "resume"
+        assert audit["revision"] < run["revision"]
+        assert "error" in prepare(key)
+    assert "error" in resume(plan)
+    print("PASS Chat resumes two specific runs and leaves plan approvals pending")
+
+
 def handoff_checks():
     for profile, mode in [("Work", "handoff-invalid-json"), ("Personal", "handoff-missing")]:
         run = wait(launch(mode, profile=profile, max_retries=0))
@@ -413,6 +469,8 @@ def exercise():
                        allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--chat-resume-only" in sys.argv:
+        return chat_resume_checks()
     if "--handoff-only" in sys.argv:
         return handoff_checks()
     if "--hooks-only" in sys.argv:

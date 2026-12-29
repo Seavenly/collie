@@ -4,6 +4,7 @@ mod activity;
 mod attachments;
 mod changes;
 mod delivery;
+pub(crate) mod trail_actions;
 mod report;
 mod saved;
 pub(crate) use attachments::{attach, Attachment, draft_images, view as image_strip};

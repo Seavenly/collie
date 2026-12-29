@@ -9,6 +9,7 @@ use std::{
 };
 mod brief;
 mod build;
+mod chat;
 mod gate;
 mod git;
 mod handoff;
@@ -22,6 +23,8 @@ pub(super) fn store(root: &Path) -> Result<Connection> {
     let c = db(root)?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS feature_previews(
+            receipt TEXT PRIMARY KEY, expires INTEGER NOT NULL, body TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS feature_chat_receipts(
             receipt TEXT PRIMARY KEY, expires INTEGER NOT NULL, body TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS feature_runs(
             id TEXT PRIMARY KEY, request TEXT NOT NULL UNIQUE, receipt TEXT NOT NULL UNIQUE,
@@ -507,7 +510,7 @@ pub(super) fn failure_title(stage: &str, error: &str) -> String {
     .into()
 }
 
-fn control(root: &Path, q: &V, action: &str) -> Result<V> {
+fn control(root: &Path, q: &V, action: &str, chat: Option<V>) -> Result<V> {
     let id = text(q, "id")?;
     if action == "feature_inspect"
         && let Some(since) = q["since"].as_i64()
@@ -610,6 +613,9 @@ fn control(root: &Path, q: &V, action: &str) -> Result<V> {
         }
         _ => bail!("Unknown feature operation"),
     }
+    if let Some(source) = chat {
+        push(&mut run["chatResumes"], source);
+    }
     flock::resume(root, id)?;
     run["parked"] = V::Null;
     run["checking"] = V::Null;
@@ -624,9 +630,10 @@ fn control(root: &Path, q: &V, action: &str) -> Result<V> {
 pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
     let action = text(q, "action")?;
     match action {
+        "feature_chat_targets" | "feature_chat_resume" => chat::handle(root, q),
         "feature_preview" => preview(root, q),
         "feature_list" => list(&store(root)?, q),
         "feature_start" => launch(root, q),
-        _ => control(root, q, action),
+        _ => control(root, q, action, None),
     }
 }

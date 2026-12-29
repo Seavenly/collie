@@ -18,6 +18,7 @@ pub(crate) struct Submission {
     text: String,
     draft_edited: bool,
     receipt: oneshot::Receiver<bool>,
+    trail: Option<crate::chat::trail_actions::Action>,
 }
 
 pub(crate) const RETRY_HELP: &str =
@@ -121,10 +122,14 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
 fn send_text(s: &mut State, review: bool, target: &Target, text: String, tx: &mut Tx) {
     let (reply, receipt) = oneshot::channel();
     if super::compact_input(s, review, tx, TerminalInput::Submit(text.clone(), reply)) {
+        let trail = if !review && !retry_needed(s, review, target) {
+            crate::chat::trail_actions::prepare(s, target, &text)
+        } else { None };
         if !review { crate::chat::sent(s, target, &text, tx); }
         CommandView::mark_terminal_draft_unconfirmed(s, review, target);
         s.compact_submissions.push(Submission {
             review,
+            trail,
             target: target.clone(),
             text,
             draft_edited: false,
@@ -140,6 +145,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match submission.receipt.try_recv() {
             Err(oneshot::error::TryRecvError::Empty) => s.compact_submissions.push(submission),
             Ok(true) => {
+                if let Some(action) = submission.trail.take() {
+                    s.chat_trail_actions.push(action);
+                }
                 if !submission.review { crate::chat::receipt(s,&submission.target,&submission.text,true); }
                 let drafts = if submission.review { &s.compact_review_drafts } else { &s.compact_drafts };
                 if !submission.draft_edited
@@ -180,13 +188,37 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.compact_submissions.is_empty() {
         tx.wake_after(Duration::from_millis(100));
     }
-    changed
+    crate::chat::trail_actions::poll(s, tx) || changed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Env, Runtime, el};
+
+    #[test]
+    fn only_confirmed_sends_release_a_chat_action() {
+        let mut runtime = Runtime::new(crate::init(), |_, _| el(), (390., 680.), Env::new(true, 1.));
+        for confirmed in [false, true] {
+            runtime.update(|s, tx| {
+                let (reply, receipt) = oneshot::channel();
+                s.compact_submissions.push(Submission {
+                    review: false,
+                    target: Target { session: "session:test".into(), block: "block:test".into() },
+                    text: "Resume DEV-1".into(),
+                    draft_edited: false,
+                    receipt,
+                    trail: Some(crate::chat::trail_actions::fixture()),
+                });
+                poll(s, tx);
+                assert!(s.notice.is_empty());
+                reply.send(confirmed).unwrap();
+                poll(s, tx);
+                // The disconnected fixture reports an error only if polled.
+                assert_eq!(s.notice.contains("Connection lost"), confirmed);
+            });
+        }
+    }
 
     #[test]
     fn image_only_payload_is_scoped_and_survives_a_failed_receipt() {
@@ -204,6 +236,7 @@ mod tests {
                 assert_eq!(text, "'/tmp/one file.png'");
                 let (reply, receipt) = oneshot::channel();
                 s.compact_submissions.push(Submission {
+                    trail: None,
                     review: false, target: target.clone(), text, draft_edited: false, receipt,
                 });
                 reply.send(ok).unwrap();
@@ -236,6 +269,7 @@ mod tests {
             runtime.update(|s, tx| {
                 drafts_mut(s, false).insert(target.clone(), TextEdit::new(current_text));
                 s.compact_submissions.push(Submission {
+                    trail: None,
                     review: false,
                     target: target.clone(),
                     text: "draft".into(),
@@ -289,6 +323,7 @@ mod tests {
         let (reply, receipt) = oneshot::channel();
         runtime.update(|s, tx| {
             s.compact_submissions.push(Submission {
+                trail: None,
                 review: false,
                 target: target.clone(),
                 text: "again".into(),

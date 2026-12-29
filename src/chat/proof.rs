@@ -2183,6 +2183,16 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     crate::proof::android_back(rt);
     wait(rt, |s| !s.trails.open && visible(s))?;
     ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
+    // Exercise the real composer, send receipt and authenticated lookup.
+    // There is deliberately no such Feature in this disposable host.
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("Resume DEMO-999".into()));
+    for _ in 0..3 { step(rt); }
+    tap(rt, "compact-terminal-send")?;
+    wait(rt, |s| s.notice.contains("No unique Feature for DEMO-999"))
+        .context("Chat resolves a submitted Feature command on the task host")?;
+    screenshot(rt, &dir.join("trail-resume.png"))?;
+    rt.update(|s, _| s.notice.clear());
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
     println!(
