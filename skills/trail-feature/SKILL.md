@@ -23,6 +23,8 @@ detection. Add `verify` only to allow slices checked by those commands
 without a changed test. It replaces automatic suite detection. Supply
 both fields to keep the suite alongside separate verification commands.
 List context files relative to the repository root, one path per entry.
+Limit text context to 64 KiB per file and 128 KiB total. For larger
+files, name the relevant paths and symbols in the brief instead.
 
 Include story, base, context, constraints, exclusions, grill, max_retries
 and max_fix_rounds when appropriate. The approved profile controls every

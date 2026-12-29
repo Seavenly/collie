@@ -135,7 +135,9 @@ Read `collie-hq workflow trail-review`, `collie-hq workflow trail-feature`
 or `collie-hq workflow trail-epic` for the matching request. In Collie
 Chat, `/trails` opens the workspace. Prepare runs with `/trail-review`,
 `/trail-feature` and `/trail-epic`. Preserve the user's existing Claude
-flow commands. Verify the repository, host, provider permissions, checks
+flow commands. Propose directly from the tracked terminal, even when
+Rex exports only `REX_BLOCK`. Collie resolves its session automatically.
+Verify the repository, host, provider permissions, checks
 and budget before proposing. Report the proposal ID and wait for the user
 to approve it in Trails. Do not start or approve generated work, publish
 a review, move a remote branch, update Jira or waive a condition on the

@@ -1053,9 +1053,13 @@ impl Cli {
             "preview" | "propose" | "start" | "feature_preview" | "epic_preview"
         ) {
             q.as_object_mut().unwrap().remove("owner");
-            if let (Some(session), Some(block)) =
-                (host::setting("REX_SESSION"), host::setting("REX_BLOCK"))
-            {
+            if host::setting("REX_BLOCK").is_some() {
+                // Rex may export only the pane ID. Resolve it exactly as task
+                // updates and hooks do, before opening the attention database.
+                let [session, block] = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?
+                    .block_on(crate::rex::terminal())?;
                 let attention =
                     crate::database::open(&root, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
                 q["owner"] = json!(crate::terminal::active_agent(&attention, &session, &block)?);

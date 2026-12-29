@@ -3246,6 +3246,10 @@ and [Epic](skills/trail-epic/SKILL.md) instructions through
 Terminal discovery differs by provider. Use Collie Chat for the local
 shortcuts. Existing JavaScript programs retain their read-only worker API.
 
+A tracked agent can propose a trail directly from its terminal. Collie
+resolves the Rex session from `REX_BLOCK` when `REX_SESSION` is absent.
+Approve the resulting proposal in Trails to start the run.
+
 ### Open a review report
 
 On a Quick or Full review with a saved HTML report, choose **Open report**

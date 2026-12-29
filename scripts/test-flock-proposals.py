@@ -66,6 +66,22 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
         assert "config" in api("configure", name="Work", profile=dict(
             roles=dict(reviewer=route, auditor=route), allowed=["codex"], calls=12,
             feature_calls=24, epic_calls=80, parallel=2, seconds=30))
+        # Current Rex shells can export only the block. Keep resolution in
+        # the CLI process isolated from the server and from the real Rex host.
+        session = env.pop("REX_SESSION")
+        tools = home / "cli-tools"
+        tools.mkdir()
+        resolver = tools / "rex"
+        resolver.write_text("""#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[-2:] == ["target.resolve", "-"]
+block = os.environ["REX_BLOCK"]
+assert json.load(sys.stdin)["queries"] == [block]
+print(json.dumps({"results":[{"query": block, "status":"resolved",
+    "target":{"kind":"session", "session_id":os.environ["FIXTURE_SESSION"]}}]}))
+""")
+        resolver.chmod(0o700)
+        env.update(PATH=str(tools) + ":" + env["PATH"], FIXTURE_SESSION=session)
         for name, request in [
             ("feature", dict(goal="Return 42", gated=True, acceptance=["Return 42"])),
             ("epic", dict(epic="ABC-1", stories=[dict(key="ABC-2", label="agent-auto", summary="Test")]))]:
@@ -82,6 +98,8 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
             assert "error" in api("flock_plan", id=proposal)
             assert "error" in api(name + "_start", receipt=entry["receipt"], key=str(uuid.uuid4()))
             assert not api(name + "_list")["runs"]
+        env["REX_SESSION"] = session
+        print("PASS feature and epic proposals resolve the tracked task from REX_BLOCK alone")
         assert "Approve Trails" in cli("workflow", "review_post", "-", data={}, deny=True)
         assert not (home / "calls").exists()
         print("PASS embedded skills, owner-bound proposals, dismissal revokes both receipts and CLI cannot approve")

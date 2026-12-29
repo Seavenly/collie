@@ -871,6 +871,9 @@ first publication, wrong-host rejection, agent lookup and decisions.
 
 ## Trails and built-in workflows
 
+The proposal fixture exercises Rex block-only session lookup for both
+feature and epic previews and checks that approval stays in Collie.
+
 In the connected review proof check **Open report** in the execution
 header and **overview.html** plus its copy control in Report details.
 Both entry points should load the saved HTML and return to the same step.
