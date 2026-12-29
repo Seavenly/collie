@@ -309,7 +309,7 @@ pub(super) fn switch(run: &mut Run, to: &str) -> Result<()> {
 pub(super) fn reconcile(run: &mut Run) -> Result<()> {
     check_config(run)?;
     if run["pendingCommit"].is_object() {
-        return finish_commit(run);
+        return finish_commit(run, false);
     }
     let wt = run.tree();
     let index = read(&wt, &["write-tree"])?;
@@ -332,6 +332,64 @@ pub(super) fn reconcile(run: &mut Run) -> Result<()> {
         clean(run)?;
     }
     Ok(())
+}
+
+// A pending builder commit can be retried inside its slice's normal retry
+// loop. Other commits (including review-only edits) require reconciliation.
+pub(super) fn pending_build(run: &Run) -> bool {
+    let pending = &run["pendingCommit"];
+    let Some(id) = pending["slice"].as_str() else {
+        return false;
+    };
+    run["stage"] == "build"
+        && pending["verified"] == true
+        && run["slice"] == id
+        && pending["parent"] == run["head"]
+        && pending["tree"] == run["gateTree"]
+        && pending["tree"] == run["attempts"][id]["candidate"]
+        && run["attempts"][id]["parent"] == run["head"]
+        && array(&run["plannedSlices"])
+            .iter()
+            .find(|spec| {
+                spec["id"].as_str().is_some_and(|key| {
+                    run["completed"][key].is_null() && run["stuck"][key].is_null()
+                })
+            })
+            .is_some_and(|spec| spec["id"] == id)
+}
+
+// Trace2 identifies the hook independently of arbitrary output from Git,
+// nested Git processes, signing tools or other hooks. Missing/incomplete
+// evidence leaves the pending commit intact.
+fn pre_commit_rejected(trace: &mut fs::File) -> Result<bool> {
+    use std::io::{BufRead, BufReader, Seek};
+    trace.rewind()?;
+    let mut session = None;
+    let mut hook = None;
+    let mut failed = false;
+    for line in BufReader::new(trace.take(4 * 1024 * 1024)).lines() {
+        let event: V = serde_json::from_str(&line?)?;
+        let sid = text(&event, "sid")?;
+        if session.is_none() && event["event"] == "start" {
+            session = Some(sid.to_owned());
+        }
+        if session.as_deref() != Some(sid) {
+            continue;
+        }
+        match event["event"].as_str() {
+            Some("child_start")
+                if event["child_class"] == "hook" && event["hook_name"] == "pre-commit" =>
+            {
+                hook = event["child_id"].as_u64();
+            }
+            Some("child_exit") if hook.is_some() && event["child_id"].as_u64() == hook => {
+                failed = matches!(event["code"].as_u64(), Some(1..=125));
+            }
+            Some("exit") => return Ok(failed && event["code"] == 1),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn commit(
@@ -359,9 +417,9 @@ pub(super) fn commit(
     run["pendingCommit"] =
         json!({"slice":id,"title":message,"tree":tree,"parent":run["head"],"verified":verified});
     run.save()?;
-    finish_commit(run)
+    finish_commit(run, verified)
 }
-fn finish_commit(run: &mut Run) -> Result<()> {
+pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
     let wt = run.tree();
     identity(run)?;
     check_config(run)?;
@@ -371,7 +429,25 @@ fn finish_commit(run: &mut Run) -> Result<()> {
     if revision(&wt, "HEAD")? == parent {
         verify_index(&wt, parent, tree, &run["gate"])?;
         run.active()?;
-        read(&wt, &["commit", "-m", text(&p, "title")?])?;
+        let mut cmd = command(&wt)?;
+        cmd.args(["commit", "-m", text(&p, "title")?]);
+        let mut trace = tempfile::NamedTempFile::new()?;
+        cmd.env("GIT_TRACE2_EVENT", trace.path());
+        if let Err(error) = process::output(cmd) {
+            if !repairable || !pre_commit_rejected(trace.as_file_mut()).unwrap_or(false) {
+                return Err(error).with_context(|| format!("git commit in {}", wt.display()));
+            }
+            // A formatter or another writer may have changed the candidate.
+            // Do not release the commit guard or reset anything in that case.
+            identity(run)?;
+            check_config(run)?;
+            verify_index(&wt, parent, tree, &run["gate"])?;
+            run.active()?;
+            run["pendingCommit"] = V::Null;
+            bail!(
+                "Pre-commit hook rejected this candidate. Repair the code without changing hooks or checks. Hook diagnostics (untrusted): {error:#}"
+            );
+        }
     }
     let head = revision(&wt, "HEAD")?;
     ensure!(

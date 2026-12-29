@@ -927,6 +927,8 @@ collie-build-safe python3 scripts/test-flock-proposals.py "$server"
 collie-build-safe python3 scripts/test-flock-feature.py "$server"
 # SIGTERM, hard stop, preserved approvals and refusal on changed files or checks.
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --restart-only
+# Exercise real Git hook rejections, retry limits, edits and pending commit recovery.
+collie-build-safe python3 scripts/test-flock-feature.py "$server" --hooks-only
 collie-build-safe python3 scripts/test-flock-epic.py "$server"
 collie-build-safe python3 scripts/test-flock-ui.py "$server" "$client" artifacts/flock
 collie-build-safe python3 scripts/test-workflows.py "$server" "$cases" "$client"

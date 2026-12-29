@@ -3231,9 +3231,14 @@ the full suite separately to run both. Read every proposed command.
 Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.
-Builders edit a staging copy. Inspect failures and unverified work in the
-result. Use `/trail-feature --review-only feature-ID` to reopen a run
-and confirm a fresh review. Keep the worktree until review is complete.
+Builders edit a staging copy. If Git confirms a pre-commit hook rejected
+an unchanged candidate, Collie returns that candidate and the diagnostics
+to the builder within the approved retry limit. It reruns verification
+and the hook before accepting the repair. Hook edits or uncertain Git
+failures leave the pending commit for inspection.
+Inspect failures and unverified work in the result.
+Use `/trail-feature --review-only feature-ID` to reopen a run and
+confirm a fresh review. Keep the worktree until review is complete.
 Jira updates require explicit opt-in. Feature leaves publishing to you.
 
 **Epic** reuses the Epic workspace. Start with a dry run, then remove

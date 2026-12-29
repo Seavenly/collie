@@ -152,7 +152,10 @@ repository and story (or matching goal without a story). A changed
 repository or base invalidates an unstarted plan. If the baseline fails,
 inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
-a replacement just to retry a transient failure.
+a replacement just to retry a transient failure. Feature can repair an
+unchanged candidate rejected by a pre-commit hook within its approved
+retry limit. Inspect any pending commit before recommending Resume.
+Never bypass hooks or discard edits to unblock a run.
 
 After a server restart, inspect the existing run before proposing more
 work. Collie can resume a verified Feature checkpoint and rerun approved

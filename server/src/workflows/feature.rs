@@ -298,7 +298,11 @@ impl Run {
         self.check_profile()?;
         if self["stage"] != "setup" && self["stage"] != "interview" {
             git::identity(self)?;
-            git::reconcile(self)?;
+            if git::pending_build(self) {
+                git::check_config(self)?;
+            } else {
+                git::reconcile(self)?;
+            }
         }
         while self["state"] == "running" {
             self.active()?;
