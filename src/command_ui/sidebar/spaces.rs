@@ -154,31 +154,36 @@ pub(in crate::command_ui) fn owner_mark(s: &State, tab: &crate::command_ui::Tab<
 pub(in crate::command_ui) fn owner(
     s: &State,
     tab: &crate::command_ui::Tab<'_>,
-    width: f32,
+    sidebar_width: f32,
     touch: bool,
 ) -> El {
     let target = tab.id();
     let key = format!("task-space/{}", target.block);
     let title = &tab.space.label;
-    let tone = color(tint(s, tab.space));
-    let base = color(if tab.is_current(s) { theme::SELECTED } else { theme::PANEL });
-    let fill = base.mix(tone, 0.13);
-    let content = row()
-        .key(format!("space-pill/{}", target.block))
-        .items_center()
-        .min_w(0.)
-        .max_w(width)
-        .px(5.)
-        .h(16.)
-        .radius(8.)
-        .fill(fill)
-        .child(
-            text(title)
-                .font(font(pt(9.5), 500.))
-                .color(crate::ui::readable_ink(tone, fill, 4.5))
-                .min_w(0.)
-                .truncate(),
-        );
+    let width = (sidebar_width * 0.25).min(78.);
+    // Reserve useful title space at large zoom while keeping the move button.
+    let content = if tab.provider.is_some() && sidebar_width < 210. {
+        row().size(16., 16.).center().child(mark(s, tab.space))
+    } else {
+        let tone = color(tint(s, tab.space));
+        let base = color(if tab.is_current(s) { theme::SELECTED } else { theme::PANEL });
+        let fill = base.mix(tone, 0.13);
+        row()
+            .items_center()
+            .min_w(0.)
+            .max_w(width)
+            .px(5.)
+            .h(16.)
+            .radius(8.)
+            .fill(fill)
+            .child(
+                text(title)
+                    .font(font(pt(9.5), 500.))
+                    .color(crate::ui::readable_ink(tone, fill, 4.5))
+                    .min_w(0.)
+                    .truncate(),
+            )
+    }.key(format!("space-pill/{}", target.block));
     if touch || s.compact_layout || tabs::actions::for_target(s, &target).is_none() {
         return content.max_w(width).label(title).help(title);
     }

@@ -56,7 +56,12 @@ Check the active agent and shortcut numbers while selecting multiple Spaces.
 Verify that attention outside the filter stays discoverable, background moves
 preserve focus, and a split moves together with its active pane intact.
 Inspect `phone-custom.png` for a plain default Space, inline custom pills and
-a second line only for task state. In `wide-shell.png`, check that expanding
+a second line only for task state. In `agents.png` and `phone-custom.png`,
+check that the New Agent icons precede Space pills and titles, with distinct
+status marks. Check both providers’ `live.png` Chat captures for the same
+icon before the header title. Inspect `launch-providers.png` and
+`launch-providers-light.png` for orange Claude and green Codex icons
+on both the selected and unselected segments. In `wide-shell.png`, check that expanding
 Terminals leaves the split visible without a top tab strip. Verify the
 default survives reordering and restart, and that compact shell tabs still
 support keyboard navigation and reordering.

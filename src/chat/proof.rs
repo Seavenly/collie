@@ -1511,6 +1511,10 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         wait(rt, |s| blocking(s).is_none()).context("Resolve confirmed Chat reply")?;
         ensure!(rt.find("chat-request").is_none());
     }
+    crate::proof::visible_controls(rt, &["terminal-task-provider", "terminal-task-status"])?;
+    let icon = rt.find("terminal-task-provider").context("Provider in Chat")?;
+    let title = rt.find("terminal-task-title").context("Task in Chat")?;
+    ensure!(icon.0 < title.0 && (icon.1 - title.1).abs() < 3.);
     screenshot(rt, &dir.join("live.png"))?;
     tap(rt, "compact-terminal-input")?;
     let target = rt.state.snapshot.selected.clone().context("Completion target")?;

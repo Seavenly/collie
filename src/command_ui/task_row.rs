@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::sidebar::pt;
 use collie::{
     backend::Target,
-    hq::{Provider, Question, Wait},
+    hq::{Question, Wait},
 };
 use rune::{Color, El, Key, PopupItem, PopupMenu, col, el, row, text};
 
@@ -12,7 +12,7 @@ use crate::{
     State,
     review_ui::PullStatus,
     theme,
-    ui::{color, font},
+    ui::{color, controls, font},
 };
 
 pub(in crate::command_ui) const AGE_WIDTH: f32 = pt(28.0);
@@ -700,6 +700,13 @@ pub(super) fn with_server(title: &str, server: Option<&str>) -> String {
     }
 }
 
+fn provider_mark(tab: &Tab<'_>) -> Option<El> {
+    tab.provider.map(|provider| {
+        controls::provider_icon(provider)
+            .key(format!("task-provider/{}", tab.block.block_id))
+    })
+}
+
 pub(super) fn compact(
     s: &State,
     tab: &Tab<'_>,
@@ -750,6 +757,7 @@ pub(super) fn compact(
                 .w_full()
                 .items_center()
                 .gap(4.0)
+                .children(provider_mark(tab))
                 .children((!s.command.preferences.by_space && !super::CommandView::default_space(s, &tab.space.session_id))
                     .then(|| sidebar::spaces::owner_mark(s, tab)))
                 .child(
@@ -781,14 +789,6 @@ pub(super) fn compact(
                     pt(8.0),
                     text(marker(tab.group)).font(font(pt(10.0), 500.0).mono()),
                 ))
-                .children(tab.provider.map(|provider| {
-                    text(match provider {
-                        Provider::Claude => "Cl",
-                        Provider::Codex => "Cx",
-                    })
-                    .font(font(pt(9.0), 500.0).mono())
-                    .color(color(theme::secondary_text(current)))
-                }))
                 .children(server.map(|name| {
                     server_badge(s, name, true).key(format!("task-server/{}", tab.block.block_id))
                 }))
@@ -861,7 +861,7 @@ pub(super) fn view(
         } else {
             !s.command.preferences.by_space
         };
-    let pill = || sidebar::spaces::owner(s, tab, (layout.width * 0.25).min(78.), layout.touch);
+    let pill = || sidebar::spaces::owner(s, tab, layout.width, layout.touch);
     let narrow_approval = approval.is_some() && layout.width < 210.0;
     let indicator = status_mark(
         tab,
@@ -893,16 +893,15 @@ pub(super) fn view(
         .min_w(0.0)
         .gap(5.0)
         .items_center()
+        .children(provider_mark(tab))
         .children((show_owner && tab.group.is_some()).then(pill))
         .child(title.w(0.0).grow(1.0))
         .children((tab.group.is_none() || !show_meta).then(badge).flatten())
         .children(shortcut.filter(|_| tab.group.is_none()).map(number));
     let mut indicator = Some(indicator);
     if tab.group.is_some() {
-        // An agent row reads as Herdr's does. The first line is its number, its mark,
-        // its title, and what belongs to the task: questions, pull requests and its epic.
-        // It leaves out how long the task has been in its state, which took room and
-        // said little. The second line, under the title, says what it is doing.
+        // Align the second line with the start of the Space pill or title.
+        let provider_width = tab.provider.map_or(0., |_| controls::PROVIDER_ICON_SIZE + 5.);
         let mut status = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).items_center();
         let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
         let waiting = waiting_note(tab);
@@ -1048,7 +1047,7 @@ pub(super) fn view(
                 row()
                     .w_full()
                     .min_w(0.0)
-                    .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
+                    .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0 + provider_width)
                     .items_center()
                     .gap(4.)
                     .child(status)

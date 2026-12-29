@@ -505,6 +505,10 @@ fn pane(
                 .key(format!("split-status/{block}"))
                 .help(reason),
         )
+        .children(tab.and_then(|tab| tab.provider).map(|provider| {
+            crate::ui::controls::provider_icon(provider)
+                .key(format!("split-provider/{block}"))
+        }))
         .child(
             text(name)
                 .min_w(0.0)

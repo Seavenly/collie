@@ -2160,6 +2160,12 @@ pub(crate) fn host_identity(s: &State, name: &str, compact: bool) -> El {
             .max_w(if compact { 54. } else { 112. }).key("terminal-server"))
 }
 
+fn terminal_provider(tab: &Tab<'_>) -> Option<El> {
+    tab.provider.map(|provider| {
+        crate::ui::controls::provider_icon(provider).key("terminal-task-provider")
+    })
+}
+
 pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
     let stacked = s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 360.;
@@ -2189,7 +2195,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
         .color(color(theme::TEXT))
         .truncate()
         .help_when_truncated(title);
-    details = details.children(task_row::header_status(tab));
+    details = details.children(task_row::header_status(tab)).children(terminal_provider(tab));
     if stacked && let Some(host) = server {
         // Keep both identifiers readable inside the existing toolbar height.
         return details.child(
@@ -2205,20 +2211,8 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
         } else { details }
     };
     details = details.child(heading);
-    if has_server && terminal_tools::compact_identity(s) {
+    if (has_server || tab.provider.is_some()) && terminal_tools::compact_identity(s) {
         return finish(details);
-    }
-    if let Some(provider) = tab.provider {
-        if !crate::ui::title_names_provider(title, provider.name()) {
-            details = details.child(
-                text(provider.name())
-                    .font(font(10.0, 550.0))
-                    .color(color(theme::MUTED)),
-            );
-        }
-        if terminal_tools::compact_identity(s) {
-            return finish(details);
-        }
     }
     let (location, full) = if directory.is_empty() {
         (tab.space.label.as_str(), tab.space.label.as_str())
@@ -2295,7 +2289,8 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
     };
     let shared = shared.map(|size| format!("Shared terminal size {size}"));
     let retry = retry.then_some(crate::terminal::composer::RETRY_HELP);
-    let label = [title, server.unwrap_or_default(), state, space, notice.unwrap_or_default(), retry.unwrap_or_default(),
+    let provider = tab.and_then(|tab| tab.provider).map_or("", Provider::name);
+    let label = [title, provider, server.unwrap_or_default(), state, space, notice.unwrap_or_default(), retry.unwrap_or_default(),
         shared.as_deref().unwrap_or_default(), "Switch tasks or terminals"]
         .into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". ");
     crate::ui::controls::toolbar_button("show-finder", "", false, finder::toggle)
@@ -2312,6 +2307,7 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool, h
         .child(crate::ui::command_header::identity(
             row().key("workspace-title").w_full().h(18.0).items_center().gap(4.0)
                 .children(tab.and_then(task_row::header_status))
+                .children(tab.and_then(terminal_provider))
                 .child(text(title).key("terminal-task-title").font(crate::ui::type_scale::title())
                     .color(color(theme::TEXT)).shrink().min_w(0.0).truncate().help_when_truncated(title))
                 .children(header_host.map(|name| host_identity(s, name, true)))

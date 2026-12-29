@@ -4,6 +4,33 @@ use rune::{El, Tx};
 use super::chrome_button;
 use crate::State;
 
+pub(crate) const PROVIDER_ICON_SIZE: f32 = 16.;
+
+// 24-unit paths from Lobe Icons (claude-color.svg and openai.svg).
+// https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons
+pub(crate) fn provider_icon(provider: collie::hq::Provider) -> El {
+    use crate::{theme, ui::color};
+    use collie::hq::Provider;
+    let shape = rune::Shape::new().view_box(24., 24.);
+    let logo = match provider {
+        Provider::Claude => shape.fill_svg(
+            include_str!("../../assets/providers/claude.path"),
+            color(theme::CLAUDE_ICON),
+        ),
+        Provider::Codex => shape.fill_svg_with(
+            include_str!("../../assets/providers/openai.path"),
+            rune::FillRule::EvenOdd,
+            color(theme::CODEX_ICON),
+        ),
+    };
+    rune::canvas(logo)
+        .size(PROVIDER_ICON_SIZE, PROVIDER_ICON_SIZE)
+        .shrink_by(0.)
+        .role("img")
+        .label(provider.name())
+        .help(provider.name())
+}
+
 /// Confirmation belongs to the view that requested the write. Replacing
 /// that view or starting a new copy invalidates the previous callback.
 #[derive(Default)]

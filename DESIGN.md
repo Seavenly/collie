@@ -156,8 +156,10 @@ body scroll when space is tight.
 
 Give adjacent selector groups the same label treatment. When icons and
 option names make both groups clear, omit both visible headings and keep
-an accessible name on each group. Use single-color provider marks in the
-same foreground tones as neighboring controls.
+an accessible name on each group. Use the shared provider icons in
+New Agent and review launches. Keep Claude orange and Codex green on
+both selected and unselected choices. Use the segment fill and underline
+to indicate selection.
 
 For a short list of mutually exclusive choices in a form, use
 `ui::controls::segmented_group` and `segment`. Put the choices on one
@@ -365,16 +367,28 @@ agent and terminal counts, the effect on running commands and Cancel focused.
 Keep the controls visible as details scroll. Explain any blocked removal
 without offering a destructive override.
 
+For live agent sessions, use the same 16-point Claude or Codex icon as
+New Agent in the sidebar, Sessions drawer, Chat and Terminal headers and
+split pane titles. Put it after any status indicators and before the Space
+pill and title. Keep the orange Claude and green Codex marks independent
+of task status. Preserve at least 3:1 contrast against every background,
+including the selected row and the launch controls in light themes.
+Provide its name in hover help and for assistive technology. Use the
+reported provider even when the title mentions another harness. Plain
+shells have no provider icon. Archived conversations keep their separate
+resume layout with provider metadata on narrow screens.
+
 Keep the default Space unmarked on task rows. Give other Spaces a short,
 quietly tinted pill before the title. Use the same identity color as the
 picker square. Omit pills under Space headings. Keep status and shortcuts
 aligned, with decisions and PR marks at the trailing edge. Reserve second
 lines for task state and omit repeated host labels for a single host.
 Keep single-line rows in the Sessions drawer at least 32 points high.
-In the full desktop sidebar, the pill opens the move picker. In the narrow
-rail, use the picker square with the Space name on hover to preserve title
-width. Keep the whole row selectable on the rail and on touch, with the
-same move action in the context menu.
+In the full desktop sidebar, the pill opens the move picker. When the
+harness icon leaves too little room for a title, use the picker square
+with the Space name on hover. Keep the move button until the sidebar
+becomes a compact rail. Keep the whole row selectable on the rail and
+on touch, with the same move action in the context menu.
 Long-press on touch and right-click with a pointer open the same contextual
 actions on a Space, agent task, or terminal tab. Keep actions scoped to the
 row that launched the menu, even if another terminal is selected.

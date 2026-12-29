@@ -25,29 +25,6 @@ fn glyph(path: &str, ink: theme::Role) -> El {
         .a11y_hidden()
 }
 
-// 24-unit paths from Lobe Icons (claude-color.svg and openai.svg).
-// https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons
-fn provider_icon(provider: Option<Provider>, selected: bool) -> El {
-    let ink = if selected { theme::TEXT } else { theme::MUTED };
-    let shape = rune::Shape::new().view_box(24., 24.);
-    let logo = match provider {
-        Some(Provider::Claude) => shape.fill_svg(
-            include_str!("../../assets/providers/claude.path"),
-            color(ink),
-        ),
-        Some(Provider::Codex) => shape.fill_svg_with(
-            include_str!("../../assets/providers/openai.path"),
-            rune::FillRule::EvenOdd,
-            color(ink),
-        ),
-        None => return glyph("M2 3L7 8L2 13 M8 13H14", ink),
-    };
-    rune::canvas(logo)
-        .size(16., 16.)
-        .shrink_by(0.)
-        .a11y_hidden()
-}
-
 const SWITCH: &str = "M2 5H14L11 2 M14 11H2L5 14";
 
 const FIELDS: &str = "launch-fields";
@@ -463,7 +440,10 @@ pub(crate) fn view(
         .label(title)
         .px(if narrow { 4. } else { 9. })
         .disable_action_if(draft.pending)
-        .children((!narrow).then(|| provider_icon(provider, selected)))
+        .children((!narrow).then(|| match provider {
+            Some(provider) => controls::provider_icon(provider).a11y_hidden(),
+            None => glyph("M2 3L7 8L2 13 M8 13H14", if selected { theme::TEXT } else { theme::MUTED }),
+        }))
         .child(
             text(title)
                 .font(type_scale::control())
