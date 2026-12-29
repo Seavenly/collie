@@ -5,10 +5,10 @@ description: Preview, launch and follow a Collie workflow on this host.
 
 # Collie workflows
 
-Flock bundles three native skills. For a native PR review read
-`collie-hq workflow flock-review`. For an implementation task read
-`collie-hq workflow flock-feature`. For a Jira epic read
-`collie-hq workflow flock-epic`. These commands print the installed
+Trails bundles three native skills. For a native PR review read
+`collie-hq workflow trail-review`. For an implementation task read
+`collie-hq workflow trail-feature`. For a Jira epic read
+`collie-hq workflow trail-epic`. These commands print the installed
 instructions. A custom script cannot invoke writable controllers.
 
 Read `collie-hq workflow list` for the host's current revision, profiles,

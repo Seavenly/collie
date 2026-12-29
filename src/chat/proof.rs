@@ -1376,19 +1376,19 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, "flow-close")?;
     for (line, key, name) in [
         (
-            "/flock-review demo/engine#7 --focus 'API behavior'",
+            "/trail-review demo/engine#7 --focus 'API behavior'",
             "flow-target",
             "review",
         ),
         (
-            "/flock-feature 'Preserve selection' --gated",
+            "/trail-feature 'Preserve selection' --gated",
             "flock-field-goal",
             "feature",
         ),
-        ("/flock-epic DEMO-10 --dry-run", "flock-field-epic", "epic"),
+        ("/trail-epic DEMO-10 --dry-run", "flock-field-epic", "epic"),
     ] {
         tap(rt, "compact-terminal-input")?;
-        let prefix = format!("/flock-{name}");
+        let prefix = format!("/trail-{name}");
         rt.ime(rune::Ime::Commit(prefix.into()));
         for _ in 0..3 {
             step(rt);
@@ -1411,11 +1411,11 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         ensure!(rt.state.compact_drafts[&target].text.is_empty());
         ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
         ensure!(rt.find(key).is_some(), "Missing {name} form field");
-        screenshot(rt, &dir.join(format!("flock-{name}.png")))?;
+        screenshot(rt, &dir.join(format!("trail-{name}.png")))?;
         tap(rt, "flow-close")?;
     }
     tap(rt, "compact-terminal-input")?;
-    let invalid = "/flock-feature --story";
+    let invalid = "/trail-feature --story";
     rt.ime(rune::Ime::Commit(invalid.into()));
     step(rt);
     tap(rt, "compact-terminal-send")?;
@@ -1441,7 +1441,7 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(rt.state.compact_drafts[&target].text == "Inspect this image");
     step(rt);
     screenshot(rt, &dir.join("picked-together.png"))?;
-    let with_files = "/flock-feature Inspect this image";
+    let with_files = "/trail-feature Inspect this image";
     rt.update(|s, _| *s.compact_drafts.get_mut(&target).unwrap() = rune::TextEdit::new(with_files));
     step(rt);
     tap(rt, "compact-terminal-send")?;
@@ -1530,6 +1530,22 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     tap(rt, &format!("sent-image/{offset}/{index}/0"))?;
     wait(rt, crate::rex_ui::file_loaded).context("Open restored image")?;
     tap(rt, "rex-close")?;
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("/trails".into()));
+    for _ in 0..3 { step(rt); }
+    if provider == "codex" {
+        tap(rt, "completion-0")?;
+    } else {
+        tap(rt, "compact-terminal-send")?;
+    }
+    wait(rt, |s| s.trails.open).context("Open Trails from Chat")?;
+    ensure!(rt.find("trails-root").is_some());
+    ensure!(rt.state.compact_drafts[&target].text.is_empty());
+    ensure!(rt.state.chat.as_ref().is_none_or(|c| c.outbox.is_empty()));
+    rt.update(|s, tx| s.hide_trails(tx));
+    wait(rt, |s| !s.trails.open && s.chat.is_some()).context("Return from Trails to Chat")?;
+    ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
+    ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
     println!(

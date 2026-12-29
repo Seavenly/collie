@@ -40,7 +40,7 @@ servers or providers in New Agent, the underline should stay level and centered
 under the moving fill. The dialog should stay in place even if only one host
 has existing spaces. With Reduce Motion enabled the selection lands immediately.
 
-## Command Spaces
+## Flock spaces
 
 With Rex on PATH, run both checks against a local build. Each uses disposable
 Rex state. The first captures the sidebar and Sessions drawer under
@@ -852,7 +852,16 @@ It drives visible window coordinates through Rune's touch mapping at
 start at 110%, reset to 100%, and check scrolling and selection near the
 bottom edge. The proof uses the runtime without a physical touch panel.
 
-## Flock and built-in workflows
+## Trails and built-in workflows
+
+In both Claude Code and Codex Chat, verify that `/trails` opens the
+workspace on the task host and `/collie-workflows` opens the catalog.
+Choose each `/trail-*` suggestion and submit each typed command. Inspect
+`trail-review.png`, `trail-feature.png` and `trail-epic.png` under each
+provider's Chat artifacts. The correct local form should open without
+sending a message. Confirm malformed drafts and attachments stay intact,
+personal commands stay available, and retired `/flock` and `/flock-*`
+names have no local handlers or bundled skills.
 
 Build server and client sequentially using the repository toolchains.
 Run the following from the repository root on a development host with the
@@ -868,7 +877,7 @@ client=target/debug/collie
 cases="$HOME/.cache/collie-build/wf-cases.json"
 "$server" skill | diff -u skills/collie/SKILL.md -
 "$server" workflow skill | diff -u skills/workflow/SKILL.md -
-for skill in flock-review flock-feature flock-epic; do
+for skill in trail-review trail-feature trail-epic; do
   "$server" workflow "$skill" | diff -u "skills/$skill/SKILL.md" -
 done
 collie-build-safe python3 scripts/test-flock-review.py "$server" artifacts/flock/report
@@ -882,6 +891,24 @@ collie-build-safe env COLLIE_DEMO=1 COLLIE_WORKFLOW_PROOF="$cases" HOME="$(mktem
 collie-build-safe python3 scripts/test-review.py "$client"
 collie-build-safe python3 scripts/test-hq-sessions.py "$client"
 ```
+
+Inspect `artifacts/flock/trails-{256,390,1100}.png`, the corresponding
+`trails-epic-*` and `trails-review-*` captures, and the 256-point drawer.
+Verify all five destinations remain reachable, the active step is visible,
+long revisions stay inside Details and the decision action remains available
+while inspecting older work. Check the linear view and evidence for a
+reviewer and a plan. Follow an Epic child and return to the same story.
+Check `trails-parallel.png` and `trails-map.png` for six distinct review
+paths, the following two-worker batch and the selected reviewer. Collapse
+and reopen Details, and resize it across the map-to-list threshold.
+Verify that a selected attempt stays still while another finishes. Closing
+the workspace must leave the run active.
+
+Repeat the connected proof with the previous server binary and this client
+to exercise snapshot fallback. Then pair the previous client with this
+server. Use a separate cases file for each pair. A current client reports
+`legacy-trail.png` on the previous server and `connected-trail.png` on a
+current host. Neither path should create a second run.
 
 The Chat fixture opens the command under each provider. On a dynamic host
 it submits a draft from each tracked CLI and changes profiles in the client.
@@ -935,7 +962,7 @@ head, and confirm missing CI or evidence prevents a complete verdict.
 Never use a private diff to test an unapproved provider. See
 [the implementation record](docs/workflows-goal.md) for remaining checks.
 
-### Flock approval retention
+### Trails approval retention
 
 Keep a private disposable directory through the entire check. Run the
 first two commands now. The process exits between steps. Reuse the

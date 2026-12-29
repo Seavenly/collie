@@ -197,6 +197,27 @@ pub(crate) fn live_proof(
         }
         screenshot(rt, &dir.join(format!("connected-{width}.png")))?;
     }
+    tap(rt, "flow-trail")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == id && !t.nodes.is_empty())
+    })?;
+    let worker = rt.state.hq_worker.as_ref().unwrap();
+    let rich = worker.supports_trails(worker.primary_server());
+    ensure!(
+        rt.state.trails.trace.as_ref().unwrap().legacy != rich,
+        "Expected host-appropriate history"
+    );
+    screenshot(
+        rt,
+        &dir.join(if rich {
+            "connected-trail.png"
+        } else {
+            "legacy-trail.png"
+        }),
+    )?;
     Ok(())
 }
 
@@ -313,6 +334,251 @@ pub(crate) fn author_proof(
     Ok(())
 }
 
+// Enter through a real cross-workspace link and return to the exact same
+// run through its action surface. Cover both narrow pane navigation and
+// desktop tab reachability without seeding a second, synthetic timeline.
+fn trace_proof(
+    rt: &mut rune::Runtime<State>,
+    dir: &std::path::Path,
+    kind: &str,
+    id: &str,
+) -> anyhow::Result<()> {
+    use crate::proof::{android_back, screenshot, step, tap, visible_controls, wait};
+    use anyhow::{Context, ensure};
+
+    wait(rt, |s| {
+        s.trails.open
+            && s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|trace| trace.run.id == id && !trace.nodes.is_empty())
+    })
+    .with_context(|| format!("Missing {kind} execution for {id}"))?;
+    let trace = rt.state.trails.trace.as_ref().unwrap();
+    ensure!(
+        !trace.legacy && trace.run.kind == kind,
+        "Unexpected execution for {id}"
+    );
+    if kind != "review" {
+        ensure!(trace.run.state == "waiting", "Expected a gated {kind}");
+    }
+
+    let active = format!("trail-node-{}", trace.focus().unwrap().key);
+    let tabs = [
+        "workspace-command",
+        "show-trails",
+        "show-today",
+        "show-review",
+        "show-epic",
+    ];
+    let name = if kind == "feature" {
+        "trails".to_owned()
+    } else {
+        format!("trails-{kind}")
+    };
+    for width in [390, 256, 1100] {
+        rt.set_viewport((width as f32, 780.), 1.);
+        for _ in 0..16 {
+            step(rt);
+        }
+        if width < 720 {
+            visible_controls(rt, &["trail-runs", "trail-execution", "trail-details"])?;
+            tap(rt, "trail-execution")?;
+        } else {
+            visible_controls(rt, &tabs)?;
+        }
+        visible_controls(rt, &["trail-actions", &active])?;
+        screenshot(rt, &dir.join(format!("{name}-{width}.png")))?;
+        if kind == "feature" && width == 256 {
+            tap(rt, "mobile-sessions")?;
+            for _ in 0..16 {
+                step(rt);
+            }
+            visible_controls(rt, &tabs)?;
+            screenshot(rt, &dir.join("trails-drawer-256.png"))?;
+            android_back(rt);
+            ensure!(rt.state.compact_drawer.is_none() && rt.state.trails.open);
+            tap(rt, "trail-details")?;
+            android_back(rt);
+            ensure!(
+                rt.state.trails.open,
+                "Back from the inspector must stay in Trails"
+            );
+            visible_controls(rt, &["trail-actions"])?;
+            rt.set_viewport((664., 800.), 1.);
+            rt.set_display_features([rune::DisplayFeature::hinge(
+                [320., 0., 24., 800.],
+                rune::DisplayFeatureOrientation::Vertical,
+                rune::DisplayFeatureState::Flat,
+            )]);
+            for _ in 0..12 {
+                step(rt);
+            }
+            tap(rt, "trail-runs")?;
+            tap(rt, "trails-query")?;
+            rt.set_keyboard_inset(340.);
+            for _ in 0..12 {
+                step(rt);
+            }
+            let query = rt
+                .presented("trails-query")
+                .context("Missing folded search")?
+                .0;
+            ensure!(
+                query[0] + query[2] <= 320.5
+                    && query[1] + query[3] <= 460.5
+                    && crate::proof::focused(rt, "trails-query"),
+                "Folded search crossed hinge or lost focus {query:?}"
+            );
+            visible_controls(
+                rt,
+                &[
+                    "trail-runs",
+                    "trail-execution",
+                    "trail-details",
+                    "trail-new",
+                    "trails-query",
+                ],
+            )?;
+            screenshot(rt, &dir.join("trails-folded-search.png"))?;
+            rt.set_keyboard_inset(0.);
+            rt.set_display_features([]);
+            step(rt);
+            tap(rt, "trail-execution")?;
+        }
+    }
+    if kind == "feature" {
+        let selected = rt.state.snapshot.selected.clone();
+        rt.key(crate::proof::app_chord('b'));
+        step(rt);
+        ensure!(
+            !rt.state.trails.open,
+            "The Flock shortcut must leave Trails"
+        );
+        rt.key(crate::proof::app_chord('j'));
+        step(rt);
+        ensure!(
+            rt.state.trails.open
+                && rt.state.snapshot.selected == selected
+                && rt
+                    .state
+                    .trails
+                    .trace
+                    .as_ref()
+                    .is_some_and(|t| t.run.id == id),
+            "Returning to Trails should retain the selected run and terminal"
+        );
+    }
+    let step_key = rt
+        .state
+        .trails
+        .trace
+        .as_ref()
+        .and_then(|trace| {
+            trace.nodes.iter().find(|n| match kind {
+                "epic" => !n.child.is_empty(),
+                "feature" => n.kind == "decision" && n.evidence,
+                _ => n.role == "reviewer" && n.evidence,
+            })
+        })
+        .with_context(|| format!("Missing inspectable {kind} step"))?
+        .key
+        .clone();
+    let key = format!("trail-node-{step_key}");
+    rt.update(|_, tx| tx.scroll_center_in_instant("trail-graph", key.clone()));
+    for _ in 0..8 {
+        step(rt);
+    }
+    tap(rt, &key)?;
+    if kind == "review" {
+        rt.set_viewport((1440., 900.), 1.);
+        for _ in 0..12 {
+            step(rt);
+        }
+        tap(rt, "trail-toggle-runs")?;
+        for _ in 0..12 {
+            step(rt);
+        }
+        visible_controls(rt, &[&key, "trail-resize", "trail-toggle-details"])?;
+        rt.update(|_, tx| tx.focus("trail-graph", true));
+        step(rt);
+        rt.key(rune::Key::Down.into());
+        step(rt);
+        ensure!(
+            crate::trails_ui::resume(&rt.state)["location"]["node"] != step_key,
+            "Review map did not move to the next worker"
+        );
+        rt.key(rune::Key::Up.into());
+        step(rt);
+        ensure!(
+            crate::trails_ui::resume(&rt.state)["location"]["node"] == step_key,
+            "Review map lost the selected worker"
+        );
+        screenshot(rt, &dir.join("trails-parallel.png"))?;
+        tap(rt, "trail-toggle-details")?;
+        for _ in 0..12 {
+            step(rt);
+        }
+        visible_controls(rt, &[&key])?;
+        screenshot(rt, &dir.join("trails-map.png"))?;
+        tap(rt, "trail-toggle-details")?;
+        tap(rt, "trail-toggle-runs")?;
+        rt.set_viewport((1100., 780.), 1.);
+        for _ in 0..12 {
+            step(rt);
+        }
+    }
+    if kind == "epic" {
+        rt.update(|_, tx| tx.scroll_into_view_in("trail-inspector", "trail-child"));
+        for _ in 0..16 {
+            step(rt);
+        }
+        tap(rt, "trail-child")?;
+        wait(rt, |s| {
+            s.trails.trace.as_ref().is_some_and(|t| t.run.parent == id)
+        })?;
+        screenshot(rt, &dir.join("trails-child.png"))?;
+        tap(rt, "trail-up")?;
+        wait(rt, |s| {
+            s.trails.trace.as_ref().is_some_and(|t| t.run.id == id)
+        })?;
+        ensure!(
+            rt.find("trail-child").is_some(),
+            "Back lost the parent story"
+        );
+    } else {
+        rt.update(|_, tx| tx.scroll_into_view_in("trail-inspector", "trail-evidence"));
+        for _ in 0..16 {
+            step(rt);
+        }
+        tap(rt, "trail-evidence")?;
+        wait(rt, |s| s.trails.has_evidence())?;
+        tap(rt, "trail-linear")?;
+        for _ in 0..8 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join(format!("trails-{kind}-evidence.png")))?;
+        tap(rt, "trail-linear")?;
+        tap(rt, "trail-live")?;
+    }
+    tap(rt, "trail-actions")?;
+    wait(rt, |s| {
+        s.workflows.as_ref().is_some_and(|d| {
+            d.error.is_some()
+                || d.pending.is_none()
+                    && d.open_id.is_none()
+                    && (d.detail["id"] == id || d.native.data["id"] == id)
+        })
+    })?;
+    let d = rt.state.workflows.as_ref().unwrap();
+    ensure!(
+        d.error.is_none(),
+        "Opening actions for {id} failed: {:?}",
+        d.error
+    );
+    Ok(())
+}
+
 pub(crate) fn flock_proof(
     rt: &mut rune::Runtime<State>,
     dir: &std::path::Path,
@@ -325,7 +591,7 @@ pub(crate) fn flock_proof(
         for _ in 0..16 {
             step(rt)
         }
-        eprintln!("Flock proof · {key}");
+        eprintln!("Trails proof · {key}");
         crate::proof::tap(rt, key)
     };
     use anyhow::{Context, ensure};
@@ -340,7 +606,7 @@ pub(crate) fn flock_proof(
             .as_ref()
             .is_some_and(|w| w.supports_flock(w.primary_server()))
     })
-    .context("Task host did not advertise Flock")?;
+    .context("Task host did not advertise native workflows")?;
     rt.update(open);
     let ready = |s: &State| {
         s.workflows
@@ -374,7 +640,7 @@ pub(crate) fn flock_proof(
         let d = rt.state.workflows.as_ref().unwrap();
         ensure!(
             d.error.is_none() && d.native.data["state"] != "failed",
-            "Flock {state} failed {:?} {}",
+            "Trails {state} failed {:?} {}",
             d.error,
             d.native.data["error"]
         );
@@ -394,6 +660,7 @@ pub(crate) fn flock_proof(
         tap(rt, "flock-wave-start")?;
         response(rt, "waiting")?;
         capture(rt, "wave-result")?;
+        let wave_id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
         tap(rt, "flock-child-DEMO-11")?;
         response(rt, "complete")?;
         capture(rt, "wave-child")?;
@@ -412,12 +679,13 @@ pub(crate) fn flock_proof(
         }
         screenshot(rt, &dir.join("epic-workspace.png"))?;
         crate::proof::tap(rt, "epic-flock")?;
+        trace_proof(rt, dir, "epic", value(&wave_id))?;
         response(rt, "waiting")?;
         ensure!(rt.state.workflows.as_ref().unwrap().native.data["epic"] == "DEMO-10");
         let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
         tap(rt, "flow-close")?;
         let request =
-            collie::hq::flock::parse("/flock-epic demo-10 --finish", "/another-checkout")?;
+            collie::hq::flock::parse("/trail-epic demo-10 --finish", "/another-checkout")?;
         rt.update(move |s, tx| launch(s, tx, "task", "/another-checkout", request));
         response(rt, "waiting")?;
         ensure!(rt.state.workflows.as_ref().unwrap().native.data["id"] == id);
@@ -456,6 +724,9 @@ pub(crate) fn flock_proof(
             })
         })?;
         capture(rt, "review-result")?;
+        let id = rt.state.workflows.as_ref().unwrap().detail["id"].clone();
+        tap(rt, "flow-trail")?;
+        trace_proof(rt, dir, "review", value(&id))?;
         tap(rt, "flock-report")?;
         wait(rt, ready)?;
         capture(rt, "findings")?;
@@ -476,7 +747,7 @@ pub(crate) fn flock_proof(
         return capture(rt, "posted");
     }
     tap(rt, "flow-close")?;
-    let help = collie::hq::flock::parse("/flock help", "")?;
+    let help = collie::hq::flock::parse("/trails help", "")?;
     rt.update(move |s, tx| launch(s, tx, "task", "", help));
     wait(rt, ready)?;
     capture(rt, "help-review")?;
@@ -572,6 +843,9 @@ pub(crate) fn flock_proof(
     tap(rt, "flock-approve")?;
     response(rt, "waiting")?;
     capture(rt, "plan")?;
+    let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
+    tap(rt, "flow-trail")?;
+    trace_proof(rt, dir, "feature", value(&id))?;
     tap(rt, "flock-approve")?;
     response(rt, "complete")?;
     capture(rt, "result")?;

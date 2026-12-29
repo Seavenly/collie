@@ -1,4 +1,4 @@
-"""Exercise Flock Feature via authenticated HTTP, real Git and disposable adapters."""
+"""Exercise Trails Feature via authenticated HTTP, real Git and disposable adapters."""
 import json
 from pathlib import Path
 import shutil
@@ -133,7 +133,7 @@ def start():
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE name='feature_runs'").fetchone():
                     return
         time.sleep(.025)
-    raise TimeoutError("Flock startup")
+    raise TimeoutError("Trails startup")
 
 
 def api(action, **data):

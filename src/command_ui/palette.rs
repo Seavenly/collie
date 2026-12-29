@@ -282,7 +282,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     use pane_sizes::Pane;
 
     let terminal_commands = visit.matches_view(s);
-    let shell = !s.review.open && !s.epic.open && !s.show_notifications;
+    let shell = !s.review.open && !s.trails.open && !s.epic.open && !s.show_notifications;
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let mut commands = vec![command(
         "find",
@@ -293,8 +293,8 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     if s.hq_worker.as_ref().is_some_and(|w| w.supports_workflows(w.primary_server())) {
         commands.push(command(
             "workflows",
-            if s.hq_worker.as_ref().is_some_and(|w|w.supports_flock(w.primary_server())){"Flock"}else{"Workflows"},
-            "workflows review run profiles Claude Codex feature epic",
+            "New trail",
+            "flock workflows review run profiles Claude Codex feature epic",
             crate::workflows_ui::open,
         ));
     }
@@ -315,7 +315,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "chat default view preferences", |s, _| {
             super::CommandView::set_chat_default(s, !s.command.chat_default());
         }));
-    if terminal_commands && !s.today.open && !s.review.open && !s.epic.open
+    if terminal_commands && !s.trails.open && !s.today.open && !s.review.open && !s.epic.open
         && !s.show_notifications && visit.terminal.is_some()
     {
         if crate::chat::available(s) {
@@ -455,9 +455,17 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     if !shell || s.today.open {
         commands.push(command(
             "command",
-            "Open Command",
-            "workspace terminal shell",
+            "Open Flock",
+            "command workspace terminal shell",
             navigation::command,
+        ));
+    }
+    if !s.trails.open && crate::trails_ui::available(s) {
+        commands.push(command(
+            "trails",
+            "Open Trails",
+            "workspace flock workflows runs history",
+            State::show_trails,
         ));
     }
     if !s.today.open && s.today.worker.is_some() {
@@ -477,7 +485,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             "Open Review",
             "workspace pr pull request",
             |s, tx| {
-                let shell = !s.epic.open && !s.show_notifications;
+                let shell = !s.trails.open && !s.epic.open && !s.show_notifications;
                 s.set_notification_center_open(false);
                 if shell {
                     navigation::open_related_review(s, tx);
@@ -494,7 +502,9 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             "workspace stories graph",
             |s, tx| {
                 s.set_notification_center_open(false);
-                let target = if s.review.open {
+                let target = if s.trails.open {
+                    None
+                } else if s.review.open {
                     s.review_agent_route().map(|route| route.target.clone())
                 } else {
                     s.snapshot.selected.clone()

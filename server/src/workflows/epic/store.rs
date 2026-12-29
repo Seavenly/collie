@@ -1,6 +1,7 @@
 //! One authoritative record per native epic. Holds a lease only during
 //! transitions, never during a wait for the user.
 use super::*;
+use crate::workflows::trails;
 use std::io::Write;
 
 pub(super) fn initialize(root: &Path) -> Result<()> {
@@ -138,6 +139,7 @@ pub(super) fn insert(root: &Path, receipt: &str, run: &mut V) -> Result<()> {
         ],
     )
     .context("An epic with that key is already active. Reopen it.")?;
+    trails::record(&tx, run, trails::Change::Start)?;
     flock::admitted(&tx, receipt)?;
     tx.commit()?;
     publish(root, run);
@@ -148,9 +150,13 @@ pub(super) fn save(root: &Path, run: &mut V) -> Result<()> {
     let rev = run["revision"].as_u64().context("Missing revision")?;
     run["revision"] = (rev + 1).into();
     run["updated"] = now().into();
-    let changed=db(root)?.execute("UPDATE flock_epics SET state=?,updated=?,revision=revision+1,body=? WHERE id=? AND revision=?",
+    let mut c = db(root)?;
+    let tx = c.transaction()?;
+    let changed=tx.execute("UPDATE flock_epics SET state=?,updated=?,revision=revision+1,body=? WHERE id=? AND revision=?",
         params![run["state"].as_str(),now(),run.to_string(),run["id"].as_str(),rev])?;
     ensure!(changed == 1, "Epic revision changed");
+    trails::record(&tx, run, trails::Change::Save)?;
+    tx.commit()?;
     publish(root, run);
     Ok(())
 }
@@ -174,7 +180,7 @@ fn atomic(path: &Path, data: &[u8]) -> Result<()> {
 // projection cause an already committed operation to run again.
 fn publish(root: &Path, run: &V) {
     if let Err(e) = project(root, run) {
-        eprintln!("Flock epic workspace projection failed: {e:#}");
+        eprintln!("Trails epic workspace projection failed: {e:#}");
     }
 }
 

@@ -50,7 +50,7 @@ pub(super) fn pending_for(s: &State, target: &collie::backend::Target) -> bool {
 
 pub(crate) fn uploading_here(s: &State) -> bool {
     !s.today.open
-        && !s.epic.open
+        && !s.trails.open && !s.epic.open
         && !s.show_notifications
         && !s.connection_details.open
         && s.clipboard_image

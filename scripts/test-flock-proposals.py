@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
     git("init", "-b", "main")
     git("config", "user.name", "Trial")
     git("config", "user.email", "trial@example.invalid")
-    (repo / "README").write_text("Flock trial\n")
+    (repo / "README").write_text("Trails trial\n")
     git("add", ".")
     git("commit", "-m", "Initial")
     git("init", "--bare", "-b", "main", str(home / "remote"))
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
                              capture_output=True, timeout=20)
         assert (run.returncode != 0) == deny, (run.stdout, run.stderr)
         return run.stderr if deny else run.stdout
-    for name in ("collie", "workflow", "flock-feature", "flock-review", "flock-epic"):
+    for name in ("collie", "workflow", "trail-feature", "trail-review", "trail-epic"):
         cmd = ["skill"] if name == "collie" else ["workflow", "skill" if name == "workflow" else name]
         assert cli(*cmd) == Path("skills", name, "SKILL.md").read_text()
     process = subprocess.Popen([server, "serve", "--port", "0"], cwd=repo, env=env,
@@ -58,6 +58,8 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
                         {"Authorization": "Bearer " + (state / "token").read_text().strip()})
             with urllib.request.urlopen(request, timeout=10) as response:
                 return json.load(response)
+        for kind in ("review", "feature", "epic"):
+            cli("workflow", "flock-" + kind, deny=True)
         hook = dict(hook_event_name="SessionStart", source="startup", cwd=str(repo), session_id=str(uuid.uuid4()))
         cli("codex-hook", data=hook)
         route = dict(provider="codex", model="fixture", effort="high")
@@ -74,13 +76,13 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
             entry = api("flock_plan", id=proposal)
             assert entry["invitation"] == proposal and entry["owner"] and response["run"] == entry["id"]
             assert any(row["id"] == proposal for row in api("list")["proposals"])
-            assert "Approve Flock" in cli("workflow", name + "_start", "-", data=entry, deny=True)
-            assert "Approve Flock" in cli("workflow", "flock_dismiss", "-", data=dict(id=proposal), deny=True)
+            assert "Approve Trails" in cli("workflow", name + "_start", "-", data=entry, deny=True)
+            assert "Approve Trails" in cli("workflow", "flock_dismiss", "-", data=dict(id=proposal), deny=True)
             assert not api("flock_dismiss", id=proposal)["proposals"]
             assert "error" in api("flock_plan", id=proposal)
             assert "error" in api(name + "_start", receipt=entry["receipt"], key=str(uuid.uuid4()))
             assert not api(name + "_list")["runs"]
-        assert "Approve Flock" in cli("workflow", "review_post", "-", data={}, deny=True)
+        assert "Approve Trails" in cli("workflow", "review_post", "-", data={}, deny=True)
         assert not (home / "calls").exists()
         print("PASS embedded skills, owner-bound proposals, dismissal revokes both receipts and CLI cannot approve")
         def configure(name, provider, **extra):

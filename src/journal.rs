@@ -27,6 +27,7 @@ const WAIT_SAMPLE: Duration = Duration::from_secs(1);
 #[serde(rename_all = "lowercase")]
 enum Layout {
     Command,
+    Trails,
     Today,
     Review,
     Epic,
@@ -406,6 +407,8 @@ fn current_layout(s: &State) -> Layout {
         Layout::Review
     } else if s.today.open {
         Layout::Today
+    } else if s.trails.open {
+        Layout::Trails
     } else if s.epic.open {
         Layout::Epic
     } else {

@@ -56,7 +56,7 @@ Send this shape as JSON on standard input to
   "suggestions": [{
     "id": "keep-review-reading-position",
     "what": "Keep the selected patch line visible while opening controls",
-    "evidence": "Three short Review to Command to Review trips and one reproduced scroll jump",
+    "evidence": "Three short Review to Flock to Review trips and one reproduced scroll jump",
     "cost": "small",
     "choice": "build"
   }]

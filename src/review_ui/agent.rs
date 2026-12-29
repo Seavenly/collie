@@ -320,15 +320,15 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
         );
         let compact_command = narrow_header
             || (s.review.agent_header_width == HeaderWidth::Full && handoff.is_some());
-        let caption = if compact_command { "↗" } else { "Command" };
+        let caption = if compact_command { "↗" } else { "Flock" };
         let open = chrome_button("review-open-agent", caption, false, move |s, tx| {
             s.hide_review(tx);
             s.open_terminal(&target, tx);
         })
         .press_on_return()
         .h(action_height)
-        .label("Open linked agent in Command")
-        .help("Open this agent in Command");
+        .label("Open linked agent in Flock")
+        .help("Open this agent in Flock");
         let open = if compact_command {
             open.w(crate::ui::controls::target_size(touch_entry, 25.0)).px(0.0)
         } else {

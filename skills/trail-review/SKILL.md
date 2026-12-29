@@ -1,6 +1,6 @@
 ---
-name: flock-review
-description: Propose a Collie Flock pull request review on the current task host.
+name: trail-review
+description: Propose a Collie Trails pull request review on the current task host.
 ---
 
 Use `collie-hq workflow list` to check the execution profile and project

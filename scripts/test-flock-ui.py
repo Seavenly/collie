@@ -1,14 +1,28 @@
-"""Drive Flock in the desktop client against an isolated Git repository and real HQ."""
+"""Drive Trails in the desktop client against an isolated Git repository and real HQ."""
 import json
 import os
 from pathlib import Path
 import runpy
 import shutil
+import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+
+def wait_for_schema(state):
+    # The server creates the database before committing the Trails migration.
+    db = state / "workflows.sqlite3"
+    for _ in range(100):
+        if db.exists():
+            with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as connection:
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trail_runs'").fetchone():
+                    return
+        time.sleep(.05)
+    raise TimeoutError("Workflow schema was not ready")
+
 
 server, client, artifacts = (Path(arg).resolve() for arg in sys.argv[1:4])
 adapters = runpy.run_path(str(Path(__file__).with_name("test-flock-feature.py")))["ADAPTER"]
@@ -38,10 +52,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
     process = subprocess.Popen([server, "serve", "--port", "0"], stdout=-1, text=True, env=env)
     try:
         url = "http://" + process.stdout.readline().split()[-1]
-        for _ in range(100):
-            if (state / "workflows.sqlite3").exists():
-                break
-            time.sleep(.05)
+        wait_for_schema(state)
         def api(action, **kwargs):
             req = urllib.request.Request(url + "/v1/workflows", data=json.dumps(dict(action=action, **kwargs)).encode(),
                                          headers={"Authorization": "Bearer " + (state / "token").read_text().strip()})
@@ -102,10 +113,7 @@ with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
     process = subprocess.Popen([server, "serve", "--port", "0"], cwd=root, stdout=-1, text=True, env=env)
     try:
         url = "http://" + process.stdout.readline().split()[-1]
-        for _ in range(100):
-            if (state / "workflows.sqlite3").exists():
-                break
-            time.sleep(.05)
+        wait_for_schema(state)
         roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
                  for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
         api("configure", name="Work", project="demo/engine", profile=dict(roles=roles, allowed=["claude", "codex"], calls=12, seconds=90, parallel=4))

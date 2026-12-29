@@ -44,6 +44,7 @@ const COMMAND_REFRESH: Duration = Duration::from_secs(60);
 const FEEDBACK_TIME: Duration = Duration::from_secs(4);
 
 enum Origin {
+    Trails,
     Command(Option<Target>),
     Today,
     Review(Option<Box<TodayReviewVisit>>),
@@ -232,7 +233,10 @@ impl State {
             return;
         }
         self.hide_report();
-        self.epic.origin = if self.review.open {
+        self.epic.origin = if self.trails.open {
+            self.trails.open = false;
+            Origin::Trails
+        } else if self.review.open {
             let visit = self.take_today_review_visit().map(Box::new);
             self.hide_review(tx);
             Origin::Review(visit)
@@ -290,6 +294,7 @@ impl State {
                     tx.focus("show-epic", false);
                 }
             }
+            Origin::Trails => self.restore_trails(tx),
             Origin::Today => self.show_today(tx),
             Origin::Review(Some(visit)) => self.resume_today_review_visit(*visit, tx),
             Origin::Review(None) => self.show_review(tx),
@@ -1090,7 +1095,7 @@ fn graph_driver(s: &State, model: &Model, compact: bool, touch: bool) -> Option<
         .max_w(if compact { 152.0 } else { 220.0 })
         .min_w(0.0)
         .label(format!("Open {provider} driver {}", agent.title))
-        .help(format!("Open {} in Command (A)", agent.title)),
+        .help(format!("Open {} in Flock (A)", agent.title)),
     )
 }
 
@@ -1282,9 +1287,9 @@ fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: boo
                     let host=s.epic.worker.as_ref()?.server().to_owned();
                     if !s.hq_worker.as_ref()?.supports_flock(&host){return None;}
                     let run=run.clone();
-                    Some(controls::icon_button("epic-flock","Open in Flock",ActionIcon::Layers,touch,move |s,tx|{
-                        crate::workflows_ui::open_epic(s,tx,&host,&run);
-                    }).help("Open this run in Flock"))
+                    Some(controls::icon_button("epic-flock","Open in Trails",ActionIcon::Layers,touch,move |s,tx|{
+                        crate::trails_ui::open(s,tx,&host,Some(&run));
+                    }).help("Open this run in Trails"))
                 }))
                 .children(graph_feedback(s, model, compact))
                 .children(graph_driver(s, model, compact, touch)),
@@ -1405,7 +1410,7 @@ fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El 
         let explanation = if let Some(error) = error {
             Feedback::Error.row(error)
         } else if s.epic.index.is_some() && s.epic.entries().is_empty() {
-            Feedback::Empty.row("Epic looks for recent Flock and epic-flow runs on this host.")
+            Feedback::Empty.row("Epic looks for recent Trails and epic-flow runs on this host.")
         } else if s.epic.worker.is_none() {
             crate::connection_ui::hq_unavailable("epic-graph-servers", "Connect to Collie Server to view the epic graph.")
                 .key("epic-graph-offline")

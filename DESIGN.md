@@ -256,7 +256,7 @@ an accessible dated list that can position the cursor. Keep secondary
 counters and live-only personal details in disclosures. Distinguish stale
 samples from live values without a persistent new workspace status bar.
 
-## Command and terminals
+## Flock and terminals
 
 On wide layouts, keep shells in the sidebar and omit the top tab strip even when Terminals is expanded. Compact layouts may show tabs for a focused shell when space allows. Show the current task and status together in the terminal header. Preserve the active tab, shell ordering, and selection through resizing.
 
@@ -265,7 +265,7 @@ key controls, editing mode and draft. On wide touch displays, label the
 Details toggle and keep Usage in the panel header. Fit the foreground
 terminal to its pane even before the user starts typing.
 
-On folded Android Command, use one bar. Lead with Sessions and the current
+On folded Android Flock, use one bar. Lead with Sessions and the current
 task or shell title. Tapping the title opens Finder. Keep the sidebar status mark
 beside the session name in both Chat and Terminal, even while reading
 history. Include the sidebar’s wait, watch, question and queued restart indicators when present. Keep
@@ -282,13 +282,13 @@ another client owns the grid, show its size and explain that Resize here
 changes the shared terminal for all clients. Keep Resize here in terminal
 actions when Report occupies that slot.
 
-Keep Command, Today, Review and Epic in the full desktop toolbar, even
+Keep Flock, Trails, Today, Review and Epic in the full desktop toolbar, even
 when side panels are hidden. When the layout switches to drawers, group
 the tabs with the left drawer title on the same chrome background. Use
 the available width for padding on both sides of each tab. Put the
 divider below the tabs to separate navigation from the space filter and
-other workspace controls. Hide the strip when Command is the only
-workspace. Keep pane navigation local to each workspace.
+other workspace controls. Hide the strip when Flock is the only
+workspace. Show Trails on hosts with workflow support. Wrap destinations in the narrow drawer so each remains reachable. Keep pane navigation local to each workspace.
 
 Clear the old workspace tab underline immediately and fade in the new one over 120 ms. Keep focus, hit targets and terminal rows still. On Android, respect the animator setting at startup and on resume.
 
@@ -301,7 +301,7 @@ while a drawer is open. A separating hinge keeps the active workspace in
 one contiguous display area.
 The hinge, cutout, and software keyboard keep their window positions as the
 interface scales. Keep a full terminal line above the composer on a short
-screen. In the narrowest Command header, put the connection control in Details
+screen. In the narrowest Flock header, put the connection control in Details
 and keep Sessions, Finder, and notifications reachable. Let the workspace tabs
 use their full labels before adding their counts. Today counts what is left
 to triage and Review counts the teammates' pull requests waiting for review,
@@ -343,7 +343,7 @@ Tapping the dimmed area also closes the drawer.
 Android Back closes an open menu or filter first. It then closes the drawer and restores its launcher, or returns from the Review queue to Command.
 
 Right previews an agent from Sessions while keeping the row focused and its reply unread. Return enters the terminal and closes the drawer.
-In Command and Sessions, put the space filter above Agents and the folded
+In Flock and Sessions, put the space filter above Agents and the folded
 Terminals section below it. Use matching disclosures and remember each
 section independently. Keep the space tree for shell-only workspaces.
 A space owns a whole Rex tab, including all its panes. Show that scope when
@@ -425,7 +425,7 @@ On touch layouts, keep tuicr’s navigation keys visible while its composer is o
 
 Follow the program's VT cursor settings. Blink only the focused live cursor in the active window. Keep the caret's IME position available during the hidden phase and leave passive terminal previews steady.
 
-In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Arrow keys browse visible files even when the field is empty. Return opens the selected change, and Back restores the search and selected file. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
+In a compact Flock inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Arrow keys browse visible files even when the field is empty. Return opens the selected change, and Back restores the search and selected file. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
 
 Place a parked task's countdown beside its name in Activity. Keep the exact deadline in help and the accessible description. Give the current task's note more room while keeping its countdown in the same place. Use a quiet chevron and count to disclose the parked group.
 
@@ -470,9 +470,9 @@ downloading an installer, archive or other file that cannot be previewed.
 Use the system save picker and show transfer progress. Never launch the
 saved file automatically.
 
-### Chat in Command
+### Chat in Flock
 
-Keep the task title, live status and terminal actions in the Command header.
+Keep the task title, live status and terminal actions in the Flock header.
 The speech bubble and terminal glyph exchange places in the same control.
 Keep the return path visible even on the narrowest cover screen. A report or
 resize action may take the shortcut slot before Chat opens. Keep the menu
@@ -560,6 +560,32 @@ complete request and the Terminal escape route together. Show a clear
 handoff to Terminal when that hook is unavailable. Distinguish transport
 delivery from confirmation in the transcript.
 
+## Trails
+
+Group runs by attention, then by recency within each group. Show the host
+on every row. Keep the decision action above the selected execution so an
+older attempt never hides a current request. The dialog owns confirmation
+and uses the current host revision. Selecting a step only inspects it.
+
+Read the execution map from left to right. Label stages above their steps.
+Fork vertically only for workers in the same recorded batch under one parent.
+Bring paths together before the next group. Keep the contour backdrop quiet
+and use the active theme for cards, paths and selection. The map shows
+recorded order and grouping, without inferring future work or duration from
+spacing. Repeat the state in text. Use the shared
+status colors and include the attempt number for retries. Show counts
+only for known sets. In linear mode, preserve order and selection.
+
+Start with Runs, Execution and Details side by side on wide screens.
+Allow either side pane to collapse and Details to resize. When Execution
+has less than 480 points, use the list without changing the preferred view.
+Below 950
+logical points, use a single pane and keep its switcher above the content.
+Keep each pane scrollable. Back from Details returns to Execution. Back
+from a child returns to the parent step. Follow changes without taking
+keyboard focus. Pause following when the user selects a step or scrolls
+away. Keep a return-to-live control next to the view toggle.
+
 ## Today
 
 Keep decisions visible on narrow touch screens. Put source links and Draft task
@@ -624,7 +650,7 @@ Keep comment editors above the on-screen keyboard and within one display area on
 
 Put paste progress and errors above the editor actions. Keep the actions in place while Rex responds and restore the exact Paste control or note field if delivery fails. After Rex confirms a linked Review paste, show the Enter cue in the receiving terminal's header. Shorten the cue in a side pane to keep the recipient and navigation visible. Keep the cue visible through unrelated confirmations while the handoff is pending in that terminal. Sending requires a fresh Return there. Confirm a copied question where the user returns after closing the editor.
 
-A comment opened over a Command report keeps its page and draft in view until Rex acknowledges the paste. Reveal the receiving terminal only while the same visit and report page are current. Leave the report available on its original page.
+A comment opened over a Flock report keeps its page and draft in view until Rex acknowledges the paste. Reveal the receiving terminal only while the same visit and report page are current. Leave the report available on its original page.
 
 The file and hunk chooser marks the selected scope and active match independently. The scope tabs let arrows move focus and Return change scope. Keep the path’s ending readable when it truncates and include both paths when announcing a rename.
 
@@ -662,7 +688,7 @@ The baseline is `0583d38`. The board uses crops from actual Rune fixtures and th
 | Area | Baseline finding | Acceptance |
 | --- | --- | --- |
 | Shared focus | Framework blue can appear inside the muted violet pane outline | Separate focus from selection consistently, at normal and 125% scale |
-| Command and dialogs | Older blue primaries, field ghost text, and several equal-weight actions | Reuse semantic field and action treatments; make the intended action clear |
+| Flock and dialogs | Older blue primaries, field ghost text, and several equal-weight actions | Reuse semantic field and action treatments; make the intended action clear |
 | Review | Tight row metadata, repeated chrome around a patch, and duplicate emphasis for retry and main action | Keep the reason readable, leave room for the code, and preserve the exact selected line |
 | Report and comments | The report, chrome, and companion editor have distinct ownership | Theme Collie controls consistently; preserve authored page styling, selection and focus return |
 | Today | Expanded history occupies space while another row has keyboard focus; feedback actions compete | Keep the next triage action visible and make Undo easy to find |
@@ -695,10 +721,10 @@ Use `--current` for the current component board, with these capture names.
 
 | Board image | Proof capture |
 | --- | --- |
-| `terminal-tabs.png` | Command workspace `terminal-tab-selected-hover.png` |
+| `terminal-tabs.png` | Flock workspace `terminal-tab-selected-hover.png` |
 | `palette-hover.png` | Command menu overlays `palette-keyboard-and-pointer.png` |
 | `git-find.png` | Git inspector `command-git-search-125.png` |
-| `approval.png` | Command approvals `command-compact-requests-125.png` |
+| `approval.png` | Flock approvals `command-compact-requests-125.png` |
 | `empty-command.png` | Terminal first space `command-empty-125.png` |
 | `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
 | `find-match.png` | Review drafts `review-find-unicode-split-125.png` |
@@ -759,7 +785,7 @@ Run `python3 scripts/design-board.py --compare-polish CAPTURES src/theme.rs REVI
 
 | Files in the captures directory | Proof capture |
 | --- | --- |
-| `finder.png`, `finder-before.png` | Command workspace `command-finder.png` |
+| `finder.png`, `finder-before.png` | Flock workspace `command-finder.png` |
 | `patch.png`, `patch-before.png` | Review `review-current-file-hidden-rail-125.png` |
 | `triage.png`, `triage-before.png` | Today `today-keyboard-focused-item.png` |
 | `epic.png`, `epic-before.png` | Epic `04-epic-pr-detail.png` |

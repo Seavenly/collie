@@ -39,7 +39,7 @@ use std::{
 };
 pub(crate) use view::{body, button, context_handle, menu_button, search_button};
 
-const LOG: &str = "chat-history";
+pub(crate) const LOG: &str = "chat-history";
 const QUERY: &str = "chat-query";
 #[derive(Default)]
 pub(crate) struct Chat {
@@ -165,7 +165,7 @@ fn reader(s: &State) -> Option<&hq::Agent> {
 
 pub(crate) fn active(s: &State) -> bool {
     !s.today.open
-        && !s.epic.open
+        && !s.trails.open && !s.epic.open
         && !s.review.open
         && s.chat.as_ref().is_some_and(|c| {
             !c.archive

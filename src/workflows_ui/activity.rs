@@ -2,6 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, VecDeque};
 #[derive(Default)]
 struct Feed {
+    waiting: usize,
     stream: Option<String>,
     cursor: Option<i64>,
     pending: Option<Pending<V>>,
@@ -65,7 +66,7 @@ impl Watch {
         self.notices.iter().any(|(_, event)| event["id"] == *id)
     }
 
-    pub(super) fn seen(&mut self, host: &str, run: &V) {
+    pub(crate) fn seen(&mut self, host: &str, run: &V) {
         let feed = self.feeds.entry(host.into()).or_default();
         feed.mark(value(&run["id"]), run["revision"].as_u64().unwrap_or(0));
         self.notices
@@ -112,6 +113,7 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
                     continue;
                 }
                 Ok(Ok(v)) => {
+                    feed.waiting = v["waiting"].as_u64().unwrap_or_default() as usize;
                     let stream = v["stream"].as_str().map(str::to_owned);
                     let replaced = feed.stream.is_some() && feed.stream != stream;
                     feed.stream = stream;
@@ -151,7 +153,10 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
                         changed = true;
                     }
                 }
-                _ => feed.next = now + 60,
+                _ => {
+                    feed.waiting = 0;
+                    feed.next = now + 60;
+                }
             }
             feed.pending = None;
         }
@@ -172,6 +177,9 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
             Duration::from_secs(feed.next.saturating_sub(now).max(1))
         });
     }
+    let waiting = watch.feeds.values().map(|f| f.waiting).sum();
+    changed |= s.trails.waiting != waiting;
+    s.trails.waiting = waiting;
     changed
 }
 pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {

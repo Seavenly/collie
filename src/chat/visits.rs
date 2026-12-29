@@ -248,7 +248,7 @@ pub(crate) fn route(s: &mut State, tx: &mut Tx) -> bool {
         .completion
         .as_ref()
         .is_some_and(|(owner, t, _)| *owner == id && *t == target);
-    if s.today.open || s.epic.open || s.review.open || s.show_notifications {
+    if s.today.open || s.trails.open || s.epic.open || s.review.open || s.show_notifications {
         return changed;
     }
     let restore = std::mem::take(&mut s.chat_routing.pending);

@@ -2,11 +2,12 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 
-pub const COMMANDS: [(&str, &str); 4] = [
-    ("flock", "Open Flock in Collie"),
-    ("flock-review", "Review a pull request"),
-    ("flock-feature", "Build a feature in a new worktree"),
-    ("flock-epic", "Plan and run an epic"),
+pub const COMMANDS: [(&str, &str); 5] = [
+    ("collie-workflows", "Open the workflow catalog"),
+    ("trails", "Open Trails in Collie"),
+    ("trail-review", "Review a pull request"),
+    ("trail-feature", "Build a feature in a new worktree"),
+    ("trail-epic", "Plan and run an epic"),
 ];
 
 fn words(s: &str) -> Result<Vec<String>> {
@@ -58,16 +59,13 @@ fn words(s: &str) -> Result<Vec<String>> {
 }
 pub fn command(text: &str) -> Option<&'static str> {
     let head = text.split_whitespace().next()?.strip_prefix('/')?;
-    if head == "collie-workflows" {
-        return Some("flock");
-    }
     COMMANDS.iter().find(|v| v.0 == head).map(|v| v.0)
 }
 
 pub fn parse(text: &str, cwd: &str) -> Result<V> {
-    let name = command(text).context("Unknown Flock command")?;
+    let name = command(text).context("Unknown Trails command")?;
     let mut tokens = words(text)?.into_iter().skip(1).peekable();
-    let mut kind = name.strip_prefix("flock-").unwrap_or("");
+    let mut kind = name.strip_prefix("trail-").unwrap_or("");
     if kind.is_empty() {
         if let Some(next) = tokens.peek() {
             kind = match next.as_str() {
@@ -78,6 +76,8 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
                 _ => bail!("Choose review, feature or epic."),
             };
             tokens.next();
+        } else if name == "trails" {
+            return Ok(json!({"workspace":true}));
         } else {
             return Ok(json!({}));
         }
@@ -206,7 +206,7 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
             if let Some(id) = q["review_only"].as_str() {
                 ensure!(
                     id.starts_with("feature-") && id.len() > 8,
-                    "Use the Feature run ID from Flock history"
+                    "Use the Feature run ID from Trails history"
                 );
                 ensure!(
                     [
@@ -272,66 +272,82 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
 mod tests {
     use super::*;
     #[test]
+    fn workspace_and_catalog_have_distinct_local_commands() {
+        assert_eq!(parse(" /trails  ", "").unwrap(), json!({"workspace":true}));
+        assert_eq!(parse("/trails help", "").unwrap(), json!({"help":true}));
+        assert_eq!(parse("/collie-workflows", "").unwrap(), json!({}));
+        for retired in [
+            "/flock",
+            "/flock review",
+            "/flock-review",
+            "/flock-feature",
+            "/flock-epic",
+        ] {
+            assert_eq!(command(retired), None);
+            assert!(parse(retired, "").is_err());
+        }
+    }
+    #[test]
     fn native_requests_keep_the_scope_and_quoted_flags() {
-        let q=parse("/flock-review 42 --repo acme/web --focus \"what's missing?\" --depth quick --since-last-review","").unwrap();
+        let q=parse("/trail-review 42 --repo acme/web --focus \"what's missing?\" --depth quick --since-last-review","").unwrap();
         assert_eq!(q["target"], "acme/web#42");
         assert_eq!(q["focus"], "what's missing?");
         assert_eq!(q["delta"], true);
-        let q=parse("/flock-feature Don't drop filters --verify 'cargo test' --verify 'cargo fmt --check' --gated","/work").unwrap();
+        let q=parse("/trail-feature Don't drop filters --verify 'cargo test' --verify 'cargo fmt --check' --gated","/work").unwrap();
         assert_eq!(q["goal"], "Don't drop filters");
         assert_eq!(q["verify"], json!(["cargo test", "cargo fmt --check"]));
         assert_eq!(q["repo"], "/work");
-        let q = parse("/flock epic DEV-5 --only DEV-1,DEV-2 --dry-run", "/work").unwrap();
+        let q = parse("/trails epic DEV-5 --only DEV-1,DEV-2 --dry-run", "/work").unwrap();
         assert_eq!(q["only"], json!(["DEV-1", "DEV-2"]));
         assert_eq!(q["dry_run"], true);
     }
     #[test]
     fn review_repository_is_never_shadowed_by_the_task_checkout() {
         for number in ["#42", "42", "acme/web#42"] {
-            let q = parse(&format!("/flock-review {number} --repo acme/web"), "/other").unwrap();
+            let q = parse(&format!("/trail-review {number} --repo acme/web"), "/other").unwrap();
             assert_eq!(q["target"], "acme/web#42");
         }
         assert_eq!(
-            parse("/flock-review --repo acme/web", "/other").unwrap()["target"],
+            parse("/trail-review --repo acme/web", "/other").unwrap()["target"],
             "acme/web#"
         );
-        assert!(parse("/flock-review other/org#42 --repo acme/web", "/other").is_err());
+        assert!(parse("/trail-review other/org#42 --repo acme/web", "/other").is_err());
     }
     #[test]
     fn quoted_inline_flags_keep_their_whole_value() {
-        let q=parse(r#"/flock-feature Don't drop filters --verify="cargo test --locked" --verify='cargo fmt --check'"#,"").unwrap();
+        let q=parse(r#"/trail-feature Don't drop filters --verify="cargo test --locked" --verify='cargo fmt --check'"#,"").unwrap();
         assert_eq!(
             q["verify"],
             json!(["cargo test --locked", "cargo fmt --check"])
         );
         assert_eq!(q["goal"], "Don't drop filters");
         assert_eq!(
-            parse(r#"/flock-review 42 --focus="cache invalidation""#, "").unwrap()["focus"],
+            parse(r#"/trail-review 42 --focus="cache invalidation""#, "").unwrap()["focus"],
             "cache invalidation"
         );
-        assert!(parse(r#"/flock-feature Fix --verify="cargo test"#, "").is_err());
+        assert!(parse(r#"/trail-feature Fix --verify="cargo test"#, "").is_err());
     }
     #[test]
     fn reopen_epic_only_requires_a_checkout_when_explicit() {
-        let q = parse("/flock-epic ac-1 --done ac-2", "/other").unwrap();
+        let q = parse("/trail-epic ac-1 --done ac-2", "/other").unwrap();
         assert!(q["repo"].is_null());
         assert_eq!(q["done"], "AC-2");
-        let q = parse("/flock-epic AC-1 --finish --repo /repo", "/other").unwrap();
+        let q = parse("/trail-epic AC-1 --finish --repo /repo", "/other").unwrap();
         assert_eq!(q["repo"], "/repo");
-        assert!(parse("/flock-epic AC-1 --finish --unattended", "/other").is_err());
+        assert!(parse("/trail-epic AC-1 --finish --unattended", "/other").is_err());
         assert_eq!(
-            parse("/flock-epic AC-1 --dry-run", "/repo").unwrap()["repo"],
+            parse("/trail-epic AC-1 --dry-run", "/repo").unwrap()["repo"],
             "/repo"
         );
     }
     #[test]
     fn invalid_drafts_are_never_reinterpreted() {
         for text in [
-            "/flock-epic DEV-1 --integrate --dry-run",
-            "/flock-feature --story",
-            "/flock-review 1 --typo",
-            "/flock-feature 'broken",
-            "/flock-epic DEV-8 --stack=false",
+            "/trail-epic DEV-1 --integrate --dry-run",
+            "/trail-feature --story",
+            "/trail-review 1 --typo",
+            "/trail-feature 'broken",
+            "/trail-epic DEV-8 --stack=false",
         ] {
             assert!(parse(text, "/repo").is_err(), "{text}");
         }
@@ -339,8 +355,8 @@ mod tests {
             "/review-flow 42",
             "/feature-flow thing",
             "/epic-flow D-1",
-            "please use /flock",
-            "/flock-extra",
+            "please use /trails",
+            "/trail-extra",
         ] {
             assert_eq!(command(text), None)
         }

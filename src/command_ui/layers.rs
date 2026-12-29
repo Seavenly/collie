@@ -172,6 +172,12 @@ fn panel(s: &State, origin: &str) -> Option<Layer> {
             focus_panes(),
         ],
     };
+    if s.trails.open {
+        return Some(Layer {
+            title: "Trails",
+            keys: vec![focus_panes(), ("Esc".into(), "Go back")],
+        });
+    }
     if s.epic.open {
         return Some(Layer {
             title: "Epic",

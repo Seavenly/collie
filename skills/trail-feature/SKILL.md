@@ -1,5 +1,5 @@
 ---
-name: flock-feature
+name: trail-feature
 description: Plan a verified feature in an isolated Collie worktree and hand it to local review.
 ---
 
@@ -27,7 +27,7 @@ List context files relative to the repository root, one path per entry.
 Include story, base, context, constraints, exclusions, grill, max_retries
 and max_fix_rounds when appropriate. The approved profile controls every
 worker. The host manages the worktree, checks, commits and local review.
-Show the proposal ID. Stop for approval in Flock. Never start or approve
+Show the proposal ID. Stop for approval in Trails. Never start or approve
 a proposed build yourself. Use `collie-hq workflow feature_list` and
 `collie-hq workflow feature_inspect` with the run id for follow-up.
 Surface failing stages, unverified commits, uncovered acceptance, open

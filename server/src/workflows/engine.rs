@@ -56,12 +56,13 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
     let c = db(root)?;
     flock::recover(&c)?;
     if let Err(e) = feature::recover(root) {
-        eprintln!("Flock Feature recovery: {e:#}");
+        eprintln!("Trails Feature recovery: {e:#}");
     }
     if let Err(e) = epic::recover(root) {
-        eprintln!("Flock Epic recovery: {e:#}");
+        eprintln!("Trails Epic recovery: {e:#}");
     }
     flock::activity::install(&c)?;
+    trails::seed(&c)?;
     let interrupted = c
         .prepare("SELECT id FROM runs WHERE state IN ('running','cancelling')")?
         .query_map([], |r| r.get::<_, String>(0))?
@@ -94,6 +95,7 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
                     v["state"] = json!("running");
                     v["started"] = json!(now());
                     v["phase"] = json!("Preparing");
+                    v["stage"] = v["phase"].clone();
                     Ok(())
                 });
                 let run = match claim {
@@ -303,7 +305,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         && run["input"]["review"].is_object()
         && let Err(error) = review::publish(root, id)
     {
-        eprintln!("Flock review output: {error:#}");
+        eprintln!("Trails review output: {error:#}");
     }
     Ok(())
 }
@@ -401,6 +403,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             ensure!(phase.len() <= 100, "Invalid phase");
             active(root, id, |r| {
                 r["phase"] = json!(phase);
+                r["stage"] = r["phase"].clone();
                 Ok(())
             })?;
             answer = V::Null;
@@ -414,6 +417,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             decided = true;
             active(root, id, |r| {
                 r["phase"] = json!("Waiting for verification choice");
+                r["pendingVerification"] = true.into();
                 Ok(())
             })?;
             loop {
@@ -427,6 +431,8 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
                     answer = json!(choice);
                     active(root, id, |r| {
                         r["verification"] = json!(choice);
+                        r["pendingVerification"] = false.into();
+                        r["phase"] = r["stage"].clone();
                         Ok(())
                     })?;
                     break;

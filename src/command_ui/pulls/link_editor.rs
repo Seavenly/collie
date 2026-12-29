@@ -65,7 +65,7 @@ impl Draft {
 pub(crate) fn editing(s: &State) -> bool {
     if s.today.open
         || s.review.open
-        || s.epic.open
+        || s.trails.open || s.epic.open
         || s.show_notifications
         || !crate::command_ui::pane_sizes::Pane::Inspector.visible(s)
         || s.hq_worker.is_none()

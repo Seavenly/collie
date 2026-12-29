@@ -267,7 +267,7 @@ pub(super) fn candidate(root: &Path, q: &V, wt: &Path) -> Result<()> {
     {
         ensure!(
             !root.join("workflows.disabled").exists(),
-            "Flock is disabled"
+            "Trails is disabled"
         );
         let r = process::check(None, wt, &cmd, timeout)?;
         git::verify_index(wt, &head, &tree, &gate)?;

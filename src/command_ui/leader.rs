@@ -208,7 +208,7 @@ fn control_action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Termin
         && (!matches!(terminal, Terminal::Main | Terminal::Anywhere)
             || s.today.open
             || s.review.open
-            || s.epic.open)
+            || s.trails.open || s.epic.open)
     {
         return false;
     }
@@ -295,8 +295,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             repositories::toggle(s, tx);
             "repositories"
         }
-        // Command, as t, r and e open Today, Review and Epic. Notifications keep
-        // Command-Option-A.
+        // Keep A for the agent workspace and Command-Option-A for notifications.
         b'a' => {
             navigation::command(s, tx);
             "command"
@@ -326,6 +325,10 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
                 s.show_review(tx);
             }
             "review"
+        }
+        b'T' if crate::trails_ui::available(s) => {
+            s.show_trails(tx);
+            "trails"
         }
         b't' if s.today.worker.is_some() => {
             s.back_to_today(tx);
@@ -401,7 +404,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             s.focus_today_pane(tx);
             "focus_today"
         }
-        b'o' if s.epic.open => {
+        b'o' if s.trails.open || s.epic.open => {
             navigation::cycle_workspace_focus(s, tx);
             "focus_pane"
         }
@@ -546,7 +549,7 @@ pub(crate) fn cancel(s: &mut State) {
 pub(super) fn navigation_keys(s: &State) -> [(&'static str, &'static str); 6] {
     let panel = if s.review.open {
         "Focus the Review queue"
-    } else if s.epic.open {
+    } else if s.trails.open || s.epic.open {
         "Focus another pane"
     } else if s.today.open {
         "Focus Triage or Brief"
@@ -574,7 +577,7 @@ const KEY_WIDTH: f32 = 86.0;
 /// to go and what to open, then what acts on the terminal or task.
 fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
     let main = terminal == Terminal::Main;
-    let command_view = !(s.today.open || s.review.open || s.epic.open);
+    let command_view = !(s.today.open || s.review.open || s.trails.open || s.epic.open);
     let splits = main && split::has_controls(s);
     let hq = s.hq_worker.is_some();
     #[cfg(collie_webview)]
@@ -610,7 +613,8 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         (terminal == Terminal::Anywhere, "← →", "Move between panes"),
         (true, "N / P", "Next or previous agent"),
         (true, "1–9", "Go to that agent"),
-        (!command_view, "A", "Open Command"),
+        (!command_view, "A", "Open Flock"),
+        (crate::trails_ui::available(s), "Shift-T", "Open Trails"),
         (s.today.worker.is_some(), "T", "Open Today"),
         (in_report, "R", report_close),
         (s.review.worker.is_some() && !in_report, "R", "Open Review"),

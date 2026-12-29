@@ -136,7 +136,7 @@ previews, explicit local builds and recovery.
 
 ## Connect several Rex servers
 
-Open **Settings** in the Command sidebar and choose **Servers**, then **Add server**.
+Open **Settings** in the Flock sidebar and choose **Servers**, then **Add server**.
 The connection indicator also opens **Servers** directly.
 On a phone the indicator is in **Details**. Give each server a short name.
 Once you save a second server the indicator shows how many are online.
@@ -386,7 +386,7 @@ source alongside the regenerated icon and `assets/logo.png`.
 Run `target/debug/collie --version` to identify a build without opening it.
 From a Mac terminal, `open -na "/absolute/path/to/Collie VERSION.app"`
 launches that version in a new window even if an older version is open.
-Add `--args --profile preview` to open it with separate local Command
+Add `--args --profile preview` to open it with separate local Flock
 settings, including the panel sizes, selected terminal, and repository pins.
 The profile name appears beside Collie. Both windows connect to the same
 server, so terminals and actions such as archiving a task are shared.
@@ -438,13 +438,13 @@ tabs remain available and connection details show the age of cached attention.
 Once HQ is connected, its background reads can miss one check without changing
 the connection indicator. Repeated failures show **HQ recovering**.
 
-1. In **Command**, choose a task under **Agents**. Open **All spaces**
+1. In **Flock**, choose a task under **Agents**. Open **All spaces**
    to show one or more kinds of work together, such as Design and Android
    in the same repository. Each space is a Rex session. Its count shows live
    agents. A diamond marks work needing attention. Choose **Done** to keep
    the selection, or **All spaces** to clear it. Filtering keeps the current
    terminal open. The notice above Agents reveals requests outside the filter.
-   Command starts with all spaces on each launch.
+   Flock starts with all spaces on each launch.
    Open **…** beside a Space in the picker, right-click it or hold it on touch.
    Choose **Rename space**, change its color for this profile, reorder it on
    Rex or choose **Set as default space**.
@@ -499,7 +499,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Left** folds Settled or Archived. **Right** opens the section, then moves to its first row.
    Use **Right** on an agent without linked PRs to preview its terminal and
    keep the sidebar cursor. Press **Enter** to focus the terminal.
-   Wide layouts keep shells in the sidebar and leave the top of Command clear.
+   Wide layouts keep shells in the sidebar and leave the top of Flock clear.
    Tracked Claude and Codex tasks move to **Working** after a prompt. An open
    inbox decision or asynchronous Codex question keeps its solid reply bubble
    beside the working ring. Hover for the question count or select the bubble
@@ -526,7 +526,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    and second line still show whether it needs you, works, or waits. In
    **By space**, pinned tasks lead their space and show a pin. Pinned tasks keep
    your Option-Up and Option-Down order and take the first shortcut numbers.
-   Pins are saved with your Command settings.
+   Pins are saved with your Flock settings.
 2. Select a terminal and start typing after it opens. A click inside the
    terminal requests size control when no other client owns it. If another Rex
    client sets the size, you can still type and paste. Choose **Resize here** to
@@ -563,7 +563,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Command-Option-1** through **Command-Option-9** open numbered agents from
    any layout. **Command-Backslash** cycles focus among the panes of the current workspace. Open
    **Shortcuts** or press **Command-/** to see the keys for your current view.
-   Switch between **Command**, **Today**, **Review** and **Epic** in the
+   Switch between **Flock**, **Trails**, **Today**, **Review** and **Epic** in the
    top bar. In compact windows, open the left drawer to find the same tabs.
    **Command-Shift-L** cycles through the workspaces in tab order
    (**Ctrl-Shift-PageDown** on Linux).
@@ -620,18 +620,18 @@ the connection indicator. Repeated failures show **HQ recovering**.
    the view's panes.
    Press **Ctrl-A** then **S** for Finder, **F** for Repos, or **?** for help.
    Press **Ctrl-A** then **I** for the decision inbox, **Shift-I** for notifications,
-   or **U** to catch up in Command.
+   or **U** to catch up in Flock.
    Press **Ctrl-A** then **N** or **P** to move between agents in sidebar order.
-   Press **Ctrl-A** then **A** for Command, **T** for Today, **R** for Review, or
-   **E** for Epic.
-   Press **Ctrl-A** then **O** to focus the Command sidebar, the selected PR in
-   Review, or Triage in Today. Repeat in the Command sidebar to switch between
+   Press **Ctrl-A** then **A** for Flock, **Shift-T** for Trails, **T** for Today,
+   **R** for Review, or **E** for Epic.
+   Press **Ctrl-A** then **O** to focus the Flock sidebar, the selected PR in
+   Review, or Triage in Today. Repeat in the Flock sidebar to switch between
    Agents and Terminals, or in Today to move between Triage and Brief.
    **Ctrl-A** then **R** opens the PR being reviewed by the active Claude or
    Codex task. From other terminals it opens the Review workspace.
    **Ctrl-A** then **E** from a linked terminal in Review opens the Epic that
    agent drives. Use **Back** in Epic to resume the review.
-   In Command and Today, use the prefix before an **arrow** or **H/J/K/L**
+   In Flock and Today, use the prefix before an **arrow** or **H/J/K/L**
    to focus a split pane, **%** to split right, **"** to split down, or **Z**
    to zoom. Use **Ctrl-A** then **/** to search the focused terminal's output.
    Use **Ctrl-A** then **Shift-arrow** to swap with the neighboring pane while
@@ -654,13 +654,13 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Sidebar** (**Command-Option-S**) hides or restores Agents and Terminals.
    Its visibility and width are saved independently of the inspector. On a
    narrower sidebar, Agents and Terminals become a compact rail. Drag the divider
-   inward to use it and select **Expand** to restore the usual width. Command
+   inward to use it and select **Expand** to restore the usual width. Flock
    tucks away the inspector when both panels would leave fewer than 80 terminal
    columns. Open it on demand with **Inspector** or **Command-I**. The saved
    inspector layout returns when the window has room. On a task with open
    requests, the terminal header shows their count while the
    inspector is hidden. Select the count to open the oldest request in Activity.
-   On a narrow Command window, **Actions** reveals Split, Pin, and Zoom controls.
+   On a narrow Flock window, **Actions** reveals Split, Pin, and Zoom controls.
    Choose **Hide side panels** there or in the terminal's context menu to give
    the terminal the full width. **Show panels** brings back the previous layout.
    **Command-Option-Backslash** switches between the two.
@@ -779,7 +779,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    the patch. **G** resolves the branches again. **tuicr** opens a Rex
    tab in the current space at the resolved commits and reuses the tab when
    that pair is still open. If you enabled the terminal prefix, press
-   **Ctrl-A** then **B** from a Command terminal to open the picker.
+   **Ctrl-A** then **B** from a Flock terminal to open the picker.
    **Open lazygit in a split** in the Command palette, or **Ctrl-A** then **G**,
    opens lazygit beside the active terminal in its Git checkout. Install
    lazygit on the Rex host and use the matching HQ version.
@@ -798,7 +798,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Up** and **Down** to choose a session, **Page Up** and **Page Down**
    to move a page at a time, and **Enter** to resume that conversation.
    Visibility, grouping, and fold preferences are saved on this
-   device. Drag either Command divider to resize its pane. On a focused
+   device. Drag either Flock divider to resize its pane. On a focused
    divider, the arrow keys adjust its width and Home restores the default.
    Rename a space from **Activity**, or open **Actions** above the active
    terminal to rename its shell or agent. You can also rename an agent from
@@ -871,7 +871,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Drag to select output or double-click a word. Copy with **Command-C** on
    Mac or **Control-Shift-C** on Linux. Right-click for **Copy selection**,
    **Paste**, or **Find output**. Use **Attach image** to select one or more
-   PNG or JPEG images, or **Attach file** in Command for other files. Collie
+   PNG or JPEG images, or **Attach file** in Flock for other files. Collie
    pastes the paths in picker order and
    leaves submission to you. Right-click an underlined terminal web link
    to copy its address or open the displayed host in your browser.
@@ -1152,7 +1152,7 @@ followed by decisions and FYIs. Add `--all` for resolved questions or
 `--limit` for a longer history. Reply or approve in the provider terminal. Use
 `collie-hq answer` with the question ID or `last` to record a reply in HQ.
 
-Switch **From agents** between **All** and **This task** in the Command
+Switch **From agents** between **All** and **This task** in the Flock
 inspector. Press **Down** on Activity to enter the list. **Up/Down** or
 **J/K** move between questions, waits, and **Catch up**. **Return** shows the
 focused terminal and keeps a parked wait in place. **X** resolves a focused
@@ -1188,7 +1188,7 @@ most 60 reply excerpts.
 
 ### Chat with a running agent
 
-Open a tracked Claude Code or Codex task in Command and choose **Chat**.
+Open a tracked Claude Code or Codex task in Flock and choose **Chat**.
 On the cover screen, use the speech bubble or **Terminal actions → Open chat**.
 The command palette also offers **Open chat**. Choose **Terminal** to return
 to the same Rex block. Switching views keeps your draft and the terminal size.
@@ -1328,7 +1328,7 @@ Very large records may be skipped and long outputs shortened.
 
 ### Catch up on demand
 
-In Command, choose **Catch up on this session** in the command palette
+In Flock, choose **Catch up on this session** in the command palette
 (**Command-Shift-P** on Mac). With the optional Ctrl-A prefix enabled, press
 **Ctrl-A** then **U**. The dialog sits above the terminal. Use Page Up,
 Page Down, Home or End to scroll and Escape to return. Opening it reads
@@ -1533,7 +1533,7 @@ Collie resolves the report against the current terminal and its HQ connection.
 Use `publish-report --url` to get the portable address for a text handoff.
 The report displays its task name and update time. Relative links can open HTML pages
 inside the same report directory. **Back** returns to the previous page.
-**Command-[** also goes back when the report is open in Command.
+**Command-[** also goes back when the report is open in Flock.
 **Reload** or **Command-R** refreshes the current page.
 Republishing while a report is open refreshes the page you are reading.
 If Rex reconnects while you read, the loaded page stays visible. Review links
@@ -1573,7 +1573,7 @@ With the terminal focused, use **Open last terminal link** or
 **Copy last terminal link** from the command palette. These use the last
 supported link on the current terminal screen, including in scrollback.
 Open a task report link from the linked agent terminal to read it within
-Review. Ordinary web links still open in the Browser in Command.
+Review. Ordinary web links still open in the Browser in Flock.
 
 ### Share a session
 
@@ -1586,7 +1586,7 @@ Collie and have no operating-system URL registration.
 
 ### Inspect a remote terminal
 
-Choose **⋯ → Terminal details** in Command. Collie asks the selected Rex
+Choose **⋯ → Terminal details** in Flock. Collie asks the selected Rex
 server for the current terminal size owner, blocked requests, program recovery
 information and listening ports. Use **Refresh** if a client moves or an app
 has just started. **Resize here** explicitly transfers control of the shared
@@ -1895,7 +1895,7 @@ provider with the recorded session ID and working directory, then selects its
 Rex terminal. If the original space is still open, the terminal returns to
 its last recorded tab position. Cleanup records the live position before
 closing the task, including a tab that you just moved. The agent keeps its
-order in the Command sidebar. HQ preserves the conversation's wait, report
+order in the Flock sidebar. HQ preserves the conversation's wait, report
 link, and open questions if its terminal closes or starts a different
 conversation. With Collie and the HQ helper updated together, live questions
 and waits arrive while Archive loads its own pages. An in-progress resume
@@ -1909,7 +1909,7 @@ checked on the host. **Close viewer** closes Collie's
 terminal for an active Claude background job and keeps the job running.
 Resume it from Archive to reopen that same job. A detached Claude worker
 can inherit the originating terminal's Rex address. Collie ignores its
-session start so it cannot take ownership of that terminal. Command shows when the
+session start so it cannot take ownership of that terminal. Flock shows when the
 background job is working, idle, or needs input in Claude, including for a
 tracked Claude conversation moved to the background from its terminal. If Claude no
 longer lists the exact active job, Archive asks you to check Claude's agent view.
@@ -1936,7 +1936,7 @@ in the terminal.
 
 ## Current scope
 
-Rex owns terminal processes, tiled splits, and their identities. Command
+Rex owns terminal processes, tiled splits, and their identities. Flock
 sends terminal input to the focused pane. Review can show an agent preview beside an independent
 tuicr terminal or a native patch. Passive views leave server focus,
 ownership, and terminal dimensions untouched. The terminal data connection restores a
@@ -1945,7 +1945,7 @@ ordered resize. The view accepts snapshots up to 64 MiB and grids up to
 500 columns by 250 rows. Agent status metadata refreshes on its own
 connection. The host service stores questions, waits, and report links.
 
-Command shows existing Rex floating layers at their server bounds with
+Flock shows existing Rex floating layers at their server bounds with
 independent terminal input and split resizing. Open **Panes** to minimize or
 restore a layer, or move a live pane between tiled and floating layouts.
 Drag the top grip to move a floating layer or its bottom-right corner to
@@ -2324,7 +2324,7 @@ and press **Return** to open the PR, including ones outside the queue.
 On a **My PRs** row, **Return** opens the already linked agent or looks for
 a live Claude or Codex task on the PR’s exact head repository and branch.
 If several tasks match, choose one. An unlinked match opens its existing
-terminal in Command.
+terminal in Flock.
 
 From a Claude or Codex terminal tracked by Collie, associate the conversation
 with a PR. The association follows that conversation if you archive and resume
@@ -2366,7 +2366,7 @@ PR. Opening the same review again reuses its live agent. **Start a separate
 agent** opens an independent task.
 Review launches use a checkout of the PR's repository. The launch dialog
 offers a link to the PR when a matching checkout is unavailable.
-In Command, the **Review** chip on a review agent opens its original PR and
+In Flock, the **Review** chip on a review agent opens its original PR and
 keeps that agent selected.
 
 A PR an agent opens with `gh pr create`, itself or through a subagent, links
@@ -2440,7 +2440,7 @@ With the [Collie Server](#install-collie-server), you can also use
 If local transcripts disagree about the provider or original folder, the
 command omits their paths and still prints the rest of the session.
 
-A question with a review link has a **View diff** button in Command. It selects
+A question with a review link has a **View diff** button in Flock. It selects
 the file and centers a unique matching line. Repeated matches open the file
 with a message. The linked agent's open questions
 are visible below the patch and can jump to their changes directly. Drag that
@@ -2468,7 +2468,7 @@ keyboard focus to the discussion you were reading.
 The **Queue** and **Agent** buttons remember which panes you leave open in
 this profile.
 Review's dedicated tuicr terminals keep running when you leave Review.
-They stay out of the Command space list and shell tabs and reopen on the
+They stay out of the Flock space list and shell tabs and reopen on the
 same Review item.
 The linked agent and tuicr terminals each have a scrollbar for their own
 output history.
@@ -2549,14 +2549,14 @@ Select text in the diff or a task report and press **Command-Shift-M** to
 comment on it. In a Linux diff, use **Ctrl-Shift-M**. You can also press **C**
 or choose **Comment on selection** in a diff, and choose **Comment** in a
 report. Collie keeps the quote and source with the local draft.
-A report open beside its terminal in Command takes comments in place: the
+A report open beside its terminal in Flock takes comments in place: the
 comment opens over the report, just below the selected text, and the page
 stays in view behind it. The box holds just your note, since the page
 highlights what it quotes. **Paste to Claude** (or Codex) pastes the comment
 into the task's terminal and shows it, ready for **Enter**; **Escape** cancels.
 Copy a comment with its context from **Drafts**. Closing the comment returns
 to the report. While you write, the quoted text stays highlighted in blue on
-the page. **Drafts** opens over the report too, so Command stays where it was.
+the page. **Drafts** opens over the report too, so Flock stays where it was.
 While a dialog covers a report or the Browser, Collie shows a still of the
 page in its place, and refreshes it when you save or delete a comment.
 Drafts follow the report even when its PR links change. Save them for later,
@@ -2653,7 +2653,7 @@ Stacked and split layouts highlight edited text within paired lines.
 Supported source files also show syntax colors. The patch opens immediately
 while colors are prepared, and large files keep their plain diff view.
 A question linked to a line puts a **?** beside it. Select the marker to open
-the question next to the patch. Opening its diff from Command follows the
+the question next to the patch. Opening its diff from Flock follows the
 original conversation if it moves to a new Rex terminal. Review closes that
 input route while the conversation is unavailable.
 Choose **Copy path** in **Patch options** or click a line number to copy its path and line. On
@@ -2712,7 +2712,7 @@ The agent pane uses
 the terminal size already set in Rex. Both terminals support the
 wheel and trackpad, including while running a full-screen terminal program. Collie requests its size without displacing
 another Rex client. **Take size** is available when another client owns it. Switching back
-to **Command** releases control and keeps the review process available. For a
+to **Flock** releases control and keeps the review process available. For a
 manifest review, Collie passes the exact base and head commits from the registry.
 A stale or missing worktree is visible in the list and cannot be opened.
 
@@ -2728,7 +2728,7 @@ and 200,000 lines.
 
 Open **Today → Brief → Morning ▾ → Engineering brief**. At very narrow
 widths the selector says **Brief ▾**. You can also search for **Engineering
-brief** in the command palette from Command, Today, Review or Epic.
+brief** in the command palette from Flock, Trails, Today, Review or Epic.
 Select **Generate brief**
 when you want to spend Codex usage on a fresh web search. There is no schedule.
 Opening Today, changing devices, reading an edition or saving an idea never
@@ -2809,7 +2809,7 @@ the native reader against an isolated HQ server with simulated news.
 
 Choose **Today** to read a morning brief and triage your inbox with the active
 Rex terminals beside them. Its terminal tabs and splits share the space scope
-and shortcuts from Command. If the optional Ctrl-A prefix is enabled, **Ctrl-A O**
+and shortcuts from Flock. If the optional Ctrl-A prefix is enabled, **Ctrl-A O**
 cycles between Triage and Brief, and **Esc** returns to the terminal.
 In other workspaces, the **Today** tab shows how many items remain to triage.
 The count updates after decisions and as the host refreshes the notes.
@@ -2994,7 +2994,7 @@ commands and the settings.
 
 ## Epic workspace
 
-Open **Epic** from Command or Today. **Command-E** on Mac or
+Open **Epic** from Flock or Today. **Command-E** on Mac or
 **Control-Shift-E** on Linux also opens it from the keyboard. The workspace
 reads `~/.agent-teams/runs/epic-*/epic.json` on the Rex host. Set
 `COLLIE_EPIC_ROOT` in the HQ service environment to use another runs
@@ -3036,7 +3036,7 @@ story pane can open a linked PR, jump from a listed changed file to its
 native diff in Review by click or **Return**, or open the terminal driving
 the epic. **Browse more files** opens Review's searchable file picker.
 Click the open request heading to focus that question or approval
-in Command Activity. When several requests are open, click the request
+in Flock Activity. When several requests are open, click the request
 count to go to the oldest one. **Back to Epic** in Review restores the
 story and file row you were reading. Epic reads the run data in place.
 
@@ -3065,22 +3065,49 @@ since. The Epic list names each epic by its Jira summary, unless its run names i
 python3 scripts/test-epic.py ./target/debug/collie artifacts/epic
 ```
 
-## Flock
+## Trails
 
-Open **Flock** from the Command palette or Review. In Collie Chat on an
-updated task host, type a command and press Send. It opens an editable
-form in Collie. Check the repository, profile, scope and limits before
-approving. The client handles these shortcuts locally in both Claude Code
-and Codex conversations. Leave attachments out of the command.
+Use **Flock** for your agent conversations and terminals. Open **Trails**
+to follow a workflow on its task host. Pick a run to see its stages, then
+select a step to inspect the attempts, checks and evidence. On a narrow
+screen, move from the run list to its execution and details. Leaving
+Trails keeps the run going on the server.
+
+Open Trails from the workspace tabs or press **Ctrl-A** then **Shift-T**.
+Use the layers icon on a running workflow to jump to that exact execution.
+**Decision** opens the current question and its confirmation controls, even
+when you are inspecting a previous attempt. Select an Epic story to open
+its child Feature. Back returns to the story.
+
+Read the execution map from left to right. Paths split for workers in the
+same batch and come back together at the next group. Select a path's step
+to inspect it. With the map focused, use Left and Right to move between
+groups and Up and Down to explore a group. Collapse Runs or Details with
+the arrows beside Execution
+or drag the Details divider to make more room. Narrow panes use the list.
+
+Select a step or scroll away to pause following. Use the down arrow to
+return to live execution and the list icon to switch to a linear view.
+Open evidence on a completed check or reviewer to see the result. A host
+without execution history shows a snapshot with the steps it recorded.
+Search uses the selected host. Choose **All hosts** in Filters to search
+across connected workflow hosts.
+
+In a tracked Claude Code or Codex conversation, type one of these commands
+in Collie Chat and press Send. Collie handles the command locally. Leave
+attachments out of the command. The three launch commands open editable
+forms so you can check the repository, profile, scope and limits before
+approving.
 
 | Try this in Chat | What to check |
 | --- | --- |
-| `/flock` | Run, Library, History and pending plans |
-| `/flock-review owner/repo#42 --depth full --focus "Upgrade path"` | Pinned revisions, changed lines, reviewer routes and draft policy |
-| `/flock-feature "Keep the selected row after refresh" --gated --acceptance "The selected row stays visible"` | Base, checks and proposed slices before building |
-| `/flock-epic DEV-10 --dry-run` | Jira graph, proposed wave, blockers and deferred stories |
+| `/trails` | Waiting decisions, running work and recent runs on the task host |
+| `/collie-workflows` | Run, Library, History and pending plans |
+| `/trail-review owner/repo#42 --depth full --focus "Upgrade path"` | Pinned revisions, changed lines, reviewer routes and draft policy |
+| `/trail-feature "Keep the selected row after refresh" --gated --acceptance "The selected row stays visible"` | Base, checks and proposed slices before building |
+| `/trail-epic DEV-10 --dry-run` | Jira graph, proposed wave, blockers and deferred stories |
 
-Use `/flock help` to copy an example for the selected tab. The
+Use `/trails help` to copy an example for the selected tab. The
 [first trial guide](docs/flock-port-plan.md#first-trial) covers profiles,
 approval and how to compare the native commands with your usual runs.
 
@@ -3109,7 +3136,7 @@ Installation and verification run on the task host with your account's
 access. A worktree isolates files, and does not sandbox repository code.
 Rust owns worktree creation, commits, verification and review registration.
 Builders edit a staging copy. Inspect failures and unverified work in the
-result. Use `/flock-feature --review-only feature-ID` to reopen a run
+result. Use `/trail-feature --review-only feature-ID` to reopen a run
 and confirm a fresh review. Keep the worktree until review is complete.
 Jira updates require explicit opt-in. Feature leaves publishing to you.
 
@@ -3122,12 +3149,12 @@ even with `--unattended`. Check branch tips and obligations again before
 confirming a delivery. Reopen an active run after a disconnect to check
 the latest state before deciding whether to resume it.
 
-The original Claude commands remain available. `/collie-workflows` still
-opens the dialog. Managed sessions can read the built-in
-[Review](skills/flock-review/SKILL.md), [Feature](skills/flock-feature/SKILL.md)
-and [Epic](skills/flock-epic/SKILL.md) instructions through
-`collie-hq workflow flock-review`, `collie-hq workflow flock-feature` and
-`collie-hq workflow flock-epic`. No dotfile installation is required.
+The original Claude commands remain available. Managed sessions can read
+the built-in
+[Review](skills/trail-review/SKILL.md), [Feature](skills/trail-feature/SKILL.md)
+and [Epic](skills/trail-epic/SKILL.md) instructions through
+`collie-hq workflow trail-review`, `collie-hq workflow trail-feature` and
+`collie-hq workflow trail-epic`. No dotfile installation is required.
 Terminal discovery differs by provider. Use Collie Chat for the local
 shortcuts. Existing JavaScript programs retain their read-only worker API.
 

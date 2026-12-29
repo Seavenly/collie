@@ -1,4 +1,4 @@
-//! The extra provider fields belong only to the versioned Flock program.
+//! The extra provider fields belong only to the versioned Trails program.
 //! Stored prose reports and ordinary Quick/Full workflows keep their contract.
 use super::*;
 use std::collections::BTreeSet;

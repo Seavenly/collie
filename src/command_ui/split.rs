@@ -64,7 +64,7 @@ fn current(s: &State) -> Option<(&Target, &Session, &Window, &Layout)> {
 }
 
 fn workspace_visible(s: &State) -> bool {
-    if s.epic.open || s.review.open {
+    if s.trails.open || s.epic.open || s.review.open {
         return false;
     }
     #[cfg(collie_webview)]

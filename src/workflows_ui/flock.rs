@@ -231,6 +231,9 @@ fn lines(v: &V) -> String {
         .join("\n")
 }
 pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
+    if q["workspace"] == true {
+        return crate::trails_ui::open(s, tx, collie::server_id::server_of(id), None);
+    }
     open_task(s, tx, id);
     let d = s.workflows.as_mut().unwrap();
     let p = &mut d.native;
@@ -274,7 +277,7 @@ pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
     }
 }
 pub(super) fn chooser(mut body: El, d: &Dialog, h: f32, touch: bool) -> El {
-    let mut bar = controls::segmented_group("Flock activity");
+    let mut bar = controls::segmented_group("Trail activity");
     for (kind, title) in [
         ("review", "Review"),
         ("feature", "Feature"),
@@ -297,15 +300,15 @@ pub(super) fn chooser(mut body: El, d: &Dialog, h: f32, touch: bool) -> El {
     if d.native.help {
         let (example, guidance) = match d.native.kind {
             "feature" => (
-                r#"/flock-feature "Keep tabs" --gated"#,
+                r#"/trail-feature "Keep tabs" --gated"#,
                 "Use --story DEV-42 for Jira. Check the base, files and test commands. With --gated you approve the plan before building. Jira updates require --jira.",
             ),
             "epic" => (
-                "/flock-epic DEV-10 --dry-run",
+                "/trail-epic DEV-10 --dry-run",
                 "Inspect dependencies and open slots first. Use --only or --skip to narrow the wave. Turn off Dry run to preview a launch. Integration and refresh require separate approval.",
             ),
             _ => (
-                "/flock-review acme/ui#7 --depth quick",
+                "/trail-review acme/ui#7 --depth quick",
                 "Full is the default. A bare number uses the task checkout. Use --focus for specific concerns. Creating a pending GitHub review requires a separate confirmation.",
             ),
         };

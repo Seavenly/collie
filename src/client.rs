@@ -11,6 +11,7 @@ mod command_ui;
 mod connection_ui;
 mod updates;
 mod epic_ui;
+mod trails_ui;
 mod journal;
 #[cfg(collie_webview)]
 mod local_html;
@@ -96,6 +97,8 @@ pub struct State {
     review: review_ui::ReviewState,
     today: today_ui::Today,
     epic: epic_ui::EpicView,
+    trails: trails_ui::Trails,
+    trails_origin: Option<command_ui::navigation::Layout>,
     hq_error: Option<String>,
     last_hq_read: Option<u64>,
     pending_terminal: Option<PendingTerminal>,
@@ -449,7 +452,7 @@ impl State {
         if self.html.open() {
             return true;
         }
-        self.epic.open || self.review.open
+        self.trails.open || self.epic.open || self.review.open
             || (self.today.open && self.compact_layout && !self.compact_today_terminal)
     }
 
@@ -1087,6 +1090,10 @@ impl State {
     }
 
     fn open_terminal(&mut self, target: &Target, tx: &mut Tx) {
+        // The compact Trails drawer also exposes the ordinary session list.
+        if self.trails.open {
+            self.show_command(tx);
+        }
         self.expanded_terminal_draft = None;
         self.draft_drag = 0.0;
         ui::Drawer::dismiss(self);
@@ -1140,10 +1147,44 @@ impl State {
         }
     }
 
+    fn show_trails(&mut self, tx: &mut Tx) {
+        if !self.trails.open {
+            self.trails_origin = Some(command_ui::navigation::Layout::shown(self));
+        }
+        self.restore_trails(tx);
+    }
+
+    fn restore_trails(&mut self, tx: &mut Tx) {
+        self.show_command(tx);
+        self.hide_report();
+        self.terminal_drag = None;
+        ui::Drawer::dismiss(self);
+        self.trails.open = true;
+        tx.focus_when_shown("trails-root", tx.by_keys());
+    }
+
+    fn back_in_trails(&mut self, tx: &mut Tx) {
+        if !trails_ui::back(self, tx) {
+            self.hide_trails(tx);
+        }
+    }
+
+    fn hide_trails(&mut self, tx: &mut Tx) {
+        use command_ui::navigation::Layout;
+        self.trails.open = false;
+        match self.trails_origin.take() {
+            Some(Layout::Today) => self.back_to_today(tx),
+            Some(Layout::Review) => self.show_review(tx),
+            Some(Layout::Epic) => self.show_epic(tx),
+            _ => command_ui::navigation::command(self, tx),
+        }
+    }
+
     fn show_command(&mut self, tx: &mut Tx) {
         self.expanded_terminal_draft = None;
         self.draft_drag = 0.0;
         self.take_active_menu_trigger();
+        self.trails.open = false;
         self.epic.open = false;
         if self.review.open {
             self.hide_review(tx);
@@ -1160,7 +1201,7 @@ impl State {
     }
 
     fn reveal_terminal(&mut self, target: &Target, tx: &mut Tx) {
-        if self.epic.open || self.review.open {
+        if self.trails.open || self.epic.open || self.review.open {
             self.show_task(target, tx);
         } else {
             self.open_terminal(target, tx);
@@ -1693,7 +1734,7 @@ impl State {
             Layout::Today => today_ui::take_menu_focus_trigger(self),
             Layout::Review => review_ui::take_menu_focus_trigger(self),
             Layout::Epic => epic_ui::take_menu_focus_trigger(self),
-            Layout::Command => None,
+            Layout::Command | Layout::Trails => None,
         };
         let inspector = command_ui::inspector::take_focus_trigger(self);
         let sidebar = command_ui::sidebar::take_focus_trigger(self);
@@ -1809,6 +1850,8 @@ fn init() -> State {
         heading_focus: None,
         today: today_ui::Today::default(),
         epic: epic_ui::EpicView::default(),
+        trails: trails_ui::Trails::default(),
+        trails_origin: None,
         attention_loaded: false,
         toast_ids: Vec::new(),
         #[cfg(collie_webview)]
@@ -1889,7 +1932,7 @@ fn setup(s: &mut State, waker: Waker) {
     #[cfg(collie_webview)]
     notifications::system::setup(waker.clone());
     if let Err(error) = s.command.setup(waker.clone()) {
-        s.notice = format!("Couldn't start the Command settings writer: {error}");
+        s.notice = format!("Couldn't start the Flock settings writer: {error}");
     }
     updates::setup(s);
     #[cfg(all(target_os = "android", feature = "android-client"))]
@@ -2356,7 +2399,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             } else {
                 command_ui::navigation::set_feedback(
                     s,
-                    "Agent started. Open it from Command.".into(),
+                    "Agent started. Open it from Flock.".into(),
                     tx,
                 );
             }
@@ -2408,6 +2451,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= command_ui::pulls::poll(s, tx);
     changed |= s.poll_today(tx);
     changed |= s.poll_epic(tx);
+    changed |= trails_ui::poll(s, tx);
     #[cfg(collie_webview)]
     {
         changed |= local_html::poll(s, tx);
@@ -2581,6 +2625,16 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     terminal::selection::touch_key(s, event, tx)
         || command_ui::key(s, event, tx)
         || system_back::navigate(s, event, tx)
+        || (s.trails.open
+            && event.key == rune::Key::Escape
+            && event.mods == Default::default()
+            && !command_ui::workspace_overlay_open(s)
+            && {
+                if !tx.key_repeat() {
+                    s.back_in_trails(tx);
+                }
+                true
+            })
 }
 
 #[cfg(feature = "desktop")]

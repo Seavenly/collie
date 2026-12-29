@@ -20,7 +20,7 @@ mkdir "$tmp/source" "$tmp/$name"
 
 # Snapshot both sides of the launcher contract. Never copy a live install,
 # untracked helper modules, credentials or workspace files into the archive.
-workflow_skills=(workflow flock-review flock-feature flock-epic)
+workflow_skills=(workflow trail-review trail-feature trail-epic)
 git archive "$commit" -- server workflows skills/collie "${workflow_skills[@]/#/skills/}" \
   scripts/install-server.py scripts/collie_service.py \
   scripts/collie-hq.service scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \

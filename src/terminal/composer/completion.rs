@@ -19,9 +19,7 @@ use std::{
 
 const INPUT: &str = "compact-terminal-input";
 const LIST: &str = "composer-suggestions";
-const WORKFLOWS: (&str, &str) = ("collie-workflows", "Open Workflows in Collie");
 const CODEX: &[(&str, &str)] = &[
-    WORKFLOWS,
     ("compact", "Summarize this conversation"),
     ("diff", "Show changes in Terminal"),
     ("export", "Save this conversation as Markdown"),
@@ -46,7 +44,6 @@ const CODEX: &[(&str, &str)] = &[
 ];
 const CLAUDE: &[(&str, &str)] = &[
     ("clear", "Start a new conversation"),
-    WORKFLOWS,
     ("compact", "Summarize this conversation"),
     ("context", "Show context usage"),
     ("help", "Open help in Terminal"),
@@ -259,22 +256,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if changed {
         // A late catalog must not change a row the user already navigated to.
         let mut matches = ranked(owner.provider, &t, &m.catalog);
-        if !s
-            .hq_worker
-            .as_ref()
-            .is_some_and(|w| w.supports_workflows(collie::server_id::server_of(&owner.id)))
-        {
-            matches.retain(|item| item.name != WORKFLOWS.0 || item.description != WORKFLOWS.1);
-        }
-        if !s
-            .hq_worker
-            .as_ref()
-            .is_some_and(|w| w.supports_flock(collie::server_id::server_of(&owner.id)))
-        {
-            matches.retain(|item| {
-                !collie::hq::flock::COMMANDS
-                    .contains(&(item.name.as_str(), item.description.as_str()))
-            });
+        if t.prefix == '/' {
+            let host = collie::server_id::server_of(&owner.id);
+            let workflows = s
+                .hq_worker
+                .as_ref()
+                .is_some_and(|w| w.supports_workflows(host));
+            let native = s.hq_worker.as_ref().is_some_and(|w| w.supports_flock(host));
+            matches.retain(|item| !local(item) || supported(&item.name, workflows, native));
         }
         m.selected = if edited || m.selected == 0 {
             0
@@ -300,6 +289,17 @@ fn apply(draft: &mut TextEdit, t: &Token, name: &str) {
     draft.insert(&format!("{}{name}{suffix}", t.prefix));
 }
 
+fn local(item: &Completion) -> bool {
+    collie::hq::flock::COMMANDS.contains(&(item.name.as_str(), item.description.as_str()))
+}
+
+fn supported(name: &str, workflows: bool, native: bool) -> bool {
+    match name {
+        "trails" | "collie-workflows" => workflows,
+        _ => native,
+    }
+}
+
 fn choose(s: &mut State, tx: &mut Tx, index: usize) -> bool {
     let Some((owner, t)) = current(s, tx) else {
         return false;
@@ -316,10 +316,7 @@ fn choose(s: &mut State, tx: &mut Tx, index: usize) -> bool {
     } else {
         &mut s.compact_drafts
     };
-    if t.prefix == '/'
-        && (collie::hq::flock::COMMANDS.contains(&(item.name.as_str(), item.description.as_str()))
-            || (item.name == WORKFLOWS.0 && item.description == WORKFLOWS.1))
-    {
+    if t.prefix == '/' && local(item) {
         let input = draft.get_mut(&owner.target).unwrap();
         let line = format!("/{}{}", item.name, &input.text[t.end..]);
         m.dismissed = true;
@@ -343,7 +340,7 @@ pub(super) fn intercept(
         return false;
     };
     if !crate::chat::draft_images(s, review, target).is_empty() || super::attaching(s, target) {
-        s.notice = "Remove attachments before opening Flock. Your draft is unchanged.".into();
+        s.notice = "Remove attachments before opening Trails. Your draft is unchanged.".into();
         return true;
     }
     let mut agents = s
@@ -352,7 +349,7 @@ pub(super) fn intercept(
         .iter()
         .filter(|a| a.target == *target && !a.background_viewer && a.archived_at.is_none());
     let Some(agent) = agents.next() else {
-        s.notice = "Open Flock from a connected Collie task.".into();
+        s.notice = "Open Trails from a connected Collie task.".into();
         return true;
     };
     let id = agent.id.clone();
@@ -361,21 +358,24 @@ pub(super) fn intercept(
         || agents.next().is_some()
         || crate::chat::input_owner(s, target).is_some_and(|other| other != id)
         || !s.hq_worker.as_ref().is_some_and(|w| {
-            if command == "flock" && line.trim() == "/collie-workflows" {
-                w.supports_workflows(host)
+            // The two bare entry points work on older workflow-only hosts.
+            let bare = line.split_whitespace().nth(1).is_none();
+            let native = w.supports_flock(host);
+            if bare {
+                supported(command, w.supports_workflows(host), native)
             } else {
-                w.supports_flock(host)
+                native
             }
         })
     {
-        s.notice = "Flock is unavailable for this task. Check its Collie Server version.".into();
+        s.notice = "Trails is unavailable for this task. Check its Collie Server version.".into();
         return true;
     }
     let cwd = agent.cwd.clone();
     let q = match collie::hq::flock::parse(line, &cwd) {
         Ok(q) => q,
         Err(e) => {
-            s.notice = format!("Flock · {e}");
+            s.notice = format!("Trails · {e}");
             return true;
         }
     };
@@ -510,6 +510,37 @@ pub(crate) fn fixture_ready(s: &State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_reserves_only_local_names_on_both_providers() {
+        let catalog = ["trail-review", "collie-workflows", "review-flow"].map(|name| Completion {
+            name: name.into(),
+            description: "Personal".into(),
+        });
+        for provider in [Provider::Claude, Provider::Codex] {
+            let t = token(&TextEdit::new("/"), provider).unwrap();
+            let items = ranked(provider, &t, &catalog);
+            assert!(!items.iter().any(|item| item.name.starts_with("flock")));
+            for (name, _) in collie::hq::flock::COMMANDS {
+                let mut matches = items.iter().filter(|item| item.name == name);
+                assert!(local(matches.next().unwrap()));
+                assert!(matches.next().is_none());
+                assert!(!supported(name, false, false));
+                assert_eq!(
+                    supported(name, true, false),
+                    matches!(name, "trails" | "collie-workflows")
+                );
+                assert!(supported(name, true, true));
+            }
+            if provider == Provider::Claude {
+                assert!(
+                    items
+                        .iter()
+                        .any(|item| item.name == "review-flow" && !local(item))
+                );
+            }
+        }
+    }
+
     #[test]
     fn only_complete_in_the_intended_context() {
         for text in [

@@ -271,6 +271,9 @@ fn send(s: &mut State, tx: &mut Tx, q: V) {
 fn list(s: &mut State, tx: &mut Tx) {
     send(s, tx, json!({"action":"list"}))
 }
+pub(super) fn create(s: &mut State, tx: &mut Tx, host: &str) {
+    show(s, tx, None, Some(host))
+}
 pub(super) fn open_epic(s: &mut State, tx: &mut Tx, host: &str, id: &str) {
     show(s, tx, None, Some(host));
     s.workflows.as_mut().unwrap().open_id = Some(id.to_owned());
@@ -282,6 +285,9 @@ pub(crate) fn open_task(s: &mut State, tx: &mut Tx, agent: &str) {
     show(s, tx, Some(agent), None)
 }
 pub(crate) fn open_run(s: &mut State, tx: &mut Tx, agent: &str, id: &str) {
+    if !id.is_empty() && !id.starts_with("proposal-") && !id.starts_with("flock-plan-") {
+        return crate::trails_ui::open(s, tx, collie::server_id::server_of(agent), Some(id));
+    }
     open_task(s, tx, agent);
     if !id.is_empty() {
         s.workflows.as_mut().unwrap().open_id = Some(id.to_owned())
@@ -356,6 +362,7 @@ fn show(s: &mut State, tx: &mut Tx, agent: Option<&str>, host: Option<&str>) {
 }
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if let Some(d) = s.workflows.take() {
+        s.trails.refresh();
         tx.focus_when_shown(d.origin.as_deref().unwrap_or("show-finder"), tx.by_keys())
     }
 }
@@ -844,7 +851,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
     let d = s.workflows.as_ref()?;
     let size = if touch { 44. } else { 32. };
     let title = if d.native.enabled {
-        "Flock"
+        "Trails"
     } else {
         "Workflows"
     };
@@ -867,6 +874,30 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
         ))
     }
 
+    let data = if d.native.active() {
+        &d.native.data
+    } else {
+        &d.detail
+    };
+    if !d.native.approval()
+        && !plan::active(d)
+        && data["state"].is_string()
+        && data["dryRun"] != true
+        && let Some(id) = data["id"].as_str()
+    {
+        let host = d.host.clone();
+        let id = id.to_owned();
+        header = header.child(controls::icon_button(
+            "flow-trail",
+            "Open execution in Trails",
+            ActionIcon::Layers,
+            touch,
+            move |s, tx| {
+                close(s, tx);
+                crate::trails_ui::open(s, tx, &host, Some(&id));
+            },
+        ));
+    }
     if let Some(owner) = d.detail["owner"].as_str() {
         let id = collie::server_id::qualify(&d.host, owner);
         if s.attention

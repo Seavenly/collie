@@ -9,6 +9,7 @@ mod attention_tests;
 pub mod task_cleanup;
 mod workflows;
 pub mod flock;
+pub mod trails;
 pub mod usage;
 pub mod health;
 pub mod wait_clock;

@@ -13,7 +13,7 @@ pub(super) fn run(c: &Connection, id: &str) -> Result<V> {
             && matches!(v["program"].as_str(), Some("quick" | "full"))
             && v["input"]["review"].is_object()
             && v["fixture"] != true,
-        "Open a finished Flock Review with a report"
+        "Open a finished Trails Review with a report"
     );
     Ok(v)
 }

@@ -113,7 +113,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         )
         .press_on_return()
         .h(27.0)
-        .help("Open the working-copy editor in Command"),
+        .help("Open the working-copy editor in Flock"),
     )
 }
 

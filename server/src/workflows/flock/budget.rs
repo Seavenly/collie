@@ -38,13 +38,19 @@ pub(super) fn usage(root: &Path, id: &str) -> Result<V> {
 }
 
 // Reserve before spawn. A failed attempt consumes a call just like a successful one.
-pub(super) fn reserve(root: &Path, q: &V, role: &str, route: &V) -> Result<Option<i64>> {
-    let id = q["id"].as_str().context("Missing Flock run")?;
+pub(super) fn reserve(
+    root: &Path,
+    q: &V,
+    role: &str,
+    route: &V,
+    story: Option<&str>,
+) -> Result<Option<i64>> {
+    let id = q["id"].as_str().context("Missing Trails run")?;
     let p = &q["execution"];
     let provider = route["provider"].as_str().context("Missing provider")?;
     let mut db = db(root)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    ensure!(!cancelled(&tx, q)?, "Flock run cancelled");
+    ensure!(!cancelled(&tx, q)?, "Trails run cancelled");
     let all: i64 = tx.query_row(
         "SELECT count(*) FROM flock_calls WHERE finished IS NULL",
         [],
@@ -78,6 +84,7 @@ pub(super) fn reserve(root: &Path, q: &V, role: &str, route: &V) -> Result<Optio
     }
     tx.execute("INSERT INTO flock_calls(run,parent,role,provider,model,effort,started,state) VALUES(?,?,?,?,?,?,?,'running')",params![id,q["parent"].as_str(),role,provider,route["model"].as_str(),route["effort"].as_str(),now()])?;
     let seq = tx.last_insert_rowid();
+    trails::reserve(&tx, q, role, story, seq)?;
     tx.commit()?;
     Ok(Some(seq))
 }
@@ -94,20 +101,20 @@ mod tests {
             "feature_calls":2,"epic_calls":3,"parallel":1,"provider_calls":{"codex":1}}});
         let route = json!({"provider":"codex","model":"fixture","effort":"high"});
         let other = json!({"provider":"claude","model":"fixture","effort":"high"});
-        assert!(reserve(root, &q, "builder", &route)?.is_some());
+        assert!(reserve(root, &q, "builder", &route, None)?.is_some());
         q["id"] = json!("feature-b");
-        assert!(reserve(root, &q, "builder", &other)?.is_none());
+        assert!(reserve(root, &q, "builder", &other, None)?.is_none());
         recover(&db(root)?)?;
-        assert!(reserve(root, &q, "builder", &route).is_err());
-        assert!(reserve(root, &q, "builder", &other)?.is_some());
+        assert!(reserve(root, &q, "builder", &route, None).is_err());
+        assert!(reserve(root, &q, "builder", &other, None)?.is_some());
         recover(&db(root)?)?;
         cancel(root, "epic-1")?;
-        assert!(reserve(root, &q, "reviewer", &other).is_err());
+        assert!(reserve(root, &q, "reviewer", &other, None).is_err());
         resume(root, "epic-1")?;
-        assert!(reserve(root, &q, "reviewer", &other)?.is_some());
+        assert!(reserve(root, &q, "reviewer", &other, None)?.is_some());
         recover(&db(root)?)?;
         q["id"] = json!("feature-c");
-        assert!(reserve(root, &q, "planner", &other).is_err());
+        assert!(reserve(root, &q, "planner", &other, None).is_err());
         assert_eq!(usage(root, "epic-1")?["calls"], 3);
         assert_eq!(usage(root, "feature-b")?["calls"], 2);
         Ok(())

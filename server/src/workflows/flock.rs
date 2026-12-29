@@ -9,16 +9,16 @@ pub(super) use provider::agent;
 
 pub(super) const SKILLS: [(&str, &str); 3] = [
     (
-        "flock-review",
-        include_str!("../../../skills/flock-review/SKILL.md"),
+        "trail-review",
+        include_str!("../../../skills/trail-review/SKILL.md"),
     ),
     (
-        "flock-feature",
-        include_str!("../../../skills/flock-feature/SKILL.md"),
+        "trail-feature",
+        include_str!("../../../skills/trail-feature/SKILL.md"),
     ),
     (
-        "flock-epic",
-        include_str!("../../../skills/flock-epic/SKILL.md"),
+        "trail-epic",
+        include_str!("../../../skills/trail-epic/SKILL.md"),
     ),
 ];
 pub(super) fn skill(name: &str) -> Option<&'static str> {
@@ -191,7 +191,7 @@ pub(super) fn dispatch(root: &Path, q: &V) -> Result<V> {
                 || action.ends_with("_inspect")
                 || action.ends_with("_cancel")
                 || action == "review_report",
-            "New Flock work disabled on this host"
+            "New Trails work disabled on this host"
         );
     }
     if action.starts_with("review_") {
@@ -209,7 +209,7 @@ pub(super) fn dispatch(root: &Path, q: &V) -> Result<V> {
     } else if action.starts_with("epic_") {
         "epic"
     } else {
-        bail!("Unknown Flock action")
+        bail!("Unknown Trails action")
     };
     if action.ends_with("_preview") {
         ensure!(
@@ -260,7 +260,7 @@ pub(super) fn propose(root: &Path, q: &V, mut response: V) -> Result<V> {
         tx.query_row("SELECT count(*) FROM flock_plans", [], |r| r
             .get::<_, usize>(0))?
             < 32,
-        "Dismiss old Flock proposals first"
+        "Dismiss old Trails proposals first"
     );
     tx.execute(
         "INSERT INTO flock_plans VALUES(?,?,?,?)",

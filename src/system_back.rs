@@ -41,6 +41,10 @@ pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx
     {
         return true;
     }
+    if s.trails.open {
+        s.back_in_trails(tx);
+        return true;
+    }
     if s.epic.open {
         s.back_in_epic(tx);
         return true;

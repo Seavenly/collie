@@ -1,6 +1,6 @@
 ---
-name: flock-epic
-description: Preview a Jira dependency graph and coordinate approved Flock Feature runs.
+name: trail-epic
+description: Preview a Jira dependency graph and coordinate approved Trails Feature runs.
 ---
 
 Read `collie-hq workflow list` and `collie-hq workflow epic_list` first.
