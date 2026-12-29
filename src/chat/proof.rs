@@ -173,7 +173,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 title: title.into(),
                 text: body.into(),
                 call: call.into(),
-                time: "2026-12-24T15:34:00Z".into(),
+                // A past year keeps the gallery stamp independent of today's date.
+                time: "2024-12-24T15:34:00Z".into(),
                 offset: index as u64,
                 index: 0,
                 failed: false,

@@ -159,6 +159,9 @@ def capture(binary, temp, screens):
         home.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("COLLIE_", "RUNE_REX_", "XDG_"))}
         env.update(HOME=str(home), COLLIE_DEMO="1")
+        # Chat renders send times in the local zone of the capture process.
+        if proof == "CHAT":
+            env["TZ"] = "UTC"
         env[f"COLLIE_{proof}_PROOF"] = "1"
         subprocess.run([binary.resolve(), "--proof", destination], check=True, env=env)
 
