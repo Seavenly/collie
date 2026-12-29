@@ -263,23 +263,67 @@ fn file_reference(cwd: &str, value: &str) -> Option<String> {
     terminal::links::chat_file(cwd, value).map(|link| link.url)
 }
 
+/// When a transcript record was written, in local time.
+fn sent_at(stamp: &str) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::parse(stamp, &time::format_description::well_known::Rfc3339).ok().map(local)
+}
+
+fn local(utc: time::OffsetDateTime) -> time::OffsetDateTime {
+    utc.to_offset(time::UtcOffset::local_offset_at(utc).unwrap_or(time::UtcOffset::UTC))
+}
+
+fn clock(at: time::OffsetDateTime) -> String {
+    format!("{:02}:{:02}", at.hour(), at.minute())
+}
+
+fn day(at: time::OffsetDateTime) -> String {
+    format!("{:.3} {}", at.month().to_string(), at.day())
+}
+
+/// The full date, for the hover label: "Dec 24, 2026 · 15:34".
+fn full_time(at: time::OffsetDateTime) -> String {
+    format!("{}, {} · {}", day(at), at.year(), clock(at))
+}
+
+/// The stamp under a sent message, as short as it can be relative to today:
+/// "15:34", "Yesterday 15:34", "Dec 24 · 15:34", or "Dec 24, 2025 · 15:34".
+fn sent_label(at: time::OffsetDateTime, today: time::Date) -> String {
+    let date = at.date();
+    if date == today {
+        clock(at)
+    } else if today.previous_day() == Some(date) {
+        format!("Yesterday {}", clock(at))
+    } else if date.year() == today.year() {
+        format!("{} · {}", day(at), clock(at))
+    } else {
+        full_time(at)
+    }
+}
+
+fn sent_stamp(sent: &str) -> El {
+    row().w_full().min_w(0.).pl(22.).pr(4.).justify_end().child(
+        text(sent)
+            .font(ui::type_scale::metadata())
+            .color(color(theme::SUBTLE))
+            .truncate(),
+    )
+}
+
 fn message(
     c: &Chat,
     e: &Entry,
     agent: &hq::Agent,
     touch: bool,
     view: &ConversationView,
+    sent: Option<&str>,
 ) -> El {
     let key = (e.offset, e.index);
     let user = e.kind == Kind::User;
     let speaker = if user { "You" } else { agent.provider.name() };
-    let time = e.time.get(11..16).unwrap_or("");
     let mut label = speaker.to_owned();
-    if !time.is_empty() {
-        label.push_str(&format!(" · {time}"));
-        if e.time.ends_with('Z') {
-            label.push_str(" UTC");
-        }
+    if let Some(at) = sent_at(&e.time) {
+        label.push_str(" · ");
+        label.push_str(&full_time(at));
     }
     if c.ack == Some(key) {
         label.push_str(" · Confirmed");
@@ -314,7 +358,12 @@ fn message(
             None
         };
         let confirmed = (c.ack == Some(key)).then(|| delivery_icon(ActionIcon::Check, "Confirmed"));
-        conversation::chat_prompt(card, &prompt, &e.title, strip, confirmed)
+        col()
+            .w_full()
+            .min_w(0.)
+            .gap(3.)
+            .child(conversation::chat_prompt(card, &prompt, &e.title, strip, confirmed))
+            .children(sent.map(|sent| sent_stamp(sent).key(format!("chat-sent/{}/{}", key.0, key.1))))
     } else {
         let mut markdown = ui::markdown::document(prompt.as_ref());
         if c.archive {
@@ -665,6 +714,8 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
             .child(panels::content(s, c, a, touch));
     }
     let view = ConversationView::new(c.column_width, touch);
+    let today = time::OffsetDateTime::from_unix_timestamp(ui::unix_time() as i64)
+        .map_or(time::Date::MIN, |now| local(now).date());
     let mut log = conversation::viewport(LOG)
         .grow(1.)
         .focusable(true)
@@ -799,12 +850,17 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
                     images.iter().map(|i| (i.path.as_str(), i.pixels.is_some())).collect::<Vec<_>>()
                 });
                 let marks = (c.ack == key, jumps::marks(c, e));
+                // Relative to today, so it sits outside the cached record.
+                let sent = (e.kind == Kind::User)
+                    .then(|| sent_at(&e.time))
+                    .flatten()
+                    .map(|at| sent_label(at, today));
                 rune::memo(
                     format!("chat-message/{}/{}", e.offset, e.index),
-                    (scope, stamp([e]), marks, images::stamp(c, e.offset), attached),
+                    (scope, stamp([e]), marks, images::stamp(c, e.offset), attached, &sent),
                     || {
                         building();
-                        jumps::track(message(c, e, a, touch, &view), c, e)
+                        jumps::track(message(c, e, a, touch, &view, sent.as_deref()), c, e)
                     },
                 )
             }
@@ -1040,7 +1096,24 @@ pub(crate) fn body(s: &State, touch: bool) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::file_reference;
+    use super::{file_reference, full_time, sent_label};
+
+    #[test]
+    fn sent_stamps_shorten_relative_to_today() {
+        use time::{Date, Month::*, OffsetDateTime, Time, UtcOffset};
+        let day = |y, m, d| Date::from_calendar_date(y, m, d).unwrap();
+        let at = |d: Date, h, min, offset| {
+            OffsetDateTime::new_in_offset(d, Time::from_hms(h, min, 9).unwrap(), UtcOffset::from_hms(offset, 0, 0).unwrap())
+        };
+        let sent = at(day(2026, December, 24), 15, 34, -5);
+        assert_eq!(sent_label(sent, day(2026, December, 24)), "15:34");
+        assert_eq!(sent_label(sent, day(2026, December, 25)), "Yesterday 15:34");
+        assert_eq!(sent_label(sent, day(2026, December, 29)), "Dec 24 · 15:34");
+        assert_eq!(sent_label(sent, day(2027, January, 2)), "Dec 24, 2026 · 15:34");
+        let late = at(day(2026, December, 31), 23, 5, -5);
+        assert_eq!(sent_label(late, day(2027, January, 1)), "Yesterday 23:05");
+        assert_eq!(full_time(at(day(2026, March, 7), 9, 4, 0)), "Mar 7, 2026 · 09:04");
+    }
 
     #[test]
     fn inline_file_references_require_a_concrete_path() {
