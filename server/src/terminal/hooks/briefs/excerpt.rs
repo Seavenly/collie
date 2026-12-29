@@ -35,7 +35,8 @@ fn prompt(row: &Value, blocks: &[Value]) -> Option<String> {
         "<bash-stderr",
         "<user-memory-input",
     ];
-    (!hidden.iter().any(|p| text.trim_start().starts_with(p))).then_some(text)
+    (!hidden.iter().any(|p| text.trim_start().starts_with(p)))
+        .then(|| crate::transcript::slash_command(&text).unwrap_or(text))
 }
 
 fn tool(block: &Value) -> String {

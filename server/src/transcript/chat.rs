@@ -672,4 +672,38 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn slash_commands_show_as_typed() -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        for (text, meta) in [
+            (
+                "<command-message>i-have-adhd</command-message>\n<command-name>/i-have-adhd</command-name>\n<command-args>give me an overview\nof where we stand</command-args>",
+                false,
+            ),
+            ("Base directory for this skill: /skills/i-have-adhd", true),
+            (
+                "<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>",
+                false,
+            ),
+            ("Why does <command-name>/x</command-name> show?", false),
+        ] {
+            writeln!(
+                file,
+                "{}",
+                json!({"sessionId":"abc","type":"user","isMeta":meta,"message":{"content":text}})
+            )?;
+        }
+        let page = page(&mut file, "abc", false, "fixture".into(), Cursor::default())?;
+        let texts: Vec<_> = page.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "/i-have-adhd give me an overview\nof where we stand",
+                "/clear",
+                "Why does <command-name>/x</command-name> show?",
+            ]
+        );
+        Ok(())
+    }
 }
