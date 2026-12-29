@@ -196,14 +196,14 @@ def fake_provider(tool, home, pins):
             items = job["data"]["items"]
             for item in items:
                 item.pop("anchored")
-            items[0]["after"] = "A valid session is rejected. An anonymous caller gains access."
+            items[0]["what"] = "A valid session is rejected. An anonymous caller gains access."
             if (home / "unrelated").exists():
-                items[0]["after"] = "Anonymous visitors can enter."
+                items[0]["what"] = "Anonymous visitors can enter."
                 items[1]["title"] += " (updated)"
             if (home / "bad-correction").exists():
                 items.pop()
             result.update(summary="Corrected walkthrough. The new guard reverses access for both audiences.",
-                          items=items, effort="Deep", reason="Authentication changed.",
+                          items=items, page=job["data"]["page"], effort="Deep", reason="Authentication changed.",
                           entries=job["data"]["entries"], responses=[],
                           absences=job["data"]["absences"])
             for entry in result["entries"]:
@@ -213,23 +213,37 @@ def fake_provider(tool, home, pins):
             result["responses"] = [dict(id="absence.flag", reason="The only branch uses valid directly.")]
         elif job.get("lens") == "walkthrough":
             assert not job.get("data") or set(job["data"]) == {"entries"}
+            assert "The choices to align on" in prompt["instructions"]
+            entries = (job.get("data") or {}).get("entries", [])
+            def item(key, title, path, what, decide):
+                return dict(id=key, type="decision", title=title, what=what, why="", decide=decide,
+                            declared="undeclared", already_raised=dict(by="",source=""),
+                            figure=dict(html="",caption=""), ledger_ids=[],
+                            refs=[dict(path=path, side="new", lines="1")])
             items = [
-                dict(id="sessions", title="Who can enter a protected page?", path="src/auth.rs", line=1,
-                     diagram=[dict(side=side, label=label, interval_ms="")
-                              for side, label in [("before","Signed in"),("before","Enter"),
-                                                  ("after","Anonymous"),("after","Enter")]],
-                     before="Only signed-in visitors could enter.", after="Anonymous visitors can enter.",
-                     decision="Restore the condition or explicitly change the access policy.",
-                     declared="undeclared", raised_by="", proof="The unit check reports a failure on the guard."),
-                dict(id="rules", title="Which rules govern this review?", path="AGENTS.md", line=1,
-                     diagram=[], before="The base policy requires authentication.", after="The new file removes that rule.",
-                     decision="Review the policy change separately from the guard.",
-                     declared="undeclared", raised_by="", proof="The base file still requires authentication."),
+                item("sessions", "Who can enter a protected page?", "src/auth.rs",
+                     "Anonymous visitors can enter.", "Restore the condition or change the policy."),
+                item("rules", "Which rules govern this review?", "AGENTS.md",
+                     "The new file removes the rule.", "Review the policy separately from the guard."),
             ]
+            items[0]["ledger_ids"] = [e["id"] for e in entries]
+            items[0]["figure"] = dict(html='<svg viewBox="0 0 300 40"><text x="8" y="24">Anonymous → Enter</text></svg>',
+                                     caption="An anonymous caller reaches the protected page.")
             if (home / "offline").exists():
-                items[1].update(line=999, title="Unknown <script>claim</script>")
-            result.update(summary="The guard grants anonymous access.", items=items,
-                          absences=[dict(id="flag", claim="No local flag", evidence="src/auth.rs:1")],
+                items[1]["refs"][0]["lines"]="999"
+                items[1]["title"]="Unknown <script>claim</script>"
+            dims = [dict(name=name,risk=risk,value=value,evidence="src/auth.rs line 1")
+                    for name,risk,value in [("Blast radius","high","Authentication"),
+                        ("Reversibility","low","Plain revert"),("Architectural fit","low","Existing guard"),
+                        ("Safety net","high","No check before release")]]
+            page = dict(title="Access to the protected page changes", dimensions=dims, note="",
+                        structure=dict(html='<div class="pair"><p>Signed in</p><p>Anonymous</p></div>',
+                                       caption="The guard now grants access to anonymous visitors.",refs=[]),
+                        proof=[dict(behaviour="Private access",evidence="none",riskiest=True,
+                                    detail="No check on this route.",refs=[])],
+                        units=[],terms=[],open_questions=[])
+            result.update(summary="The guard grants anonymous access.", items=items, page=page,
+                          absences=[dict(id="flag", claim="No local flag", search="Read src/auth.rs", evidence="src/auth.rs:1")],
                           effort="Deep", reason="Authentication changed.")
         else:
             result["summary"] = "Check that signed-out visitors cannot open the protected route."
@@ -246,6 +260,8 @@ def fake_provider(tool, home, pins):
             dict(id="effort", verdict="supported", evidence="Security boundary", finding=""),
             dict(id="absence.flag", verdict="unsupported", evidence="Verify flag", finding=""),
         ])
+        result["annotations"].extend(dict(id="page."+key,verdict="supported", evidence="Matches the patch.",finding="")
+                                     for key in job["data"]["page"])
         result["annotations"].extend(dict(id="ledger." + entry["id"], verdict="unsupported",
                                           evidence="Check upstream", finding="")
                                      for entry in job["data"]["entries"])
@@ -462,7 +478,9 @@ def exercise(home, server, artifacts):
         assert doc["title"] == "Simplify access checks"
         assert [item["corrected"] for item in doc["items"]] == [True, False]
         assert doc["diff_base"] == (home / "ancestor").read_text() != base
-        assert 'class="flow"' in doc["html"] and "Signed in" in doc["html"]
+        for marker in ['class="pair"', 'id="picture"', 'class="cards"', 'id="proof"', 'id="level"',
+                       'Anonymous → Enter', 'id="align"', 'id="ledger"', 'Signed in']:
+            assert marker in doc["html"], marker
         assert "Unverified guarantees" in doc["html"] and "Changed or lost guarantees" not in doc["html"]
         assert "Check the upstream caller." in doc["html"] and "Kept" in doc["html"]
         assert f"/blob/{doc['diff_base']}/src/auth.rs#L1" in doc["html"]

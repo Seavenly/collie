@@ -3,6 +3,7 @@ use crate::provider;
 mod draft;
 mod evidence;
 mod options;
+mod page;
 mod render;
 mod report;
 pub(super) mod structure;

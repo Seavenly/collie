@@ -3267,9 +3267,11 @@ execution step. Inspecting the run with `collie-hq inspect` returns the
 HTML link under `data.run.report` while the export is retained.
 When you open an older export in Trails, Collie can render the saved
 review with the current layout without rerunning it or rewriting the file.
-The overview can illustrate a change with ordered steps or a shared timing
-scale. Expand the evidence, disputed claims and review history to inspect
-the basis for a comparison.
+New v2 reviews use the review-flow page template. Start with the structure
+figure and ranked decisions, then read the verdict and **How it's proven**.
+Expand **Full findings, evidence and execution** for pinned lines, reviewer
+disagreements and coverage. Older runs keep their original evidence. A missing
+rating or figure cannot be recovered from the layout alone.
 
 ### Practice and custom workflows
 

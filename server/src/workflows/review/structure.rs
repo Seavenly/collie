@@ -14,7 +14,40 @@ fn list(properties: V) -> V {
         "required":required,"properties":properties}})
 }
 
-pub(in crate::workflows) fn schema(schema: &mut V, job: &V, figures: bool) {
+// Same pr-v2 fields as review-flow, split around the worker envelope.
+// Empty optional strings, figures and lists keep strict provider schemas valid.
+fn page_fields(schema: &mut V) -> V {
+    let text = json!({"type":"string"});
+    let strings = json!({"type":"array","items":text});
+    let object = |properties| list(properties)["items"].clone();
+    let refs =
+        list(json!({"path":text,"side":{"type":"string","enum":["new","old"]},"lines":text}));
+    let dimensions = list(json!({
+        "name":{"type":"string","enum":["Blast radius","Reversibility","Architectural fit","Safety net"]},
+        "risk":{"type":"string","enum":["low","medium","high","unknown"]},"value":text,"evidence":text
+    }));
+    field(
+        schema,
+        "page",
+        object(json!({
+            "title":text,"dimensions":dimensions,"note":text,
+            "structure":object(json!({"html":text,"caption":text,"refs":refs})),
+            "proof":list(json!({"behaviour":text,"evidence":{"type":"string","enum":["test-run","assertion-read","none"]},
+                "detail":text,"riskiest":{"type":"boolean"},"refs":refs})),
+            "units":list(json!({"name":text,"files":strings,"serves_purpose":{"type":"boolean"},"note":text})),
+            "open_questions":strings,"terms":list(json!({"term":text,"definition":text}))
+        })),
+    );
+    list(json!({
+        "id":text,"title":text,"type":{"type":"string","enum":["decision","pattern-introduced","pattern-missed","pattern-followed","behaviour-change","bundled-unit"]},
+        "declared":{"type":"string","enum":["declared","partly","undeclared"]},
+        "what":text,"why":text,"decide":text,"refs":refs,"ledger_ids":strings,
+        "figure":object(json!({"html":text,"caption":text})),
+        "already_raised":object(json!({"by":text,"source":text}))
+    }))
+}
+
+pub(in crate::workflows) fn schema(schema: &mut V, job: &V, format: u64) {
     let text = json!({"type":"string"});
     let finding = &mut schema["properties"]["findings"]["items"];
     field(finding, "confidence", json!({"type":"number"}));
@@ -43,7 +76,7 @@ pub(in crate::workflows) fn schema(schema: &mut V, job: &V, figures: bool) {
                 "declared":{"type":"string","enum":["declared","partly","undeclared","unknown"]},
                 "raised_by":text,"proof":text,"path":text,"line":{"type":"integer"}
             }));
-            if figures {
+            if format == 4 {
                 field(
                     &mut items["items"],
                     "diagram",
@@ -53,12 +86,22 @@ pub(in crate::workflows) fn schema(schema: &mut V, job: &V, figures: bool) {
                     })),
                 );
             }
+            if format == 5 {
+                items = page_fields(schema);
+            }
             field(schema, "items", items);
             field(
                 schema,
                 "absences",
                 list(json!({"id":text,"claim":text,"evidence":text})),
             );
+            if format == 5 {
+                field(
+                    &mut schema["properties"]["absences"]["items"],
+                    "search",
+                    text.clone(),
+                );
+            }
             if job["lens"] == "correction" {
                 field(schema, "responses", list(json!({"id":text,"reason":text})));
             }
@@ -139,7 +182,27 @@ pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Resu
             ensure!(actual == ids(first)?, "Correction changed overview IDs");
         }
         for item in items {
-            let path = item["path"].as_str().unwrap();
+            if let Some(refs) = item["refs"].as_array() {
+                ensure!(
+                    !refs.is_empty()
+                        && refs
+                            .iter()
+                            .all(|r| valid_path(r["path"].as_str().unwrap_or(""))),
+                    "Invalid item references"
+                );
+                let source = &refs[0];
+                let line = source["lines"]
+                    .as_str()
+                    .and_then(|s| s.split('-').next()?.parse().ok())
+                    .unwrap_or(0);
+                item["anchored"] = json!(
+                    source["side"] == "new"
+                        && anchor(&evidence["patch"], source["path"].as_str().unwrap(), line)
+                            .is_some()
+                );
+                continue;
+            }
+            let path = item["path"].as_str().context("Missing overview path")?;
             ensure!(valid_path(path), "Invalid overview path");
             let line = item["line"].as_u64().unwrap();
             let anchored = anchor(&evidence["patch"], path, line).is_some();
@@ -201,6 +264,9 @@ pub(in crate::workflows) fn validate(out: &mut V, job: &V, evidence: &V) -> Resu
         Some("placement") => place(out, &job["data"], evidence)?,
         _ => {}
     }
+    if out["page"].is_object() {
+        page::validate(out, job)?;
+    }
     Ok(())
 }
 
@@ -221,6 +287,11 @@ fn claims(data: &V) -> BTreeMap<String, String> {
             hash(&json!([data["effort"], data["reason"]])),
         ),
     ]);
+    if data["page"].is_object() {
+        for (key, field) in data["page"].as_object().unwrap() {
+            result.insert(format!("page.{key}"), hash(field));
+        }
+    }
     for (group, prefix) in [
         ("items", "item"),
         ("absences", "absence"),
@@ -323,6 +394,10 @@ fn restore(out: &mut V, original: &V, key: &str) -> Result<()> {
         }
         _ => {
             let (prefix, id) = key.split_once('.').context("Unknown claim")?;
+            if prefix == "page" {
+                out["page"][id] = original["page"][id].clone();
+                return Ok(());
+            }
             let group = match prefix {
                 "item" => "items",
                 "absence" => "absences",
@@ -598,6 +673,26 @@ mod tests {
     }
 
     #[test]
+    fn figure_corrections_cannot_rewrite_verified_proof() {
+        let mut data =
+            json!({"page":{"structure":{"html":"<p>A to B</p>"},"proof":[{"evidence":"none"}]}});
+        let mut check = json!({"gaps":[],"annotations":[
+            {"id":"page.structure","verdict":"wrong","evidence":"Direction reversed"},
+            {"id":"page.proof","verdict":"supported","evidence":"No test ran"}
+        ]});
+        check_page(&mut check, &data).unwrap();
+        let mut corrected = data.clone();
+        data["corrections"] = check;
+        corrected["page"]["structure"]["html"] = json!("<p>B to A</p>");
+        corrected["page"]["proof"][0]["evidence"] = json!("test-run");
+        reconcile(&mut corrected, &data).unwrap();
+        assert_eq!(corrected["checked"][0]["state"], "changed");
+        assert_eq!(corrected["checked"][1]["state"], "reverted");
+        assert_eq!(corrected["page"]["structure"]["html"], "<p>B to A</p>");
+        assert_eq!(corrected["page"]["proof"], data["page"]["proof"]);
+    }
+
+    #[test]
     fn a_correction_that_alters_a_supported_claim_reverts_it_and_keeps_valid_revisions() {
         let data = json!({"takeaway":"Guests gain access","effort":"Deep","reason":"Auth",
             "items":[{"id":"a","after":"Guests enter"},{"id":"b","after":"Rules change"}],
@@ -813,16 +908,17 @@ mod tests {
     #[test]
     fn diagrams_belong_only_to_new_walkthroughs_and_corrections() {
         for lens in ["walkthrough", "correction"] {
-            for figures in [false, true] {
+            for format in [3, 4, 5] {
                 let mut shape = json!({"required":[],"properties":{"findings":{"items":{"required":[],"properties":{}}}}});
-                schema(&mut shape, &json!({"lens":lens}), figures);
+                schema(&mut shape, &json!({"lens":lens}), format);
+                assert_eq!(shape["properties"]["page"].is_object(), format == 5);
                 let item = &shape["properties"]["items"]["items"];
                 assert_eq!(
                     item["required"]
                         .as_array()
                         .unwrap()
                         .contains(&json!("diagram")),
-                    figures
+                    format == 4
                 );
             }
         }
@@ -837,7 +933,7 @@ mod tests {
             ("placement", "placements"),
         ] {
             let mut shape = json!({"required":[],"properties":{"findings":{"items":{"required":[],"properties":{}}}}});
-            schema(&mut shape, &json!({"lens":lens}), true);
+            schema(&mut shape, &json!({"lens":lens}), 5);
             assert!(
                 shape["required"].as_array().unwrap().contains(&json!(key)),
                 "{lens}"

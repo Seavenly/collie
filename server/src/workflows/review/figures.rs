@@ -1,4 +1,4 @@
-//! The model supplies data, never HTML, CSS, coordinates or links.
+//! Retained timing data from earlier Trails formats and literal code excerpts.
 use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -69,7 +69,7 @@ fn pair(item: &V) -> Option<[Vec<Row<'_>>; 2]> {
         .then_some(pair)
 }
 
-pub(super) fn diagram(item: &V, n: usize) -> Option<String> {
+pub(in crate::workflows::review) fn diagram(item: &V, n: usize) -> Option<String> {
     let pair = pair(item)?;
     let limit = pair
         .iter()
@@ -82,7 +82,7 @@ pub(super) fn diagram(item: &V, n: usize) -> Option<String> {
         "How the flow changes"
     };
     let mut out = format!(
-        r##"<figure><figcaption><a href="#change-{n}">{title} · Change {n}</a> {}</figcaption>"##,
+        r##"<figure><figcaption><a href="#topic-{n}">{title} · Change {n}</a> {}</figcaption>"##,
         esc(text(&item["title"]))
     );
     for (side, rows) in ["Before", "After"].into_iter().zip(pair) {

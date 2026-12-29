@@ -195,10 +195,10 @@ pub(super) async fn call(
     }
     let format = run["input"]["review_plan"]["format"].as_u64();
     let structured = matches!(run["program"].as_str(), Some("quick" | "full"))
-        && matches!(format, Some(3 | 4));
+        && matches!(format, Some(3..=5));
     let mut shape = schema();
     if structured {
-        review::structure::schema(&mut shape, job, format == Some(4));
+        review::structure::schema(&mut shape, job, format.unwrap());
     }
     let schema = shape.to_string();
     if demo {
@@ -263,6 +263,11 @@ pub(super) async fn call(
     } else {
         include_str!("../../../workflows/review.md")
     };
+    let mut instructions = instructions.to_owned();
+    if shape["properties"]["page"].is_object() {
+        instructions.push_str(include_str!("review/page/explainer.md"));
+        instructions.push_str("\n\nThis is a fixed pr-v2 page. The host owns rendering and lint. Use only the supplied evidence and return the structured result. Checkout and file instructions above refer to available evidence only. Never claim to have run a command. Omit unsupported absence claims. Use quoted attributes, balanced tags and unique figure IDs.");
+    }
     let prompt=json!({"instructions":instructions,"program":run["program"],"focus":run["focus"],"job":job,"evidence":evidence}).to_string();
     ensure!(prompt.len() <= 384 * 1024, "Evidence budget exceeded");
     let bytes = provider::exchange(cmd, Some(prompt.as_bytes()), 512 * 1024, 600, |c| {

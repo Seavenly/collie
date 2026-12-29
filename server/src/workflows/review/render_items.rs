@@ -37,9 +37,6 @@ pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<
         }
         html.push_str("</details>");
     }
-    if let Some((_, figure)) = featured(v) {
-        write!(html, r#"<div id="picture">{figure}</div>"#)?;
-    }
     html.push_str("<details><summary>Review effort and overview checks</summary>");
     annotation(v, md, html, "takeaway")?;
     let effort = text(&v["effort"]);
@@ -50,39 +47,8 @@ pub(super) fn introduction(v: &V, md: &mut String, html: &mut String) -> Result<
         esc(effort)
     )?;
     annotation(v, md, html, "effort")?;
-    html.push_str(
-        r#"</details><h2>Key changes</h2><nav aria-label="Key changes"><ol class="topics">"#,
-    );
-    for (i, item) in items.iter().take(4).enumerate() {
-        write!(
-            html,
-            r##"<li><a href="#change-{}">{}</a></li>"##,
-            i + 1,
-            esc(text(&item["title"]))
-        )?;
-    }
-    html.push_str("</ol></nav>");
+    html.push_str("</details>");
     Ok(())
-}
-
-// A disputed diagram must stay beside its evidence, never in the lead.
-fn featured(v: &V) -> Option<(usize, String)> {
-    let notes = v["page_check"]["annotations"].as_array()?;
-    v["items"]
-        .as_array()?
-        .iter()
-        .enumerate()
-        .find_map(|(i, item)| {
-            let key = format!("item.{}", text(&item["id"]));
-            let note = notes.iter().find(|n| n["id"] == key)?;
-            if note["state"] == "aligned"
-                || (note["verdict"] == "supported" && note["state"] != "open")
-            {
-                Some((i, figures::diagram(item, i + 1)?))
-            } else {
-                None
-            }
-        })
 }
 
 pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
@@ -99,7 +65,6 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
         writeln!(md, "\n{status}")?;
         write!(html, r#"<p class="note">{status}</p>"#)?;
     }
-    let lead = featured(v).map(|(i, _)| i);
     for (index, item) in items.iter().enumerate() {
         let n = index + 1;
         let title = text(&item["title"]);
@@ -139,23 +104,26 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             )?;
             write!(html, "<code>{} (unverified line)</code>", esc(&file))?;
         }
-        write!(
-            html,
-            r#"<span class="meta">{}</span></div>"#,
-            esc(&label)
-        )?;
-        if lead == Some(index) {
-            html.push_str(r##"<a class="return" href="#picture">See comparison above</a>"##);
-        } else if let Some(chart) = figures::diagram(item, n) {
-            html.push_str(&chart);
-        }
+        write!(html, r#"<span class="meta">{}</span></div>"#, esc(&label))?;
         html.push_str(r#"<div class="comparison">"#);
-        for (name, key) in [
-            ("Before", "before"),
-            ("After", "after"),
-            ("Decision", "decision"),
-            ("Proof", "proof"),
-        ] {
+        let fields: &[(&str, &str)] = if item["what"].is_string() {
+            &[
+                ("What changed", "what"),
+                ("Why it matters", "why"),
+                ("Decision", "decide"),
+            ]
+        } else {
+            &[
+                ("Before", "before"),
+                ("After", "after"),
+                ("Decision", "decision"),
+                ("Proof", "proof"),
+            ]
+        };
+        for &(name, key) in fields {
+            if text(&item[key]).is_empty() {
+                continue;
+            }
             let body = text(&item[key]);
             writeln!(md, "\n**{name}** {}", literal(body))?;
             let gap = if matches!(key, "before" | "after") {
@@ -170,7 +138,7 @@ pub(super) fn changes(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             if key == "proof" {
                 html.push_str("</details>");
             }
-            if key == "after" {
+            if key == "after" || key == "what" {
                 html.push_str("</div>");
             }
         }

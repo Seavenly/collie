@@ -390,6 +390,24 @@ pub(super) fn project(v: &V) -> V {
     view["entries"] = report["ledger"]["entries"].clone();
     view["absences"] = overview["absences"].clone();
     view["items"] = overview["items"].clone();
+    if overview["page"].is_object() {
+        view["presentation"] = json!({"page":overview["page"],"items":overview["items"],
+            "summary":overview["summary"],"reason":overview["reason"],"effort":overview["effort"],
+            "absences":overview["absences"]});
+        // Keep the Markdown evidence export and diff anchors available for
+        // clients that don't display the overview page.
+        for item in view["items"].as_array_mut().into_iter().flatten() {
+            let citation = item["refs"][0].clone();
+            item["path"] = citation["path"].clone();
+            item["line"] = json!(
+                citation["lines"]
+                    .as_str()
+                    .and_then(|s| s.split('-').next()?.parse::<u64>().ok())
+                    .unwrap_or(0)
+            );
+            item["raised_by"] = item["already_raised"]["by"].clone();
+        }
+    }
     view["cluster"] = json!(themes);
     view["counts"] = json!(counts);
     view["ledger_corrected"] = json!(report["ledger"]["corrected"] == true);

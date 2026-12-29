@@ -1,0 +1,35 @@
+/* Compatibility for retained Trails charts and expanded execution evidence. */
+#picture > figure { --before:var(--muted); --after:var(--accent); --line:var(--soft); margin:0 }
+#picture figure > div { --tone:var(--before); margin-top:12px }
+#picture figure > div:last-child { --tone:var(--after) }
+#picture figure ol { padding:0; list-style:none }
+.timeline li { display: grid; grid-template-columns: minmax(6rem, 21%) 1fr 7rem; align-items: center; gap: .75rem; margin: .38rem 0 }
+.timeline i { display: block; background: var(--line); height: .62rem; border-radius: 2px }
+.timeline i i { background: var(--tone) }
+.timeline small { text-align: right; font: .82rem ui-monospace, monospace; color: var(--muted) }
+.flow ol { display: flex; align-items: stretch; gap: 1.5rem }
+.flow li { position: relative; flex: 1; border: 1px solid var(--tone); border-radius: .4rem; display: grid; place-items: center; text-align: center; padding: .6rem }
+.flow li + li::before { position: absolute; content: "→"; right: 100%; width: 1.5rem; color: var(--tone) }
+
+#trail-evidence { overflow-wrap:anywhere; --page:var(--soft); --text:var(--fg); --danger:var(--hi); --good:var(--lo); --after:var(--accent) }
+#trail-evidence pre { overflow:auto; background:var(--soft) }
+#trail-evidence .attention { color:var(--hi) }
+#trail-evidence .note, #trail-evidence .meta { color:var(--muted); font-size:14px }
+#trail-evidence article { border-bottom:1px solid var(--line); padding:12px 0 }
+#trail-evidence .row, #trail-evidence .jump { display:flex; flex-wrap:wrap; gap:12px }
+#trail-evidence p { white-space:pre-wrap }
+.struck { color: var(--muted); text-decoration: line-through }
+.excerpt { padding: .55rem 0; border-radius: .45rem; white-space: pre }
+.excerpt code { display: block; width: max-content; min-width: 100% }
+.excerpt span { display: block; padding: 0 .85rem; border-left: 3px solid transparent }
+.excerpt small { font: inherit; color: var(--muted); user-select: none }
+.added b, .focus b { color: var(--good) }
+.removed b { color: var(--danger) }
+.focus { background: color-mix(in srgb, var(--after) 18%, transparent); border-color: var(--after) !important }
+@media(max-width: 40rem) {
+  .topics { grid-template-columns: 1fr }
+  .timeline li { grid-template-columns: 1fr auto; gap: .2rem; margin: .6rem 0 }
+  .timeline li > i { grid-row: 2; grid-column: 1 / -1 }
+  .flow ol { flex-direction: column }
+  .flow li + li::before { content: "↓"; top: -1.55rem; right: calc(50% - .75rem) }
+}

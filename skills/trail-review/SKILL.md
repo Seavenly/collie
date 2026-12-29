@@ -27,7 +27,9 @@ Report the proposal ID and stop for approval in Collie. Use
 wait with the resulting run id. Check `collie-hq workflow review_report`
 with the run id for coverage gaps, open disputes and draft blockers.
 When sharing the review, inspect the trail and include `data.run.report`
-if present. It opens the report even for a standalone run. Read diagram
+if present. It opens the report even for a standalone run. On a v2 page,
+distinguish the effort assessment from the review verdict and a test
+assertion read from a test that actually ran. Read diagram
 labels and timings as part of the associated claim. Distinguish expected
 timings from measured behavior and preserve unresolved checks.
 The reviewer and auditor align disputed findings themselves. Report

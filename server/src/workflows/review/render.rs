@@ -6,7 +6,7 @@ use std::fmt::Write;
 #[path = "render_items.rs"]
 mod items;
 #[path = "figures.rs"]
-mod figures;
+pub(super) mod figures;
 
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -259,7 +259,7 @@ fn route(v: &V) -> String {
     )
 }
 
-pub(super) const VERSION: &str = r#"<meta name="collie-review" content="2">"#;
+pub(super) const VERSION: &str = r#"<meta name="collie-review" content="3">"#;
 
 pub(super) fn report(v: &V) -> Result<(String, String)> {
     let target = text(&v["target"]);
@@ -641,6 +641,14 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
         "<footer>Trails Review · revision {}</footer></main></body></html>",
         v["revision"]
     )?;
+    if structured {
+        let evidence = html
+            .split_once("</header>")
+            .and_then(|(_, body)| body.split_once("<footer>"))
+            .context("Missing review evidence")?
+            .0;
+        html = page::html(v, evidence)?;
+    }
     Ok((md, html))
 }
 
