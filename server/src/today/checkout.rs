@@ -30,6 +30,9 @@ pub(super) struct Branch {
     pub parent: String,
     pub repository: [u64; 2],
     pub scope: String,
+    /// The key this branch had before it left out the device number, which
+    /// changes across a macOS restart.
+    legacy: String,
 }
 
 pub(super) struct Plan {
@@ -119,7 +122,7 @@ fn repository(root: &Path) -> Result<[u64; 2]> {
 }
 fn require_repository(root: &Path, expected: Option<[u64; 2]>) -> Result<()> {
     if let Some(expected) = expected {
-        ensure!(repository(root)? == expected, REPO);
+        ensure!(git::same_inode(expected, repository(root)?), REPO);
     }
     Ok(())
 }
@@ -141,13 +144,27 @@ impl Branch {
     pub fn current(root: &Path, scope: &str) -> Result<Self> {
         let (name, parent) = checkout(root)?;
         let repository = repository(root)?;
-        let scope = host::legacy_digest(&json!([scope, repository[0], repository[1], name]))?;
+        let legacy = host::legacy_digest(&json!([scope, repository[0], repository[1], name]))?;
+        let scope = host::legacy_digest(&json!([scope, {"inode": repository[1]}, name]))?;
         Ok(Self {
             name,
             parent,
             repository,
             scope,
+            legacy,
         })
+    }
+    /// Move the day plans, actions and edits saved under this boot's older
+    /// key to the key that survives a restart. Rows already under the new
+    /// key win.
+    pub fn adopt(&self, db: &rusqlite::Connection) -> Result<()> {
+        for table in ["today_days", "today_actions", "today_note_edits"] {
+            db.execute(
+                &format!("UPDATE OR IGNORE {table} SET root=?1 WHERE root=?2"),
+                [&self.scope, &self.legacy],
+            )?;
+        }
+        Ok(())
     }
     pub fn revision(&self, body: Option<&str>, brief: &[Value]) -> Option<String> {
         let body = body.filter(|s| !s.contains('\0'))?;
@@ -575,5 +592,59 @@ impl Plan {
             group.finished();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{RENUMBERED, blocking, recreate, repository};
+
+    #[test]
+    fn a_pending_notes_write_survives_a_restart_that_renumbers_the_disk() {
+        blocking(|| {
+            let (_dir, main) = repository();
+            let [device, inode] = super::repository(&main).unwrap();
+            require_repository(&main, Some([device + RENUMBERED, inode])).unwrap();
+            recreate(&main);
+            assert!(require_repository(&main, Some([device, inode])).is_err());
+        });
+    }
+
+    #[test]
+    fn todays_plan_and_actions_move_to_the_key_that_survives_a_restart() {
+        blocking(|| {
+            let (_dir, main) = repository();
+            let branch = Branch::current(&main, "scope").unwrap();
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            db.execute_batch(
+                "CREATE TABLE today_days(root TEXT, day TEXT, slots TEXT, cap INTEGER, PRIMARY KEY(root, day));
+                 CREATE TABLE today_actions(root TEXT, day TEXT, item TEXT, action TEXT, title TEXT,
+                    snooze TEXT, token TEXT, at INTEGER, PRIMARY KEY(root, day, item));
+                 CREATE TABLE today_note_edits(root TEXT, token TEXT, oid TEXT, edit TEXT, PRIMARY KEY(root, token));",
+            )
+            .unwrap();
+            let legacy = &branch.legacy;
+            db.execute("INSERT INTO today_days VALUES(?,'d','[]',3)", [legacy])
+                .unwrap();
+            db.execute(
+                "INSERT INTO today_actions VALUES(?,'d','i','done','t',NULL,'k',1)",
+                [legacy],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO today_note_edits VALUES(?,'k','o','{}')",
+                [legacy],
+            )
+            .unwrap();
+            branch.adopt(&db).unwrap();
+            for table in ["today_days", "today_actions", "today_note_edits"] {
+                let root: String = db
+                    .query_row(&format!("SELECT root FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(root, branch.scope, "{table}");
+            }
+            assert_ne!(branch.scope, branch.legacy);
+        });
     }
 }

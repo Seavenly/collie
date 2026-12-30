@@ -296,7 +296,7 @@ impl Checkout {
         ensure!(
             self.reasons.is_empty()
                 && current.as_ref() == Some(self)
-                && stamp.is_none_or(|s| self.stamp().as_deref() == Some(s)),
+                && stamp.is_none_or(|s| git::same_stamp(Some(s), self.stamp().as_deref())),
             "{message}"
         );
         Ok(())

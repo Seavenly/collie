@@ -52,7 +52,16 @@ pub(super) fn pin(repo: &Path, base: &str) -> Result<V> {
     Ok(json!({"identity":repository_id(repo)?,"sha":revision(repo,base)?}))
 }
 pub(super) fn matches_base(run: &V) -> Result<bool> {
-    Ok(pin(Path::new(text(run, "repo")?), text(run, "base")?)? == run["pin"])
+    let repo = Path::new(text(run, "repo")?);
+    Ok(
+        same_repository(&run["pin"]["identity"], repository_id(repo)?)
+            && json!(revision(repo, text(run, "base")?)?) == run["pin"]["sha"],
+    )
+}
+/// A pinned repository is the same one while its Git directory keeps its
+/// inode. The device number changes across a macOS restart.
+fn same_repository(saved: &V, (_, inode): (u64, u64)) -> bool {
+    saved[1].as_u64() == Some(inode)
 }
 pub(super) fn check_base(run: &Run) -> Result<()> {
     ensure!(
@@ -64,7 +73,7 @@ pub(super) fn check_base(run: &Run) -> Result<()> {
 pub(super) fn identity(run: &Run) -> Result<()> {
     let wt = run.tree();
     ensure!(
-        repository(&wt)? == wt && json!(repository_id(&wt)?) == run["pin"]["identity"],
+        repository(&wt)? == wt && same_repository(&run["pin"]["identity"], repository_id(&wt)?),
         "Feature worktree was moved or replaced"
     );
     ensure!(
@@ -595,4 +604,30 @@ pub(super) fn audit(run: &Run) -> Result<V> {
     Ok(
         json!({"ok":unknown.is_empty(),"clean":unknown.is_empty()&&unverified.is_empty(),"unknown":unknown,"unverified":unverified,"head":sha,"base":base}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{RENUMBERED, recreate, repository};
+
+    fn run(main: &Path) -> V {
+        let mut pin = pin(main, "main").unwrap();
+        pin["identity"][0] = json!(pin["identity"][0].as_u64().unwrap() + RENUMBERED);
+        json!({"repo": main, "base": "main", "pin": pin})
+    }
+
+    #[test]
+    fn a_pinned_base_survives_a_restart_that_renumbers_the_disk() {
+        let (_dir, main) = repository();
+        assert!(matches_base(&run(&main)).unwrap());
+    }
+
+    #[test]
+    fn a_pinned_base_is_refused_once_the_repository_is_replaced() {
+        let (_dir, main) = repository();
+        let saved = run(&main);
+        recreate(&main);
+        assert!(!matches_base(&saved).unwrap());
+    }
 }

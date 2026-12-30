@@ -33,7 +33,10 @@ pub(super) fn identity(path: &Path) -> Result<[u64; 2]> {
 
 fn verified(path: &Path, expected: &Value) -> Result<bool> {
     let ids: [[u64; 2]; 3] = serde_json::from_value(expected.clone())?;
-    if !path.is_absolute() || path.canonicalize()? != path || identity(path)? != ids[0] {
+    if !path.is_absolute()
+        || path.canonicalize()? != path
+        || !git::same_inode(ids[0], identity(path)?)
+    {
         return Ok(false);
     }
     let Some(paths) = Handle::current().block_on(git::paths(path))? else {
@@ -43,7 +46,7 @@ fn verified(path: &Path, expected: &Value) -> Result<bool> {
         return Ok(false);
     }
     for (actual, expected) in paths.iter().zip(ids) {
-        if identity(actual)? != expected {
+        if !git::same_inode(expected, identity(actual)?) {
             return Ok(false);
         }
     }
@@ -94,4 +97,39 @@ pub(super) fn read(
     }
     result["verified_holders"] = Value::Array(holders);
     Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{RENUMBERED, blocking, recreate, repository};
+    use serde_json::json;
+
+    fn saved(main: &Path) -> Value {
+        let git = main.join(".git");
+        let ids = [identity(main), identity(&git), identity(&git)].map(|id| {
+            let [device, inode] = id.unwrap();
+            [device + RENUMBERED, inode]
+        });
+        json!(ids)
+    }
+
+    fn verify(main: std::path::PathBuf, expected: Value) -> bool {
+        blocking(move || verified(&main, &expected).unwrap())
+    }
+
+    #[test]
+    fn a_cleanup_receipt_still_verifies_after_the_disk_is_renumbered() {
+        let (_dir, main) = repository();
+        let expected = saved(&main);
+        assert!(verify(main, expected));
+    }
+
+    #[test]
+    fn a_cleanup_receipt_does_not_verify_a_replaced_checkout() {
+        let (_dir, main) = repository();
+        let expected = saved(&main);
+        recreate(&main);
+        assert!(!verify(main, expected));
+    }
 }

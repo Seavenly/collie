@@ -75,7 +75,9 @@ fn project(
     };
     let writes = settings.options["inbox_git"] == true;
     let branch = if writes {
-        match checkout::Branch::current(root, &scope) {
+        match checkout::Branch::current(root, &scope)
+            .and_then(|branch| branch.adopt(db).map(|()| branch))
+        {
             Ok(branch) => Some(branch),
             Err(e) => {
                 write_issue.get_or_insert(e.to_string());

@@ -83,10 +83,17 @@ fn identity(repo: &Path) -> Result<V> {
     Ok(json!({"device":meta.dev(),"inode":meta.ino(),"origin":urls}))
 }
 
+/// The same repository and origin. The device number changes across a
+/// macOS restart while the Git directory keeps its inode.
+pub(super) fn same_repository(saved: &V, actual: &V) -> bool {
+    saved["inode"] == actual["inode"] && saved["origin"] == actual["origin"]
+}
+
 pub(super) fn check_repo(run: &V) -> Result<()> {
     let path = text(run, "repo")?;
     ensure!(
-        repository(path)? == Path::new(path) && identity(Path::new(path))? == run["identity"],
+        repository(path)? == Path::new(path)
+            && same_repository(&run["identity"], &identity(Path::new(path))?),
         "Repository or origin changed. Check the epic."
     );
     Ok(())
@@ -147,7 +154,10 @@ pub(super) fn observe(run: &mut V, fetch: bool) -> Result<()> {
     let repo = &path;
     let identity = identity(repo)?;
     if run["identity"].is_object() {
-        ensure!(run["identity"] == identity, "Repository or origin changed");
+        ensure!(
+            same_repository(&run["identity"], &identity),
+            "Repository or origin changed"
+        );
     }
     let origin = identity["origin"].is_string();
     let target =
@@ -293,4 +303,30 @@ pub(super) fn github(run: &V, args: &[&str]) -> Result<V> {
         false,
     ))?;
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{RENUMBERED, recreate, repository};
+
+    fn run(main: &Path) -> V {
+        let mut identity = identity(main).unwrap();
+        identity["device"] = json!(identity["device"].as_u64().unwrap() + RENUMBERED);
+        json!({"repo": main, "identity": identity})
+    }
+
+    #[test]
+    fn an_epic_repository_survives_a_restart_that_renumbers_the_disk() {
+        let (_dir, main) = repository();
+        check_repo(&run(&main)).unwrap();
+    }
+
+    #[test]
+    fn an_epic_repository_is_refused_once_it_is_replaced() {
+        let (_dir, main) = repository();
+        let saved = run(&main);
+        recreate(&main);
+        assert!(check_repo(&saved).is_err());
+    }
 }

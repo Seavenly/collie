@@ -73,7 +73,7 @@ pub(super) fn remove(
     let attempt = || -> Result<()> {
         report(&parked)?;
         ensure!(
-            stamp.is_none_or(|s| checkout.stamp().as_deref() == Some(s)),
+            stamp.is_none_or(|s| git::same_stamp(Some(s), checkout.stamp().as_deref())),
             "The recorded worktree identity changed before it could move."
         );
         ensure!(

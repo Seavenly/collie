@@ -297,8 +297,10 @@ impl Plan {
         let [dev, ino] = checkout.identity[2];
         if checkout.root != root
             || checkout.main.as_deref().and_then(Path::to_str) != owner["main_checkout"].as_str()
-            || owner["checkout_identity"] != format!("{dev}:{ino}")
-            || checkout.stamp() != self.stamp
+            || !owner["checkout_identity"]
+                .as_str()
+                .is_some_and(|saved| crate::git::same_files(saved, &format!("{dev}:{ino}")))
+            || !crate::git::same_stamp(self.stamp.as_deref(), checkout.stamp().as_deref())
         {
             return Err(stale);
         }

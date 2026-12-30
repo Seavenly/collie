@@ -855,7 +855,10 @@ fn item_delivery(root: &Path, run: &mut V, plan: &V, item: &V) -> Result<()> {
 }
 
 pub(super) fn execute(root: &Path, run: &mut V) -> Result<()> {
-    let lock = format!("epic-delivery-{}", &hash(&run["identity"])[..24]);
+    // Name the lock by what survives a restart, so every run on a repository
+    // shares it whether or not it has observed the new device number yet.
+    let repository = json!({"inode":run["identity"]["inode"],"origin":run["identity"]["origin"]});
+    let lock = format!("epic-delivery-{}", &hash(&repository)[..24]);
     let _delivery = store::lease(root, &lock)?;
     check(root, run)?;
     git::observe(run, true)?;

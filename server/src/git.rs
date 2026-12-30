@@ -78,6 +78,20 @@ pub(crate) fn same_files(saved: &str, actual: &str) -> bool {
     saved == actual || stable(saved).is_some_and(|key| stable(actual) == Some(key))
 }
 
+/// Whether a saved worktree stamp still matches the checkout's current one.
+pub(crate) fn same_stamp(saved: Option<&str>, actual: Option<&str>) -> bool {
+    match (saved, actual) {
+        (Some(saved), Some(actual)) => same_files(saved, actual),
+        (saved, actual) => saved == actual,
+    }
+}
+
+/// Whether a saved `[device, inode]` pair names the same file as a fresh
+/// one, by the inode alone for the same reason as [`same_files`].
+pub(crate) fn same_inode(saved: [u64; 2], actual: [u64; 2]) -> bool {
+    saved[1] == actual[1]
+}
+
 fn field<'a>(record: &'a str, name: &str) -> Option<&'a str> {
     record.split('\0').find_map(|s| s.strip_prefix(name))
 }
@@ -321,4 +335,23 @@ pub(crate) async fn push_remote(
     }
     let repo = remote(root, &push, true).await?;
     Some((push, repo))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_identities_ignore_the_device_number() {
+        assert!(same_files("16777232:3952707", "16777234:3952707"));
+        assert!(!same_files("16777232:3952707", "16777232:3952708"));
+        assert!(same_files("1:10:1:20:99", "3:10:3:20:99"));
+        assert!(!same_files("1:10:1:20:99", "1:10:1:20:98"));
+        assert!(!same_files("1:10", "1:10:1:20:99"));
+        assert!(same_stamp(Some("1:10:1:20:99"), Some("4:10:4:20:99")));
+        assert!(!same_stamp(Some("1:10:1:20:99"), None));
+        assert!(same_stamp(None, None));
+        assert!(same_inode([1, 10], [4, 10]));
+        assert!(!same_inode([1, 10], [1, 11]));
+    }
 }
