@@ -62,6 +62,22 @@ pub(crate) fn stamp(root: &Path, admin: &Path) -> Option<String> {
     ))
 }
 
+/// Whether a saved checkout identity or worktree stamp names the same files
+/// as a fresh one. Compare only inode numbers and the change time: macOS
+/// renumbers devices across a restart, and a moved device must not make a
+/// conversation lose its folder.
+pub(crate) fn same_files(saved: &str, actual: &str) -> bool {
+    fn stable(key: &str) -> Option<Vec<&str>> {
+        let fields: Vec<&str> = key.split(':').collect();
+        match fields[..] {
+            [_, ino] => Some(vec![ino]),
+            [_, admin, _, marker, changed] => Some(vec![admin, marker, changed]),
+            _ => None,
+        }
+    }
+    saved == actual || stable(saved).is_some_and(|key| stable(actual) == Some(key))
+}
+
 fn field<'a>(record: &'a str, name: &str) -> Option<&'a str> {
     record.split('\0').find_map(|s| s.strip_prefix(name))
 }

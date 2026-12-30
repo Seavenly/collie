@@ -1,7 +1,10 @@
 //! Match a saved checkout by identity and assignment, then prefer the old
 //! space or a live shell in the same folder. Never reuse a recycled path.
 use super::{Agent, wait};
-use crate::{git::Checkout, host, rex};
+use crate::{
+    git::{self, Checkout},
+    host, rex,
+};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
@@ -16,6 +19,10 @@ pub(super) fn select(db: &Connection, agent: &Agent) -> Result<(PathBuf, Option<
     let cwd = Path::new(&agent.cwd);
     let matches = |saved: &Option<String>, actual: &Option<String>| {
         saved.as_deref().is_none_or(str::is_empty) || saved == actual
+    };
+    let same = |saved: &Option<String>, actual: &Option<String>| match (saved, actual) {
+        (Some(saved), Some(actual)) if !saved.is_empty() => git::same_files(saved, actual),
+        _ => matches(saved, actual),
     };
     if cwd.is_absolute() && cwd.is_dir() {
         if [&agent.root, &agent.main, &agent.identity, &agent.stamp]
@@ -35,8 +42,8 @@ pub(super) fn select(db: &Connection, agent: &Agent) -> Result<(PathBuf, Option<
         if checkout.root.as_ref().is_some_and(|v| !v.is_empty())
             && matches(&agent.root, &checkout.root)
             && matches(&agent.main, &checkout.main)
-            && matches(&agent.identity, &checkout.identity)
-            && matches(&agent.stamp, &checkout.stamp)
+            && same(&agent.identity, &checkout.identity)
+            && same(&agent.stamp, &checkout.stamp)
             && assigned.is_none_or(|(owner, branch)| owner == agent.id && branch == checkout.branch)
         {
             return Ok((cwd.canonicalize()?, checkout.main));
@@ -51,7 +58,7 @@ pub(super) fn select(db: &Connection, agent: &Agent) -> Result<(PathBuf, Option<
         let checkout = wait(Checkout::inspect(path));
         if checkout.root == agent.main
             && checkout.main == agent.main
-            && matches(&agent.identity, &checkout.identity)
+            && same(&agent.identity, &checkout.identity)
         {
             return Ok((path.to_owned(), checkout.main));
         }
@@ -195,5 +202,146 @@ pub(in crate::launch) async fn restore(session: &str, window: &str, position: us
             json!({"session_id":session,"window_id":window,"before_window_id":before}),
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn agent(cwd: &Path, checkout: &Checkout) -> Agent {
+        let text = |v: &str| v.to_owned();
+        Agent {
+            id: text("agent"),
+            provider: text("claude"),
+            thread: text("thread"),
+            title: text("title"),
+            address: [text("session:a"), text("block:a")],
+            archived: None,
+            last: 0,
+            ticket: None,
+            issued: None,
+            viewer: false,
+            position: None,
+            cwd: cwd.to_str().unwrap().into(),
+            root: checkout.root.clone(),
+            main: checkout.main.clone(),
+            identity: checkout.identity.clone(),
+            stamp: checkout.stamp.clone(),
+        }
+    }
+
+    fn db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE task_worktree_assignments(stamp TEXT PRIMARY KEY, agent TEXT, branch TEXT)")
+            .unwrap();
+        db
+    }
+
+    /// What macOS does across a reboot: every device number moves while the
+    /// inode numbers stay.
+    fn renumber(saved: &str, by: u64) -> String {
+        let fields: Vec<&str> = saved.split(':').collect();
+        let device = |i: usize| fields[i].parse::<u64>().unwrap() + by;
+        match fields.len() {
+            2 => format!("{}:{}", device(0), fields[1]),
+            5 => format!(
+                "{}:{}:{}:{}:{}",
+                device(0),
+                fields[1],
+                device(2),
+                fields[3],
+                fields[4]
+            ),
+            _ => panic!("unknown key {saved}"),
+        }
+    }
+
+    fn repository() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().canonicalize().unwrap().join("main");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q"]);
+        git(
+            &main,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+        );
+        (dir, main)
+    }
+
+    /// Selection runs on a blocking thread of the server's runtime.
+    fn run(test: impl FnOnce() + Send + 'static) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let task = runtime.spawn_blocking(test);
+        runtime.block_on(task).unwrap();
+    }
+
+    #[test]
+    fn a_checkout_keeps_its_folder_when_the_disk_is_renumbered() {
+        run(|| {
+            let (_dir, main) = repository();
+            let mut saved = agent(&main, &wait(Checkout::inspect(&main)));
+            saved.identity = saved.identity.as_deref().map(|s| renumber(s, 2));
+            assert_eq!(select(&db(), &saved).unwrap().0, main);
+        });
+    }
+
+    #[test]
+    fn a_worktree_keeps_its_folder_when_the_disk_is_renumbered() {
+        run(|| {
+            let (dir, main) = repository();
+            let tree = dir.path().canonicalize().unwrap().join("tree");
+            git(
+                &main,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "topic",
+                    tree.to_str().unwrap(),
+                ],
+            );
+            let checkout = wait(Checkout::inspect(&tree));
+            assert!(checkout.stamp.is_some());
+            let mut saved = agent(&tree, &checkout);
+            saved.identity = saved.identity.as_deref().map(|s| renumber(s, 2));
+            saved.stamp = saved.stamp.as_deref().map(|s| renumber(s, 2));
+            assert_eq!(select(&db(), &saved).unwrap().0, tree);
+        });
+    }
+
+    #[test]
+    fn a_recreated_repository_at_the_same_path_is_still_refused() {
+        run(|| {
+            let (_dir, main) = repository();
+            let saved = agent(&main, &wait(Checkout::inspect(&main)));
+            std::fs::remove_dir_all(&main).unwrap();
+            std::fs::create_dir(&main).unwrap();
+            git(&main, &["init", "-q"]);
+            assert_ne!(select(&db(), &saved).unwrap().0, main);
+        });
     }
 }
