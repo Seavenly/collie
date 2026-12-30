@@ -3308,8 +3308,9 @@ the verified files. This requires the pinned root configuration and
 lint-staged rule to be unchanged. The file list must match and every
 edited file must be regular, non-executable and match the formatter output
 byte for byte. Collie then runs fresh checks on the landed commit.
-Resume can also recover an already landed commit from an older standalone
-run with no formatter setting. Explicit opt-outs and custom commands
+Older standalone runs with no formatter setting use the same recovery
+on every eligible commit, including commits found on Resume. A successful
+recheck lets the run continue automatically. Explicit opt-outs and custom commands
 disable oxfmt recovery. Unexplained edits and failed checks keep the
 commit pending for inspection.
 Inspect failures and unverified work in the result.

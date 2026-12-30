@@ -57,9 +57,10 @@ A confirmed pre-commit rejection can return the unchanged candidate and
 diagnostics to the builder for repair and fresh verification within the
 approved retry limit. If a commit is still pending, inspect the hook output
 and worktree first. Resume can retry the commit to confirm the rejection.
-For pinned oxfmt projects, Resume can reproduce hook formatting in a
-temporary directory, including for older standalone runs with no formatter
-setting. Only an exact match proceeds to fresh checks on the landed commit.
+For pinned oxfmt projects, Collie reproduces hook formatting as commits land
+and on Resume, including for older standalone runs with no formatter setting.
+Only an exact match proceeds to fresh checks on the landed commit. Successful
+checks let the run continue automatically.
 Inspect mismatches. Never bypass a hook, reset the index or discard hook edits.
 
 Collie Chat handles standalone user commands such as `Resume DEV-1001`,
