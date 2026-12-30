@@ -464,13 +464,7 @@ pub(super) fn check_formatted_files(
     Ok(())
 }
 
-fn check_format(
-    run: &mut Run,
-    parent: &str,
-    before: &str,
-    after: &str,
-    landed: bool,
-) -> Result<()> {
+fn check_format(run: &mut Run, parent: &str, before: &str, after: &str) -> Result<()> {
     let wt = run.tree();
     let paths = changed(&wt, parent, before)?;
     ensure!(
@@ -487,7 +481,7 @@ fn check_format(
     {
         return Ok(());
     }
-    gate::replay_oxfmt(run, before, after, &delta, landed)
+    gate::replay_oxfmt(run, before, after, &delta)
         .with_context(|| format!("Unexpected commit edit in {}", delta[0]))
 }
 
@@ -517,8 +511,7 @@ pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
     let mut p = run["pendingCommit"].clone();
     let parent = text(&p, "parent")?;
     let tree = text(&p, "tree")?;
-    let landed = revision(&wt, "HEAD")? != parent;
-    if !landed {
+    if revision(&wt, "HEAD")? == parent {
         verify_index(&wt, parent, tree, &run["gate"])?;
         run.active()?;
         let mut cmd = command(&wt)?;
@@ -561,7 +554,7 @@ pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
                 && run["attempts"][id]["parent"] == parent,
             "Commit no longer matches the verified slice"
         );
-        check_format(run, parent, tree, &actual, landed)
+        check_format(run, parent, tree, &actual)
             .context("Commit differs from the approved tree. Inspect the worktree")?;
         run.active()?;
         identity(run)?;

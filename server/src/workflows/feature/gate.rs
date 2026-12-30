@@ -442,19 +442,17 @@ fn formatter_command(wt: &Path, template: &str, files: &[String]) -> Result<Stri
     Ok(cmd)
 }
 
-// Reproduce only the built-in formatter. A legacy approval with no formatter
-// can recover an already landed hook on Resume, never infer a new build step.
+// Recovery runs only after Git has committed the verified candidate. Apply
+// the same checks whether the commit just landed or was found on Resume.
 pub(super) fn replay_oxfmt(
     run: &mut Run,
     before: &str,
     after: &str,
     files: &[String],
-    landed: bool,
 ) -> Result<()> {
     let configured = &run["gate"]["normalizeCmds"];
     ensure!(
-        configured == &json!([OXFMT])
-            || (landed && configured.is_null() && run["parent"].is_null()),
+        configured == &json!([OXFMT]) || (configured.is_null() && run["parent"].is_null()),
         "No eligible oxfmt recovery for this gate"
     );
     let wt = run.tree();

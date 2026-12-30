@@ -935,7 +935,7 @@ collie-build-safe python3 scripts/test-flock-feature.py "$server" --checks-only
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --restart-only
 # Exercise Git hook rejection, formatting before checks, landed commit recovery and unexpected edits.
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --hooks-only
-# Resume legacy oxfmt repairs, reject inexact output and recheck the landed commit.
+# Resume a legacy oxfmt repair, reject inexact output and recheck consecutive commits automatically.
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --format-recovery-only
 # Exercise read-only handoff correction with both providers and reject changed candidates.
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --handoff-only

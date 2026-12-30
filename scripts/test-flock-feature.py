@@ -87,8 +87,9 @@ elif role == 'builder':
         Path('leak').symlink_to(home / 'mode')
     if 'repair evidence' in prompt or 'Implement feature slice s2 ' in prompt:
         if mode == 'format-repair':
+            stem = next(name for name in ('check', 'second', 'third') if not Path(name + '.ts').exists())
             for suffix in ('ts', 'mjs'):
-                Path('check.' + suffix).write_text('const value = { answer: 42 };\n')
+                Path(stem + '.' + suffix).write_text('const value = { answer: 42 };\n')
         Path('notes.md').write_text('Explained the answer.\n')
         result = dict(completed='Documented',testPaths=[])
     else:
@@ -125,6 +126,9 @@ elif role == 'verifier':
     finding = 'final-1' if mode in ('final-repair', 'final-handoff') else 'review-1'
     result = dict(decisions=[dict(id=finding,verdict='fix',reason='Document the answer')],
                   fixSlices=[dict(title='Document',behavior='repair evidence',verificationMode='verify')])
+    if mode == 'format-repair':
+        for title in ('Second repair', 'Third repair'):
+            result['fixSlices'].append(dict(title=title, behavior='repair evidence', verificationMode='verify'))
 elif role == 'explainer':
     result = dict(reportContent='Review the answer')
 else:
@@ -332,10 +336,12 @@ if test -e "$HOME/mismatch"; then printf ' ' >> check.ts; fi
     hook = repo / ".git/hooks/pre-commit"
     hook.write_text("""#!/bin/sh
 set -eu
-if test -e check.ts; then
-  node_modules/.bin/oxfmt check.ts check.mjs
-  git add check.ts check.mjs
-fi
+for name in check second third; do
+  if test -e "$name.ts"; then
+    node_modules/.bin/oxfmt "$name.ts" "$name.mjs"
+    git add "$name.ts" "$name.mjs"
+  fi
+done
 """)
     hook.chmod(0o700)
     prepare = 'mkdir -p node_modules/.bin && cp "$HOME/fixture-format" node_modules/.bin/oxfmt'
@@ -357,7 +363,8 @@ fi
     def resume(stopped, expected):
         api("feature_resume", id=stopped["id"], revision=stopped["revision"])
         result = wait(stopped["id"], expected)
-        assert git("rev-parse", "HEAD", cwd=run["worktree"]) == sha
+        if expected == "failed":
+            assert git("rev-parse", "HEAD", cwd=run["worktree"]) == sha
         assert not git("status", "--porcelain", cwd=run["worktree"])
         return result
 
@@ -375,12 +382,22 @@ fi
     print("PASS formatter match still requires checks on the landed commit")
     (home / "allow").touch()
     recovered = resume(failed, "complete")
-    commit = recovered["commits"][-1]
+    commit = recovered["commits"][1]
     assert commit["sha"] == sha and commit["originalTree"] == original and commit["tree"] == tree
-    assert len(recovered["commits"]) == 2 and recovered["audit"]["clean"]
+    assert len(recovered["commits"]) == 4 and recovered["audit"]["clean"]
     verified = [r for r in recovered["ledger"] if r["tree"] == tree and r["command"] == suite and r["label"] == "slice"]
     assert len(verified) == 2 and all(r["exit"] == 0 and "reusedFrom" not in r for r in verified)
-    print("PASS legacy Resume rechecks formatted TypeScript and JavaScript without a second commit")
+    print("PASS legacy Resume rechecks formatted TypeScript and JavaScript without duplicating the commit")
+
+    # Both following commits land in the same execution, without another Resume.
+    assert not recovered.get("pendingCommit")
+    for previous, current in zip(recovered["commits"][1:], recovered["commits"][2:]):
+        assert current["parent"] == previous["sha"] and current["originalTree"] != current["tree"]
+        checks = [r for r in recovered["ledger"] if r["head"] == current["sha"]
+                  and r["tree"] == current["tree"] and r["label"] == "slice"]
+        assert [r["command"] for r in checks] == [suite, verify]
+        assert all(r["exit"] == 0 and "reusedFrom" not in r for r in checks)
+    print("PASS subsequent formatted commits get fresh checks without stopping again")
 
 
 def hook_checks():
