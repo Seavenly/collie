@@ -318,6 +318,21 @@ pub(super) fn project(
                     }
                 }
             }
+            // A message sent while Claude was working reaches it mid-turn and
+            // is recorded as a queued command, never as a user record.
+            "attachment"
+                if r["attachment"]["type"] == "queued_command"
+                    && r["attachment"]["commandMode"] == "prompt"
+                    && r["attachment"]["origin"]["kind"] == "human" =>
+            {
+                add(
+                    Kind::User,
+                    "",
+                    &content(&r["attachment"]["prompt"]),
+                    "",
+                    false,
+                )
+            }
             "system" if r["subtype"] == "compact_boundary" => {
                 add(Kind::Notice, "Conversation compacted", "", "", false)
             }

@@ -649,6 +649,40 @@ mod tests {
     }
 
     #[test]
+    fn a_message_sent_mid_turn_shows_as_the_user_s() -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        let queued = |mode: &str, origin: &str, prompt: serde_json::Value| {
+            json!({"sessionId":"abc","type":"attachment","timestamp":"2026-12-30T16:18:49Z",
+                "attachment":{"type":"queued_command","commandMode":mode,"origin":{"kind":origin},"prompt":prompt}})
+        };
+        for record in [
+            json!({"sessionId":"abc","type":"user","message":{"content":"first"}}),
+            queued("prompt", "human", "sent while working".into()),
+            queued("prompt", "human", json!([{"type":"text","text":"with a picture"},{"type":"image"}])),
+            queued("task-notification", "task-notification", "secret".into()),
+            queued("prompt", "peer", "secret".into()),
+            json!({"sessionId":"other","type":"attachment","attachment":{"type":"queued_command",
+                "commandMode":"prompt","origin":{"kind":"human"},"prompt":"secret"}}),
+        ] {
+            writeln!(file, "{record}")?;
+        }
+        let page = page(&mut file, "abc", false, "fixture".into(), Cursor::default())?;
+        assert!(!serde_json::to_string(&page)?.contains("secret"));
+        let users: Vec<_> = page
+            .entries
+            .iter()
+            .filter(|e| e.kind == Kind::User)
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(
+            users,
+            ["first", "sent while working", "with a picture\n[Image attachment]"]
+        );
+        assert_eq!(page.entries[1].time, "2026-12-30T16:18:49Z");
+        Ok(())
+    }
+
+    #[test]
     fn pasted_text_shows_without_its_wrapper() -> Result<()> {
         let mut file = tempfile::tempfile()?;
         for text in [
