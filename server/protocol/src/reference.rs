@@ -16,6 +16,7 @@ pub enum Entity<'a> {
     TrailReport(&'a str),
     Trail(&'a str, Option<String>),
     Decision(&'a str),
+    Inbox(&'a str),
     Epic(&'a str),
     Report(ReportLink<'a>),
 }
@@ -70,6 +71,9 @@ impl<'a> Reference<'a> {
                 }
                 Terminal(s, b)
             }
+            "inbox" if value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit()) => {
+                Inbox(value)
+            }
             "decision" if id(value) => Decision(value),
             "epic" if id(value) => Epic(value),
             "report" => Report(ReportLink::parse(url)?),
@@ -108,6 +112,7 @@ impl Entity<'_> {
         let path = match self {
             Agent(id) => format!("agent/{id}"),
             Terminal(s, b) => format!("terminal/{s}/{b}"),
+            Inbox(id) => format!("inbox/{id}"),
             Decision(id) => format!("decision/{id}"),
             Epic(key) => format!("epic/{key}"),
             TrailReport(id) => format!("trail/{id}/report"),
@@ -130,6 +135,7 @@ mod tests {
             Entity::Agent("0123456789abcdef0123456789abcdef"),
             Entity::Terminal(uuid, uuid),
             Entity::Decision("a01"),
+            Entity::Inbox("0123456789abcdef0123456789abcdef"),
             Entity::Epic("DEV-123"),
             Entity::TrailReport(uuid),
             Entity::Trail(uuid, Some("report".into())),

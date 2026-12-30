@@ -130,8 +130,8 @@ with tempfile.TemporaryDirectory() as folder:
             assert result["data"]["body"] == "When?" and url in result["related"]
             wrong = "zzzz" if host != "zzzz" else "aaaa"
             run("inspect", f"collie://{wrong}/agent/{agent}", fail=True)
-            def post(revision, action, text, owner=agent, status=200):
-                data = json.dumps(dict(agent=owner, revision=revision, action=action, text=text)).encode()
+            def post(revision, action, text, owner=agent, status=200, **extra):
+                data = json.dumps(dict(agent=owner, revision=revision, action=action, text=text, **extra)).encode()
                 req = Request(f"http://{address}/v1/questions/{q}/respond", data=data,
                               headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
                 try:
@@ -211,6 +211,73 @@ with tempfile.TemporaryDirectory() as folder:
             q = run("ask", "--decision", "--context", "Dismiss", "Required?")
             post(1, "dismiss", "")
             assert json.loads(run("decision", q))["decision"]["state"] == "dismissed"
+            def inbox():
+                req = Request(f"http://{address}/v1/attention?scope=live", headers={"Authorization":"Bearer "+token})
+                with urlopen(req, timeout=5) as response:
+                    return {item["id"]: item["details"]["decision"] for item in json.load(response)["questions"]
+                            if item["agent"] == agent and item["kind"] == "question"}
+
+            def roster():
+                return {key: [v["revision"], (v.get("draft") or {}).get("token")]
+                        for key, v in inbox().items() if v["state"] in ("open", "follow_up")}
+
+            first, second, third = [run("ask", "--decision", "--context", "Grill", title)
+                                    for title in ("Which region?", "Which service?", "When to deploy?")]
+            q = first
+            assert inbox()[q]["batching"] is True
+            post(1, "stage", "Private east", roster=roster())
+            stale = roster()
+            assert inbox()[q]["draft"]["answer"] == "Private east"
+            assert "Private east" not in run("inspect", f"collie://{host}/decision/{q}")
+            assert "Private east" not in context("resume")
+            assert json.loads(run("decision", q))["decision"]["messages"] == []
+            post(1, "stage", "Private west", roster=stale)
+            q = second
+            post(1, "now", "Stale", roster=stale, status=409)
+            post(1, "finish", "Premature", roster=roster(), status=409)
+            post(1, "ask", "Which services are available?")
+            assert inbox()[first]["draft"]["answer"] == "Private west"
+            assert json.loads(run("decision", first))["decision"]["state"] == "open"
+            run("decision", q, "--revision", "2", "--reply", "One or two.")
+            post(3, "stage", "Two", roster=roster())
+            q = third
+            post(1, "finish", "Tomorrow", roster=roster())
+            items = inbox()
+            assert not roster() and len(items) == 3
+            assert all(v["state"] == "answered" and v["delivery"] == "queued" for v in items.values())
+            # Stand in for the idle Rex delivery claim exercised in resume::inbox.
+            batch = uuid4().hex
+            db.executemany("INSERT INTO inbox_items VALUES(?,?,?,?,'answered')",
+                           [(batch,agent,key,v["revision"]) for key,v in items.items()])
+            ref = f"collie://{host}/inbox/{batch}"
+            check = json.loads(run("inspect", ref))
+            assert {i["response"] for i in check["data"]} == {"Private west", "Two", "Tomorrow"}
+            assert all(v["batch"] == batch for v in inbox().values())
+            notice = dict(prompt, turn_id=str(uuid4()), prompt=f"Collie · 3 answers received · collie-hq inspect '{ref}'")
+            guidance = run(provider+"-hook", payload=notice)
+            assert "ack-inbox" in guidance and first not in guidance and "Private west" not in guidance
+            run("ack-inbox", f"collie://{wrong}/inbox/{batch}", fail=True)
+            if len(agents) > 1:
+                env["REX_BLOCK"] = agents[0][1]
+                run("ack-inbox", ref, fail=True)
+                env["REX_BLOCK"] = agents[1][1]
+            # Even a conflict on the last member must roll back the earlier acks.
+            db.execute("UPDATE inbox_items SET revision=99 WHERE batch=? AND question=?", (batch, first))
+            run("ack-inbox", ref, fail=True)
+            assert len(inbox()) == 3
+            db.execute("UPDATE inbox_items SET revision=2 WHERE batch=? AND question=?", (batch, first))
+            assert "3 answers" in run("ack-inbox", ref)
+            run("ack-inbox", ref, fail=True)
+            assert not inbox()
+            q = run("ask", "--decision", "--context", "Immediate", "Where first?")
+            later = run("ask", "--decision", "--context", "Immediate", "Where next?")
+            post(1, "stage", "Here", roster=roster())
+            q, later = later, q
+            post(1, "now", "", roster=roster())
+            q, later = later, q
+            assert inbox()[later]["state"] == "open"
+            run("decision", q, "--revision", "2", "--ack")
+            run("decision", later, "--revision", "1", "--withdraw")
             stop = dict(prompt, hook_event_name="Stop", last_assistant_message="Would you like me to continue?")
             run(provider+"-hook", payload=stop)
             assert not db.execute("SELECT id FROM questions WHERE kind='reply'").fetchall()

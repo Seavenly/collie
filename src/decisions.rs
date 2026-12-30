@@ -21,11 +21,23 @@ pub(super) type Drafts = std::collections::HashMap<(String, String, u64), Draft>
 
 #[derive(Default)]
 pub(super) struct Draft {
+    source: Option<String>,
     choice: Option<String>,
     input: TextEdit,
 }
 
 impl Draft {
+    fn restore(q: &Question) -> Option<Self> {
+        let saved = q.decision()?.draft.as_ref()?;
+        let text = saved.choice.as_deref().and_then(|c| saved.answer.strip_prefix(c))
+            .unwrap_or(&saved.answer).trim();
+        Some(Self {
+            source: Some(saved.token.clone()),
+            choice: saved.choice.clone(),
+            input: TextEdit::new(text),
+        })
+    }
+
     fn is_empty(&self) -> bool {
         self.choice.is_none() && self.input.text.is_empty()
     }
@@ -69,6 +81,7 @@ pub(super) struct Dialog {
     focus: Option<String>,
     draft: Draft,
     posting: Option<Receipt>,
+    sending_others: bool,
     saved: bool,
     error: Option<String>,
     dismiss: bool,
@@ -79,6 +92,47 @@ impl Dialog {
         self.draft.choice = (self.draft.choice.as_ref() != Some(&answer)).then_some(answer);
         self.dismiss = false;
         self.error = None;
+    }
+}
+
+fn staged(q: &Question) -> bool {
+    q.decision().is_some_and(|d| d.draft.is_some())
+}
+
+#[derive(Default)]
+struct Batch {
+    total: usize,
+    saved: usize,
+    waiting: usize,
+}
+
+impl Batch {
+    fn for_question(s: &State, q: &Question) -> Self {
+        let mut batch = Self::default();
+        if !q.decision().is_some_and(|t| t.batching) || q.agent.is_none() {
+            return batch;
+        }
+        for other in s.attention.questions.iter().filter(|other| other.agent == q.agent) {
+            if other.decision().is_some_and(|t| matches!(t.state.as_str(), "open" | "follow_up")) {
+                batch.total += 1;
+                batch.saved += usize::from(staged(other));
+                batch.waiting += usize::from(waiting(other));
+            }
+        }
+        batch
+    }
+
+    fn primary(&self, q: &Question, small: bool) -> (&'static str, String) {
+        if self.total <= 1 {
+            return (if self.total == 1 { "finish" } else { "send" },
+                if small { "Answer" } else { "Send answer" }.into());
+        }
+        if self.saved + usize::from(!staged(q)) == self.total {
+            ("finish", if small { format!("Send {}", self.total) } else { format!("Send {} answers", self.total) })
+        } else {
+            let last = self.saved + self.waiting + usize::from(!staged(q)) == self.total;
+            ("stage", if small || last { "Save" } else { "Save & next" }.into())
+        }
     }
 }
 
@@ -105,6 +159,7 @@ fn queue(s: &State) -> Vec<&Question> {
         (
             pending,
             !pending && !current_session(s, q),
+            staged(q),
             !q.decision().is_some_and(|d| d.blocking),
             q.created,
             &q.id,
@@ -128,6 +183,7 @@ fn show(s: &mut State, tx: &mut Tx, item: Option<Question>) {
         .as_ref()
         .and_then(identity)
         .and_then(|id| s.decision_drafts.remove(&id))
+        .or_else(|| item.as_ref().and_then(Draft::restore))
         .unwrap_or_default();
     s.decisions = Some(Dialog {
         list: false,
@@ -136,6 +192,7 @@ fn show(s: &mut State, tx: &mut Tx, item: Option<Question>) {
         focus,
         draft,
         posting: None,
+        sending_others: false,
         saved: false,
         error: None,
         dismiss: false,
@@ -213,8 +270,11 @@ fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
         d.dismiss = true;
         return;
     }
-    let body = d.draft.body(action);
-    if matches!(action, "send" | "ask") && body.is_empty() {
+    let body = d.draft.body(match action {
+        "stage" | "now" | "finish" => "send",
+        _ => action,
+    });
+    if matches!(action, "send" | "ask" | "stage" | "finish") && body.is_empty() {
         d.error = Some(if action == "ask" {
             "Write a follow-up question first."
         } else {
@@ -226,7 +286,16 @@ fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
         d.error = Some("Server unavailable.".into());
         return;
     };
-    match worker.respond(q, action, body) {
+    if matches!(action, "finish" | "now") && s.attention.questions.iter().any(|other| {
+        other.agent == q.agent && other.id != q.id && staged(other)
+            && identity(other).and_then(|key| s.decision_drafts.get(&key))
+                .is_some_and(|draft| draft.body("send") != other.decision().unwrap().draft.as_ref().unwrap().answer)
+    }) {
+        d.error = Some("Save your edits to the other answers before sending.".into());
+        return;
+    }
+    d.sending_others = action == "now" && body.is_empty();
+    match worker.respond(q, action, body, d.draft.choice.as_deref(), &s.attention.questions) {
         Ok(rx) => {
             d.posting = Some(rx);
             d.error = None;
@@ -237,11 +306,11 @@ fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
 }
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.decision_drafts.is_empty() {
-        s.decision_drafts.retain(|(id, agent, rev), _| {
+        s.decision_drafts.retain(|(id, agent, rev), draft| {
             s.attention.questions.iter().any(|q| {
                 &q.id == id
                     && q.agent.as_ref() == Some(agent)
-                    && q.decision().is_some_and(|v| v.revision == *rev)
+                    && q.decision().is_some_and(|v| v.revision == *rev && v.draft.as_ref().map(|a| &a.token) == draft.source.as_ref())
             })
         });
     }
@@ -262,7 +331,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 tx.wake_after(Duration::from_millis(100));
                 return false;
             }
-            Ok(Ok(())) => d.saved = true,
+            Ok(Ok(())) => d.saved = !d.sending_others,
             Ok(Err(e)) => d.error = Some(e),
             Err(_) => {
                 d.error = Some("Delivery uncertain. Check the session before retrying.".into())
@@ -278,7 +347,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if current != d.item.as_ref()
         || (current.is_none() && s.attention.questions.iter().any(|q| q.kind != "reply"))
     {
-        if !d.saved && !d.draft.is_empty() {
+        if !d.saved && !d.draft.is_empty() && !d.item.as_ref().is_some_and(|old|
+            old.decision().and_then(|v| v.draft.as_ref()).is_some_and(|saved| saved.answer == d.draft.body("send"))
+        ) {
             return changed;
         }
         if let (Some(old), Some(new)) = (&d.item, current)
@@ -288,6 +359,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             d.item = Some(new.clone());
             d.saved = false;
+            return true;
+        }
+        if d.saved && let Some(saved) = current.filter(|q| staged(q)) {
+            let owner = saved.agent.clone();
+            let next = queue(s).into_iter().find(|q| q.agent == owner && q.decision().is_some()
+                && !waiting(q) && !staged(q)).cloned().or_else(|| current.cloned());
+            show(s, tx, next);
             return true;
         }
         let updated = current.cloned();
@@ -351,6 +429,7 @@ fn origin(s: &State, q: &Question, width: f32) -> El {
     let status = match q.decision() {
         None if q.kind == "approval" => "Approval in terminal",
         None => "In terminal",
+        Some(v) if v.draft.is_some() => "Saved · not sent",
         Some(v) if v.state == "answered" => "Answer saved · awaiting acknowledgement",
         Some(v) if v.state == "follow_up" => "Follow-up saved · awaiting reply",
         Some(v) if v.blocking => "Blocking",
@@ -805,6 +884,26 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 ));
             }
             if editable {
+                let batch = Batch::for_question(s, q);
+                let (action, label) = batch.primary(q, small);
+                if batch.total > 1 {
+                    let mut progress = format!("{} of {} saved", batch.saved, batch.total);
+                    if batch.waiting > 0 {
+                        progress.push_str(&format!(" · {} awaiting reply", batch.waiting));
+                    } else if !small {
+                        progress.push_str(" · Only visible to you until sent");
+                    }
+                    let mut bar = row().key("decision-batch").w_full().items_center().gap(6.)
+                        .min_h(controls::target_size(touch, 30.))
+                        .child(caption(&progress).grow(1.).min_w(0.));
+                    if action == "stage" || d.draft.is_empty() {
+                        bar = bar.child(controls::secondary_button("decision-now", "Send now", touch,
+                            |s, tx| send(s, tx, "now"))
+                            .help("Send this answer and all saved answers for this session")
+                            .disabled(d.draft.is_empty() && (batch.saved == 0 || staged(q))));
+                    }
+                    foot = foot.child(bar);
+                }
                 let placeholder = if d.draft.choice.is_some() {
                     "Add context (optional)…"
                 } else {
@@ -845,12 +944,12 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                         if small { "Ask" } else { "Ask follow-up" },
                         touch,
                         |s, tx| send(s, tx, "ask"),
-                    ))
+                    ).disabled(staged(q) && Draft::restore(q).is_some_and(|saved| saved.input.text == d.draft.input.text)))
                     .child(
                         primary_button(
                             "decision-send",
-                            if small { "Answer" } else { "Send answer" },
-                            |s, tx| send(s, tx, "send"),
+                            &label,
+                            move |s, tx| send(s, tx, action),
                         )
                         .h(controls::target_size(touch, 30.)),
                     );

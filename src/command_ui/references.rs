@@ -64,6 +64,13 @@ fn route(s: &mut State, reference: Reference, url: &str, tx: &mut Tx) -> Result<
             s.hide_report();
             s.show_task(&target, tx);
         }
+        Entity::Inbox(batch) => {
+            let id = s.attention.questions.iter().find(|q|
+                collie::server_id::server_of(&q.id) == server &&
+                q.decision().and_then(|d| d.batch.as_deref()) == Some(batch)
+            ).context("These responses are no longer pending.")?.id.clone();
+            crate::decisions::select(s, tx, &id);
+        }
         Entity::Decision(id) => {
             let id = local(id);
             if !crate::decisions::select(s, tx, &id) {

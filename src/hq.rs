@@ -430,7 +430,18 @@ pub struct Question {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SavedAnswer {
+    pub token: String,
+    pub answer: String,
+    pub choice: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Decision {
+    #[serde(default)]
+    pub batching: bool,
+    pub draft: Option<SavedAnswer>,
+    pub batch: Option<String>,
     #[serde(default)]
     pub delivery: Option<String>,
     pub revision: u64,
@@ -585,9 +596,7 @@ enum Action {
     Decision {
         id: String,
         agent: String,
-        revision: u64,
-        action: &'static str,
-        text: String,
+        payload: serde_json::Value,
         reply: oneshot::Sender<Result<(), String>>,
     },
     SaveWait {
@@ -1206,6 +1215,8 @@ impl Worker {
         q: &Question,
         action: &'static str,
         text: String,
+        choice: Option<&str>,
+        questions: &[Question],
     ) -> Result<oneshot::Receiver<Result<(), String>>> {
         ensure!(token_valid(local(&q.id), 32), "Invalid decision ID");
         let agent = q.agent.clone().context("Missing conversation")?;
@@ -1214,12 +1225,20 @@ impl Worker {
             .context("Use the originating terminal")?
             .revision;
         let (reply, rx) = oneshot::channel();
+        let mut roster = serde_json::json!({});
+        if matches!(action, "stage" | "finish" | "now") {
+            for other in questions.iter().filter(|other| other.agent == q.agent) {
+                if let Some(thread) = other.decision()
+                    && matches!(thread.state.as_str(), "open" | "follow_up")
+                {
+                    roster[local(&other.id)] = serde_json::json!([thread.revision,thread.draft.as_ref().map(|d| &d.token)]);
+                }
+            }
+        }
         self.submit(Action::Decision {
             id: q.id.clone(),
             agent,
-            revision,
-            action,
-            text,
+            payload: serde_json::json!({"revision":revision,"action":action,"text":text,"choice":choice,"roster":roster}),
             reply,
         })?;
         Ok(rx)
@@ -1728,13 +1747,12 @@ impl Client {
             Action::Decision {
                 id,
                 agent,
-                revision,
-                action,
-                text,
+                mut payload,
                 reply,
             } => {
-                let result=self.post_json::<serde_json::Value>(&format!("/v1/questions/{id}/respond"),
-                    Some(serde_json::json!({"agent":agent,"revision":revision,"action":action,"text":text})));
+                payload["agent"] = agent.into();
+                let result = self.post_json::<serde_json::Value>(
+                    &format!("/v1/questions/{id}/respond"), Some(payload));
                 let _ = reply.send(result.map(|_| ()).map_err(|e| e.to_string()));
                 return Ok(None);
             }

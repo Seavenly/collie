@@ -8,8 +8,8 @@ pub mod hooks;
 mod patch;
 mod pins;
 pub(crate) use pins::line as title_line;
-mod session;
 mod inspect;
+mod session;
 mod tasks;
 pub(crate) mod workflow_gate;
 use crate::{database, host, publish, rex};
@@ -181,6 +181,8 @@ enum Action {
     Ask(Ask),
     /// Read, wait for, reply to or settle one interactive decision
     Decision(decisions::Decision),
+    /// Acknowledge the exact answers in a previously inspected inbox reference
+    AckInbox { reference: String },
     /// Record or remove a dependency on another Collie session
     DependsOn {
         session: String,
@@ -480,6 +482,9 @@ async fn execute(action: Action) -> Result<()> {
     }
     let address = rex::terminal().await?;
     match action {
+        Action::AckInbox { reference } => {
+            decisions::batch::ack(&root, &mut db, address, &reference)?
+        }
         Action::Decision(args) => decisions::run(&mut db, address, args).await?,
         Action::DependsOn {
             session,

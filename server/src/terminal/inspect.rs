@@ -119,6 +119,15 @@ pub(super) async fn read(root: &Path, db: &mut Connection, url: &str) -> Result<
                 ("trail", data)
             }
         }
+        Entity::Inbox(id) => {
+            let data = super::decisions::batch::inspect(db, id)?;
+            for entry in &data {
+                if let Some(question) = entry["id"].as_str() {
+                    add(Entity::Decision(question));
+                }
+            }
+            ("inbox", Value::Array(data))
+        }
         Entity::Decision(id) => {
             let mut data = crate::projection::rows(
                 db,

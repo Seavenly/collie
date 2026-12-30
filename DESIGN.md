@@ -487,6 +487,11 @@ stay compact on short screens, scrolling inside the editor so the question
 and actions remain available. Enter must never choose between Ask follow-up
 and Send answer.
 
+Show the per-session saved count beside **Send now** above the decision
+composer. Keep **Save & next** or **Send N answers** in the primary action
+position. The header pager covers the global inbox. Only saved answers in
+the same session contribute to the submission count.
+
 ### Chat in Flock
 
 Keep the task title, live status and terminal actions in the Flock header.

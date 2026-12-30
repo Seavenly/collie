@@ -1,4 +1,4 @@
-//! The user message lives in SQLite. Rex only ever receives a fixed notice.
+//! The user message lives in SQLite. Rex receives a count and a host-qualified reference.
 //! Reserve the batch before I/O: after an ambiguous write, never submit twice.
 use super::{Agent, deferred, restart, wait};
 use crate::{
@@ -20,7 +20,28 @@ use std::{
     time::Duration,
 };
 
-const NOTICE: &str = "Collie inbox update. Read pending follow_up and answered decisions with collie-hq decision. Reply in each thread or acknowledge the exact answer using collie-hq skill. Leave other decisions open.";
+fn notice(host: &str, batch: &str, requests: &[(String, i64)], answers: usize) -> Result<String> {
+    use collie_protocol::reference::Entity;
+    let (title, entity) = if requests.len() == 1 && answers == 0 {
+        (
+            "Follow-up question".to_string(),
+            Entity::Decision(&requests[0].0),
+        )
+    } else {
+        let title = if answers != requests.len() {
+            format!("{} responses", requests.len())
+        } else if answers == 1 {
+            "1 answer received".into()
+        } else {
+            format!("{answers} answers received")
+        };
+        (title, Entity::Inbox(batch))
+    };
+    let url = entity
+        .url(host)
+        .ok_or_else(|| anyhow::anyhow!("Invalid inbox reference"))?;
+    Ok(format!("Collie · {title} · collie-hq inspect '{url}'"))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Batch {
@@ -71,7 +92,7 @@ fn pending(db: &Connection, agent: Option<&str>) -> Result<BTreeMap<String, Batc
     Ok(batches)
 }
 
-fn claim(db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
+fn claim(db: &mut Connection, id: &str, batch: &Batch, host: &str) -> Result<(Agent, String)> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure!(
         pending(&tx, Some(id))?.get(id) == Some(batch),
@@ -79,8 +100,15 @@ fn claim(db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
     );
     let row = restart::idle(&tx, id)?;
     decisions::delivery(&tx, &batch.requests, Delivery::Reserve)?;
+    let key = decisions::batch::reserve(&tx, id, &batch.requests)?;
+    let answers = tx.query_row(
+        "SELECT count(*) FROM inbox_items WHERE batch=? AND state='answered'",
+        [&key],
+        |r| r.get(0),
+    )?;
+    let text = notice(host, &key, &batch.requests, answers)?;
     tx.commit()?;
-    Ok(row)
+    Ok((row, text))
 }
 
 fn trail_batch(db: &Connection, notice: &handoffs::Notice) -> Result<Option<Batch>> {
@@ -103,9 +131,9 @@ fn trail_batch(db: &Connection, notice: &handoffs::Notice) -> Result<Option<Batc
         .optional()?)
 }
 
-fn reserve(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
+fn reserve(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<(Agent, String)> {
     let Some(notice) = &batch.trail else {
-        return claim(db, id, batch);
+        return claim(db, id, batch, &crate::host::reference_id(root)?);
     };
     ensure!(
         notice.owner == id && trail_batch(db, notice)?.as_ref() == Some(batch),
@@ -113,7 +141,7 @@ fn reserve(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<
     );
     let row = restart::idle(db, id)?;
     notice.delivery(root, Delivery::Reserve)?;
-    Ok(row)
+    Ok((row, notice.message.clone()))
 }
 
 fn finish(root: &Path, db: &Connection, batch: &Batch, action: Delivery) -> Result<()> {
@@ -137,14 +165,13 @@ fn deliver(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<
         _ => anyhow::bail!("Conversation moved"),
     }
     deferred::prompt(&row)?;
-    let row = reserve(root, db, id, batch)?;
+    let (row, text) = reserve(root, db, id, batch)?;
     // Check again after reserving, in case the user started typing.
     if let Err(e) = deferred::prompt(&row) {
         finish(root, db, batch, Delivery::CancelBeforeSend)?;
         return Err(e);
     }
-    let text = batch.trail.as_ref().map_or(NOTICE, |n| n.message.as_str());
-    wait(send_notice(&row.address, text))?;
+    wait(send_notice(&row.address, &text))?;
     finish(root, db, batch, Delivery::Notified)
 }
 
@@ -242,8 +269,9 @@ mod tests {
         let info: serde_json::Value = serde_json::from_slice(&created.stdout)?;
         let session = info["session_id"].as_str().unwrap();
         let block = info["initial_windows"][0]["block_ids"][0].as_str().unwrap();
-        let sent = send_notice(&[session.into(), block.into()], NOTICE).await;
-        let expected = format!("\x1b[200~{NOTICE}\x1b[201~");
+        let notice = notice("a123", &"a".repeat(32), &[("q".into(), 1)], 1)?;
+        let sent = send_notice(&[session.into(), block.into()], &notice).await;
+        let expected = format!("\x1b[200~{notice}\x1b[201~");
         if sent.is_ok() {
             for _ in 0..100 {
                 if std::fs::read_to_string(&line).is_ok_and(|text| text == expected) {
@@ -302,6 +330,7 @@ mod tests {
     fn notify_once_per_batch_and_recheck_ownership() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         db.execute_batch(include_str!("../../schema.sql"))?;
+        decisions::batch::initialize(&mut db)?;
         db.execute_batch("INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title)
             VALUES('a','codex','thread','s','b','/','test');
             INSERT INTO agent_activity VALUES('a','idle','x',1,1);
@@ -342,22 +371,23 @@ mod tests {
         db.execute_batch("INSERT INTO questions(id,session,block,event_key,body,created,agent)
             VALUES('added','s','b','new','added',2,'a');
             INSERT INTO question_details SELECT 'added',value FROM question_details WHERE question='q';")?;
-        assert!(claim(&mut db, "a", &batch).is_err());
+        assert!(claim(&mut db, "a", &batch, "a123").is_err());
         let batch = pending(&db, Some("a"))?.remove("a").unwrap();
         assert_eq!(
             batch.requests,
             [("q".into(), 2), ("added".into(), 2), ("r".into(), 4)]
         );
         db.execute("UPDATE agent_activity SET revision=2 WHERE agent='a'", [])?;
-        assert!(claim(&mut db, "a", &batch).is_err());
+        assert!(claim(&mut db, "a", &batch, "a123").is_err());
         let batch = pending(&db, Some("a"))?.remove("a").unwrap();
-        claim(&mut db, "a", &batch)?;
-        assert!(claim(&mut db, "a", &batch).is_err());
+        let (_, text) = claim(&mut db, "a", &batch, "a123")?;
+        assert!(text.contains("3 responses") && text.contains("collie://a123/inbox/"));
+        assert!(claim(&mut db, "a", &batch, "a123").is_err());
         assert!(pending(&db, Some("a"))?.is_empty());
         decisions::delivery(&db, &batch.requests, Delivery::Notified)?;
         assert!(pending(&db, Some("a"))?.is_empty());
         assert_eq!(pending(&db, None)?.get("b"), Some(&other));
-        claim(&mut db, "b", &other)?;
+        claim(&mut db, "b", &other, "a123")?;
         assert!(pending(&db, None)?.is_empty());
         Ok(())
     }

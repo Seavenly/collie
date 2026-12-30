@@ -1,5 +1,6 @@
 //! An explicit decision belongs to one conversation. The existing question row
 //! carries its identity and lifetime. Its details carry a revisioned dialogue.
+pub(crate) mod batch;
 mod details;
 use super::active_agent;
 use anyhow::{Context, Result, ensure};
@@ -311,6 +312,7 @@ pub(super) fn workflow_answer(
 pub(crate) fn submit(db: &Connection, id: &str, data: &Value) -> Result<()> {
     let text = data["text"].as_str().unwrap_or_default();
     let action = match data["action"].as_str() {
+        Some(mode @ ("stage" | "finish" | "now")) => return batch::submit(db,id,data,mode),
         Some("ask") => Action::Ask(text),
         Some("send") => Action::Send(text),
         Some("dismiss") => Action::Dismiss,

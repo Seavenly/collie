@@ -270,6 +270,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         })).unwrap());
         let mut local = s.attention.questions[0].clone();
         local.created = 10;
+        local.details.as_mut().unwrap().decision.as_mut().unwrap().batching = true;
         local.details.as_mut().unwrap().decision.as_mut().unwrap().blocking = false;
         let mut next = local.clone();
         next.id = "retry".into();
@@ -306,6 +307,36 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Only the recommended choice should have a labeled star"
     );
     screenshot(rt, &dir.join("inbox-current.png"))?;
+    expect_element(rt,"decision-now")?;
+    ensure!(rt.elements().iter().any(|n| n.text.as_deref()==Some("Save & next")));
+    let before = rt.state.attention.questions.clone();
+    rt.update(|s,tx| {
+        let local = s.attention.questions.iter_mut().find(|q| q.id=="question").unwrap();
+        local.details.as_mut().unwrap().decision.as_mut().unwrap().draft = Some(collie::hq::SavedAnswer {
+            token:"saved".into(), answer:"A - Early\n\nOnly alert on a sustained outage.".into(), choice:Some("A - Early".into())
+        });
+        crate::decisions::open(s,tx);
+    });
+    step(rt);
+    check_scope(rt,"retry","This session")?;
+    visible_controls(rt,&["decision-now","decision-send"])?;
+    tap(rt, "decision-field")?;
+    rt.paste("Yes, keep retrying until the service recovers.");
+    step(rt);
+    ensure!(rt.elements().iter().any(|n| n.text.as_deref()==Some("Send 2 answers")));
+    screenshot(rt, &dir.join("batch-final.png"))?;
+    rt.set_viewport((390., 480.), 1.);
+    step(rt);
+    visible_controls(rt,&["decision-ask","decision-send","decision-dismiss"])?;
+    screenshot(rt, &dir.join("batch-small.png"))?;
+    rt.set_viewport((1040.,640.),1.);
+    rt.update(|s,tx| {
+        crate::decisions::close(s, tx);
+        s.decision_drafts.clear();
+        s.attention.questions=before;
+        crate::decisions::open(s,tx);
+    });
+    step(rt);
     for key in ["decision-prev", "decision-next", "decision-close"] {
         let (x, y) = rt.find(key).context("Decision header button")?;
         rt.pointer_move(x, y);

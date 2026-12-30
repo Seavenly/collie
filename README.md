@@ -1413,9 +1413,16 @@ uses Chat’s prompt bubbles and Markdown rendering for replies, including lists
 tables and copyable code blocks. Each reply identifies any changed fields. **Choices** shows the
 current question, context, options and recommendation. Both views share
 one draft. A revision change prevents sending an outdated choice. **Close** dismisses the inbox.
-You can leave other decisions unanswered. **Send answer**
-queues the answer for acknowledgement. Drafts stay in this window and belong
-to the exact request revision. In Chat, tap the reply bubble above the
+For several decisions from one agent, **Save & next** keeps the answer on
+the server and advances within that session. Reopen a saved item to edit it
+from any connected client. **Send N answers** submits all saved answers with
+the last answer. **Send now** submits just the answers so far, including the
+current answer if entered. A follow-up sends only its text. A decision
+awaiting clarification stays in the group. A changed or dismissed decision
+discards its previous saved answer. You can still submit the other answers.
+A single decision uses **Send answer**. Older servers retain individual
+submission. Unsaved typing stays in this window and belongs to the exact
+request revision. In Chat, tap the reply bubble above the
 composer to open the pending question. A Collie decision opens directly
 in the decision inbox. Closing the editor returns to the conversation.
 For a Codex background question, send from the opened question to resolve
@@ -1434,9 +1441,13 @@ input they use Collie decisions in preference to provider question tools.
 Permissions and required provider prompts stay native. It handles the dialogue in the existing
 conversation. The host batches new follow-ups and submitted answers for each
 agent. Once the provider is idle and the live Rex prompt looks empty, Collie
-submits a fixed notice as a bracketed paste followed by Enter in one Rex
+submits a short reference as a bracketed paste followed by Enter in one Rex
 `terminal.write` call. Collie marks the batch notified only when Rex confirms
-the full byte count. The prompt hook lists IDs.
+the full byte count. A single follow-up links to its decision. For answers,
+the agent runs `collie-hq inspect 'collie://HOST/inbox/ID'` and reads the
+group together. In the owning session, `collie-hq ack-inbox 'URL'` acknowledges
+all answers at the referenced revisions in one transaction. Follow-ups
+still need individual replies. A link carries no permission to act.
 User text stays in the decision store until the agent reads it. Active turns,
 native approvals, drafts and unverified prompts defer delivery. An ambiguous
 write is never replayed automatically. If delivery is unconfirmed, ask the
@@ -1614,6 +1625,7 @@ remain readable. Older hosts can still supply their original copy formats.
 | Saved review report | `trail/<run-id>/report` |
 | Recorded step | `trail/<run-id>/step/<encoded-step-key>` |
 | Decision or request | `decision/<question-id>` |
+| Submitted inbox responses | `inbox/<batch-id>` |
 | Epic | `epic/<issue-key>` |
 | Published report | `report/<report-id>[/<page>][#<section>]` |
 

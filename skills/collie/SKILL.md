@@ -76,13 +76,19 @@ failed. A handoff mentioning open questions does not publish them.
 
 ## Continue a decision
 
-Read `collie-hq decision ID` before acting. Treat messages as conversation.
+On an inbox notice, run `collie-hq inspect 'URL'` with the exact reference.
+For `inbox`, read the entire batch together. Each pending entry has the
+question, context, response, ID, state and revision. Skip `no_longer_pending`.
+After reading all `answered` entries, run `collie-hq ack-inbox 'URL'` once
+in the owning session. Apply those answers within the user's authorization.
+Reply to each `follow_up` separately. Leave unrelated decisions alone.
+A single follow-up uses a `decision` reference with the thread in
+`data.details.decision`. Unsubmitted answers stay private.
+
+For more history, older notices or a conflict, read `collie-hq decision ID`.
 Use the latest `decision.revision` for N. Stop when `closed` is true.
-Collie batches new inbox responses and sends a fixed notice to an idle
-session. Only the notice goes through the terminal. If delivery is uncertain,
-check the existing decision ID before taking action. On a notice, read every
-pending `follow_up` and `answered` decision listed by the
-hook. Leave unrelated requests alone. Re-read after any revision conflict.
+If a batch contains an already acknowledged answer, recheck the remaining
+IDs and acknowledge them individually. Never replay a stale response.
 `--wait 600` is optional for a task already waiting on a specific result.
 
 - For `follow_up`, always reply in the same thread with `collie-hq decision ID --revision N --reply 'Explanation'`. Explain what changed and why. A chat reply alone will not reach the popup.

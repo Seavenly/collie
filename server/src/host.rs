@@ -118,7 +118,9 @@ pub fn random_hex<const N: usize>() -> Result<String> {
 pub fn prepare() -> Result<PathBuf> {
     use std::io::Write;
     let root = state()?;
-    crate::database::verify(&crate::database::initialize(&root)?)?;
+    let mut db = crate::database::initialize(&root)?;
+    crate::database::verify(&db)?;
+    crate::terminal::decisions::batch::initialize(&mut db)?;
     let token = root.join("token");
     if !token.try_exists()? {
         let mut pending = tempfile::NamedTempFile::new_in(&root)?;

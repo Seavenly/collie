@@ -360,6 +360,7 @@ pub(crate) fn check_upgrade(path: &std::path::Path) -> Result<()> {
     super::ensure_current(&mut copy)?;
     super::check(&copy)?;
     verify(&copy)?;
+    crate::terminal::decisions::batch::initialize(&mut copy)?;
     ensure!(
         copy.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))? == "ok"
             && !copy.prepare("PRAGMA foreign_key_check")?.exists([])?,

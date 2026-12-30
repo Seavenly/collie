@@ -2,8 +2,8 @@
 //! Session registration, retirement and tool writes share the immediate lock.
 mod activity;
 mod approvals;
-pub(crate) mod chat_permission;
 pub mod briefs;
+pub(crate) mod chat_permission;
 mod completion;
 mod delegation;
 mod links;
@@ -245,7 +245,8 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
             } else if eligible && event == "PermissionRequest" {
                 let prompt = hook.approval(raw)?;
                 tx.commit()?;
-                return Ok(prompt.and_then(|p|p.wait(&root,&db))
+                return Ok(prompt
+                    .and_then(|p| p.wait(&root, &db))
                     .map_or(Outcome::Handled, Outcome::Permission));
             } else if eligible {
                 hook.apply(raw)?;
@@ -259,7 +260,16 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
             if event == "UserPromptSubmit" && briefs::explicit_only() {
                 text.push_str("Use collie-hq ask --decision for choices and missing input instead of request_user_input, request_user_input_async or AskUserQuestion. Keep permissions native. See collie-hq skill.\n");
             }
-            let pending = super::decisions::pending(&tx, agent)?;
+            let notice = event == "UserPromptSubmit"
+                && payload["prompt"].as_str().is_some_and(|text| {
+                    text.starts_with("Collie · ") && text.contains("collie-hq inspect 'collie://")
+                });
+            let pending = if notice {
+                text.push_str("Inspect the referenced responses only. After reading, run collie-hq ack-inbox URL for batch answers. Reply separately to each follow_up with collie-hq decision ID --revision N --reply TEXT. Leave other decisions open.");
+                vec![]
+            } else {
+                super::decisions::pending(&tx, agent)?
+            };
             if !pending.is_empty() {
                 text.push_str(&format!(
                     "Collie decisions here: {}. Read each with collie-hq decision ID. \
