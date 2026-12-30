@@ -205,6 +205,14 @@ pub struct ReviewLaunch {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct TrailResult {
+    pub id: String,
+    pub token: String,
+    pub title: String,
+    pub needs_attention: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct TrailIssue {
     #[serde(default)]
     pub interrupted: bool,
@@ -247,6 +255,8 @@ pub struct Agent {
     pub workflow: Option<workflows::Progress>,
     #[serde(default, alias = "feature_failure")]
     pub trail_issue: Option<TrailIssue>,
+    #[serde(default)]
+    pub trail_result: Option<TrailResult>,
     #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,
@@ -357,6 +367,17 @@ pub enum BackgroundPhase {
 }
 
 impl Agent {
+    // Keep live decisions and recovery controls ahead of unread results.
+    pub fn visible_result(&self) -> Option<&TrailResult> {
+        let result = self.trail_result.as_ref()?;
+        if self.trail_issue.as_ref().is_some_and(|issue| issue.id != result.id)
+            || self.workflow.as_ref().is_some_and(|w| w.awaiting_approval() || !result.needs_attention)
+        {
+            return None;
+        }
+        Some(result)
+    }
+
     pub fn provider_name(&self) -> &str {
         self.provider.name()
     }
@@ -612,7 +633,7 @@ enum Action {
         hidden: bool,
         archived_at: u64,
     },
-    AgentSeen(String, u64),
+    AgentSeen(String, u64, Option<String>),
     RenameAgent {
         id: String,
         name: String,
@@ -1123,12 +1144,12 @@ impl Worker {
         Ok(received)
     }
 
-    pub fn agent_seen(&self, id: &str, revision: u64) -> Result<()> {
+    pub fn agent_seen(&self, id: &str, revision: u64, trail: Option<&str>) -> Result<()> {
         ensure!(
-            token_valid(local(id), 32) && revision != 0,
+            token_valid(local(id), 32) && (revision != 0 || trail.is_some()),
             "Invalid agent activity revision"
         );
-        self.submit(Action::AgentSeen(id.into(), revision))
+        self.submit(Action::AgentSeen(id.into(), revision, trail.map(str::to_owned)))
             .context("Could not acknowledge the agent update")
     }
 
@@ -1835,10 +1856,10 @@ impl Client {
                 )?;
                 return Ok(None);
             }
-            Action::AgentSeen(id, revision) => {
+            Action::AgentSeen(id, revision, trail) => {
                 self.post_json::<serde_json::Value>(
                     &format!("/v1/agents/{id}/seen"),
-                    Some(serde_json::json!({"revision": revision})),
+                    Some(serde_json::json!({"revision": revision, "trail_token": trail})),
                 )?;
                 return Ok(None);
             }

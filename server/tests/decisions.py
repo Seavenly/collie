@@ -70,10 +70,36 @@ with tempfile.TemporaryDirectory() as folder:
                 with urlopen(req, timeout=5) as response:
                     return json.load(response)["queued"]
 
-            def queued():
+            def attention():
                 req = Request(f"http://{address}/v1/attention?scope=live", headers={"Authorization":"Bearer "+token})
                 with urlopen(req, timeout=5) as response:
-                    return next(item for item in json.load(response)["agents"] if item["id"] == agent).get("deferred_restart")
+                    return next(item for item in json.load(response)["agents"] if item["id"] == agent)
+
+            def queued():
+                return attention().get("deferred_restart")
+
+            # Opening the exact Trail clears its sidebar cue without consuming
+            # the pending provider turn or an unrelated agent activity revision.
+            result = str(uuid4())
+            with sqlite3.connect(home / "workflows.sqlite3") as workflows:
+                workflows.execute("""INSERT INTO trail_handoffs
+                    (run,owner,token,title,evidence,attention,seen,delivery)
+                    VALUES(?,?,?,'Feature · complete','',0,0,'queued')""",
+                    (f"feature-{provider}", agent, result))
+                workflows.commit()
+                initial = attention()
+                assert initial["trail_result"]["token"] == result
+                for seen in (str(uuid4()), result):
+                    req = Request(f"http://{address}/v1/agents/{agent}/seen",
+                                  data=json.dumps(dict(revision=0, trail_token=seen)).encode(),
+                                  headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
+                    with urlopen(req, timeout=5) as response:
+                        assert response.status == 200
+                    updated = attention()
+                    assert ("trail_result" in updated) == (seen != result)
+                    assert updated.get("phase_revision") == initial.get("phase_revision")
+                assert workflows.execute("SELECT delivery FROM trail_handoffs WHERE token=?",
+                                         (result,)).fetchone() == ("queued",)
 
             assert schedule("queue")
             ticket = queued()

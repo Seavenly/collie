@@ -1133,9 +1133,13 @@ impl State {
         if let Some(agent) = self.attention.agents.iter().find(|agent| {
             &agent.target == target
                 && agent.archived_at.is_none()
-                && agent.phase == hq::AgentPhase::Done
         }) {
-            let _ = worker.agent_seen(&agent.id, agent.phase_revision);
+            let trail = agent.visible_result().map(|r| r.token.as_str());
+            let done = agent.phase == hq::AgentPhase::Done;
+            if done || trail.is_some() {
+                let revision = if done { agent.phase_revision } else { 0 };
+                let _ = worker.agent_seen(&agent.id, revision, trail);
+            }
         }
         // A wait that came due asks you to return to the task, and viewing it is that
         // return, as viewing a new reply reads it. Saving a wait gives it a new ID, so

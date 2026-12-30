@@ -624,9 +624,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         changed |= t.inspect(w, &a, tx);
         changed |= t.receive_evidence(&a);
-        if let Some(trace) = &t.trace
-            && (t.visible(Pane::Execution) || t.visible(Pane::Details))
+        if (t.visible(Pane::Execution) || t.visible(Pane::Details))
+            && let Some(trace) = &mut t.trace
         {
+            if let Some(token) = trace.result_token.as_deref()
+                && let Some(agent) = s.attention.agents.iter().find(|agent| {
+                    collie::server_id::server_of(&agent.id) == a.host
+                        && agent.trail_result.as_ref().is_some_and(|r| r.token == token && r.id == a.id)
+                })
+                && w.agent_seen(&agent.id, 0, Some(token)).is_ok()
+            {
+                trace.result_token = None;
+            }
             s.flow_watch
                 .seen(&a.host, &json!({"id":a.id,"revision":trace.run.revision}));
             if let Some(latest) = trace.run.report_history.first()

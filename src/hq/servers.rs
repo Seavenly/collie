@@ -616,7 +616,7 @@ impl Worker {
             | ClearWait { id, .. }
             | Resume { id, .. }
             | Dismiss(Some(id))
-            | AgentSeen(id, _)
+            | AgentSeen(id, ..)
             | SetArchiveVisibility { id, .. }
             | RenameAgent { id, .. }
             | LinkReview { id, .. }
@@ -666,7 +666,7 @@ impl Action {
             Resolve(id)
             | ClearWait { id, .. }
             | Dismiss(Some(id))
-            | AgentSeen(id, _)
+            | AgentSeen(id, ..)
             | SetArchiveVisibility { id, .. }
             | RenameAgent { id, .. }
             | LinkReview { id, .. } => strip(id)?,
