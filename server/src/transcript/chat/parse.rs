@@ -325,13 +325,11 @@ pub(super) fn project(
                     && r["attachment"]["commandMode"] == "prompt"
                     && r["attachment"]["origin"]["kind"] == "human" =>
             {
-                add(
-                    Kind::User,
-                    "",
-                    &content(&r["attachment"]["prompt"]),
-                    "",
-                    false,
-                )
+                if let Some((text, command)) =
+                    super::super::typed_content(&r["attachment"]["prompt"])
+                {
+                    add(Kind::User, &command, &text, "", false)
+                }
             }
             "system" if r["subtype"] == "compact_boundary" => {
                 add(Kind::Notice, "Conversation compacted", "", "", false)

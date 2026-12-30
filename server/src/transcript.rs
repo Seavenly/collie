@@ -75,7 +75,12 @@ pub(crate) fn typed(record: &Value) -> Option<(String, String)> {
     {
         return None;
     }
-    let content = &record["message"]["content"];
+    typed_content(&record["message"]["content"])
+}
+
+/// What the person typed in a prompt's content, as text and any slash
+/// command's name. Messages sent mid-turn read the same way.
+pub(crate) fn typed_content(content: &Value) -> Option<(String, String)> {
     let text = if let Some(text) = content.as_str() {
         text.to_owned()
     } else {
