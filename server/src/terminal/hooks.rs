@@ -264,20 +264,20 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                 && payload["prompt"].as_str().is_some_and(|text| {
                     text.starts_with("Collie · ") && text.contains("collie-hq inspect 'collie://")
                 });
-            let pending = if notice {
+            let pending = super::decisions::pending(&tx, agent)?;
+            if notice {
                 text.push_str("Inspect the referenced responses only. After reading, run collie-hq ack-inbox URL for batch answers. Reply separately to each follow_up with collie-hq decision ID --revision N --reply TEXT. Leave other decisions open.");
-                vec![]
-            } else {
-                super::decisions::pending(&tx, agent)?
-            };
-            if !pending.is_empty() {
+            } else if !pending.summaries.is_empty() {
                 text.push_str(&format!(
                     "Collie decisions here: {}. Read each with collie-hq decision ID. \
                      For state answered, read and acknowledge with collie-hq decision ID --revision N --ack. \
                      For follow_up, use --revision N --reply TEXT and revise choices when needed (see collie-hq skill). If the user clearly answered in this chat, \
                      record --revision N --answer TEXT. A clarification is not an answer. Never resolve unrelated questions.",
-                    pending.join(", ")
+                    pending.summaries.join(", ")
                 ));
+            }
+            if pending.follow_up {
+                text.push_str("\nPut the full explanation in --reply using the same Markdown as Chat. Preserve **key points**, `code` for paths and identifiers, and real line breaks for lists. Keep simple replies short. Shell-quote Markdown literally.");
             }
         }
         tx.commit()?;

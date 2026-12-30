@@ -19,7 +19,7 @@ pub(super) struct Decision {
     /// Required for any change. Use the revision from the latest read.
     #[arg(long)]
     revision: Option<u64>,
-    /// Respond to a follow-up or clarify the question
+    /// Reply with the full Chat-formatted Markdown explanation (up to 2,048 characters)
     #[arg(long, group = "change", requires = "revision")]
     reply: Option<String>,
     #[command(flatten)]
@@ -408,20 +408,24 @@ pub(super) async fn run(db: &mut Connection, address: [String; 2], args: Decisio
     }
 }
 
-pub(super) fn pending(db: &Connection, agent: &str) -> Result<Vec<String>> {
+pub(super) struct Pending {
+    pub summaries: Vec<String>,
+    pub follow_up: bool,
+}
+
+pub(super) fn pending(db: &Connection, agent: &str) -> Result<Pending> {
     let mut stmt=db.prepare("SELECT q.id,json_extract(d.value,'$.decision.state'),json_extract(d.value,'$.decision.revision')
         FROM active_questions q JOIN question_details d ON q.id=d.question
-        WHERE q.agent=? AND q.resolved IS NULL AND json_extract(d.value,'$.decision') IS NOT NULL ORDER BY json_extract(d.value,'$.decision.state')='open',q.created LIMIT 20")?;
-    Ok(stmt
+        WHERE q.agent=? AND q.resolved IS NULL AND json_extract(d.value,'$.decision') IS NOT NULL ORDER BY CASE json_extract(d.value,'$.decision.state') WHEN 'follow_up' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END,q.created LIMIT 20")?;
+    let mut follow_up = false;
+    let summaries = stmt
         .query_map([agent], |r| {
-            Ok(format!(
-                "{} {} revision {}",
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, u64>(2)?
-            ))
+            let state = r.get::<_, String>(1)?;
+            follow_up |= state == "follow_up";
+            Ok(format!("{} {state} revision {}", r.get::<_, String>(0)?, r.get::<_, u64>(2)?))
         })?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Pending { summaries, follow_up })
 }
 
 pub(crate) fn interactive(db: &Connection, id: &str) -> Result<bool> {

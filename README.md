@@ -1462,7 +1462,10 @@ collie-hq decision ID
 ```
 
 The agent reads the returned state and revision. If closed, stop. For
-`follow_up`, use `collie-hq decision ID --revision N --reply TEXT`. In the
+`follow_up`, use `collie-hq decision ID --revision N --reply TEXT`. The inbox
+renders the Markdown passed to `--reply`. Include the explanation and keep
+Chat’s emphasis, inline code and lists. Use literal shell quoting and actual
+newlines so the shell preserves the backticks. In the
 same reply, change `--question`, `--context` or `--recommend KEY`. Supplying
 `--option KEY=TEXT` replaces all options and resets the recommendation,
 so provide the full set and preferred key. Use `--free-text` to clear them.

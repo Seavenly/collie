@@ -156,11 +156,22 @@ with tempfile.TemporaryDirectory() as folder:
             post(2, "notify", "")
             assert json.loads(run("decision", q))["decision"] == thread
             post(2, "notify", "", status=409)
-            reply = ("decision", q, "--revision", "2", "--reply", "We can page after three failures.")
+            notice = dict(event, hook_event_name="UserPromptSubmit", turn_id=str(uuid4()),
+                          prompt=f"Collie · Follow-up question · collie-hq inspect 'collie://{host}/decision/{q}'")
+            for guidance in (run(provider+"-hook", payload=notice), context("compact")):
+                assert "same Markdown as Chat" in guidance and "`code`" in guidance and "--reply" in guidance
+            markdown = "**Page after three failures.**\n\n- Check `worker.ts`.\n- Review retries.\n\n```ts\nconst retries = 3;\n```"
+            reply = ("decision", q, "--revision", "2", "--reply", markdown)
             run(*reply, "--question", "Changed?", "--option", "C=Third", "--recommend", "D", fail=True)
             assert json.loads(run("decision", q))["question"] == "When?"
             revised = json.loads(run(*reply, "--question", "How many failures?", "--context", "Retry policy",
                                      "--option", "A=Early", "--option", "C=Third", "--recommend", "C"))
+            assert revised["decision"]["messages"][-1]["text"] == markdown
+            req = Request(f"http://{address}/v1/attention?scope=live", headers={"Authorization":"Bearer "+token})
+            with urlopen(req, timeout=5) as response:
+                displayed = next(item for item in json.load(response)["questions"] if item["id"] == q)
+            assert displayed["details"]["decision"]["messages"][-1]["text"] == markdown
+            assert "same Markdown as Chat" not in context("resume")
             assert revised["question"] == "How many failures?" and revised["context"] == "Retry policy"
             assert revised["groups"][0]["options"][1]["recommended"]
             assert "delivery" not in revised["decision"]
@@ -255,6 +266,7 @@ with tempfile.TemporaryDirectory() as folder:
             assert all(v["batch"] == batch for v in inbox().values())
             notice = dict(prompt, turn_id=str(uuid4()), prompt=f"Collie · 3 answers received · collie-hq inspect '{ref}'")
             guidance = run(provider+"-hook", payload=notice)
+            assert "same Markdown as Chat" not in guidance
             assert "ack-inbox" in guidance and first not in guidance and "Private west" not in guidance
             run("ack-inbox", f"collie://{wrong}/inbox/{batch}", fail=True)
             if len(agents) > 1:

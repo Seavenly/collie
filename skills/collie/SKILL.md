@@ -91,11 +91,16 @@ If a batch contains an already acknowledged answer, recheck the remaining
 IDs and acknowledge them individually. Never replay a stale response.
 `--wait 600` is optional for a task already waiting on a specific result.
 
-- For `follow_up`, always reply in the same thread with `collie-hq decision ID --revision N --reply 'Explanation'`. Explain what changed and why. A chat reply alone will not reach the popup.
+- For `follow_up`, always reply in the same thread with `collie-hq decision ID --revision N --reply 'Markdown'`. Explain what changed and why. A chat reply alone will not reach the popup.
+- Write the explanation in the inbox first. Preserve the useful formatting you would use in Chat. Lead with the answer, bold the key takeaway, use backticks for paths, identifiers and commands, and put steps or tradeoffs on separate lines. Use fenced blocks for multiline code. Keep a simple answer short. If you also reply in Chat, the inbox should still stand on its own.
+- Pass Markdown as a literal argument with real newlines. Single quotes protect backticks from shell expansion. For text containing apostrophes, use a quoted heredoc.
 - Update the same decision in that reply when the discussion changes it. Use `--question`, `--context`, or `--recommend KEY` as needed. Repeating `--option KEY=TEXT` replaces **all** choices, so include every current option and the new recommendation. Use `--free-text` to clear choices. Omitted fields stay unchanged except that replacing choices resets the recommendation.
 
 ```sh
-collie-hq decision ID --revision N --reply 'Retries run every 15 minutes. Three failures give us an earlier warning.' \
+collie-hq decision ID --revision N --reply '**I recommend alerting after three failures.**
+
+- The worker retries every `15 minutes`.
+- An earlier alert gives us time to investigate, but brief outages may page us too.' \
   --question 'When should we alert?' --context 'Retries continue all day.' \
   --option 'A=After two hours' --option 'B=After three failures' --recommend B
 ```
