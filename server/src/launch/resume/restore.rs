@@ -77,7 +77,10 @@ impl Restore {
                 Err(Refusal::Transient(error) | Refusal::Final(error)) => break error,
             }
         };
-        self.give_up(root, address)?;
+        let archived = self.give_up(root, address);
+        // Last, so input typed while this waited can't reach the shell.
+        record::discard_input();
+        archived?;
         Err(error.context("Collie couldn't restore this conversation. Resume it from Archive."))
     }
 
@@ -124,7 +127,6 @@ impl Restore {
     /// Collie stops treating the restored shell as the conversation. Either
     /// way, Rex must not start it here again.
     fn give_up(&self, root: &Path, address: &[String; 2]) -> Result<()> {
-        record::discard_input();
         let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         database::check(&tx)?;

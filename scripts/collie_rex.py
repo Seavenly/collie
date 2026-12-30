@@ -43,7 +43,7 @@ def block(home):
 
 def config_path(home, environ=os.environ):
     if environ.get("REX_CONFIG"):
-        return Path(environ["REX_CONFIG"])
+        return Path(os.path.abspath(environ["REX_CONFIG"]))
     base = Path(environ["XDG_CONFIG_HOME"]) if environ.get("XDG_CONFIG_HOME") else home / ".config"
     return base / "rex/init.lua"
 

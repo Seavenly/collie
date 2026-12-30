@@ -41,6 +41,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(collie_rex.config_path(self.home, {}), self.config())
         self.assertEqual(collie_rex.config_path(self.home, {"XDG_CONFIG_HOME": "/x"}), Path("/x/rex/init.lua"))
         self.assertEqual(collie_rex.config_path(self.home, {"REX_CONFIG": "/y.lua"}), Path("/y.lua"))
+        self.assertTrue(collie_rex.config_path(self.home, {"REX_CONFIG": "y.lua"}).is_absolute())
 
     def test_quotes_are_escaped(self):
         self.assertEqual(collie_rex.lua('a"b\\c'), '"a\\"b\\\\c"')

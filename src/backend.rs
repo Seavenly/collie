@@ -1161,9 +1161,11 @@ fn reported_process_directory(reply: &Value) -> Option<String> {
 }
 
 /// An interactive shell, named the way Rex reports a process. A login
-/// shell's name can start with a dash.
+/// shell's name can start with a dash. A process without a name may be one.
 fn shell(process: &Value) -> bool {
-    let name = process["name"].as_str().unwrap_or_default();
+    let Some(name) = process["name"].as_str().filter(|n| !n.is_empty()) else {
+        return true;
+    };
     let name = name.rsplit('/').next().unwrap_or(name).trim_start_matches('-');
     matches!(
         name,
@@ -1178,10 +1180,10 @@ fn only_shells_count_as_shells() {
     for name in ["zsh", "-zsh", "/bin/bash", "fish"] {
         assert!(shell(&json!({"name": name})), "{name}");
     }
-    for name in ["login", "claude", "codex", "node", "collie-server", ""] {
+    for name in ["login", "claude", "codex", "node", "collie-server"] {
         assert!(!shell(&json!({"name": name})), "{name}");
     }
-    assert!(!shell(&json!(null)));
+    assert!(shell(&json!(null)) && shell(&json!({"name": ""})));
 }
 
 fn shell_block(cwd: Option<&str>) -> Value {
