@@ -301,6 +301,9 @@ fn card(t: &Trails, n: &Node, width: f32, placement: Placement, touch: bool, sel
         .fill(fill)
         .border(if selected { 1.5 } else { 1. }, border)
         .child(tile(n, selected, false));
+    if t.trace.as_ref().is_some_and(|tr| tr.run.junction) && !n.child.is_empty() {
+        frame = frame.child(expand_child(t, n, touch));
+    }
     if placement != Placement::Step {
         let key = n.key.clone();
         let closed = (n.kind == "stage" && placement == Placement::Foldable)
@@ -608,6 +611,50 @@ mod tests {
             batch,
             kind: if parent.is_empty() { "stage" } else { "step" }.into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn junction_layout_keeps_the_waiting_slot_at_each_scale() {
+        for count in [3, 36, 50] {
+            let mut nodes = vec![step("dispatch", "", None)];
+            for i in 0..count {
+                let mut child = step(&format!("slot-{i}"), "dispatch", Some(i / 3));
+                child.child = format!("feature-{i}");
+                child.state = if i + 1 == count {
+                    "waiting"
+                } else {
+                    "complete"
+                }
+                .into();
+                nodes.push(child);
+            }
+            for folded in [false, true] {
+                // Mirror the payload shapes checked in the server paging proof.
+                if folded && count > 6 {
+                    nodes.retain(|n| n.state != "complete");
+                }
+                let start = std::time::Instant::now();
+                let cols = columns(&nodes, &BTreeSet::new());
+                let rows = bands(&cols, spacing(520., cols.len()).0);
+                let elapsed = start.elapsed();
+                let cards = cols.iter().flat_map(|c| &c.workers).collect::<Vec<_>>();
+                assert_eq!(
+                    cards.len(),
+                    if folded && count > 6 {
+                        1
+                    } else {
+                        count as usize
+                    }
+                );
+                assert_eq!(cards.last().unwrap().state, "waiting");
+                assert!(cols.iter().all(|c| c.workers.len() <= 3));
+                eprintln!(
+                    "Junction layout {count} folded={folded} cards={} rows={} {elapsed:?}",
+                    cards.len(),
+                    rows.len()
+                );
+            }
         }
     }
 

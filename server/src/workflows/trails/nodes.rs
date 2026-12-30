@@ -13,6 +13,87 @@ fn terminal(state: &str) -> bool {
 }
 
 impl Writer<'_> {
+    pub(super) fn checkpoint(&self, previous: &Open, summary: &V) -> Result<()> {
+        let state = label(&summary["state"]);
+        let stage = label(&summary["stage"]);
+        let transition = match (previous.state.as_str(), state) {
+            ("", _) => "Started",
+            ("waiting", "queued" | "running") | ("interrupted", "queued" | "running") => "Resumed",
+            (old, new) if old != new => new,
+            _ if previous.name != stage => "Entered stage",
+            _ => "",
+        };
+        let save = |suffix: &str, title: &str, child: &str, detail: &str| -> Result<()> {
+            let key = format!("checkpoint-{}-{suffix}", self.revision);
+            let body = json!({"kind":"checkpoint","stage":stage,"title":title,"state":state,
+                "started":self.at,"finished":self.at,"revision":self.revision,"child":child,"summary":short(detail,480)});
+            self.c.execute(
+                "INSERT OR IGNORE INTO trail_history(run,key,body) VALUES(?,?,?)",
+                params![self.id, key, body.to_string()],
+            )?;
+            Ok(())
+        };
+        if !transition.is_empty() {
+            let title = if stage.is_empty() {
+                transition.to_owned()
+            } else {
+                format!("{transition} · {stage}")
+            };
+            save("state", &title, "", label(&summary["summary"]))?;
+        }
+        if let Some(child) = self.run["assessment"]["id"].as_str()
+            && previous.assessment != child
+        {
+            save(
+                "assessment",
+                label(&self.run["assessment"]["title"]),
+                child,
+                child,
+            )?;
+        }
+        // Tracker drift lives in newStories. Only membership committed by the
+        // controller changes execution scope. Never copy the ledger into History.
+        if !previous.stories.is_empty()
+            && let Some(stories) = self.run["stories"].as_object()
+        {
+            let added = stories
+                .keys()
+                .filter(|key| !previous.stories.contains_key(*key))
+                .count();
+            if added > 0 {
+                save(
+                    "scope",
+                    "Scope expanded",
+                    "",
+                    &format!("{added} added to the execution scope. Open Epic for details."),
+                )?;
+            }
+        }
+        for (key, story) in self.run["stories"].as_object().into_iter().flatten() {
+            if let Some(child) = story["child"].as_str()
+                && previous.stories.get(key).is_none_or(|s| s.child != child)
+            {
+                let attempt = array(&story["runs"]).len().max(1);
+                save(
+                    key,
+                    &format!("Child admitted · attempt {attempt}"),
+                    child,
+                    child,
+                )?;
+            }
+        }
+        if let Some(slice) = self.run["slice"].as_str()
+            && let Some(n) = self.run["attempts"][slice]["number"].as_u64()
+            && n > 1
+            && self.run["step"] == "builder"
+        {
+            let key = format!("retry-{slice}-{n}");
+            self.c.execute("INSERT OR IGNORE INTO trail_history(run,key,body) VALUES(?,?,?)",
+                params![self.id,key,json!({"kind":"checkpoint","title":format!("Retry · {slice}"),"attempt":n,"started":self.at,"finished":self.at,"state":state,"stage":stage}).to_string()])?;
+        }
+        Ok(())
+    }
+
     fn put(&self, key: &str, mut body: V) -> Result<()> {
         body["revision"] = self.revision.into();
         self.c.execute(
@@ -25,7 +106,8 @@ impl Writer<'_> {
 
     fn close(&self, key: &mut String, state: &str) -> Result<()> {
         if !key.is_empty() {
-            self.c.execute("UPDATE trail_nodes SET body=json_set(body,'$.state',?,'$.finished',?) WHERE run=? AND key=?",
+            self.c.execute("UPDATE trail_nodes SET body=json_set(body,'$.state',?,'$.finished',?) WHERE run=? AND key=?
+                AND (json_extract(body,'$.child') IS NULL OR json_extract(body,'$.state') IN ('running','waiting','queued'))",
                 params![state,self.at,self.id,*key])?;
             key.clear();
         }
@@ -122,6 +204,7 @@ impl Writer<'_> {
                     "summary":summary["summary"]}))?;
             }
         }
+        o.assessment = label(&r["assessment"]["id"]).to_owned();
         o.state = state.to_owned();
         Ok(())
     }
@@ -246,6 +329,9 @@ impl Writer<'_> {
                 story.parent = o.stage.clone();
                 story.stage = o.name.clone();
             }
+            if story.batch.is_none() && (wave || state == "approved" || state == "running") {
+                story.batch = Some(self.revision);
+            }
             story.child = child.to_string();
             if state == "running" {
                 story.started = story.started.or(self.at);
@@ -255,7 +341,7 @@ impl Writer<'_> {
             }
             let body = json!({"kind":"story","story":key,
                 "title":short(&format!("{key} {}",first(&[&s["title"],&s["summary"]])),256),
-                "stage":story.stage,"parent":story.parent,"state":state,"child":s["child"],
+                "stage":story.stage,"batch":story.batch,"parent":story.parent,"state":state,"child":s["child"],
                 "started":story.started,"finished":story.finished,
                 "summary":short(first(&[&s["needsHuman"],&s["deferred"],&s["summary"]]),384),
                 "blockedBy":array(&s["blockedBy"]).iter().take(16).map(|v|short(label(v),96)).collect::<Vec<_>>(),

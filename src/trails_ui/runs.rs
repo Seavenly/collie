@@ -228,7 +228,7 @@ fn tile(s: &State, host: &str, r: &Run, compact: bool, fits: &mut impl FnMut(&st
         crate::ui::relative_age(r.updated.max(0) as u64, now)
     }
     .unwrap_or_default();
-    let detail = status(&r.state, &r.stage);
+    let detail = status(&r.state, if r.stage == r.title { "" } else { &r.stage });
     let button = chrome_button(&run_key(host, &r.id), "", selected, move |s, tx| {
         s.hide_report();
         if s.trails.location.address.as_ref() != Some(&a) {
@@ -521,9 +521,15 @@ pub(super) fn view(s: &State, touch: bool, editing: bool, width: f32) -> El {
     };
     let mut previous = None;
     for (host, r) in &rows {
-        let group = r.group();
+        let chain = t.ancestors(host, r);
+        let group = chain.last().unwrap().group();
         if !compact && previous != Some(group) {
-            let count = rows.iter().filter(|(_, r)| r.group() == group).count();
+            let count = rows
+                .iter()
+                .filter(|(h, r)| {
+                    r.group() == group && t.ancestors(h, r).last().unwrap().group() == group
+                })
+                .count();
             content = content.child(
                 bar()
                     .key(format!("trail-group-{group}"))
@@ -532,7 +538,61 @@ pub(super) fn view(s: &State, touch: bool, editing: bool, width: f32) -> El {
             );
             previous = Some(group);
         }
-        content = content.child(tile(s, host, r, compact, &mut fits));
+        let siblings = &t.feeds[*host].runs;
+        let mut item = row()
+            .key(format!("trail-entry-{}", run_key(host, &r.id)))
+            .w_full()
+            .items_center();
+        for _ in 1..chain.len().min(4) {
+            item = item.child(el().w(2.).h(42.).mx(7.).fill(color(theme::BORDER)));
+        }
+        item = item.child(tile(s, host, r, compact, &mut fits).w(0.).grow(1.));
+        if let Some(first) = r.waiting_children.first() {
+            let target = Address {
+                host: host.to_string(),
+                id: first.clone(),
+            };
+            item = item.child(controls::icon_button(
+                &format!("trail-waiting-{host}-{}", r.id),
+                "Open a child Trail awaiting a decision",
+                ActionIcon::Person,
+                touch,
+                move |s, tx| {
+                    s.trails.select(target.clone(), true);
+                    s.trails.pane(Pane::Execution, tx);
+                },
+            ));
+        }
+        let completed = siblings
+            .iter()
+            .filter(|child| child.parent == r.id && child.state == "complete")
+            .count();
+        if completed > 0 && !t.flat() {
+            let key = (host.to_string(), r.id.clone());
+            let open = t.expanded_runs.contains(&key);
+            item = item.child(
+                controls::icon_button(
+                    &format!("trail-children-{host}-{}", r.id),
+                    &format!(
+                        "{} {completed} completed children",
+                        if open { "Hide" } else { "Show" }
+                    ),
+                    if open {
+                        ActionIcon::Compress
+                    } else {
+                        ActionIcon::NextPage
+                    },
+                    touch,
+                    move |s, _| {
+                        if !s.trails.expanded_runs.remove(&key) {
+                            s.trails.expanded_runs.insert(key.clone());
+                        }
+                    },
+                )
+                .expanded(open),
+            );
+        }
+        content = content.child(item);
     }
     let mut pinned = None;
     for (host, feed) in &t.feeds {

@@ -58,7 +58,7 @@ fn list(c: &Connection, q: &V) -> Result<V> {
             OR NOT EXISTS (SELECT 1 FROM trail_runs p WHERE p.id=json_extract(t.body,'$.regenerate'))
     ) SELECT seq + CASE WHEN state='waiting' THEN (2<<50)
         WHEN state IN ('queued','running','cancelling') THEN (1<<50) ELSE 0 END AS position,body
-        FROM reviews WHERE position<?1
+        FROM reviews WHERE position<?1 AND (?9 OR id NOT LIKE 'assessment-%')
         AND (?2='' OR state=?2 OR (?2='active' AND state IN ('running','queued','cancelling')))
         AND (?3='' OR json_extract(body,'$.kind')=?3)
         AND (?4='' OR json_extract(body,'$.repo')=?4)
@@ -76,10 +76,37 @@ fn list(c: &Connection, q: &V) -> Result<V> {
         label(&q["profile"]),
         query,
         PAGE + 1,
-        q["groupReports"] == true
+        q["groupReports"] == true,
+        q["junction"] == true
     ])?;
-    let (runs, next) = page(&mut rows, false)?;
+    let (mut runs, next) = page(&mut rows, false)?;
+    if q["junction"] == true {
+        let mut lookup = c.prepare(WAITING_CHILDREN)?;
+        for run in &mut runs {
+            waiting_children(&mut lookup, run)?;
+        }
+    }
     Ok(json!({"runs":runs,"next":next,"waiting":waiting}))
+}
+
+// Traverse indexed ownership edges independently of Runs pagination and
+// filters. Bound recursion even if a legacy store contains a cycle.
+const WAITING_CHILDREN: &str = "WITH RECURSIVE family(id,depth) AS (
+    SELECT ?1,0 UNION ALL
+    SELECT r.id, f.depth+1 FROM family f JOIN trail_runs r
+    ON json_extract(r.body,'$.parent')=f.id WHERE f.depth<8 AND r.id!=?1)
+    SELECT DISTINCT r.id FROM family f JOIN trail_runs r ON r.id=f.id
+    WHERE f.depth>0 AND r.state='waiting' AND r.id NOT LIKE 'assessment-%'
+    ORDER BY r.id LIMIT 9";
+
+fn waiting_children(stmt: &mut rusqlite::Statement<'_>, run: &mut V) -> Result<()> {
+    let owners = stmt
+        .query_map([run["id"].as_str()], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !owners.is_empty() {
+        run["waitingChildren"] = json!(owners);
+    }
+    Ok(())
 }
 
 fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
@@ -92,12 +119,25 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
         .context("Unknown trail")?;
     // A shared step may be older than the latest page. Include it as the newest
     // row on a stable page, returning the cursor for normal page navigation.
+    let junction = q["junction"] == true;
+    let history = junction && q["history"] == true;
     let anchor = q["step"]
         .as_str()
         .map(|key| {
             c.query_row(
-                "SELECT seq+1 FROM trail_nodes WHERE run=? AND key=?",
-                params![id, key],
+                if history {
+                    "SELECT seq+1 FROM trail_history WHERE run=? AND key=?"
+                } else {
+                    "SELECT seq+1 FROM trail_nodes WHERE run=? AND key=?"
+                },
+                params![
+                    id,
+                    if history {
+                        key.strip_prefix("history-").context("Invalid checkpoint")?
+                    } else {
+                        key
+                    }
+                ],
                 |r| r.get::<_, i64>(0),
             )
             .context("Unknown trail step")
@@ -111,11 +151,53 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
         |r| r.get(0),
     )?;
     let grouped = q["groupReports"] == true;
-    let cursor = format!("{stream}:{id}:{before}:{version}:{job_seq}:{grouped}");
+    let expanded = q["completed"] == true || anchor.is_some();
+    let preview = if junction && !history {
+        q["expand"].as_str().map(|key|c.query_row("SELECT child.id,child.version FROM trail_nodes n
+            JOIN trail_runs child ON child.id=json_extract(n.body,'$.child')
+            WHERE n.run=? AND n.key=? AND json_extract(child.body,'$.parent')=n.run AND child.id!=n.run",
+            params![id,key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()).transpose()?.flatten()
+    } else {
+        None
+    };
+    let mut run: V = serde_json::from_str(&body)?;
+    if junction {
+        waiting_children(&mut *c.prepare_cached(WAITING_CHILDREN)?, &mut run)?;
+    }
+    if junction {
+        run["junction"] = json!(true);
+        run["ownerControlled"] = json!(super::assessment(id));
+        let feature = if super::assessment(id) {
+            label(&run["parent"])
+        } else {
+            id
+        };
+        if feature.starts_with("feature-") && run["story"].is_string() {
+            let binding=c.query_row("SELECT p.epic,p.id FROM feature_runs f JOIN flock_epics p
+                ON json_extract(f.body,'$.parent')=p.id, json_each(p.body,'$.stories') s, json_each(s.value,'$.runs') a
+                WHERE f.id=? AND s.key=? AND s.key=json_extract(f.body,'$.story') AND a.value=f.id",
+                params![feature,run["story"].as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+            if let Some((key, source)) = binding {
+                run["epic"] = json!(key);
+                run["epicSource"] = json!(source);
+            }
+        }
+    }
+    let source = &run["epicSource"];
+    let waiting = &run["waitingChildren"];
+    let cursor = format!(
+        "{stream}:{id}:{before}:{version}:{job_seq}:{grouped}:{junction}:{history}:{expanded}:{preview:?}:{waiting}:{source}"
+    );
     if q["since"] == cursor {
         return Ok(json!({"id":id,"cursor":cursor,"unchanged":true}));
     }
-    let mut run: V = serde_json::from_str(&body)?;
+    if super::assessment(id) {
+        run["callsUsed"] = json!(c.query_row(
+            "SELECT count(call_id) FROM trail_nodes WHERE run=?",
+            [id],
+            |r| r.get::<_, i64>(0)
+        )?);
+    }
     if run["callsUsed"].is_null() {
         let used: i64 = c.query_row(
             "SELECT count(*) FROM flock_calls WHERE run=?1 OR parent=?1",
@@ -126,15 +208,71 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
             run["callsUsed"] = json!(used);
         }
     }
+    if junction {
+        run["historyAvailable"] = json!(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM trail_history WHERE run=?)",
+            [id],
+            |r| r.get::<_, bool>(0)
+        )?);
+    }
+    if history {
+        let mut stmt=c.prepare("SELECT seq,body,'history-'||key FROM trail_history WHERE run=? AND seq<? ORDER BY seq DESC LIMIT ?")?;
+        let mut rows = stmt.query(params![id, before, PAGE + 1])?;
+        let (mut events, next) = page(&mut rows, true)?;
+        events.reverse();
+        return Ok(
+            json!({"id":id,"run":run,"events":events,"next":next,"cursor":cursor,"legacy":legacy,"history":true,"anchor":anchor}),
+        );
+    }
+    // Small groups fit naturally. Keep large groups collapsed without changing
+    // the underlying ordering, and keep unresolved attempts in the live view.
+    let completed = if junction {
+        c.query_row("SELECT count(*) FROM trail_nodes n JOIN trail_runs child
+            ON child.id=json_extract(n.body,'$.child') AND json_extract(child.body,'$.parent')=n.run
+            WHERE n.run=? AND child.state='complete' AND json_extract(n.body,'$.state') IN ('built','complete','done','landed','reviewed')",[id],|r|r.get::<_,i64>(0))?
+    } else {
+        0
+    };
+    let collapse = completed > 6 && !expanded;
+    if completed > 6 {
+        run["completedChildren"] = json!(completed);
+    }
     let mut statement=c.prepare("SELECT n.seq,CASE WHEN c.seq IS NULL THEN n.body ELSE
         json_set(n.body,'$.state',c.state,'$.provider',c.provider,'$.model',c.model,'$.effort',c.effort,
         '$.started',c.started,'$.finished',c.finished,'$.input',json_extract(c.usage,'$.input_tokens'),
         '$.output',json_extract(c.usage,'$.output_tokens')) END,n.key
-        FROM trail_nodes n LEFT JOIN flock_calls c ON c.seq=n.call_id AND c.run=n.run
-        WHERE n.run=? AND n.seq<? ORDER BY n.seq DESC LIMIT ?")?;
-    let mut rows = statement.query(params![id, before, PAGE + 1])?;
+        FROM trail_nodes n LEFT JOIN flock_calls c ON c.seq=n.call_id AND (c.run=n.run OR (n.run LIKE 'assessment-%' AND c.run=(SELECT json_extract(body,'$.parent') FROM trail_runs WHERE id=n.run)))
+        WHERE n.run=? AND n.seq<? AND (NOT ? OR n.key=? OR json_extract(n.body,'$.kind')!='story'
+        OR json_extract(n.body,'$.child') IS NOT NULL
+        OR json_extract(n.body,'$.state') IN ('proposed','approved','running','waiting','needs-human','failed'))
+        AND (NOT ? OR NOT EXISTS(SELECT 1 FROM trail_runs child
+          WHERE child.id=json_extract(n.body,'$.child') AND json_extract(child.body,'$.parent')=n.run
+          AND child.state='complete' AND json_extract(n.body,'$.state') IN ('built','complete','done','landed','reviewed')))
+        ORDER BY n.seq DESC LIMIT ?")?;
+    let mut rows = statement.query(params![
+        id,
+        before,
+        junction,
+        q["step"].as_str(),
+        collapse,
+        PAGE + 1
+    ])?;
     let (mut events, next) = page(&mut rows, true)?;
     events.reverse();
+    if let Some((child, _)) = preview
+        && let Some(node) = events
+            .iter_mut()
+            .find(|event| event["key"] == q["expand"] && event["child"] == child)
+    {
+        let mut stmt=c.prepare("SELECT n.key,json_extract(n.body,'$.title'),coalesce(c.state,json_extract(n.body,'$.state'),'')
+            FROM trail_nodes n LEFT JOIN flock_calls c ON c.seq=n.call_id WHERE n.run=?
+            AND json_extract(n.body,'$.kind')!='story'
+            AND (n.run NOT LIKE 'feature-%' OR json_extract(n.body,'$.kind') IN ('stage','decision'))
+            ORDER BY n.seq DESC LIMIT 6")?;
+        let mut steps=stmt.query_map([child],|r|Ok(json!({"key":r.get::<_,String>(0)?,"title":r.get::<_,Option<String>>(1)?,"state":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        steps.reverse();
+        node["preview"] = json!(steps);
+    }
     if job_seq > 0 {
         let history = report_history(c, id)?;
         if grouped && let Some(report) = events.iter_mut().find(|n| n["key"] == "report") {
@@ -263,6 +401,19 @@ fn evidence(c: &Connection, id: &str, key: &str) -> Result<V> {
         &run["decisions"][i as usize]
     } else if let Some(story) = node["story"].as_str() {
         let s = &run["stories"][story];
+        if s["child"] != node["child"]
+            && let Some(child) = node["child"].as_str()
+        {
+            ensure!(
+                array(&s["runs"]).contains(&node["child"]),
+                "Attempt unavailable"
+            );
+            let state:String=c.query_row("SELECT state FROM feature_runs WHERE id=? AND json_extract(body,'$.parent')=? AND json_extract(body,'$.story')=?",
+                params![child,id,story],|r|r.get(0)).context("Attempt unavailable")?;
+            return Ok(
+                json!({"id":id,"key":key,"text":serde_json::to_string_pretty(&json!({"child":child,"state":state,"story":story}))?,"truncated":false}),
+            );
+        }
         ensure!(
             s["child"] == node["child"],
             "Story has moved to a different attempt"

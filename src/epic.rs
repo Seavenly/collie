@@ -80,6 +80,8 @@ impl Status {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Model {
     pub flock: Option<String>,
+    #[serde(default, rename = "newStories")]
+    pub new_stories: usize,
     #[serde(flatten)]
     pub entry: Entry,
     pub repo: Option<String>,
@@ -112,6 +114,9 @@ pub struct Story {
     pub pr_key: Option<String>,
     pub pr: Option<Pull>,
     pub run: Option<Run>,
+    #[serde(default)]
+    pub trails: Vec<Option<String>>,
+    pub current_trail: Option<usize>,
     pub review_slug: Option<String>,
     pub review: Option<LocalReview>,
     pub needs: String,
@@ -202,6 +207,7 @@ pub struct Outside {
 }
 
 struct Read {
+    source: Option<String>,
     request: u64,
     key: String,
     force: bool,
@@ -258,6 +264,7 @@ impl Worker {
                             &index_client,
                             "/v1/epics",
                             None,
+                            None,
                             false,
                             |index: &mut Index| {
                                 for entry in &mut index.entries {
@@ -285,9 +292,18 @@ impl Worker {
                             &client,
                             "/v1/epics/detail",
                             Some(&desired.key),
+                            desired.source.as_deref(),
                             desired.force,
                             |model: &mut Model| model.entry.qualify_holder(&client),
                         )
+                        .and_then(|model| {
+                            anyhow::ensure!(
+                                model.entry.key == desired.key
+                                    && (desired.source.is_none() || desired.source == model.flock),
+                                "Requested Epic execution is unavailable"
+                            );
+                            Ok(model)
+                        })
                         .map_err(|error| error.to_string());
                     if send
                         .send(Update::Detail {
@@ -338,8 +354,19 @@ impl Worker {
     }
 
     pub fn detail(&self, request: u64, key: String, force: bool) -> Result<()> {
+        self.detail_at(request, key, None, force)
+    }
+
+    pub fn detail_at(
+        &self,
+        request: u64,
+        key: String,
+        source: Option<String>,
+        force: bool,
+    ) -> Result<()> {
         self.detail
             .send(Read {
+                source,
                 request,
                 key,
                 force,
@@ -375,17 +402,22 @@ impl<T: DeserializeOwned> SnapshotCache<T> {
         client: &Client,
         path: &str,
         key: Option<&str>,
+        source: Option<&str>,
         force: bool,
         qualify: impl FnOnce(&mut T),
     ) -> Result<Arc<T>> {
-        if force || key != self.key.as_deref() {
-            self.key = key.map(str::to_owned);
+        let identity = key.map(|k| format!("{k}/{}", source.unwrap_or_default()));
+        if force || identity != self.key {
+            self.key = identity;
             self.validator.reset();
             self.last = None;
         }
         let mut request = client.workspace_request(path);
         if let Some(key) = key {
             request = request.query("key", key);
+        }
+        if let Some(id) = source {
+            request = request.query("source", id);
         }
         if force {
             request = request.query("force", "1");

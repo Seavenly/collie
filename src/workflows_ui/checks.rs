@@ -388,6 +388,9 @@ pub(crate) fn flock_proof(
             .is_some_and(|w| w.supports_flock(w.primary_server()))
     })
     .context("Task host did not advertise native workflows")?;
+    if plans["junction"] == true {
+        return trails::large(rt, dir);
+    }
     if plans["pages"] == true {
         return pages::verify(rt, dir, value(&plans["replacement"]));
     }
@@ -520,6 +523,10 @@ pub(crate) fn flock_proof(
             std::thread::sleep(Duration::from_millis(20));
         }
         screenshot(rt, &dir.join("epic-workspace.png"))?;
+        crate::proof::tap(rt, "epic-flock")?;
+        wait(rt, |s| s.trails.trace.as_ref().is_some_and(|t| t.run.id == value(&wave_id)))?;
+        rt.update(|s, tx| s.back_in_trails(tx));
+        wait(rt, |s| s.epic.open && s.epic.live_visit(value(&wave_id)))?;
         crate::proof::tap(rt, "epic-flock")?;
         trails::verify(rt, dir, "epic", value(&wave_id))?;
         response(rt, "waiting")?;

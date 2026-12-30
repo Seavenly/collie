@@ -95,6 +95,25 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         assert len(children) == 1 and children[0]["state"] == "complete", children
         assert not (repo / "DEMO-11.txt").exists()
         assert (Path(children[0]["worktree"]) / "DEMO-11.txt").read_text() == "DEMO-11"
+        parent = epics[0]["id"]
+        feature = children[0]["id"]
+        trail = api("trails_inspect", id=feature, junction=True)
+        assert trail["run"]["epicSource"] == parent
+        stages = [n for n in trail["events"] if n.get("child")]
+        assert len(stages) == 2, stages
+        for slot in stages:
+            assessment = api("trails_inspect", id=slot["child"], junction=True)
+            assert assessment["run"]["parent"] == feature
+            assert assessment["run"]["epicSource"] == parent
+            assert assessment["run"]["state"] == "complete", assessment
+            assert any(n["kind"] == "call" for n in assessment["events"])
+        req = urllib.request.Request(url + "/v1/epics/detail?key=DEMO-10&source=" + parent,
+                                     headers={"Authorization": "Bearer " + (state / "token").read_text().strip()})
+        with urllib.request.urlopen(req, timeout=8) as response:
+            exact = json.load(response)
+            assert exact["flock"] == parent
+            assert exact["stories"]["DEMO-11"]["trails"] == [feature]
+        print("PASS exact Epic, Feature and nested assessment associations")
         print("PASS native Epic wave approval, Feature child and dependency hold")
         secondary = root / "secondary"
         other = subprocess.Popen([server, "serve", "--port", "0"], cwd=root, stdout=-1, text=True,

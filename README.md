@@ -3197,13 +3197,16 @@ Open Trails from the workspace tabs or press **Ctrl-A** then **Shift-T**.
 Use the layers icon on a running workflow to jump to that exact execution.
 **Decision** opens the current question and its confirmation controls, even
 when you are inspecting a previous attempt. Select an Epic story, then
-choose **Open child feature** in Details. Back returns to the story.
+choose **Focus child Trail** in Details. Back returns to the story.
 
 To share a run with an agent, highlight it in the run list and press **Y**.
 The [reference](#share-a-collie-reference) identifies that exact run on its
 host and leaves the open run and step in place. To share a specific step,
 focus it in the execution graph and press **Y**. Opening a step reference
 loads its history even if newer steps have filled the first page.
+In Execution history, **Y** links to the selected checkpoint. A person
+icon beside a parent run opens a child waiting for a decision, even if
+the child is on another page. Details lists the waiting children.
 
 Choose **New trail** to start a workflow on the selected host. Use the
 filter icon beside search to change hosts or narrow the list by workflow,

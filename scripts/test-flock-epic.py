@@ -324,6 +324,25 @@ def run(server, home):
         api("epic_resume", id=key)
         run = wait(key)
         child = run["stories"]["D-2"]
+        assert child["state"] == "needs-human" and not child["agentApproved"], child
+        assert child["failureKind"] == "uncertain-assessment", child
+        assert (home / "calls").read_text().count("D-2 codex reviewer") == 1
+        original_child = child["child"]
+        # Resuming Epic alone never authorizes a second ambiguous call.
+        api("epic_resume", id=key)
+        assert wait(key)["stories"]["D-2"]["state"] == "needs-human"
+        assert (home / "calls").read_text().count("D-2 codex reviewer") == 1
+        api("feature_review", id=original_child, revision=child["childRevision"])
+        for _ in range(200):
+            reviewed = api("feature_inspect", id=original_child)
+            if reviewed["state"] == "complete":
+                break
+            time.sleep(.1)
+        assert reviewed["agentApproved"], reviewed
+        api("epic_resume", id=key)
+        run = wait(key)
+        child = run["stories"]["D-2"]
+        assert child["child"] == original_child
         assert child["agentApproved"] and len(child["runs"]) == 1, child
         assert git("rev-list", "--count", initial + ".." + child["branch"]) == "1"
         assert (home / "calls").read_text().count("D-2 codex builder") == 1

@@ -58,6 +58,12 @@ impl Layout {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Location {
+    #[serde(default)]
+    checkpoints: bool,
+    #[serde(default)]
+    completed: bool,
+    #[serde(default)]
+    preview: Option<String>,
     address: Option<Address>,
     node: Option<String>,
     #[serde(skip)]
@@ -123,6 +129,9 @@ pub(crate) struct Trails {
     pub(crate) trace: Option<Trace>,
     location: Location,
     history: Vec<Location>,
+    // A removed host leaves a tombstone so Back cannot consume an older visit.
+    visits: Vec<Option<Visit>>,
+    expanded_runs: std::collections::BTreeSet<(String, String)>,
     feeds: BTreeMap<String, feed::Feed>,
     suspended: BTreeMap<String, feed::Suspended>,
     choose_run: bool,
@@ -182,6 +191,12 @@ impl Trails {
             feed.read = Default::default();
         }
     }
+    pub(crate) fn at_run(&self, host: &str, id: &str) -> bool {
+        self.location
+            .address
+            .as_ref()
+            .is_some_and(|a| a.host == host && a.id == id)
+    }
     pub(crate) fn showing(&self, host: &str, id: &str) -> bool {
         self.open
             && self
@@ -212,6 +227,9 @@ impl Trails {
     fn select(&mut self, address: Address, child: bool) {
         self.choose_run = false;
         if child {
+            if self.history.len() >= 32 {
+                self.history.remove(0);
+            }
             self.history.push(std::mem::take(&mut self.location));
         } else {
             self.history.clear();
@@ -227,10 +245,14 @@ impl Trails {
         if let Some(key) = &self.location.node {
             return trace.nodes.iter().find(|n| &n.key == key);
         }
-        trace.focus()
+        if self.location.checkpoints {
+            trace.nodes.last()
+        } else {
+            trace.focus()
+        }
     }
     fn reveal_key(&self, key: &str) -> String {
-        if !self.linear && self.map_size[0] >= graph::MAP_MIN {
+        if !self.location.checkpoints && !self.linear && self.map_size[0] >= graph::MAP_MIN {
             format!("trail-card-{key}")
         } else {
             format!("trail-node-{key}")
@@ -325,6 +347,104 @@ fn open_report(s: &mut State, tx: &mut Tx) {
     report_action(s, tx, false);
 }
 
+struct Visit {
+    epic: crate::epic_ui::ReturnVisit,
+    list: controls::ListViewport,
+    expanded_runs: std::collections::BTreeSet<(String, String)>,
+    query: TextEdit,
+    repo: TextEdit,
+    profile: TextEdit,
+    kind: String,
+    state: String,
+    filters: bool,
+    pages: BTreeMap<String, Vec<i64>>,
+    linear: bool,
+    location: Location,
+    history: Vec<Location>,
+    scope: Scope,
+    paused: bool,
+    origin: Option<crate::command_ui::navigation::Layout>,
+}
+pub(crate) fn from_epic(s: &mut State, tx: &mut Tx, host: &str, id: &str) {
+    let epic = s.epic_return_visit(host);
+    let t = &mut s.trails;
+    if t.visits.len() >= 32 {
+        t.visits.remove(0);
+    }
+    t.visits.push(Some(Visit {
+        epic,
+        list: std::mem::take(&mut t.list),
+        expanded_runs: t.expanded_runs.clone(),
+        query: std::mem::take(&mut t.query),
+        repo: std::mem::take(&mut t.repo),
+        profile: std::mem::take(&mut t.profile),
+        kind: std::mem::take(&mut t.kind),
+        state: std::mem::take(&mut t.state),
+        filters: std::mem::take(&mut t.filters),
+        pages: t
+            .feeds
+            .iter()
+            .map(|(h, f)| (h.clone(), f.pages.clone()))
+            .collect(),
+        linear: t.linear,
+        location: std::mem::take(&mut t.location),
+        history: std::mem::take(&mut t.history),
+        scope: t.scope.clone(),
+        paused: t.paused,
+        origin: s.trails_origin.take(),
+    }));
+    t.search();
+    s.show_trails(tx);
+    let t = &mut s.trails;
+    t.scope = Scope::Host(host.to_owned());
+    t.select(
+        Address {
+            host: host.to_owned(),
+            id: id.to_owned(),
+        },
+        false,
+    );
+    t.location.from_chat = true;
+}
+pub(crate) fn return_to_epic(s: &mut State, tx: &mut Tx) {
+    if let Some(frame) = s.trails.visits.pop() {
+        let Some(visit) = frame else {
+            s.trails.visits.clear();
+            s.restore_trails(tx);
+            s.trails.pane(Pane::Runs, tx);
+            tx.announce(
+                "The original host changed. Choose a Trail to continue.",
+                rune::LiveRegion::Polite,
+            );
+            return;
+        };
+        let t = &mut s.trails;
+        t.load(visit.location);
+        t.list = visit.list;
+        t.expanded_runs = visit.expanded_runs;
+        t.history = visit.history;
+        t.scope = visit.scope;
+        t.query = visit.query;
+        t.repo = visit.repo;
+        t.profile = visit.profile;
+        t.kind = visit.kind;
+        t.state = visit.state;
+        t.filters = visit.filters;
+        t.linear = visit.linear;
+        t.search();
+        for (host, pages) in visit.pages {
+            if let Some(f) = t.feeds.get_mut(&host) {
+                f.pages = pages
+            }
+        }
+        t.paused = visit.paused;
+        s.trails_origin = visit.origin;
+        s.restore_epic_visit(visit.epic, tx);
+    } else {
+        s.show_epic(tx)
+    }
+}
+
 pub(crate) fn open(s: &mut State, tx: &mut Tx, host: &str, id: Option<&str>) {
     s.show_trails(tx);
     let t = &mut s.trails;
@@ -354,7 +474,18 @@ pub(crate) fn open_reference(
     open(s, tx, host, Some(id));
     s.trails.location.from_chat = from_chat;
     if let Some(key) = step {
+        if key.starts_with("history-") {
+            s.trails.select(
+                Address {
+                    host: host.into(),
+                    id: id.into(),
+                },
+                true,
+            );
+            s.trails.location.checkpoints = true;
+        }
         s.trails.reset_node(Some(key));
+        s.trails.location.completed = true;
         s.trails.location.locate_step = true;
         s.trails.paused = true;
         tx.focus_when_shown("trail-graph", true);

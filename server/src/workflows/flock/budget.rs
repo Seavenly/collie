@@ -1,5 +1,15 @@
 use super::*;
 
+#[derive(Debug)]
+pub(in crate::workflows) struct UncertainAssessment;
+
+impl std::fmt::Display for UncertainAssessment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Assessment dispatch cannot be reconciled. Inspect the Feature before requesting a fresh review.")
+    }
+}
+impl std::error::Error for UncertainAssessment {}
+
 pub(in crate::workflows) fn recover(c: &Connection) -> Result<()> {
     c.execute(
         "UPDATE flock_calls SET state='interrupted',finished=? WHERE finished IS NULL",
@@ -51,6 +61,24 @@ pub(super) fn reserve(
     let mut db = db(root)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     ensure!(!cancelled(&tx, q)?, "Trails run cancelled");
+    let slot = q["assessment"]["id"]
+        .as_str()
+        .filter(|_| q["assessment"]["state"] == "running");
+    if let Some(child) = slot {
+        // The accounting ledger is authoritative. Check older projections as
+        // well during upgrade, before charging or acquiring a second worker.
+        let available: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM feature_runs f JOIN trail_runs t ON t.id=?1
+            WHERE f.id=?2 AND f.state='running' AND json_extract(f.body,'$.assessment.id')=?1
+              AND json_extract(t.body,'$.parent')=f.id)
+            AND NOT EXISTS(SELECT 1 FROM flock_slots WHERE child=?1 AND role=?3)
+            AND NOT EXISTS(SELECT 1 FROM trail_nodes n JOIN flock_calls c ON c.seq=n.call_id
+                           WHERE n.run=?1 AND c.role=?3)",
+            params![child, id, role],
+            |r| r.get(0),
+        )?;
+        ensure!(available, UncertainAssessment);
+    }
     let all: i64 = tx.query_row(
         "SELECT count(*) FROM flock_calls WHERE finished IS NULL",
         [],
@@ -84,6 +112,12 @@ pub(super) fn reserve(
     }
     tx.execute("INSERT INTO flock_calls(run,parent,role,provider,model,effort,started,state) VALUES(?,?,?,?,?,?,?,'running')",params![id,q["parent"].as_str(),role,provider,route["model"].as_str(),route["effort"].as_str(),now()])?;
     let seq = tx.last_insert_rowid();
+    if let Some(child) = slot {
+        tx.execute(
+            "INSERT INTO flock_slots(child,role,call_id) VALUES(?,?,?)",
+            params![child, role, seq],
+        )?;
+    }
     trails::reserve(&tx, q, role, story, seq)?;
     tx.commit()?;
     Ok(Some(seq))

@@ -1186,7 +1186,7 @@ impl State {
         match self.trails_origin.take() {
             Some(Layout::Today) => self.back_to_today(tx),
             Some(Layout::Review) => self.show_review(tx),
-            Some(Layout::Epic) => self.show_epic(tx),
+            Some(Layout::Epic) => trails_ui::return_to_epic(self, tx),
             _ => command_ui::navigation::command(self, tx),
         }
     }

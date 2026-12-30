@@ -95,6 +95,13 @@ fn links(mut body: El, s: &State, host: &str, r: &Run, touch: bool) -> El {
     }
     if !r.epic.is_empty() {
         let epic = r.epic.clone();
+        let source = if r.kind == "epic" {
+            r.id.clone()
+        } else {
+            r.epic_source.clone()
+        };
+        let story = (!r.story.is_empty()).then(|| r.story.clone());
+        let exact = r.junction;
         let primary = s.epic.worker.as_ref().map(|w| w.server());
         if primary == Some(host) {
             let host = host.to_owned();
@@ -105,7 +112,11 @@ fn links(mut body: El, s: &State, host: &str, r: &Run, touch: bool) -> El {
                 h,
                 move |s, tx| {
                     if s.epic.worker.as_ref().is_some_and(|w| w.server() == host) {
-                        s.show_epic_at(&epic, tx);
+                        if exact && source.starts_with("epic-") {
+                            s.show_epic_source(&epic, &source, story.clone(), tx)
+                        } else {
+                            s.show_epic_at(&epic, tx)
+                        }
                     }
                 },
             ));
@@ -312,7 +323,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             };
             body = body.child(controls::settings_link(
                 "trail-child",
-                "Open child feature",
+                "Focus child Trail",
                 "",
                 height,
                 move |s, tx| {
@@ -340,6 +351,54 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             "",
             height,
             open_report,
+        ));
+    }
+    for (i, id) in r.waiting_children.iter().take(8).enumerate() {
+        let target = Address {
+            host: a.host.clone(),
+            id: id.clone(),
+        };
+        let caption = trace
+            .nodes
+            .iter()
+            .find(|node| &node.child == id)
+            .map(|node| node.title.as_str())
+            .or_else(|| {
+                t.feeds
+                    .get(&a.host)?
+                    .runs
+                    .iter()
+                    .find(|run| &run.id == id)
+                    .map(|run| run.title.as_str())
+            })
+            .filter(|title| !title.is_empty())
+            .unwrap_or(id);
+        body = body.child(controls::settings_link(
+            &format!("trail-waiting-child-{i}"),
+            "Decision",
+            caption,
+            height,
+            move |s, tx| {
+                s.trails.select(target.clone(), true);
+                s.trails.pane(Pane::Execution, tx);
+            },
+        ));
+    }
+    if r.waiting_children.len() > 8 {
+        body = body.child(label("More decisions in Needs you").wrap());
+    }
+    if r.history_available && !t.location.checkpoints {
+        let address = a.clone();
+        body = body.child(controls::settings_link(
+            "trail-checkpoints",
+            "Execution history",
+            "",
+            height,
+            move |s, tx| {
+                s.trails.select(address.clone(), true);
+                s.trails.location.checkpoints = true;
+                s.trails.pane(Pane::Execution, tx);
+            },
         ));
     }
     body = field(body, "Target", &r.title);

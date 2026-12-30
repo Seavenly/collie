@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -112,6 +113,9 @@ elif role == 'reviewer':
         sys.exit(1)
     result = dict(coverage=[dict(criterion='A1',status='covered',evidence='test_answer.py')],gaps=[])
 elif role == 'critic':
+    if mode == 'interrupt-assessment':
+        (home / 'critic-running').touch()
+        time.sleep(25)
     result = dict(findings=[])
     if mode in ('repair', 'format-repair'):
         result['findings'].append(dict(title='Explain the answer',severity='important',evidence='No notes'))
@@ -622,9 +626,32 @@ def exercise():
         def route(provider):
             return dict(provider=provider, model="fixture-" + provider, effort="high")
         profile = dict(roles=dict(reviewer=route(primary), auditor=route(auditor)),
-                       allowed=sorted({primary, auditor}), calls=24, parallel=2, seconds=30)
+                       allowed=sorted({primary, auditor}), calls=24,
+                       parallel=1 if name == "Mixed" else 2, seconds=30)
         configured = api("configure", name=name, revision=revision, profile=profile)
         revision = configured["config"]["revision"]
+    if "--assessment-restart" in sys.argv:
+        key = launch("interrupt-assessment")
+        until((home / "critic-running").exists)
+        def saved():
+            with closing(sqlite3.connect(state / "workflows.sqlite3")) as db:
+                return db.execute("SELECT child FROM trail_results").fetchone()
+        child, = until(saved)
+        process.kill()
+        process.wait(timeout=12)
+        start()
+        stopped = wait(key, "interrupted")
+        (home / "mode").write_text("ok")
+        api("feature_resume", id=key, revision=stopped["revision"])
+        recovered = wait(key)
+        assert not recovered["agentApproved"] and recovered["coverage"], recovered
+        roles = [line.split()[-1] for line in (home / "calls").read_text().splitlines()]
+        assert roles.count("critic") == roles.count("reviewer") == 1, roles
+        assert api("trails_inspect", id=child, junction=True)["run"]["state"] == "failed"
+        api("feature_review", id=key)
+        assert wait(key)["agentApproved"]
+        print("PASS crash preserves completed sibling and requires fresh review for uncertain worker")
+        return
     if "--checks-only" in sys.argv:
         return reliability_checks()
     if "--chat-resume-only" in sys.argv:
@@ -681,6 +708,21 @@ def exercise():
     assert reviewed["agentApproved"] and reviewed["final"]["head"] == repaired["head"]
     print("PASS cancelled plan cannot start review and post-audit repairs require fresh review")
 
+    # A completed paid assessment must already have its durable result at
+    # the completion write. A restart can occur at any transaction boundary.
+    with sqlite3.connect(state / "workflows.sqlite3") as db:
+        db.executescript("""
+            CREATE TABLE observed_results(seq INTEGER, ready INTEGER);
+            CREATE TRIGGER observe_completion AFTER UPDATE OF state ON flock_calls
+            WHEN new.state='complete'
+            BEGIN
+                INSERT INTO observed_results
+                SELECT new.seq, (SELECT count(*) FROM trail_results WHERE child=n.run)
+                    >= (SELECT count(*) FROM trail_nodes m JOIN flock_calls c ON c.seq=m.call_id
+                        WHERE m.run=n.run AND c.state='complete')
+                FROM trail_nodes n WHERE n.call_id=new.seq AND n.run!=new.run;
+            END;
+        """)
     for profile in ("Work", "Personal", "Mixed"):
         gate_plan = profile == "Work"
         key = launch(profile=profile, gated=gate_plan, grill=gate_plan)
@@ -697,6 +739,10 @@ def exercise():
             api("feature_decide", id=key, revision=revised["revision"], decision="approve")
         result = wait(key)
         assert result["agentApproved"] and result["audit"]["clean"], result
+        with sqlite3.connect(state / "workflows.sqlite3") as db:
+            observed = db.execute("SELECT * FROM observed_results").fetchall()
+            assert len(observed) >= 3 and all(ready for _, ready in observed), observed
+            db.execute("DELETE FROM observed_results")
         assert api("feature_inspect", id=key, since=result["revision"])["unchanged"]
         assert result["red"]["s1"]["outcome"] == "failed"
         assert [e["exit"] for e in result["ledger"] if e["label"] in ("red", "green")] == [1, 0]

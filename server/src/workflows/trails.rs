@@ -2,6 +2,7 @@
 //! owns the source change. No observer advances an approval revision.
 use super::*;
 use serde::{Deserialize, Serialize};
+mod children;
 mod nodes;
 mod read;
 pub(super) use read::query;
@@ -18,12 +19,25 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
     CREATE INDEX IF NOT EXISTS report_versions_source ON trail_report_versions(source);
     CREATE TRIGGER IF NOT EXISTS expire_report_versions AFTER DELETE ON trail_runs
     BEGIN DELETE FROM trail_report_versions WHERE source=old.id OR id=old.id; END;
+    CREATE INDEX IF NOT EXISTS trail_owner ON trail_runs(json_extract(body,'$.parent'));
     CREATE INDEX IF NOT EXISTS trail_state ON trail_runs(state,seq);
     CREATE INDEX IF NOT EXISTS trail_position ON trail_runs(seq + CASE WHEN state='waiting' THEN (2<<50)
         WHEN state IN ('queued','running','cancelling') THEN (1<<50) ELSE 0 END);
     CREATE TABLE IF NOT EXISTS trail_nodes(
         seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL, key TEXT NOT NULL,
         body TEXT NOT NULL, call_id INTEGER, UNIQUE(run,key));
+    CREATE TABLE IF NOT EXISTS trail_results(child TEXT NOT NULL,request TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(child,request));
+    CREATE TRIGGER IF NOT EXISTS trail_results_expire AFTER DELETE ON trail_runs
+    BEGIN DELETE FROM trail_results WHERE child=old.id; END;
+    CREATE TRIGGER IF NOT EXISTS trail_nested_progress AFTER UPDATE OF state,finished,usage ON flock_calls
+    BEGIN UPDATE trail_runs SET version=version+1 WHERE id IN (SELECT run FROM trail_nodes WHERE call_id=new.seq AND run!=new.run); END;
+    CREATE INDEX IF NOT EXISTS trail_call_node ON trail_nodes(call_id) WHERE call_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS trail_history(
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL, key TEXT NOT NULL,
+        body TEXT NOT NULL, UNIQUE(run,key));
+    CREATE INDEX IF NOT EXISTS trail_history_page ON trail_history(run,seq);
+    CREATE TRIGGER IF NOT EXISTS trail_history_expire AFTER DELETE ON trail_runs
+    BEGIN DELETE FROM trail_history WHERE run=old.id; END;
     CREATE INDEX IF NOT EXISTS trail_page ON trail_nodes(run,seq);
     CREATE TRIGGER IF NOT EXISTS trail_call_change AFTER UPDATE OF state,finished,usage ON flock_calls
     BEGIN
@@ -114,6 +128,10 @@ fn fallback(switched: &V) -> Option<String> {
     ))
 }
 
+pub(super) fn assessment(id: &str) -> bool {
+    id.starts_with("assessment-")
+}
+
 fn summary(run: &V) -> V {
     let id = label(&run["id"]);
     let program = label(&run["program"]);
@@ -122,7 +140,9 @@ fn summary(run: &V) -> V {
     } else if id.starts_with("epic-") {
         ("epic", "Epic", first(&[&run["title"], &run["epic"]]))
     } else {
-        let kind = if matches!(program, "quick" | "full") {
+        let kind = if matches!(program, "quick" | "full" | "assessment")
+            && (program != "assessment" || assessment(id))
+        {
             "review"
         } else {
             "script"
@@ -148,7 +168,7 @@ fn summary(run: &V) -> V {
     } else {
         first(&[&run["phase"], &run["stage"]])
     };
-    let mut out = json!({"id":id,"kind":kind,"program":short(program,128),"target":short(target,512),
+    let mut out = json!({"id":id,"ownerControlled":assessment(id),"kind":kind,"program":short(program,128),"target":short(target,512),
         "state":state,"stage":short(stage,160),
         "step":short(label(&run["step"]),160),"repo":short(repo,1024),
         "head":short(first(&[&run["head"],&run["tip"],&run["pin"]["head"]]),128),
@@ -236,6 +256,8 @@ struct Story {
     parent: String,
     stage: String,
     child: String,
+    #[serde(default)]
+    batch: Option<i64>,
     started: Option<i64>,
     finished: Option<i64>,
     fingerprint: String,
@@ -243,6 +265,8 @@ struct Story {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Open {
+    #[serde(default)]
+    assessment: String,
     stage: String,
     name: String,
     step: String,
@@ -292,7 +316,13 @@ pub(super) fn record(c: &Connection, run: &V, change: Change) -> Result<()> {
     if open.state != label(&body["state"]) {
         handoffs::transition(c, run, &body, legacy)?;
     }
+    if !legacy {
+        writer.checkpoint(&open, &body)?;
+    }
     writer.update(&mut open, &body, change)?;
+    if body["kind"] == "feature" && !legacy {
+        children::sync(c, run, &open)?;
+    }
     c.execute("INSERT INTO trail_runs(id,state,revision,version,legacy,body,active) VALUES(?,?,?,1,?,?,?)
         ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,state=excluded.state,revision=excluded.revision,version=version+1,
         legacy=max(legacy,excluded.legacy),body=excluded.body,active=excluded.active",
@@ -315,7 +345,14 @@ pub(super) fn reserve(
     story: Option<&str>,
     seq: i64,
 ) -> Result<()> {
-    let id = label(&run["id"]);
+    let assessment = run["assessment"]["state"] == "running"
+        && run["assessment"]["owner"] == run["id"]
+        && run["composition"] == 1;
+    let id = if assessment {
+        label(&run["assessment"]["id"])
+    } else {
+        label(&run["id"])
+    };
     let Some(raw) = c
         .query_row("SELECT active FROM trail_runs WHERE id=?", [id], |r| {
             r.get::<_, String>(0)
@@ -331,7 +368,7 @@ pub(super) fn reserve(
     } else {
         &open.step
     };
-    let body = json!({"kind":"call","stage":open.name,"parent":parent,"title":story.map(|s|format!("{s} · {role}")).unwrap_or_else(||role.to_string()),"role":role,"story":story,
+    let body = json!({"kind":"call","batch":assessment.then_some(1),"stage":open.name,"parent":parent,"title":story.map(|s|format!("{s} · {role}")).unwrap_or_else(||role.to_string()),"role":role,"story":story,
         "slice":slice,"attempt":run["attempts"][slice]["number"],
         "fallback":fallback(&run["execution"]["switched"][role])});
     c.execute(

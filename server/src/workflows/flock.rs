@@ -4,8 +4,8 @@ use super::*;
 pub(super) mod activity;
 mod budget;
 mod provider;
-pub(super) use budget::{cancel, recover, resume};
-pub(super) use provider::agent;
+pub(super) use budget::{UncertainAssessment,cancel, recover, resume};
+pub(super) use provider::{Slot, agent, assessment};
 
 pub(super) const SKILLS: [(&str, &str); 3] = [
     (

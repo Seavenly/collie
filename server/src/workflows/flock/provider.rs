@@ -13,6 +13,53 @@ pub(in crate::workflows) fn agent(
     writable: bool,
     story: Option<&str>,
 ) -> Result<String> {
+    dispatch(
+        root,
+        q,
+        role,
+        task,
+        cwd,
+        Destination::Controller { writable, story },
+    )
+}
+
+pub(in crate::workflows) struct Slot<'a> {
+    pub child: &'a str,
+    pub request: &'a str,
+    pub parse: fn(&str, &str) -> Result<V>,
+}
+
+enum Destination<'a> {
+    Controller {
+        writable: bool,
+        story: Option<&'a str>,
+    },
+    Child(Slot<'a>),
+}
+
+pub(in crate::workflows) fn assessment(
+    root: &Path,
+    q: &V,
+    role: &str,
+    task: &str,
+    cwd: &Path,
+    slot: Slot<'_>,
+) -> Result<String> {
+    dispatch(root, q, role, task, cwd, Destination::Child(slot))
+}
+
+fn dispatch(
+    root: &Path,
+    q: &V,
+    role: &str,
+    task: &str,
+    cwd: &Path,
+    destination: Destination<'_>,
+) -> Result<String> {
+    let (writable, story) = match &destination {
+        Destination::Controller { writable, story } => (*writable, *story),
+        Destination::Child(_) => (false, None),
+    };
     ensure!(
         !root.join("workflows.disabled").exists(),
         "Trails is disabled"
@@ -229,8 +276,33 @@ pub(in crate::workflows) fn agent(
         .as_u64()
         .zip(usage["output_tokens"].as_u64())
         .map(|(input, output)| json!({"input_tokens":input,"output_tokens":output}).to_string());
-    db(root)?.execute(
-        "UPDATE flock_calls SET state=?,finished=?,usage=?,model=COALESCE(?,model) WHERE seq=?",
+    // The success receipt and reusable output must become visible together.
+    let mut conn = db(root)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let result = result.and_then(|raw| {
+        if let Destination::Child(slot) = destination {
+            let parsed = (slot.parse)(role, &raw)?;
+            ensure!(!budget::cancelled(&tx, q)?, "Assessment cancelled");
+            ensure!(
+                tx.execute(
+                    "INSERT INTO trail_results(child,request,body)
+                SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM feature_runs WHERE id=? AND state='running'
+                AND json_extract(body,'$.assessment.id')=?)",
+                    params![
+                        slot.child,
+                        slot.request,
+                        parsed.to_string(),
+                        q["id"].as_str(),
+                        slot.child
+                    ]
+                )? == 1,
+                "Review owner stopped"
+            );
+        }
+        Ok(raw)
+    });
+    ensure!(tx.execute(
+        "UPDATE flock_calls SET state=?,finished=?,usage=?,model=COALESCE(?,model) WHERE seq=? AND finished IS NULL",
         params![
             if result.is_ok() { "complete" } else { "failed" },
             now(),
@@ -238,6 +310,7 @@ pub(in crate::workflows) fn agent(
             reported,
             seq
         ],
-    )?;
+    )? == 1,"Worker no longer owns this reservation");
+    tx.commit()?;
     result
 }

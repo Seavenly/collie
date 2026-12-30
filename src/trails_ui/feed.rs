@@ -147,6 +147,39 @@ impl Trails {
         }
         self.search_at = None;
     }
+    pub(super) fn flat(&self) -> bool {
+        !self.query.text.is_empty()
+            || !self.kind.is_empty()
+            || !self.state.is_empty()
+            || !self.repo.text.is_empty()
+            || !self.profile.text.is_empty()
+    }
+
+    // Keep decisions and failures independently reachable. Completed work can
+    // fold into an active owner even when its natural group would be Recent.
+    pub(super) fn ancestors<'a>(&'a self, host: &str, run: &'a Run) -> Vec<&'a Run> {
+        let mut chain = vec![run];
+        if self.flat() {
+            return chain;
+        }
+        let Some(feed) = self.feeds.get(host) else {
+            return chain;
+        };
+        let mut current = run;
+        while chain.len() < 8 && !current.parent.is_empty() {
+            let Some(owner) = feed.runs.iter().find(|r| r.id == current.parent) else {
+                break;
+            };
+            if chain.iter().any(|r| r.id == owner.id)
+                || (owner.group() != current.group() && current.state != "complete")
+            {
+                break;
+            }
+            chain.push(owner);
+            current = owner;
+        }
+        chain
+    }
     pub(super) fn sorted(&self) -> Vec<(&str, &Run)> {
         let mut rows = self
             .feeds
@@ -155,9 +188,68 @@ impl Trails {
             .flat_map(|(host, f)| f.runs.iter().map(move |r| (host.as_str(), r)))
             .collect::<Vec<_>>();
         rows.sort_by_key(|(_, r)| (r.group(), std::cmp::Reverse(r.updated)));
-        rows
+        // Search and filtered results always expose matches individually.
+        if self.flat() {
+            return rows;
+        }
+        let index: BTreeMap<_, _> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (h, r))| ((*h, r.id.as_str()), i))
+            .collect();
+        let path = |host: &str, run: &Run| {
+            self.ancestors(host, run)
+                .iter()
+                .rev()
+                .map(|r| index[&(host, r.id.as_str())])
+                .collect::<Vec<_>>()
+        };
+        let mut ordered = rows
+            .iter()
+            .map(|&(h, r)| (path(h, r), h, r))
+            .collect::<Vec<_>>();
+        // A focused grandchild keeps its owning path visible even when
+        // intermediate completed runs would normally fold.
+        let selected = self.location.address.as_ref().and_then(|a| {
+            ordered
+                .iter()
+                .find(|(_, h, r)| *h == a.host && r.id == a.id)
+                .map(|(path, _, _)| path.clone())
+        });
+        ordered.retain(|(order, h, r)| {
+            r.state != "complete"
+                || order.len() == 1
+                || selected
+                    .as_ref()
+                    .is_some_and(|path| path.starts_with(order))
+                || order[..order.len() - 1].iter().all(|&i| {
+                    self.expanded_runs
+                        .contains(&(h.to_string(), rows[i].1.id.clone()))
+                })
+        });
+        ordered.sort_by(|a, b| a.0.cmp(&b.0));
+        ordered.into_iter().map(|(_, h, r)| (h, r)).collect()
     }
     fn forget_history(&mut self, host: &str) {
+        self.expanded_runs.retain(|(h, _)| h != host);
+        for frame in &mut self.visits {
+            if let Some(v) = frame {
+                if v.epic.host == host {
+                    *frame = None;
+                    continue;
+                }
+                if v.location.address.as_ref().is_some_and(|a| a.host == host) {
+                    v.location = Location::default();
+                }
+                if v.scope.host() == Some(host) {
+                    v.scope = Scope::Initial;
+                }
+                v.pages.remove(host);
+                v.expanded_runs.retain(|(h, _)| h != host);
+                v.history
+                    .retain(|loc| loc.address.as_ref().is_none_or(|a| a.host != host));
+            }
+        }
         self.history
             .retain(|location| location.address.as_ref().is_none_or(|a| a.host != host));
         if self
@@ -415,6 +507,7 @@ impl Trails {
                     q["profile"] = json!(self.profile.text.trim());
                     q["kind"] = json!(self.kind);
                     q["groupReports"] = json!(true);
+                    q["junction"] = json!(true);
                 } else {
                     q["flock"] = json!(w.supports_flock(host));
                     if self.state == "active" {
@@ -486,7 +579,7 @@ impl Trails {
         let response = self.detail.tick(w, &a.host, interval, || {
             if modern {
                 json!({
-                    "action":"trails_inspect","groupReports":true,
+                    "action":"trails_inspect","groupReports":true,"junction":true,"completed":self.location.completed,"history":self.location.checkpoints,"expand":self.location.preview,
                     "id":a.id,
                     "before":self.location.pages.last(),
                     "step":if self.location.locate_step {self.location.node.as_deref()} else {None},
@@ -687,6 +780,53 @@ pub(super) fn evidence(s: &mut State, tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn junction_folds_completed_siblings_but_never_hides_decisions() {
+        let mut t = Trails {
+            scope: Scope::All,
+            ..Default::default()
+        };
+        for host in ["one", "two"] {
+            let feed = t.feeds.entry(host.into()).or_default();
+            feed.runs.push(Run {
+                id: "root".into(),
+                state: "running".into(),
+                ..Default::default()
+            });
+            for n in 0..50 {
+                feed.runs.push(Run {
+                    id: format!("child{n}"),
+                    parent: "root".into(),
+                    state: if n == 49 { "waiting" } else { "complete" }.into(),
+                    ..Default::default()
+                });
+            }
+        }
+        assert_eq!(t.sorted().len(), 4);
+        assert_eq!(t.sorted()[0].1.state, "waiting");
+        t.expanded_runs.insert(("one".into(), "root".into()));
+        assert_eq!(t.sorted().len(), 53);
+        t.query.text = "child".into();
+        assert_eq!(t.sorted().len(), 102);
+        t.query.text.clear();
+        t.expanded_runs.clear();
+        t.feeds.get_mut("one").unwrap().runs.push(Run {
+            id: "assessment".into(),
+            parent: "child1".into(),
+            state: "complete".into(),
+            ..Default::default()
+        });
+        t.location.address = Some(Address {
+            host: "one".into(),
+            id: "assessment".into(),
+        });
+        assert_eq!(t.sorted().len(), 6);
+        assert!(
+            t.sorted()
+                .iter()
+                .any(|(h, r)| *h == "one" && r.id == "child1")
+        );
+    }
     #[test]
     fn identical_pages_stay_quiet_while_visible_clocks_advance() {
         let mut t = Trails {

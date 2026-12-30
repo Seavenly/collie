@@ -56,10 +56,13 @@ pub(super) fn view(
                 .wrap(),
         );
     let gate = story.status == Status::You && story.label.as_deref() == Some("human-gate");
-    let mut evidence = if gate {
-        graph::story_caption(story).to_owned()
+    let caption = graph::story_caption(story);
+    let mut evidence = if gate || story.words.is_empty() {
+        caption.to_owned()
+    } else if story.words == caption || story.words.starts_with(&format!("{caption} · ")) {
+        story.words.clone()
     } else {
-        format!("{} · {}", graph::story_caption(story), story.words)
+        format!("{caption} · {}", story.words)
     };
     if story.status == Status::Building
         && let Some(base) = story.stacked_on.first()
@@ -191,6 +194,36 @@ pub(super) fn view(
             .child(field("Run", &progress))
             .child(label(&run.id).key("epic-story-run").truncate());
     }
+    if let Some(worker) = s.epic.worker.as_ref()
+        && s.hq_worker
+            .as_ref()
+            .is_some_and(|w| w.supports_flock(worker.server()))
+    {
+        for (index, id) in story.trails.iter().enumerate().rev() {
+            let attempt = index + 1;
+            let Some(id) = id.clone() else {
+                body = body.child(label(format!("Feature attempt {attempt} unavailable")).wrap());
+                continue;
+            };
+            let host = worker.server().to_owned();
+            let title = if story.trails.len() == 1 {
+                "Open Feature in Trails".to_owned()
+            } else if story.current_trail == Some(attempt) {
+                format!("Current attempt {attempt} · Trails")
+            } else {
+                format!("Past attempt {attempt} · Trails")
+            };
+            body = body.child(crate::ui::controls::settings_link(
+                &format!("epic-open-trail-{index}"),
+                &title,
+                "",
+                target_size(touch, 32.),
+                move |s, tx| {
+                    s.open_epic_execution(&host, &id, tx);
+                },
+            ));
+        }
+    }
     if let Some(slug) = &story.review_slug {
         let status = story
             .review
@@ -261,6 +294,7 @@ pub(super) fn view(
         .child(
             col()
                 .key(STORY_SCROLL)
+                .on_scroll_offset(s.epic.story_scroll.observe())
                 .focus_return(STORY_SCROLL)
                 .focusable(true)
                 .label("Story details")

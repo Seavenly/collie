@@ -154,6 +154,7 @@ fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if !tx.key_repeat() {
             let key = entries[cursor.unwrap_or(0)].1.key.clone();
             s.epic.search.cursor = None;
+            s.epic.unpin();
             s.choose_epic(&key, tx);
         }
     } else {
@@ -284,6 +285,7 @@ fn card(
             "epic-choice",
             move |s: &mut State, tx| {
                 s.epic.search.cursor = None;
+                s.epic.unpin();
                 s.choose_epic(&key, tx);
             },
         ))

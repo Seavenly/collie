@@ -552,6 +552,33 @@ fn epic_reuses_validated_graphs_only_for_the_same_key_and_never_for_forced_reads
         &model.replace("\"A\"", "\"B\""),
     );
     assert_eq!(other.entry.key, "B");
+    // An older host may ignore the source argument and return its current
+    // same-key record. Never accept that as the selected historical source.
+    worker
+        .detail_at(5, "B".into(), Some("epic-old".into()), false)
+        .unwrap();
+    respond(
+        receive(
+            &listener,
+            "GET /v1/epics/detail?key=B&source=epic-old",
+            None,
+        ),
+        "200 OK",
+        Some("\"graph\""),
+        &model.replace("\"A\"", "\"B\""),
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(Update::Detail {
+            request: 5, result, ..
+        }) = worker.updates().next()
+        {
+            assert!(result.is_err());
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[test]
