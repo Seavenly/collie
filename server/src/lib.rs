@@ -27,6 +27,8 @@ mod review;
 mod runtime;
 mod snapshot;
 pub mod terminal;
+#[cfg(test)]
+mod testing;
 mod today;
 mod transcript;
 pub mod usage;

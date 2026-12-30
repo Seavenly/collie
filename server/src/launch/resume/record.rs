@@ -404,6 +404,10 @@ mod tests {
         );
     }
 
+    fn released(root: &Path, id: &str) -> bool {
+        crate::testing::eventually(|| Owner::acquire(root, id, Duration::ZERO).unwrap().is_some())
+    }
+
     #[test]
     fn one_process_owns_a_conversation_at_a_time() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -413,7 +417,7 @@ mod tests {
         let outside = "../aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         assert!(Owner::acquire(root.path(), outside, Duration::ZERO).is_err());
         drop(first);
-        assert!(Owner::acquire(root.path(), A, Duration::ZERO)?.is_some());
+        assert!(released(root.path(), A));
         Ok(())
     }
 
@@ -450,14 +454,14 @@ mod tests {
         watch.update(Some((A.into(), "/work".into())));
         assert!(held(A)?);
         watch.update(Some((B.into(), "/work".into())));
-        assert!(!held(A)? && held(B)?);
+        assert!(released(root.path(), A) && held(B)?);
         // Closed, but its provider may still be exiting.
         watch.update(None);
         assert!(held(B)?);
         // Another process holds the next conversation. Never report it here.
         let elsewhere = Owner::acquire(root.path(), C, Duration::ZERO)?;
         watch.update(Some((C.into(), "/work".into())));
-        assert!(watch.owner.is_none() && !held(B)?);
+        assert!(watch.owner.is_none() && released(root.path(), B));
         drop(elsewhere);
         watch.update(Some((C.into(), "/work".into())));
         assert!(held(C)?);

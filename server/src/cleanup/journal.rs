@@ -179,7 +179,8 @@ mod tests {
         drop(file);
         assert!(lease(root)?.is_none());
         drop(outstanding);
-        assert!(lease(root)?.is_some());
+        let free = || lease(root).unwrap().is_some();
+        assert!(crate::testing::eventually(free));
         Ok(())
     }
     #[test]

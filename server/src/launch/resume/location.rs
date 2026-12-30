@@ -208,18 +208,7 @@ pub(in crate::launch) async fn restore(session: &str, window: &str, position: us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
-
-    fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .current_dir(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    }
+    use crate::testing::{RENUMBERED, blocking, git, recreate, repository};
 
     fn agent(cwd: &Path, checkout: &Checkout) -> Agent {
         let text = |v: &str| v.to_owned();
@@ -269,48 +258,19 @@ mod tests {
         }
     }
 
-    fn repository() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let main = dir.path().canonicalize().unwrap().join("main");
-        std::fs::create_dir(&main).unwrap();
-        git(&main, &["init", "-q"]);
-        git(
-            &main,
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.com",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "first",
-            ],
-        );
-        (dir, main)
-    }
-
-    /// Selection runs on a blocking thread of the server's runtime.
-    fn run(test: impl FnOnce() + Send + 'static) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let task = runtime.spawn_blocking(test);
-        runtime.block_on(task).unwrap();
-    }
-
     #[test]
     fn a_checkout_keeps_its_folder_when_the_disk_is_renumbered() {
-        run(|| {
+        blocking(|| {
             let (_dir, main) = repository();
             let mut saved = agent(&main, &wait(Checkout::inspect(&main)));
-            saved.identity = saved.identity.as_deref().map(|s| renumber(s, 2));
+            saved.identity = saved.identity.as_deref().map(|s| renumber(s, RENUMBERED));
             assert_eq!(select(&db(), &saved).unwrap().0, main);
         });
     }
 
     #[test]
     fn a_worktree_keeps_its_folder_when_the_disk_is_renumbered() {
-        run(|| {
+        blocking(|| {
             let (dir, main) = repository();
             let tree = dir.path().canonicalize().unwrap().join("tree");
             git(
@@ -327,20 +287,18 @@ mod tests {
             let checkout = wait(Checkout::inspect(&tree));
             assert!(checkout.stamp.is_some());
             let mut saved = agent(&tree, &checkout);
-            saved.identity = saved.identity.as_deref().map(|s| renumber(s, 2));
-            saved.stamp = saved.stamp.as_deref().map(|s| renumber(s, 2));
+            saved.identity = saved.identity.as_deref().map(|s| renumber(s, RENUMBERED));
+            saved.stamp = saved.stamp.as_deref().map(|s| renumber(s, RENUMBERED));
             assert_eq!(select(&db(), &saved).unwrap().0, tree);
         });
     }
 
     #[test]
     fn a_recreated_repository_at_the_same_path_is_still_refused() {
-        run(|| {
+        blocking(|| {
             let (_dir, main) = repository();
             let saved = agent(&main, &wait(Checkout::inspect(&main)));
-            std::fs::remove_dir_all(&main).unwrap();
-            std::fs::create_dir(&main).unwrap();
-            git(&main, &["init", "-q"]);
+            recreate(&main);
             assert_ne!(select(&db(), &saved).unwrap().0, main);
         });
     }
