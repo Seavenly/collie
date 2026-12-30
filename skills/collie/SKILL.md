@@ -172,7 +172,11 @@ retry limit. Check the preview for inferred oxfmt formatting on changed
 files. Inspect any pending commit before recommending Resume. If only
 Markdown line margins changed in the verified slice, Resume can rerun
 the approved checks against the landed commit without committing again.
-Other unexpected edits require inspection.
+For pinned oxfmt projects, Resume can also reproduce formatting in a
+temporary directory and recheck the landed commit. This includes older
+standalone runs without a formatter setting. An explicit opt-out, a
+custom formatter, or a byte mismatch prevents oxfmt recovery. Check the
+pending commit and verification ledger before reporting success.
 Never bypass hooks or discard edits to unblock a run.
 
 Collie Chat handles standalone user commands such as `Resume DEV-1001`,

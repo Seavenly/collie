@@ -3302,8 +3302,16 @@ a pinned oxfmt configuration and a lint-staged rule using oxfmt, the preview
 includes changed-file formatting using the worktree installation. An explicit
 `normalizeCmds` list takes precedence, including an empty list.
 If a verified commit lands with only Markdown line indentation or trailing
-space changes, Collie reruns the checks on the committed tree. Other hook
-edits or uncertain Git failures leave the pending commit for inspection.
+space changes, Collie reruns the checks on the committed tree. For other
+formatting changes, Collie runs the built-in oxfmt command on copies of
+the verified files. This requires the pinned root configuration and
+lint-staged rule to be unchanged. The file list must match and every
+edited file must be regular, non-executable and match the formatter output
+byte for byte. Collie then runs fresh checks on the landed commit.
+Resume can also recover an already landed commit from an older standalone
+run with no formatter setting. Explicit opt-outs and custom commands
+disable oxfmt recovery. Unexplained edits and failed checks keep the
+commit pending for inspection.
 Inspect failures and unverified work in the result.
 Use `/trail-feature --review-only feature-ID` to reopen a run and
 confirm a fresh review. Keep the worktree until review is complete.

@@ -86,6 +86,9 @@ elif role == 'builder':
     if mode == 'bad-link':
         Path('leak').symlink_to(home / 'mode')
     if 'repair evidence' in prompt or 'Implement feature slice s2 ' in prompt:
+        if mode == 'format-repair':
+            for suffix in ('ts', 'mjs'):
+                Path('check.' + suffix).write_text('const value = { answer: 42 };\n')
         Path('notes.md').write_text('Explained the answer.\n')
         result = dict(completed='Documented',testPaths=[])
     else:
@@ -109,7 +112,7 @@ elif role == 'reviewer':
     result = dict(coverage=[dict(criterion='A1',status='covered',evidence='test_answer.py')],gaps=[])
 elif role == 'critic':
     result = dict(findings=[])
-    if mode == 'repair':
+    if mode in ('repair', 'format-repair'):
         result['findings'].append(dict(title='Explain the answer',severity='important',evidence='No notes'))
 elif role == 'auditor':
     assert 'Fresh final review' in prompt
@@ -304,6 +307,80 @@ def handoff_checks():
         assert git("rev-parse", "HEAD", cwd=run["worktree"]) == run["baseSha"]
         assert "correction" in run["error"].lower(), run["error"]
         print("PASS fail closed after one correction", mode)
+
+
+def format_recovery_checks():
+    # A hook rewrites two files after a review repair passes. Start with an
+    # explicit opt-out, then model a saved run from before formatter previews.
+    (repo / ".oxfmtrc.json").write_text("{}")
+    (repo / "lint-staged.config.mjs").write_text('export default {"*.{ts,mjs}": "oxfmt"}')
+    (repo / ".gitignore").write_text("node_modules/\n")
+    git("add", ".")
+    git("commit", "-qm", "Configure hook")
+    formatter = home / "fixture-format"
+    formatter.write_text("""#!/bin/sh
+set -eu
+test -f .oxfmtrc.json
+for arg in "$@"; do
+  case "$arg" in
+    *.ts|*.mjs) printf 'const value = {\\n  answer: 42,\\n};\\n' > "$arg";;
+  esac
+done
+if test -e "$HOME/mismatch"; then printf ' ' >> check.ts; fi
+""")
+    formatter.chmod(0o700)
+    hook = repo / ".git/hooks/pre-commit"
+    hook.write_text("""#!/bin/sh
+set -eu
+if test -e check.ts; then
+  node_modules/.bin/oxfmt check.ts check.mjs
+  git add check.ts check.mjs
+fi
+""")
+    hook.chmod(0o700)
+    prepare = 'mkdir -p node_modules/.bin && cp "$HOME/fixture-format" node_modules/.bin/oxfmt'
+    suite = 'python3 test_answer.py'
+    verify = 'test ! -f check.ts || ! grep -q "^  answer" check.ts || test -e "$HOME/allow"'
+    run = wait(launch("format-repair", gate=dict(gate, install=prepare, normalizeCmds=[], suiteCmd=suite),
+                      verify=[verify]), "failed")
+    assert run["stage"] == "review" and run["pendingCommit"] and "Commit differs" in run["error"]
+    sha = git("rev-parse", "HEAD", cwd=run["worktree"])
+    tree = git("rev-parse", "HEAD^{tree}", cwd=run["worktree"])
+    original = run["pendingCommit"]["tree"]
+    assert original != tree and not run["agentApproved"]
+    print("PASS explicit formatter opt-out leaves changed code pending")
+    with sqlite3.connect(state / "workflows.sqlite3") as conn:
+        conn.execute("UPDATE feature_runs SET body=json_remove(body,'$.gate.normalizeCmds') WHERE id=?", (run["id"],))
+        saved, = conn.execute("SELECT json_extract(body,'$.gate') FROM feature_runs WHERE id=?", (run["id"],)).fetchone()
+        (Path(run["runDir"]) / "gate.json").write_text(saved)
+
+    def resume(stopped, expected):
+        api("feature_resume", id=stopped["id"], revision=stopped["revision"])
+        result = wait(stopped["id"], expected)
+        assert git("rev-parse", "HEAD", cwd=run["worktree"]) == sha
+        assert not git("status", "--porcelain", cwd=run["worktree"])
+        return result
+
+    (home / "mismatch").touch()
+    mismatch = resume(run, "failed")
+    assert "Formatter did not reproduce check.ts" in mismatch["error"], mismatch["error"]
+    assert mismatch["pendingCommit"] and not mismatch["agentApproved"]
+    assert not any(r["tree"] == tree for r in mismatch["ledger"])
+    print("PASS even a one-byte mismatch stops before verification")
+    (home / "mismatch").unlink()
+    failed = resume(mismatch, "failed")
+    last = failed["ledger"][-1]
+    assert last["head"] == sha and last["tree"] == tree and last["exit"] != 0, failed["error"]
+    assert failed["pendingCommit"] and not failed["agentApproved"]
+    print("PASS formatter match still requires checks on the landed commit")
+    (home / "allow").touch()
+    recovered = resume(failed, "complete")
+    commit = recovered["commits"][-1]
+    assert commit["sha"] == sha and commit["originalTree"] == original and commit["tree"] == tree
+    assert len(recovered["commits"]) == 2 and recovered["audit"]["clean"]
+    verified = [r for r in recovered["ledger"] if r["tree"] == tree and r["command"] == suite and r["label"] == "slice"]
+    assert len(verified) == 2 and all(r["exit"] == 0 and "reusedFrom" not in r for r in verified)
+    print("PASS legacy Resume rechecks formatted TypeScript and JavaScript without a second commit")
 
 
 def hook_checks():
@@ -537,6 +614,8 @@ def exercise():
         return chat_resume_checks()
     if "--handoff-only" in sys.argv:
         return handoff_checks()
+    if "--format-recovery-only" in sys.argv:
+        return format_recovery_checks()
     if "--hooks-only" in sys.argv:
         return hook_checks()
     if "--restart-only" in sys.argv:
