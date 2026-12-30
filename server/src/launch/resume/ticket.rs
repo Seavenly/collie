@@ -1,4 +1,6 @@
-use super::{Agent, Evidence, config, config_key, location, now, reclaim, release, wait};
+use super::{
+    Agent, Evidence, config, config_key, location, now, reclaim, record, release, wait,
+};
 use crate::{commands, database, git::Checkout, host, launch::settings, rex, terminal::hooks};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -6,6 +8,8 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+    time::{Duration, Instant},
 };
 
 #[derive(clap::Args)]
@@ -20,6 +24,14 @@ pub(crate) struct Ticket {
 }
 
 const EXPIRED: &str = "This resume request has already been used or expired.";
+/// How long a replacement waits for the terminal it replaces to exit.
+pub(super) const CLOSING: Duration = Duration::from_secs(10);
+
+pub(super) struct Claim {
+    pub(super) id: String,
+    pub(super) command: Command,
+    pub(super) watch: record::Watch,
+}
 
 impl Ticket {
     fn pending(&self, db: &Connection) -> Result<Agent> {
@@ -32,8 +44,10 @@ impl Ticket {
         Agent::get(db, &id)
     }
 
-    fn claim(&self, db: &mut Connection, address: &[String; 2]) -> Result<(String, Command)> {
+    fn claim(&self, db: &mut Connection, address: &[String; 2]) -> Result<Claim> {
         let pending = self.pending(db)?;
+        let owner = record::Owner::acquire(&self.state, &pending.id, CLOSING)?
+            .context("This conversation is already running in another terminal.")?;
         let provider = &pending.provider;
         let config = self.provider_config.clone().unwrap_or(config(provider)?);
         ensure!(
@@ -75,7 +89,11 @@ impl Ticket {
         }
         tx.commit()?;
         command.env("COLLIE_HQ_TITLE", &current.title);
-        Ok((current.id, command))
+        Ok(Claim {
+            id: current.id,
+            command,
+            watch: record::Watch::new(&self.state, address, provider, &config, Some(owner)),
+        })
     }
 
     pub(crate) async fn run(self) -> Result<()> {
@@ -83,15 +101,16 @@ impl Ticket {
         let address = rex::terminal().await?;
         tokio::task::spawn_blocking(move || {
             let mut db = database::initialize(&self.state)?;
-            let (id, command) = match self.claim(&mut db, &address) {
-                Ok(launch) => launch,
+            let claim = match self.claim(&mut db, &address) {
+                Ok(claim) => claim,
                 Err(error) => {
                     release(&db, &self.ticket)?;
                     return Err(error);
                 }
             };
             drop(db);
-            run_provider(&self.state, &address, &id, command)
+            claim.watch.start();
+            run_provider(&self.state, &address, &claim.id, claim.command)
         })
         .await?
     }
@@ -146,20 +165,72 @@ pub(super) fn program(
     Ok((command, stamp))
 }
 
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static PROVIDER: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn stopping(signal: libc::c_int) {
+    STOPPING.store(true, Ordering::SeqCst);
+    let pid = PROVIDER.load(Ordering::SeqCst);
+    if signal == libc::SIGTERM && pid > 0 {
+        // SAFETY: kill is async-signal-safe and names the provider child.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+/// Stay alive through a hangup or termination until the provider exits.
+fn trap() {
+    for signal in [libc::SIGHUP, libc::SIGTERM] {
+        // SAFETY: the handler only stores atomics and calls kill.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = stopping as *const () as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Whether the provider ended because the person left it. A restart or
+/// shutdown hangs up the terminal and signals both processes, sometimes
+/// the provider first, so wait briefly before treating an exit as final.
+fn finished(status: &std::io::Result<std::process::ExitStatus>) -> bool {
+    if status.as_ref().is_ok_and(|s| s.signal().is_some()) {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        if STOPPING.load(Ordering::SeqCst) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    !STOPPING.load(Ordering::SeqCst)
+}
+
+/// Archive the conversation only when the person ended it. After a restart
+/// or shutdown it stays open, so Rex can start it again in this terminal.
 pub(super) fn run_provider(
     root: &Path,
     address: &[String; 2],
     id: &str,
     mut command: Command,
 ) -> Result<()> {
-    let result = command.status();
-    let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    database::check(&tx)?;
-    if commands::close::archive(&tx, id, address, None)? {
-        hooks::remove_markers(root, address)?;
+    trap();
+    let result = command.spawn().and_then(|mut child| {
+        PROVIDER.store(child.id() as i32, Ordering::SeqCst);
+        child.wait()
+    });
+    if finished(&result) {
+        let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        database::check(&tx)?;
+        if commands::close::archive(&tx, id, address, None)? {
+            hooks::remove_markers(root, address)?;
+        }
+        tx.commit()?;
+        record::forget(root, id);
     }
-    tx.commit()?;
     let status = result?;
     std::process::exit(
         status

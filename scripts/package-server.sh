@@ -22,9 +22,9 @@ mkdir "$tmp/source" "$tmp/$name"
 # untracked helper modules, credentials or workspace files into the archive.
 workflow_skills=(workflow trail-review trail-feature trail-epic)
 git archive "$commit" -- server workflows skills/collie "${workflow_skills[@]/#/skills/}" \
-  scripts/install-server.py scripts/collie_service.py \
+  scripts/install-server.py scripts/collie_service.py scripts/collie_rex.py \
   scripts/collie-hq.service scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
-  scripts/test-install-server.py | tar -xf - -C "$tmp/source"
+  scripts/test-install-server.py scripts/test-collie-rex.py | tar -xf - -C "$tmp/source"
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/server/target"}
 # The archive has no Git metadata. Record the packaged commit as its revision.
@@ -56,11 +56,13 @@ printf '%s\n' "$commit" > "$tmp/$name/REVISION"
 (
   cd "$tmp/$name"
   env -i HOME="$HOME" PATH="$PATH" python3 -B scripts/test-install-server.py ./collie-server >&2
+  env -i HOME="$HOME" PATH="$PATH" python3 -B scripts/test-collie-rex.py >&2
 )
 # The legacy service, schema and installer tests are build fixtures only.
 # Ship the same installer files exercised above and keep rollback on the host.
 tar -czf "$tmp/$name.tar.gz" -C "$tmp" "$name/REVISION" "$name/collie-server" \
   "$name/skills/collie" "$name/scripts/install-server.py" "$name/scripts/collie_service.py" \
+  "$name/scripts/collie_rex.py" \
   "$name/scripts/collie-server.service" "$name/scripts/collie-command"
 mv "$tmp/$name.tar.gz" "$out/"
 shasum -a 256 "$out/$name.tar.gz"

@@ -187,6 +187,8 @@ impl Interactive {
         if !prompt.is_empty() {
             cmd.arg("--").arg(prompt);
         }
+        // A restart resumes the conversation and never sends this prompt again.
+        let _ = super::resume::follow(root, &address, provider);
         let status = cmd.status();
         if let Some((db, key)) = review {
             db.execute(

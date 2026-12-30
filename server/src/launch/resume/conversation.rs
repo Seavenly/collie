@@ -1,6 +1,6 @@
 //! Open a full conversation ID from a Today brief. Only newly imported
 //! conversations need a separate reservation. Existing tasks use Archive.
-use super::{Agent, Destination, Evidence, background, config, now, ticket, wait};
+use super::{Agent, Destination, Evidence, background, config, now, record, ticket, wait};
 use crate::{
     Service, commands, database, host, launch::worktree, rex, runtime, terminal::hooks,
     transcript::lookup,
@@ -8,10 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const EXPIRED: &str = "This conversation request has already been used or expired.";
@@ -263,7 +260,7 @@ impl Ticket {
         .context(EXPIRED)
     }
 
-    fn claim(&self, db: &mut Connection, address: &[String; 2]) -> Result<(String, Command)> {
+    fn claim(&self, db: &mut Connection, address: &[String; 2]) -> Result<ticket::Claim> {
         let pending = self.pending(db)?;
         let Pending {
             provider,
@@ -322,7 +319,9 @@ impl Ticket {
         )?;
         tx.commit()?;
         command.env("COLLIE_HQ_TITLE", title);
-        Ok((id, command))
+        // The import holds no lock yet. The watch takes it on its first look.
+        let watch = record::Watch::new(&self.state, address, provider, folder, None);
+        Ok(ticket::Claim { id, command, watch })
     }
 
     pub(crate) async fn run(self) -> Result<()> {
@@ -330,15 +329,16 @@ impl Ticket {
         let address = rex::terminal().await?;
         tokio::task::spawn_blocking(move || {
             let mut db = database::initialize(&self.state)?;
-            let (id, command) = match self.claim(&mut db, &address) {
-                Ok(result) => result,
+            let claim = match self.claim(&mut db, &address) {
+                Ok(claim) => claim,
                 Err(error) => {
                     release(&db, &self.ticket)?;
                     return Err(error);
                 }
             };
             drop(db);
-            ticket::run_provider(&self.state, &address, &id, command)
+            claim.watch.start();
+            ticket::run_provider(&self.state, &address, &claim.id, claim.command)
         })
         .await?
     }

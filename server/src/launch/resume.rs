@@ -7,7 +7,9 @@ pub(crate) mod inbox;
 pub(super) mod location;
 #[cfg(target_os = "linux")]
 mod process;
+mod record;
 pub(crate) mod restart;
+mod restore;
 mod ticket;
 
 use super::Destination;
@@ -16,7 +18,15 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+pub(crate) use restore::{Restore, status as restore_status};
 pub(crate) use ticket::Ticket;
+
+/// Follow the conversation in a terminal that started its provider directly,
+/// so Rex can start that conversation again after a restart.
+pub(crate) fn follow(root: &Path, address: &[String; 2], provider: &str) -> Result<()> {
+    record::Watch::new(root, address, provider, &config(provider)?, None).start();
+    Ok(())
+}
 
 fn wait<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Handle::current().block_on(future)

@@ -926,7 +926,8 @@ async fn connected(
                                 InputRequirement::Selection(serial) => state.selection_ack == serial && state.terminal_error.is_none(),
                             } => {
                         let result = readers.preview.with_live_frames(
-                            &target, deliver_input(&mut backend, &target, input, wake), |frame| {
+                            &target, deliver_input(&mut backend, &target, input, wake,
+                                matches!(requirement, InputRequirement::Chat(_))), |frame| {
                                 tried_preview_again = false;
                                 let change = set_command_frame(state, frame);
                                 publish(shared, state, wake, change);
@@ -979,7 +980,7 @@ async fn connected(
                     Command::ReviewAgentInput(visit, input)
                         if state.review.receives_agent_input(&visit) && !agent_preview.paused() => {
                         let result = agent_preview.with_live_frames(
-                            &visit.target, deliver_input(&mut backend, &visit.target, input, wake), |frame| {
+                            &visit.target, deliver_input(&mut backend, &visit.target, input, wake, true), |frame| {
                                 state.review.agent = Some(Ok(frame));
                                 publish(shared, state, wake, Change::Full);
                             },
@@ -1099,7 +1100,7 @@ async fn connected(
                             && state.review.tuicr.as_ref().is_some_and(|v| v.as_ref().is_ok_and(|f| f.live_for(&target)))
                             && let Some(controller) = &mut tuicr_controller => {
                         let result = tuicr_preview.with_live_frames(
-                            &target, deliver_input(controller, &target, input, wake), |frame| {
+                            &target, deliver_input(controller, &target, input, wake, false), |frame| {
                                 state.review.tuicr = Some(Ok(frame));
                                 publish(shared, state, wake, Change::Full);
                             },
@@ -1333,14 +1334,26 @@ fn finish_shell(
     }
 }
 
+/// `agent` marks a message for the conversation in the terminal, not a
+/// command line typed into whatever runs there.
 async fn deliver_input(
     backend: &mut Backend,
     target: &Target,
     input: TerminalInput,
     wake: &Wake,
+    agent: bool,
 ) -> Result<bool> {
     match input {
         TerminalInput::Event(event) => backend.event(target, event).await.map(|_| true),
+        TerminalInput::Submit(text, reply) if agent && backend.runs_shell(target).await => {
+            // A conversation that didn't start again after a restart leaves a
+            // shell in its terminal. Never run the message there as a command.
+            drop(text);
+            if reply.send(false).is_ok() {
+                wake();
+            }
+            Ok(false)
+        }
         TerminalInput::Submit(text, reply) => {
             let result = async {
                 if !text.is_empty() {
