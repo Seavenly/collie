@@ -241,8 +241,7 @@ impl Watch {
             self.owner = None;
             self.owner = id.and_then(|id| Owner::acquire(&self.root, id, Duration::ZERO).ok()?);
         }
-        let owned = found
-            .filter(|(id, _)| self.owner.as_ref().is_some_and(|o| &o.id == id));
+        let owned = found.filter(|(id, _)| self.owner.as_ref().is_some_and(|o| &o.id == id));
         let reporter = self.reporter.as_ref();
         match (&owned, reporter) {
             (Some((id, cwd)), Some(reporter)) => {
@@ -284,7 +283,10 @@ mod tests {
         assert_eq!(sequence, format!("\x1b]7577;{body}:mac={mac}\x1b\\"));
         let cleared = clear(42, 7, "secret");
         let mac = format!("{:x}", Sha256::digest("pid=42:time=7:clear=1:secret"));
-        assert_eq!(cleared, format!("\x1b]7577;pid=42:time=7:clear=1:mac={mac}\x1b\\"));
+        assert_eq!(
+            cleared,
+            format!("\x1b]7577;pid=42:time=7:clear=1:mac={mac}\x1b\\")
+        );
     }
 
     #[test]

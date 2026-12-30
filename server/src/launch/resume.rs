@@ -15,10 +15,10 @@ mod ticket;
 use super::Destination;
 use crate::{Service, commands, database, git::Checkout, host, runtime, terminal::hooks};
 use anyhow::{Context, Result, ensure};
+pub(crate) use restore::{Restore, status as restore_status};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-pub(crate) use restore::{Restore, status as restore_status};
 pub(crate) use ticket::Ticket;
 
 /// Follow the conversation in a terminal that started its provider directly,

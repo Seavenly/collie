@@ -208,7 +208,10 @@ pub(crate) async fn status(db: &Connection) -> Result<Vec<Value>> {
 }
 
 fn judge(reply: &Value, id: &str) -> (bool, String) {
-    let records = reply["records"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let records = reply["records"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let Some(chosen) = records.iter().find(|r| r["chosen"] == true) else {
         return (
             false,
@@ -224,9 +227,9 @@ fn judge(reply: &Value, id: &str) -> (bool, String) {
         let reason = chosen["untrusted_reason"].as_str().unwrap_or("unknown");
         return (false, format!("Rex doesn't trust the record ({reason})."));
     }
-    let names = chosen["command"].as_array().is_some_and(|c| {
-        c.len() == 3 && c[1] == record::RESTORE && c[2] == id
-    });
+    let names = chosen["command"]
+        .as_array()
+        .is_some_and(|c| c.len() == 3 && c[1] == record::RESTORE && c[2] == id);
     if chosen["rule"] != "collie" || !names {
         return (false, "Rex would start another command here.".to_owned());
     }
@@ -254,7 +257,10 @@ mod tests {
         let initial = agent(&db)?;
         owns(&initial, &here)?;
         assert!(owns(&initial, &["s".to_owned(), "other".to_owned()]).is_err());
-        assert_eq!(commit(&mut db, &initial, &here, Some("0123456789abcdef"))?, "title");
+        assert_eq!(
+            commit(&mut db, &initial, &here, Some("0123456789abcdef"))?,
+            "title"
+        );
         let stamp: String =
             db.query_row("SELECT launch_stamp FROM agent_sessions", [], |r| r.get(0))?;
         assert_eq!(stamp, "0123456789abcdef");

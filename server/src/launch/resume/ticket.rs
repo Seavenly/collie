@@ -1,6 +1,4 @@
-use super::{
-    Agent, Evidence, config, config_key, location, now, reclaim, record, release, wait,
-};
+use super::{Agent, Evidence, config, config_key, location, now, reclaim, record, release, wait};
 use crate::{commands, database, git::Checkout, host, launch::settings, rex, terminal::hooks};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
