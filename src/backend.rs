@@ -271,6 +271,16 @@ impl Backend {
             .await
     }
 
+    /// Whether an interactive shell may own the terminal's foreground. A
+    /// terminal Rex can't describe counts as one: a chat message must never
+    /// run as a command.
+    pub async fn runs_shell(&mut self, t: &Target) -> bool {
+        self.terminal_call(t, "process", json!({}))
+            .await
+            .ok()
+            .is_none_or(|reply| shell(&reply["foreground"]))
+    }
+
     pub async fn catalog(&mut self) -> Result<Vec<Session>> {
         self.read_catalog(true).await
     }
@@ -1148,6 +1158,32 @@ fn reported_process_directory(reply: &Value) -> Option<String> {
                 .filter(|path| std::path::Path::new(path).is_absolute())
         })
         .map(str::to_owned)
+}
+
+/// An interactive shell, named the way Rex reports a process. A login
+/// shell's name can start with a dash. A process without a name may be one.
+fn shell(process: &Value) -> bool {
+    let Some(name) = process["name"].as_str().filter(|n| !n.is_empty()) else {
+        return true;
+    };
+    let name = name.rsplit('/').next().unwrap_or(name).trim_start_matches('-');
+    matches!(
+        name,
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "mksh" | "tcsh" | "csh" | "nu" | "xonsh"
+            | "elvish" | "pwsh"
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn only_shells_count_as_shells() {
+    for name in ["zsh", "-zsh", "/bin/bash", "fish"] {
+        assert!(shell(&json!({"name": name})), "{name}");
+    }
+    for name in ["login", "claude", "codex", "node", "collie-server"] {
+        assert!(!shell(&json!({"name": name})), "{name}");
+    }
+    assert!(shell(&json!(null)) && shell(&json!({"name": ""})));
 }
 
 fn shell_block(cwd: Option<&str>) -> Value {

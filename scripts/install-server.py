@@ -20,6 +20,7 @@ import tempfile
 import time
 from uuid import uuid4
 
+import collie_rex
 from collie_service import Launchd, Systemd
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -391,7 +392,14 @@ def main():
     if args.pair and folder != home / ".local/state/collie-hq":
         parser.error("Pairing expects the standard token path. Use manual setup for custom state directories.")
     Installer(home, manager, folder).run(args)
-    print("Restored the preceding Collie installation." if args.rollback else "Collie Server is ready on 127.0.0.1:8765.")
+    if args.rollback:
+        print("Restored the preceding Collie installation.")
+        return
+    print("Collie Server is ready on 127.0.0.1:8765.")
+    try:
+        collie_rex.install(home, sys.platform == "darwin")
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"Conversations won't restart with Rex yet: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":

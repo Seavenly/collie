@@ -20,6 +20,14 @@ pub(super) struct Registration {
     pub(super) imported: bool,
 }
 impl Registration {
+    /// The run of the typed or interactive wrapper that started this
+    /// provider. Imports can run inside an unrelated wrapper's provider.
+    pub(super) fn run(&self) -> Option<String> {
+        (!self.imported)
+            .then(|| host::setting(crate::launch::resume::RUN))
+            .flatten()
+    }
+
     pub async fn prepare(payload: &Value) -> Result<Self> {
         let cwd = match &payload["cwd"] {
             Value::Null => env::current_dir()?.into_os_string().into_string().ok(),

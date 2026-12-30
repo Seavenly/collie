@@ -64,6 +64,8 @@ enum Action {
     RecordClaude { root: PathBuf },
     /// Launch Claude Code with Collie hooks and pass all arguments to Claude
     Claude,
+    /// Launch Codex with Collie hooks and pass all arguments to Codex
+    Codex,
     /// Read a Claude Code hook event from standard input
     ClaudeHook,
     /// Read a Codex hook event from standard input
@@ -78,6 +80,14 @@ enum Action {
     ConversationTicket(crate::launch::resume::conversation::Ticket),
     #[command(hide = true)]
     ResumeTicket(crate::launch::resume::Ticket),
+    /// Start a conversation again in the terminal Rex restored after a restart
+    #[command(hide = true)]
+    Restore(crate::launch::resume::Restore),
+    /// Show whether Rex will start each running conversation again after a restart
+    RestoreStatus {
+        #[arg(long)]
+        json: bool,
+    },
     /// Restart the conversation with current hooks after two consecutive idle checks
     Restart {
         #[arg(long)]
@@ -305,10 +315,15 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
     let mut args = args.peekable();
     let name = args.next();
     // Preserve every argument including --, --help and non-UTF-8 paths.
-    // Claude must also inherit the caller's umask.
-    if args.peek().is_some_and(|s| s == "claude") {
+    // Providers must also inherit the caller's umask.
+    if let Some(provider) = args
+        .peek()
+        .and_then(|s| s.to_str())
+        .filter(|s| matches!(*s, "claude" | "codex"))
+        .map(str::to_owned)
+    {
         args.next();
-        crate::launch::provider::claude(args.collect())?;
+        crate::launch::provider::typed(&provider, args.collect())?;
         return Ok(Dispatch::Done);
     }
     let cli = Cli::parse_from(name.into_iter().chain(args));
@@ -350,7 +365,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
         }
         Action::CodexHook => Dispatch::Hook("codex"),
         Action::ClaudeHook => Dispatch::Hook("claude"),
-        Action::Claude => unreachable!("Claude arguments bypass parsing"),
+        Action::Claude | Action::Codex => unreachable!("Provider arguments bypass parsing"),
         Action::SetupClaudeUsage => {
             crate::usage::setup()?;
             Dispatch::Done
@@ -392,6 +407,7 @@ async fn execute(action: Action) -> Result<()> {
         Action::LaunchInteractive(launch) => return launch.run().await,
         Action::ConversationTicket(ticket) => return ticket.run().await,
         Action::ResumeTicket(ticket) => return ticket.run().await,
+        Action::Restore(restore) => return restore.run().await,
         _ => (),
     }
     if let Action::ReportPatchLink(patch) = action {
@@ -427,6 +443,20 @@ async fn execute(action: Action) -> Result<()> {
         } => {
             let result = crate::launch::resume::deferred::cli(&mut db, &conversation, cancel)?;
             println!("{result}");
+            return Ok(());
+        }
+        Action::RestoreStatus { json } => {
+            let rows = crate::launch::resume::restore_status(&db).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rows)?);
+            } else {
+                for row in &rows {
+                    let mark = if row["ready"] == true { "ready" } else { "not ready" };
+                    let title = row["title"].as_str().unwrap_or_default();
+                    let reason = row["reason"].as_str().unwrap_or_default();
+                    println!("{mark:<10} {title}  {reason}");
+                }
+            }
             return Ok(());
         }
         Action::Inspect { reference } => {
