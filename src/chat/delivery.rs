@@ -2,6 +2,9 @@
 //! user record is the provider's acknowledgement. Never resend automatically.
 use super::*;
 use collie_protocol::chat::Kind;
+use tokio::sync::oneshot;
+
+const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct Outgoing {
     pub text: String,
@@ -10,11 +13,12 @@ pub(super) struct Outgoing {
     pub delivered: bool,
     pub sent_at: Instant,
     reply_to: Option<String>,
+    confirmation: oneshot::Sender<bool>,
 }
 
-pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) {
+pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) -> Option<oneshot::Receiver<bool>> {
     if !visible(s) {
-        return;
+        return None;
     }
     let open_question = blocking(s).filter(|q| q.asynchronous).map(|q| q.id.clone());
     if let Some(c) = s
@@ -27,7 +31,9 @@ pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) {
         } else {
             None
         };
+        let (confirmation, pending) = oneshot::channel();
         c.outbox.push(Outgoing {
+            confirmation,
             reply_to,
             text: text.to_owned(),
             images: s.compact_images.get(target).cloned().unwrap_or_default(),
@@ -43,7 +49,9 @@ pub(crate) fn sent(s: &mut State, target: &Target, text: &str, tx: &mut Tx) {
         c.search = false;
         c.index = Default::default();
         latest(s, tx);
+        return Some(pending);
     }
+    None
 }
 
 pub(crate) fn receipt(s: &mut State, target: &Target, text: &str, ok: bool) {
@@ -60,6 +68,14 @@ pub(crate) fn receipt(s: &mut State, target: &Target, text: &str, ok: bool) {
         }
     }
 }
+// Losing the visit, replacing the transcript or timing out drops the sender.
+// The composer then keeps the unconfirmed draft and offers a manual retry.
+pub(crate) fn expire(s: &mut State) {
+    if let Some(chat) = &mut s.chat {
+        chat.outbox.retain(|m| m.sent_at.elapsed() < CONFIRMATION_TIMEOUT);
+    }
+}
+
 impl Chat {
     pub(super) fn acknowledge(&mut self, page: &Page) {
         for e in &page.entries {
@@ -69,6 +85,7 @@ impl Chat {
                 })
             {
                 let sent = self.outbox.remove(i);
+                let _ = sent.confirmation.send(true);
                 if let Some(id) = sent.reply_to {
                     self.confirmed_replies.push(id);
                 }
@@ -99,7 +116,9 @@ fn first_claude_record_acknowledges_the_pending_send() {
     let mut empty = super::tests::page(0, 0);
     empty.generation = PENDING_GENERATION.into();
     chat.merge(empty);
+    let (confirmation, mut pending) = oneshot::channel();
     chat.outbox.push(Outgoing {
+        confirmation,
         text: "0".into(),
         images: Vec::new(),
         offset: 0,
@@ -108,6 +127,29 @@ fn first_claude_record_acknowledges_the_pending_send() {
         reply_to: None,
     });
     chat.merge(super::tests::page(0, 1));
+    assert_eq!(pending.try_recv(), Ok(true));
     assert_eq!(chat.ack, Some((0, 0)));
     assert!(chat.outbox.is_empty());
+}
+
+#[test]
+fn older_identical_prompt_cannot_confirm_a_send_that_times_out() {
+    let mut state = crate::init();
+    let chat = state.chat.insert(Chat::default());
+    chat.merge(super::tests::page(0, 1));
+    let (confirmation, mut pending) = oneshot::channel();
+    chat.outbox.push(Outgoing {
+        confirmation,
+        text: "0".into(),
+        images: Vec::new(),
+        offset: chat.source_end,
+        delivered: true,
+        sent_at: Instant::now() - CONFIRMATION_TIMEOUT,
+        reply_to: None,
+    });
+    chat.acknowledge(&super::tests::page(0, 1));
+    assert_eq!(pending.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    expire(&mut state);
+    assert!(state.chat.unwrap().outbox.is_empty());
+    assert_eq!(pending.try_recv(), Err(oneshot::error::TryRecvError::Closed));
 }

@@ -2281,7 +2281,6 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
-    changed |= terminal::composer::poll(s, tx);
     changed |= poll_rex_forward(s, tx);
     #[cfg(not(target_os = "android"))]
     { changed |= connection_ui::poll_check(s, tx); }
@@ -2326,6 +2325,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= rex_ui::poll(s, tx);
     changed |= chat::poll(s, tx);
+    changed |= terminal::composer::poll(s, tx);
     changed |= terminal::composer::completion::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
     catch_up::observe(s);

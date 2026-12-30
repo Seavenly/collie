@@ -18,6 +18,7 @@ pub(crate) struct Submission {
     text: String,
     draft_edited: bool,
     receipt: oneshot::Receiver<bool>,
+    confirmation: Option<oneshot::Receiver<bool>>,
     trail: Option<crate::chat::trail_actions::Action>,
 }
 
@@ -125,10 +126,11 @@ fn send_text(s: &mut State, review: bool, target: &Target, text: String, tx: &mu
         let trail = if !review && !retry_needed(s, review, target) {
             crate::chat::trail_actions::prepare(s, target, &text)
         } else { None };
-        if !review { crate::chat::sent(s, target, &text, tx); }
+        let confirmation = if review { None } else { crate::chat::sent(s, target, &text, tx) };
         CommandView::mark_terminal_draft_unconfirmed(s, review, target);
         s.compact_submissions.push(Submission {
             review,
+            confirmation,
             trail,
             target: target.clone(),
             text,
@@ -141,14 +143,25 @@ fn send_text(s: &mut State, review: bool, target: &Target, text: String, tx: &mu
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
+    crate::chat::expire(s);
     for mut submission in std::mem::take(&mut s.compact_submissions) {
-        match submission.receipt.try_recv() {
+        let mut result = submission.receipt.try_recv();
+        if !matches!(result, Err(oneshot::error::TryRecvError::Empty)) {
+            if result == Ok(true) && let Some(action) = submission.trail.take() {
+                s.chat_trail_actions.push(action);
+            }
+            // Chat needs a matching user record after Rex accepts the input.
+            // It can already be waiting if the transcript won the race.
+            if let Some(confirmation) = submission.confirmation.take() {
+                crate::chat::receipt(s, &submission.target, &submission.text, result == Ok(true));
+                changed = true;
+                submission.receipt = confirmation;
+                result = submission.receipt.try_recv();
+            }
+        }
+        match result {
             Err(oneshot::error::TryRecvError::Empty) => s.compact_submissions.push(submission),
             Ok(true) => {
-                if let Some(action) = submission.trail.take() {
-                    s.chat_trail_actions.push(action);
-                }
-                if !submission.review { crate::chat::receipt(s,&submission.target,&submission.text,true); }
                 let drafts = if submission.review { &s.compact_review_drafts } else { &s.compact_drafts };
                 if !submission.draft_edited
                     && let Some(draft) = drafts.get(&submission.target)
@@ -162,7 +175,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(false) | Err(oneshot::error::TryRecvError::Closed) => {
-                if !submission.review { crate::chat::receipt(s,&submission.target,&submission.text,false); }
                 let active = match (submission.review, navigation::Layout::shown(s)) {
                     (true, navigation::Layout::Review) => {
                         s.review_agent_route().map(|route| &route.target)
@@ -203,6 +215,7 @@ mod tests {
             runtime.update(|s, tx| {
                 let (reply, receipt) = oneshot::channel();
                 s.compact_submissions.push(Submission {
+                    confirmation: None,
                     review: false,
                     target: Target { session: "session:test".into(), block: "block:test".into() },
                     text: "Resume DEV-1".into(),
@@ -236,6 +249,7 @@ mod tests {
                 assert_eq!(text, "'/tmp/one file.png'");
                 let (reply, receipt) = oneshot::channel();
                 s.compact_submissions.push(Submission {
+                    confirmation: None,
                     trail: None,
                     review: false, target: target.clone(), text, draft_edited: false, receipt,
                 });
@@ -244,6 +258,38 @@ mod tests {
                 assert_eq!(s.compact_images.contains_key(&target), !ok);
                 assert!(s.compact_drafts[&target].text.is_empty());
             }
+        });
+    }
+
+    #[test]
+    fn switching_connections_before_chat_ack_restores_the_unconfirmed_draft() {
+        let target = Target { session: "session:test".into(), block: "block:test".into() };
+        let mut runtime = Runtime::new(crate::init(), |_, _| el(), (390., 680.), Env::new(true, 1.));
+        runtime.update(|s, tx| {
+            CommandView::restore_connection_state(s, "phone".into(), false);
+            s.compact_drafts.insert(target.clone(), TextEdit::new("Please check this"));
+            CommandView::mark_terminal_draft_unconfirmed(s, false, &target);
+            let (rex, receipt) = oneshot::channel();
+            let (provider, confirmation) = oneshot::channel();
+            s.compact_submissions.push(Submission {
+                confirmation: Some(confirmation),
+                trail: None,
+                review: false,
+                target: target.clone(),
+                text: "Please check this".into(),
+                draft_edited: false,
+                receipt,
+            });
+            rex.send(true).unwrap();
+            poll(s, tx);
+            assert!(sending(s, false, &target));
+            assert_eq!(s.compact_drafts[&target].text, "Please check this");
+            CommandView::restore_connection_state(s, "other".into(), false);
+            assert!(!s.compact_drafts.contains_key(&target));
+            assert!(provider.send(true).is_err());
+            CommandView::restore_connection_state(s, "phone".into(), false);
+            assert_eq!(s.compact_drafts[&target].text, "Please check this");
+            assert!(retry_needed(s, false, &target));
         });
     }
 
@@ -269,6 +315,7 @@ mod tests {
             runtime.update(|s, tx| {
                 drafts_mut(s, false).insert(target.clone(), TextEdit::new(current_text));
                 s.compact_submissions.push(Submission {
+                    confirmation: None,
                     trail: None,
                     review: false,
                     target: target.clone(),
@@ -323,6 +370,7 @@ mod tests {
         let (reply, receipt) = oneshot::channel();
         runtime.update(|s, tx| {
             s.compact_submissions.push(Submission {
+                confirmation: None,
                 trail: None,
                 review: false,
                 target: target.clone(),

@@ -19,7 +19,7 @@ pub(crate) use model::{dialog as model_dialog, open as open_model, picking};
 mod permission;
 pub(crate) mod transfer;
 mod visits;
-pub(crate) use delivery::{receipt, sent};
+pub(crate) use delivery::{expire, receipt, sent};
 use index::{Panel, jump};
 pub(crate) use panels::archive_view;
 pub(crate) use visits::{

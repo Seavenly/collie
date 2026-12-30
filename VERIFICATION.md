@@ -320,6 +320,10 @@ fixture withholds acknowledgement, then verify the caption and thumbnail
 after acknowledgement. Reopen Chat for Codex and Claude. Both captioned
 and image-only uploads should load thumbnails without a tap and open full
 screen when tapped. A later literal reference must remain readable.
+Inspect `unconfirmed-retry.png` for both providers. The fixture leaves
+Chat after Rex accepts a message with no matching transcript entry.
+Reopening must preserve the draft and require an explicit choice before
+sending again. Check that Keep draft leaves the text unchanged.
 
 ## 0.2.208 - Fold sizing, task actions and background reads
 

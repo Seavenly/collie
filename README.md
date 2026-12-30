@@ -1286,8 +1286,13 @@ unchanged.
   **Task report** from the Chat menu to preview it.
 - Delivery to Rex and a matching prompt in the provider log are separate
   confirmations. A terminal glyph means Rex has the message. The check
-  mark means the provider recorded it. Collie never automatically resends
-  an uncertain message. With an updated server, you can send a message
+  mark means the provider recorded it. Chat keeps your draft and attachments
+  until that check mark appears. If you leave Chat first or confirmation
+  takes longer than 30 seconds, check Terminal before retrying. Some
+  commands open a picker or leave no transcript entry. On Android, the
+  unconfirmed draft stays on this device. Retry lets you keep it, clear
+  it or send again. Collie never resends automatically.
+- With an updated server, you can send a message
   while a Codex background question is open. A synchronous prompt or
   permission request still intercepts Send and preserves your draft.
   A ring at the end of the conversation shows work in progress. With an

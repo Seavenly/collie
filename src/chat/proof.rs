@@ -121,7 +121,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     screenshot(&mut rt, &dir.join("chat-before-registration.png"))?;
     const FIRST: &str = "Can we resume an upload after the phone switches networks?";
     rt.update(|s, tx| {
-        sent(s, &target, FIRST, tx);
+        let _ = sent(s, &target, FIRST, tx);
         receipt(s, &target, FIRST, true);
         Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses[0].state = "working".into();
     });
@@ -1487,6 +1487,11 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     use crate::proof::wait;
     wait(rt, |s| agent(s).is_some() && s.snapshot.frame.is_some())
         .context("Active chat fixture")?;
+    // Android restores per-connection drafts before opening a task. The
+    // headless desktop fixture has no saved connection by default.
+    rt.update(|s, _| {
+        command_ui::CommandView::restore_connection_state(s, "chat-phone".into(), false);
+    });
     if provider == "claude" {
         rt.set_viewport((390., 800.), 1.);
     }
@@ -2104,10 +2109,15 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     step(rt);
     ensure!(rt.find("chat-outgoing-image/0/0").is_some());
     screenshot(rt, &dir.join("pending-image.png"))?;
+    ensure!(rt.state.compact_images.contains_key(&target)
+        && rt.state.command.terminal_draft_unconfirmed(false, &target),
+        "Rex receipt discarded the only saved copy before the provider confirmed the message");
     std::fs::write(std::env::var("COLLIE_CHAT_ACK_FILE")?, b"")?;
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
         c.outbox.is_empty() && c.entries.last().is_some_and(|e| e.text.starts_with("Literal reference:"))
     })).context("Provider acknowledgement for image-only message")?;
+    ensure!(!rt.state.compact_images.contains_key(&target)
+        && !rt.state.command.terminal_draft_unconfirmed(false, &target));
     let c = rt.state.chat.as_ref().unwrap();
     let literal = c.entries.last().unwrap();
     let (body, images) = attachments::display(c, literal);
@@ -2193,9 +2203,21 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     wait(rt, |s| s.notice.contains("No unique Feature for DEMO-999"))
         .context("Chat resolves a submitted Feature command on the task host")?;
     screenshot(rt, &dir.join("trail-resume.png"))?;
+    // The recording terminal accepts the final paste without writing a user
+    // record. Leave Chat while the provider still hasn't acknowledged it.
+    ensure!(rt.state.command.terminal_draft_unconfirmed(false, &target));
     rt.update(|s, _| s.notice.clear());
     tap(rt, "chat-toggle")?;
     ensure!(rt.find("terminal").is_some());
+    wait(rt, |s| terminal::composer::retry_needed(s, false, &target))?;
+    ensure!(rt.state.compact_drafts[&target].text == "Resume DEMO-999");
+    tap(rt, "chat-toggle")?;
+    wait(rt, ready)?;
+    tap(rt, "compact-terminal-send")?;
+    ensure!(rt.find("retry-keep").is_some(), "An unconfirmed send must require a choice");
+    screenshot(rt, &dir.join("unconfirmed-retry.png"))?;
+    tap(rt, "retry-keep")?;
+    ensure!(rt.state.compact_drafts[&target].text == "Resume DEMO-999");
     println!(
         "PASS {provider} history, image viewer, picker, removal, attachment send, historical agent output, send from history, acknowledgement and terminal"
     );

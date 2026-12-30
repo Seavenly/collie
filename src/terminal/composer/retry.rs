@@ -79,7 +79,7 @@ pub(crate) fn dialog(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     } else if narrow {
         "Rex may have received this already."
     } else {
-        "Rex didn’t confirm delivery. Sending again could run the same command twice."
+        "Delivery is unconfirmed. Sending again could run the same command twice."
     };
     let height = ui::controls::target_size(touch, 32.);
     let actions = row()
