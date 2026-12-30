@@ -33,7 +33,7 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
     BEGIN DELETE FROM trail_nodes WHERE run=old.id; DELETE FROM trail_runs WHERE id=old.id; END;
     CREATE TRIGGER IF NOT EXISTS trail_invalid AFTER UPDATE OF state ON runs WHEN new.state='invalid'
     BEGIN DELETE FROM trail_nodes WHERE run=old.id; DELETE FROM trail_runs WHERE id=old.id; END;")?;
-    Ok(())
+    handoffs::install(c)
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -289,6 +289,9 @@ pub(super) fn record(c: &Connection, run: &V, change: Change) -> Result<()> {
         revision,
         at,
     };
+    if open.state != label(&body["state"]) {
+        handoffs::transition(c, run, &body, legacy)?;
+    }
     writer.update(&mut open, &body, change)?;
     c.execute("INSERT INTO trail_runs(id,state,revision,version,legacy,body,active) VALUES(?,?,?,1,?,?,?)
         ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,state=excluded.state,revision=excluded.revision,version=version+1,

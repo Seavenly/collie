@@ -3347,6 +3347,17 @@ inspect the failed run. The user can open the failure in Chat and choose
 **Retry baseline** on the same approved commit and checks. Do not propose
 a replacement just to retry a transient failure.
 
+When a Trail finishes, its originating session appears in **Done** or, for
+unresolved work, failure or interruption, **Needs you**. The Trail icon
+opens the result. Opening the session or viewing the result marks that
+update read. Recovery controls and pending approvals remain until resolved.
+
+With the decision inbox enabled, Collie also asks the originating Claude
+or Codex agent to inspect the outcome and summarize it in the conversation.
+The notice waits for a live, idle agent with an empty prompt. Queued notices
+survive restarts. A cancelled run sends no notice. If submission is uncertain,
+Collie keeps the sidebar result and avoids sending a duplicate.
+
 ### Open a review report
 
 On a Quick or Full review with a saved HTML report, choose **Open report**

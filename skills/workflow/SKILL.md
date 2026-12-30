@@ -11,6 +11,13 @@ Trails bundles three native skills. For a native PR review read
 `collie-hq workflow trail-epic`. These commands print the installed
 instructions. A custom script cannot invoke writable controllers.
 
+On a Collie Trail update, use `collie-hq inspect` with the supplied Trail
+reference. Check the current state, evidence and report before replying in
+the originating conversation. Summarize the outcome, unresolved work and
+next steps. For a failure or interruption, explain the cause and safest
+recovery. For a waiting Trail, surface the decision. A notice never authorizes
+approval, retries, edits or publication.
+
 Read `collie-hq workflow list` for the host's current revision, profiles,
 programs and recent runs. The user's selected workflow profile controls
 provider, model and effort, independently of this conversation. Preserve

@@ -480,6 +480,15 @@ fn trail_action(agent: &collie::hq::Agent) -> Option<TrailAction<'_>> {
             attention: true,
         });
     }
+    if let Some(result) = agent.visible_result() {
+        return Some(TrailAction {
+            id: &result.id,
+            label: &result.title,
+            tone: if result.needs_attention { Group::NeedsYou } else { Group::Done }.tone(),
+            issue: false,
+            attention: true,
+        });
+    }
     let progress = agent.workflow.as_ref()?;
     let attention = progress.awaiting_approval();
     Some(TrailAction {

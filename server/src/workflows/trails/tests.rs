@@ -339,3 +339,92 @@ fn historic_feature_failure_renders_partial_evidence_without_rewriting_the_run()
     assert_eq!(serde_json::from_str::<V>(&raw)?, r);
     Ok(())
 }
+
+#[test]
+fn terminal_result_survives_restart_until_seen_independently_of_delivery() -> Result<()> {
+    let (dir, mut c) = fixture()?;
+    let mut run = json!({"id":"feature-test","owner":"a","state":"running","stage":"build"});
+    persist(&mut c, &mut run, Change::Start)?;
+    run["state"] = json!("complete");
+    run["agentApproved"] = json!(false);
+    run["outcome"] = json!({"stuck":["untrusted text"]});
+    persist(&mut c, &mut run, Change::Save)?;
+    flock::activity::install(&c)?;
+    drop(c);
+    let mut snapshot = json!({"agents":[{"id":"a"},{"id":"b"}]});
+    super::super::progress(dir.path(), &mut snapshot)?;
+    assert_eq!(
+        snapshot["agents"][0]["trail_result"]["needs_attention"],
+        true
+    );
+    assert!(snapshot["agents"][1]["trail_result"].is_null());
+    use crate::terminal::decisions::Delivery;
+    let root = dir.path();
+    let token = snapshot["agents"][0]["trail_result"]["token"]
+        .as_str()
+        .unwrap();
+    let notice = handoffs::queued(root)?.pop().unwrap();
+    assert!(notice.message.contains("/trail/feature-test"));
+    assert!(!notice.message.contains("untrusted text"));
+    assert!(notice.message.contains("1 stuck"));
+    let inspect = json!({"action":"trails_inspect","id":"feature-test"});
+    assert_eq!(query(&mut db(root)?, &inspect)?["resultToken"], token);
+    notice.delivery(root, Delivery::Reserve)?;
+    assert!(notice.delivery(root, Delivery::Reserve).is_err());
+    assert!(handoffs::queued(root)?.is_empty());
+    notice.delivery(root, Delivery::CancelBeforeSend)?;
+    assert_eq!(handoffs::queued(root)?, [notice.clone()]);
+    notice.delivery(root, Delivery::Reserve)?;
+    notice.delivery(root, Delivery::Notified)?;
+    let mut c = db(root)?;
+    persist(&mut c, &mut run, Change::Save)?;
+    assert!(handoffs::queued(root)?.is_empty());
+    handoffs::seen(root, "b", token)?;
+    let mut after = json!({"agents":[{"id":"a"}]});
+    super::super::progress(root, &mut after)?;
+    assert_eq!(after["agents"][0]["trail_result"]["token"], token);
+    handoffs::seen(root, "a", token)?;
+    let mut read = json!({"agents":[{"id":"a"}]});
+    super::super::progress(root, &mut read)?;
+    assert!(read["agents"][0]["trail_result"].is_null());
+    Ok(())
+}
+
+#[test]
+fn only_current_top_level_transitions_wake_the_owner() -> Result<()> {
+    let (dir, mut c) = fixture()?;
+    let root = dir.path();
+    let mut r = json!({"id":"feature-retry","owner":"a","state":"running"});
+    persist(&mut c, &mut r, Change::Start)?;
+    for state in ["waiting", "failed", "interrupted", "incomplete", "complete"] {
+        r["state"] = json!(state);
+        persist(&mut c, &mut r, Change::Save)?;
+        let notice = handoffs::queued(root)?.pop().unwrap();
+        let mut v = json!({"agents":[{"id":"a"}]});
+        handoffs::progress(&c, &mut v)?;
+        let result = &v["agents"][0]["trail_result"];
+        if state == "waiting" {
+            assert!(result.is_null())
+        } else {
+            assert_eq!(result["needs_attention"], state != "complete");
+            handoffs::seen(root, "a", result["token"].as_str().unwrap())?;
+            assert_eq!(handoffs::queued(root)?.len(), 1);
+        }
+        r["state"] = json!("running");
+        persist(&mut c, &mut r, Change::Save)?;
+        assert!(
+            notice
+                .delivery(root, crate::terminal::decisions::Delivery::Reserve)
+                .is_err()
+        );
+    }
+    r["state"] = json!("cancelled");
+    persist(&mut c, &mut r, Change::Save)?;
+    r["state"] = json!("failed");
+    persist(&mut c, &mut r, Change::Legacy)?;
+    r["parent"] = json!("epic-parent");
+    r["state"] = json!("complete");
+    persist(&mut c, &mut r, Change::Save)?;
+    assert!(handoffs::queued(root)?.is_empty());
+    Ok(())
+}

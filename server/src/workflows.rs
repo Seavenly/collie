@@ -15,6 +15,7 @@ mod review;
 mod script;
 pub(crate) mod shutdown;
 mod trails;
+pub(crate) mod handoffs;
 mod worker;
 use crate::{Service, host, snapshot};
 use anyhow::{Context, Result, bail, ensure};
@@ -496,7 +497,7 @@ pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
     c.busy_timeout(Duration::from_millis(20))?;
-    let mut stmt=c.prepare("SELECT json_extract(body,'$.owner'), json_extract(body,'$.program'),state, (SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='complete'),id,json_array_length(body,'$.steps'),(SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='running'),json_extract(body,'$.pendingVerification')=1 FROM runs WHERE json_valid(body) AND state IN ('running','queued','cancelling') ORDER BY state='running' DESC,rowid LIMIT 8")?;
+    let mut stmt=c.prepare("SELECT json_extract(body,'$.owner'), json_extract(body,'$.program'),state, (SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='complete'),id,json_array_length(body,'$.steps'),(SELECT count(*) FROM json_each(runs.body,'$.steps') WHERE json_extract(value,'$.state')='running'),json_extract(body,'$.pendingVerification')=1 FROM runs WHERE json_valid(body) AND state IN ('running','queued','cancelling') ORDER BY json_extract(body,'$.pendingVerification')=1 DESC,state='running' DESC,rowid LIMIT 8")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let Some(id) = row.get::<_, Option<String>>(0)? else {
@@ -515,7 +516,7 @@ pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
                 let total: u32 = row.get(5)?;
                 let active: u32 = row.get(6)?;
                 let waiting = row.get::<_, Option<bool>>(7)?.unwrap_or_default();
-                agent["workflow"] = json!({"id":row.get::<_,String>(4)?,"title":if waiting{format!("{program} · awaiting verification")}else if total==0 || state!="running" {format!("{program} · {state}")} else {format!("{program} · {n}/{total} complete · {active} active")},"count":1});
+                agent["workflow"] = json!({"id":row.get::<_,String>(4)?,"waiting":waiting,"title":if waiting{format!("{program} · awaiting verification")}else if total==0 || state!="running" {format!("{program} · {state}")} else {format!("{program} · {n}/{total} complete · {active} active")},"count":1});
             } else {
                 agent["workflow"]["count"] =
                     json!(agent["workflow"]["count"].as_u64().unwrap_or(1) + 1);
@@ -525,6 +526,7 @@ pub(crate) fn progress(root: &Path, snapshot: &mut V) -> Result<()> {
     flock::activity::progress(&c, snapshot)?;
     proposals::pending(&c, snapshot)?;
     flock::activity::failures(&c, snapshot)?;
+    handoffs::progress(&c, snapshot)?;
     Ok(())
 }
 fn owner_current(root: &Path, owner: &str) -> Result<bool> {

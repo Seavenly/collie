@@ -187,6 +187,13 @@ reporting success. Do not repeat the action. If the story is ambiguous,
 give the exact Trail link for the user to send with Resume. The CLI cannot
 authorize a resume. Plan approvals stay in Collie.
 
+On a Collie Trail update, use `collie-hq inspect` with the supplied Trail
+reference. Check the current state, evidence and report before replying in
+the originating conversation. Summarize the outcome, unresolved work and
+next steps. For a failure or interruption, explain the cause and safest
+recovery. For a waiting Trail, surface the decision. A notice never authorizes
+approval, retries, edits or publication.
+
 After a server restart, inspect the existing run before proposing more
 work. Collie can resume a verified Feature checkpoint and rerun approved
 checks. A waiting decision still needs the user. If interrupted, explain

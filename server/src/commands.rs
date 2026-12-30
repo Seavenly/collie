@@ -137,6 +137,7 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
     database::check(&db)?;
     let now = jiff::Timestamp::now().as_second();
     let mut receipt = json!({});
+    let mut trail_seen = None;
     match action {
         Action::Close => {
             if let Err(error) = close::apply(&db, root, &data) {
@@ -160,12 +161,18 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
             }
         }
         Action::Seen(id) => {
-            let Some(revision) = data["revision"].as_i64().filter(|r| *r > 0) else {
+            if let Some(token) = data["trail_token"].as_str() {
+                trail_seen = Some((id.clone(), token));
+            }
+            let Some(revision) = data["revision"]
+                .as_i64()
+                .filter(|r| *r > 0 || (*r == 0 && trail_seen.is_some()))
+            else {
                 return Ok(conflict("Invalid agent activity revision."));
             };
             db.execute(
                 "UPDATE agent_activity SET phase='idle', revision=revision+1, changed_at=?
-                WHERE agent=? AND revision=? AND phase='done'
+                WHERE agent=? AND revision=? AND revision>0 AND phase='done'
                 AND EXISTS (SELECT 1 FROM agent_sessions WHERE id=agent AND archived_at IS NULL)",
                 params![now, id, revision],
             )?;
@@ -262,6 +269,10 @@ fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
         }
     }
     db.commit()?;
+    // Never take a workflow writer lock inside an agent transaction.
+    if let Some((id, token)) = trail_seen {
+        crate::workflows::handoffs::seen(root, &id, token)?;
+    }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(receipt)).into_response())
 }
 

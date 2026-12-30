@@ -219,6 +219,7 @@ impl Node {
 
 #[derive(Default, Debug)]
 pub struct Trace {
+    pub result_token: Option<String>,
     pub run: Run,
     pub nodes: Vec<Node>,
     pub cursor: Option<String>,
@@ -237,6 +238,7 @@ impl Trace {
         Some(Self {
             run,
             nodes,
+            result_token: v["resultToken"].as_str().map(str::to_owned),
             cursor: v["cursor"].as_str().map(str::to_owned),
             older: v["next"].as_i64(),
             legacy: v["legacy"] == true,

@@ -1287,6 +1287,8 @@ impl<'a> Catalog<'a> {
                     (Some(Group::NeedsYou), reason)
                 } else if agent.is_some_and(|a| a.trail_issue.is_some()) {
                     (Some(Group::NeedsYou), "")
+                } else if let Some(result) = agent.and_then(hq::Agent::visible_result) {
+                    (Some(if result.needs_attention { Group::NeedsYou } else { Group::Done }), "")
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
                 } else if let Some(workflow) = agent.and_then(|a| a.workflow.as_ref()) {

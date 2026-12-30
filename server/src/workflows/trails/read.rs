@@ -17,6 +17,16 @@ pub(in crate::workflows) fn query(c: &mut Connection, q: &V) -> Result<V> {
         "trails_evidence" => evidence(&tx, id, label(&q["key"]))?,
         _ => bail!("Unknown Trails request"),
     };
+    if q["action"] == "trails_inspect" && response["run"]["id"] == id {
+        response["resultToken"] = json!(
+            tx.query_row(
+                "SELECT token FROM trail_handoffs WHERE run=? AND seen=0",
+                [id],
+                |row| row.get::<_, String>(0)
+            )
+            .optional()?
+        );
+    }
     response["stream"] = json!(stream);
     tx.commit()?;
     Ok(response)

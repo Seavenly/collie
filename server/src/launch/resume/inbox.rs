@@ -8,6 +8,7 @@ use crate::{
         decisions::{self, Delivery},
         hooks,
     },
+    workflows::handoffs,
 };
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params_from_iter};
@@ -27,6 +28,7 @@ struct Batch {
     session: String,
     block: String,
     conversation: String,
+    trail: Option<handoffs::Notice>,
     requests: Vec<(String, i64)>,
 }
 
@@ -37,8 +39,9 @@ const ELIGIBLE: &str = "SELECT a.id,p.revision,a.session,a.block,a.agent_id,q.id
         JOIN agent_sessions a ON a.id=q.agent JOIN agent_activity p ON p.agent=a.id
         WHERE q.resolved IS NULL AND q.kind='question'
         AND json_extract(d.value,'$.decision.state') IN ('follow_up','answered')
-        AND json_extract(d.value,'$.decision.delivery')='queued'
-        AND p.phase IN ('idle','done') AND a.resume_ticket IS NULL AND a.background_viewer=0
+        AND json_extract(d.value,'$.decision.delivery')='queued'";
+const IDLE: &str =
+    " AND p.phase IN ('idle','done') AND a.resume_ticket IS NULL AND a.background_viewer=0
         AND a.provider IN ('claude','codex')
         AND NOT EXISTS (SELECT 1 FROM codex_subagents WHERE conversation=a.agent_id AND returned=0)
         AND NOT EXISTS (SELECT 1 FROM agent_sessions other WHERE other.archived_at IS NULL
@@ -50,7 +53,7 @@ fn pending(db: &Connection, agent: Option<&str>) -> Result<BTreeMap<String, Batc
     } else {
         ""
     };
-    let sql = format!("{ELIGIBLE} {filter} ORDER BY a.id,q.created,q.id");
+    let sql = format!("{ELIGIBLE} {IDLE} {filter} ORDER BY a.id,q.created,q.id");
     let mut stmt = db.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(agent))?;
     let mut batches = BTreeMap::new();
@@ -60,6 +63,7 @@ fn pending(db: &Connection, agent: Option<&str>) -> Result<BTreeMap<String, Batc
             session: row.get(2)?,
             block: row.get(3)?,
             conversation: row.get(4)?,
+            trail: None,
             requests: vec![],
         });
         batch.requests.push((row.get(5)?, row.get(6)?));
@@ -79,7 +83,47 @@ fn claim(db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
     Ok(row)
 }
 
-fn deliver(db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
+fn trail_batch(db: &Connection, notice: &handoffs::Notice) -> Result<Option<Batch>> {
+    use rusqlite::OptionalExtension;
+    let sql = format!("SELECT p.revision,a.session,a.block,a.agent_id
+        FROM agent_sessions a JOIN agent_activity p ON p.agent=a.id
+        WHERE a.id=? AND a.archived_at IS NULL {IDLE}
+        AND NOT EXISTS (SELECT 1 FROM active_questions q WHERE q.agent=a.id AND q.resolved IS NULL)");
+    Ok(db
+        .query_row(&sql, [&notice.owner], |r| {
+            Ok(Batch {
+                activity: r.get(0)?,
+                session: r.get(1)?,
+                block: r.get(2)?,
+                conversation: r.get(3)?,
+                requests: vec![],
+                trail: Some(notice.clone()),
+            })
+        })
+        .optional()?)
+}
+
+fn reserve(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<Agent> {
+    let Some(notice) = &batch.trail else {
+        return claim(db, id, batch);
+    };
+    ensure!(
+        notice.owner == id && trail_batch(db, notice)?.as_ref() == Some(batch),
+        "Trail owner changed"
+    );
+    let row = restart::idle(db, id)?;
+    notice.delivery(root, Delivery::Reserve)?;
+    Ok(row)
+}
+
+fn finish(root: &Path, db: &Connection, batch: &Batch, action: Delivery) -> Result<()> {
+    match &batch.trail {
+        Some(n) => n.delivery(root, action),
+        None => decisions::delivery(db, &batch.requests, action),
+    }
+}
+
+fn deliver(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
     let row = restart::idle(db, id)?;
     ensure!(
         row.address == [batch.session.clone(), batch.block.clone()]
@@ -93,20 +137,21 @@ fn deliver(db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
         _ => anyhow::bail!("Conversation moved"),
     }
     deferred::prompt(&row)?;
-    let row = claim(db, id, batch)?;
+    let row = reserve(root, db, id, batch)?;
     // Check again after reserving, in case the user started typing.
     if let Err(e) = deferred::prompt(&row) {
-        decisions::delivery(db, &batch.requests, Delivery::CancelBeforeSend)?;
+        finish(root, db, batch, Delivery::CancelBeforeSend)?;
         return Err(e);
     }
-    wait(send_notice(&row.address))?;
-    decisions::delivery(db, &batch.requests, Delivery::Notified)
+    let text = batch.trail.as_ref().map_or(NOTICE, |n| n.message.as_str());
+    wait(send_notice(&row.address, text))?;
+    finish(root, db, batch, Delivery::Notified)
 }
 
-async fn send_notice(address: &[String; 2]) -> Result<()> {
+async fn send_notice(address: &[String; 2], text: &str) -> Result<()> {
     // Rex 1.0.1 exposes terminal.write. Frame the notice as a bracketed paste
     // so the provider treats the trailing Enter as submission, even in a burst.
-    let data = format!("\x1b[200~{NOTICE}\x1b[201~\r");
+    let data = format!("\x1b[200~{text}\x1b[201~\r");
     let reply = rex::call(
         "com.superlogical.terminal.write",
         json!({
@@ -129,10 +174,20 @@ fn tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Res
     }
     let mut db = database::open(root, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     database::check(&db)?;
-    let batches = pending(&db, None)?;
+    let mut batches = pending(&db, None)?;
+    // Never let an unavailable workflow store block decision delivery.
+    if let Ok(notices) = handoffs::queued(root) {
+        for notice in notices {
+            if !batches.contains_key(&notice.owner)
+                && let Some(batch) = trail_batch(&db, &notice)?
+            {
+                batches.insert(notice.owner, batch);
+            }
+        }
+    }
     for (id, batch) in &batches {
         // Two observations coalesce rapid replies and avoid interrupting a new turn.
-        if previous.get(id) == Some(batch) && deliver(&mut db, id, batch).is_ok() {
+        if previous.get(id) == Some(batch) && deliver(root, &mut db, id, batch).is_ok() {
             feed.wake();
         }
     }
@@ -187,7 +242,7 @@ mod tests {
         let info: serde_json::Value = serde_json::from_slice(&created.stdout)?;
         let session = info["session_id"].as_str().unwrap();
         let block = info["initial_windows"][0]["block_ids"][0].as_str().unwrap();
-        let sent = send_notice(&[session.into(), block.into()]).await;
+        let sent = send_notice(&[session.into(), block.into()], NOTICE).await;
         let expected = format!("\x1b[200~{NOTICE}\x1b[201~");
         if sent.is_ok() {
             for _ in 0..100 {
@@ -202,6 +257,44 @@ mod tests {
             .output();
         sent?;
         assert_eq!(std::fs::read_to_string(line)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn trail_delivery_waits_for_the_same_idle_owner_and_reserves_once() -> Result<()> {
+        for provider in ["claude", "codex"] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            let mut db = Connection::open_in_memory()?;
+            db.execute_batch(include_str!("../../schema.sql"))?;
+            db.execute(
+                "INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title)
+                VALUES('a',?,'thread','s','b','/','test')",
+                [provider],
+            )?;
+            db.execute_batch("INSERT INTO agent_activity VALUES('a','done','x',1,1)")?;
+            let notice = handoffs::test_notice(root)?;
+            let batch = trail_batch(&db, &notice)?.unwrap();
+            for sql in [
+                "UPDATE agent_activity SET phase='working'",
+                "UPDATE agent_activity SET revision=3",
+                "UPDATE agent_sessions SET agent_id='another'",
+                "UPDATE agent_sessions SET block='other'",
+                "UPDATE agent_sessions SET background_viewer=1",
+                "UPDATE agent_sessions SET archived_at=10",
+                "INSERT INTO questions(id,session,block,event_key,body,created,agent)
+                    VALUES('q','s','b','key','question',1,'a')",
+            ] {
+                db.execute_batch("SAVEPOINT test")?;
+                assert_eq!(db.execute(sql, [])?, 1);
+                assert!(reserve(root, &mut db, "a", &batch).is_err());
+                db.execute_batch("ROLLBACK TO test; RELEASE test")?;
+            }
+            reserve(root, &mut db, "a", &batch)?;
+            assert!(reserve(root, &mut db, "a", &batch).is_err());
+            finish(root, &db, &batch, Delivery::Notified)?;
+            assert!(handoffs::queued(root)?.is_empty());
+        }
         Ok(())
     }
 

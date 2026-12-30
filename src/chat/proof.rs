@@ -1156,6 +1156,28 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     }
     rt.set_system_reduced_motion(false);
     feature_invitation(&mut rt, dir)?;
+    rt.set_viewport((1380., 760.), 1.);
+    for (needs_attention, title, name) in [
+        (false, "Feature · complete", "done"),
+        (true, "Feature · unresolved work", "unresolved"),
+    ] {
+        rt.update(|s, _| {
+            let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+            agent.workflow = None;
+            agent.phase = AgentPhase::Idle;
+            agent.trail_result = Some(hq::TrailResult {
+                id: "feature-demo".into(), token: "transition".into(), title: title.into(), needs_attention,
+            });
+        });
+        for _ in 0..10 { step(&mut rt); }
+        ensure!(shown(&rt, title), "Missing {name} Trail in Chat");
+        ensure!(rt.presented(&format!("task-trail-plan/{}", target.block)).is_some(),
+            "Missing {name} Trail in sidebar");
+        screenshot(&mut rt, &dir.join(format!("trail-result-{name}.png")))?;
+    }
+    rt.update(|s, _| {
+        s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().trail_result = None;
+    });
     rt.update(|s, _| {
         let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
         agent.workflow = None;
