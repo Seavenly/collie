@@ -419,30 +419,82 @@ pub(super) fn commit(
     run.save()?;
     finish_commit(run, verified)
 }
-// Older approvals may lack a formatter. Permit only whitespace at the
-// margins of existing Markdown lines in files already changed by this slice.
-// Never infer safety from a passing suite or a whitespace-insensitive diff
-// of arbitrary code. Read blobs directly, without textconv or external diff.
-fn check_markdown_format(wt: &Path, parent: &str, before: &str, after: &str) -> Result<()> {
-    let paths = changed(wt, parent, before)?;
+// Preserve exact blob bytes (including final newlines). Never check out a
+// hook's edits into the replay directory or run filters on its result.
+fn regular_blob(wt: &Path, tree: &str, path: &str) -> Result<Vec<u8>> {
+    let entry = read(wt, &["ls-tree", tree, "--", path])?;
     ensure!(
-        changed(wt, parent, after)? == paths,
+        entry.starts_with("100644 blob "),
+        "Unexpected file mode in {path}"
+    );
+    let mut cmd = command(wt)?;
+    cmd.args(["cat-file", "blob", &format!("{tree}:{path}")]);
+    process::output_bytes(cmd)
+}
+
+pub(super) fn copy_blob(wt: &Path, tree: &str, path: &str, stage: &Path) -> Result<()> {
+    let bytes = regular_blob(wt, tree, path)?;
+    let dest = stage.join(path);
+    fs::create_dir_all(dest.parent().context("Missing formatter directory")?)?;
+    fs::write(dest, bytes)?;
+    Ok(())
+}
+
+pub(super) fn check_formatted_files(
+    wt: &Path,
+    after: &str,
+    stage: &Path,
+    files: &[String],
+) -> Result<()> {
+    safe_files(stage)?;
+    for path in files {
+        let file = stage.join(path);
+        let meta = file.symlink_metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.len() <= 8 * 1024 * 1024
+                && file.canonicalize()?.starts_with(stage.canonicalize()?),
+            "Invalid formatter output in {path}"
+        );
+        ensure!(
+            fs::read(file)? == regular_blob(wt, after, path)?,
+            "Formatter did not reproduce {path}"
+        );
+    }
+    Ok(())
+}
+
+fn check_format(
+    run: &mut Run,
+    parent: &str,
+    before: &str,
+    after: &str,
+    landed: bool,
+) -> Result<()> {
+    let wt = run.tree();
+    let paths = changed(&wt, parent, before)?;
+    ensure!(
+        changed(&wt, parent, after)? == paths,
         "Commit changed the approved file list"
     );
-    let delta = changed(wt, before, after)?;
+    let delta = changed(&wt, before, after)?;
     ensure!(!delta.is_empty(), "Unknown commit tree change");
+    for path in &delta {
+        ensure!(paths.contains(path), "Unexpected commit edit in {path}");
+    }
+    if delta.iter().all(|p| p.ends_with(".md"))
+        && check_markdown_format(&wt, before, after, &delta).is_ok()
+    {
+        return Ok(());
+    }
+    gate::replay_oxfmt(run, before, after, &delta, landed)
+        .with_context(|| format!("Unexpected commit edit in {}", delta[0]))
+}
+
+fn check_markdown_format(wt: &Path, before: &str, after: &str, delta: &[String]) -> Result<()> {
     for path in delta {
-        ensure!(
-            paths.contains(&path) && path.ends_with(".md"),
-            "Unexpected commit edit in {path}"
-        );
         let blob = |tree: &str| -> Result<String> {
-            let entry = read(wt, &["ls-tree", tree, "--", &path])?;
-            ensure!(
-                entry.starts_with("100644 blob "),
-                "Unexpected file mode in {path}"
-            );
-            let data = read(wt, &["cat-file", "blob", &format!("{tree}:{path}")])?;
+            let data = String::from_utf8(regular_blob(wt, tree, path)?)?;
             ensure!(!data.contains('\0'), "Binary Markdown file");
             Ok(data
                 .split('\n')
@@ -465,7 +517,8 @@ pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
     let mut p = run["pendingCommit"].clone();
     let parent = text(&p, "parent")?;
     let tree = text(&p, "tree")?;
-    if revision(&wt, "HEAD")? == parent {
+    let landed = revision(&wt, "HEAD")? != parent;
+    if !landed {
         verify_index(&wt, parent, tree, &run["gate"])?;
         run.active()?;
         let mut cmd = command(&wt)?;
@@ -508,9 +561,12 @@ pub(super) fn finish_commit(run: &mut Run, repairable: bool) -> Result<()> {
                 && run["attempts"][id]["parent"] == parent,
             "Commit no longer matches the verified slice"
         );
-        check_markdown_format(&wt, parent, tree, &actual)
+        check_format(run, parent, tree, &actual, landed)
             .context("Commit differs from the approved tree. Inspect the worktree")?;
         run.active()?;
+        identity(run)?;
+        check_config(run)?;
+        verify_index(&wt, &head, &actual, &run["gate"])?;
         gate::green(run, id, &head, &actual, true)?;
         verify_index(&wt, &head, &actual, &run["gate"])?;
         p["originalTree"] = p["tree"].clone();

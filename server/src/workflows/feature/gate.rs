@@ -1,5 +1,5 @@
-//! Only commands displayed in the preview run here. The same configuration
-//! validates the baseline, individual slices, final tree and Epic candidates.
+//! Use approved commands for baseline, slices, final tree and Epic candidates.
+//! Recovery may also reproduce a pinned formatter in a disposable directory.
 use super::*;
 use regex::Regex;
 
@@ -332,6 +332,8 @@ fn suite(run: &mut Run, label: &str, head: &str, tree: &str, cmd: &str) -> Resul
     };
     if !external
         && label != "baseline"
+        // A landed hook edit requires fresh verification, even on a later Resume.
+        && run["pendingCommit"].is_null()
         && let Some(i) = proof(array(&run["ledger"]), &key)
     {
         begin(run, label)?;
@@ -421,6 +423,85 @@ pub(super) fn candidate(root: &Path, q: &V, wt: &Path) -> Result<()> {
     Ok(())
 }
 
+fn formatter_command(wt: &Path, template: &str, files: &[String]) -> Result<String> {
+    let mut cmd = expand(template, files)?;
+    if template == OXFMT {
+        // The exported candidate intentionally has no node_modules.
+        // Resolve only the installation in the controller's worktree.
+        let bin = wt.join("node_modules/.bin/oxfmt");
+        ensure!(
+            bin.is_file(),
+            "Missing worktree oxfmt. Check the approved dependency install."
+        );
+        cmd = cmd.replacen(
+            "oxfmt",
+            &format!("'{}'", bin.display().to_string().replace('\'', "'\\''")),
+            1,
+        );
+    }
+    Ok(cmd)
+}
+
+// Reproduce only the built-in formatter. A legacy approval with no formatter
+// can recover an already landed hook on Resume, never infer a new build step.
+pub(super) fn replay_oxfmt(
+    run: &mut Run,
+    before: &str,
+    after: &str,
+    files: &[String],
+    landed: bool,
+) -> Result<()> {
+    let configured = &run["gate"]["normalizeCmds"];
+    ensure!(
+        configured == &json!([OXFMT])
+            || (landed && configured.is_null() && run["parent"].is_null()),
+        "No eligible oxfmt recovery for this gate"
+    );
+    let wt = run.tree();
+    let base = text(run, "baseSha")?;
+    let mut pinned = json!({});
+    suggest_formatter(&wt, base, &mut pinned)?;
+    ensure!(
+        pinned["normalizeCmds"] == json!([OXFMT]),
+        "No pinned oxfmt rule"
+    );
+    let config = |tree: &str| {
+        git::read(
+            &wt,
+            &[
+                "ls-tree",
+                tree,
+                "--",
+                ".oxfmtrc.json",
+                "lint-staged.config.mjs",
+            ],
+        )
+    };
+    let original = config(base)?;
+    ensure!(
+        original.lines().all(|s| s.starts_with("100644 blob "))
+            && original == config(before)?
+            && original == config(after)?,
+        "Formatter configuration changed"
+    );
+    let bin = wt.join("node_modules/.bin/oxfmt").canonicalize()?;
+    ensure!(
+        bin.starts_with(wt.join("node_modules")) && bin.is_file(),
+        "Expected the worktree oxfmt installation"
+    );
+    let dir = tempfile::tempdir()?;
+    let stage = dir.path();
+    git::copy_blob(&wt, before, ".oxfmtrc.json", stage)?;
+    for file in files {
+        relative(file)?;
+        git::copy_blob(&wt, before, file, stage)?;
+    }
+    let cmd = formatter_command(&wt, OXFMT, files)?;
+    let item = record(run, "reproduce formatting", before, stage, &cmd)?;
+    result(&item)?;
+    git::check_formatted_files(&wt, after, stage, files)
+}
+
 pub(super) fn normalized(run: &mut Run, stage: &Path) -> Result<String> {
     let wt = run.tree();
     let head = text(run, "head")?.to_owned();
@@ -433,21 +514,7 @@ pub(super) fn normalized(run: &mut Run, stage: &Path) -> Result<String> {
         .collect::<Vec<_>>();
     if !files.is_empty() {
         for template in commands(&run["gate"]["normalizeCmds"])? {
-            let mut cmd = expand(&template, &files)?;
-            if template == OXFMT {
-                // The exported candidate intentionally has no node_modules.
-                // Resolve only the installation in the controller's worktree.
-                let bin = wt.join("node_modules/.bin/oxfmt");
-                ensure!(
-                    bin.is_file(),
-                    "Missing worktree oxfmt. Check the approved dependency install."
-                );
-                cmd = cmd.replacen(
-                    "oxfmt",
-                    &format!("'{}'", bin.display().to_string().replace('\'', "'\\''")),
-                    1,
-                );
-            }
+            let cmd = formatter_command(&wt, &template, &files)?;
             let r = record(run, "normalize", &tree, stage, &cmd)?;
             result(&r)?;
             tree = git::candidate(run, stage)?;

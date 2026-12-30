@@ -53,7 +53,13 @@ fn tail(file: &mut fs::File) -> Result<String> {
     file.take(2048).read_to_end(&mut buf)?;
     Ok(String::from_utf8_lossy(&buf).trim().to_owned())
 }
-pub(super) fn output(mut cmd: Command) -> Result<String> {
+pub(super) fn output(cmd: Command) -> Result<String> {
+    Ok(String::from_utf8(output_bytes(cmd)?)?
+        .trim_end_matches('\n')
+        .to_owned())
+}
+
+pub(super) fn output_bytes(mut cmd: Command) -> Result<Vec<u8>> {
     let mut out = tempfile::tempfile()?;
     let mut err = tempfile::tempfile()?;
     cmd.stdout(out.try_clone()?).stderr(err.try_clone()?);
@@ -68,9 +74,9 @@ pub(super) fn output(mut cmd: Command) -> Result<String> {
         "Command returned too much data"
     );
     out.rewind()?;
-    let mut data = String::new();
-    out.read_to_string(&mut data)?;
-    Ok(data.trim_end_matches('\n').to_owned())
+    let mut data = Vec::new();
+    out.read_to_end(&mut data)?;
+    Ok(data)
 }
 
 pub(super) fn tool(program: &str, args: &[&str], cwd: &Path) -> Result<String> {
