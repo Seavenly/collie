@@ -61,7 +61,7 @@ impl Restore {
                         provider,
                         config,
                     } = prepared;
-                    record::Watch::new(root, address, &provider, &config, Some(owner)).start();
+                    record::Watch::new(root, &address[1], &provider, &config, Some(owner)).start();
                     return ticket::run_provider(root, address, command);
                 }
                 Err(Refusal::Running) => {

@@ -64,6 +64,8 @@ enum Action {
     RecordClaude { root: PathBuf },
     /// Launch Claude Code with Collie hooks and pass all arguments to Claude
     Claude,
+    /// Launch Codex with Collie hooks and pass all arguments to Codex
+    Codex,
     /// Read a Claude Code hook event from standard input
     ClaudeHook,
     /// Read a Codex hook event from standard input
@@ -311,10 +313,15 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
     let mut args = args.peekable();
     let name = args.next();
     // Preserve every argument including --, --help and non-UTF-8 paths.
-    // Claude must also inherit the caller's umask.
-    if args.peek().is_some_and(|s| s == "claude") {
+    // Providers must also inherit the caller's umask.
+    if let Some(provider) = args
+        .peek()
+        .and_then(|s| s.to_str())
+        .filter(|s| matches!(*s, "claude" | "codex"))
+        .map(str::to_owned)
+    {
         args.next();
-        crate::launch::provider::claude(args.collect())?;
+        crate::launch::provider::typed(&provider, args.collect())?;
         return Ok(Dispatch::Done);
     }
     let cli = Cli::parse_from(name.into_iter().chain(args));
@@ -356,7 +363,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
         }
         Action::CodexHook => Dispatch::Hook("codex"),
         Action::ClaudeHook => Dispatch::Hook("claude"),
-        Action::Claude => unreachable!("Claude arguments bypass parsing"),
+        Action::Claude | Action::Codex => unreachable!("Provider arguments bypass parsing"),
         Action::SetupClaudeUsage => {
             crate::usage::setup()?;
             Dispatch::Done

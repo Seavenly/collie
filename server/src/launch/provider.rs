@@ -46,23 +46,65 @@ fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
     Ok(())
 }
 
-// A typed command inherits the caller's umask. Handle it before the server
-// installs its private-file mask or interprets any provider flags.
-pub(crate) fn claude(args: Vec<OsString>) -> Result<()> {
-    let mut cmd = command("claude")?;
+/// Codex subcommands that don't open a conversation. resume and fork do.
+const CODEX_SUBCOMMANDS: &str = "agents exec e review login logout mcp plugin app-server remote-control app completion update doctor sandbox debug queue archive delete unarchive migrate-rollouts migrate-nfs-db exec-server features help";
+
+/// Whether a typed command opens a conversation Collie should track.
+fn conversation(provider: &str, args: &[OsString]) -> bool {
+    let subcommands = if provider == "claude" {
+        SUBCOMMANDS
+    } else {
+        CODEX_SUBCOMMANDS
+    };
     let subcommand = args
         .first()
         .and_then(|arg| arg.to_str())
-        .is_some_and(|arg| SUBCOMMANDS.split_whitespace().any(|s| s == arg));
+        .is_some_and(|arg| subcommands.split_whitespace().any(|s| s == arg));
+    let untracked: &[&str] = if provider == "claude" {
+        UNTRACKED
+    } else {
+        &["-h", "--help", "-V", "--version"]
+    };
     let passthrough = args
         .iter()
         .filter_map(|a| a.to_str())
-        .any(|arg| UNTRACKED.contains(&arg.split('=').next().unwrap()));
-    if !subcommand && !passthrough && env::var_os("REX_BLOCK").is_some_and(|v| !v.is_empty()) {
-        configure(&mut cmd, "claude", &host::state()?)?;
-        cmd.env_remove("COLLIE_HQ_TITLE");
+        .any(|arg| untracked.contains(&arg.split('=').next().unwrap()));
+    !subcommand && !passthrough
+}
+
+// A typed command inherits the caller's umask. Handle it before the server
+// installs its private-file mask or interprets any provider flags.
+/// Start Claude or Codex typed by hand. In a Rex terminal a conversation gets
+/// Collie's hooks and runs under this process, which keeps the terminal's
+/// restart record so Rex can start it again. Anything else runs as typed.
+pub(crate) fn typed(provider: &str, args: Vec<OsString>) -> Result<()> {
+    let mut cmd = command(provider)?;
+    let block = env::var("REX_BLOCK").ok().filter(|v| !v.is_empty());
+    let block = block
+        .filter(|_| conversation(provider, &args))
+        .and_then(|block| rex::target("block", Some(&block)).ok());
+    let Some(block) = block else {
+        let name = if provider == "claude" {
+            "Claude"
+        } else {
+            "Codex"
+        };
+        return Err(cmd.args(args).exec()).with_context(|| format!("Could not start {name}"));
+    };
+    let root = host::state()?;
+    configure(&mut cmd, provider, &root)?;
+    cmd.env_remove("COLLIE_HQ_TITLE").args(args);
+    // Only this process reports the terminal's restart record.
+    if super::resume::follow(&root, &block, provider).is_ok() {
+        cmd.env_remove("OSC7577_TOKEN");
     }
-    Err(cmd.args(args).exec()).context("Could not start Claude")
+    super::resume::shelter();
+    let status = cmd.status()?;
+    std::process::exit(
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
+    )
 }
 
 #[derive(clap::Args)]
@@ -189,8 +231,9 @@ impl Interactive {
         }
         // A restart resumes the conversation and never sends this prompt again.
         // Only this wrapper reports the terminal's restart record.
-        let _ = super::resume::follow(root, &address, provider);
+        let _ = super::resume::follow(root, &address[1], provider);
         cmd.env_remove("OSC7577_TOKEN");
+        super::resume::shelter();
         let status = cmd.status();
         if let Some((db, key)) = review {
             db.execute(
@@ -204,5 +247,52 @@ impl Interactive {
                 .code()
                 .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::conversation;
+
+    fn opens(provider: &str, args: &[&str]) -> bool {
+        conversation(provider, &args.iter().map(Into::into).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn only_conversations_are_tracked() {
+        for args in [
+            &[][..],
+            &["fix the tests"],
+            &["--model", "x"],
+            &["--resume"],
+        ] {
+            assert!(opens("claude", args), "claude {args:?}");
+        }
+        for args in [
+            &["-p", "hi"][..],
+            &["--print=x"],
+            &["mcp", "list"],
+            &["--help"],
+        ] {
+            assert!(!opens("claude", args), "claude {args:?}");
+        }
+        for args in [
+            &[][..],
+            &["fix the tests"],
+            &["resume", "--last"],
+            &["fork"],
+        ] {
+            assert!(opens("codex", args), "codex {args:?}");
+        }
+        for args in [
+            &["exec", "hi"][..],
+            &["e", "hi"],
+            &["login"],
+            &["mcp"],
+            &["-V"],
+            &["--help"],
+        ] {
+            assert!(!opens("codex", args), "codex {args:?}");
+        }
     }
 }

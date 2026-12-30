@@ -219,14 +219,14 @@ pub(super) struct Watch {
 impl Watch {
     pub(super) fn new(
         root: &Path,
-        address: &[String; 2],
+        block: &str,
         provider: &str,
         config: &Path,
         owner: Option<Owner>,
     ) -> Self {
         Self {
             root: root.to_owned(),
-            block: address[1].clone(),
+            block: block.to_owned(),
             provider: provider.to_owned(),
             config: config.to_owned(),
             owner,
@@ -345,7 +345,7 @@ mod tests {
         let address = ["s".to_owned(), "b".to_owned()];
         let held =
             |id| Ok::<_, anyhow::Error>(Owner::acquire(root.path(), id, Duration::ZERO)?.is_none());
-        let mut watch = Watch::new(root.path(), &address, "claude", Path::new("/c"), None);
+        let mut watch = Watch::new(root.path(), &address[1], "claude", Path::new("/c"), None);
         watch.update(Some((A.into(), "/work".into())));
         assert!(held(A)?);
         watch.update(Some((B.into(), "/work".into())));

@@ -88,7 +88,7 @@ impl Ticket {
         command.env("COLLIE_HQ_TITLE", &current.title);
         Ok(Claim {
             command,
-            watch: record::Watch::new(&self.state, address, provider, &config, Some(owner)),
+            watch: record::Watch::new(&self.state, &address[1], provider, &config, Some(owner)),
         })
     }
 
@@ -177,6 +177,7 @@ extern "C" fn stopping(signal: libc::c_int) {
 
 /// Stay alive through a hangup or termination until the provider exits.
 fn trap() {
+    super::shelter();
     for signal in [libc::SIGHUP, libc::SIGTERM] {
         // SAFETY: the handler only stores atomics and calls kill.
         unsafe {
