@@ -407,7 +407,7 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
                 .filter(|k| run["stories"][*k]["state"] == "needs-human")
                 .count();
             let summary = format!(
-                "No active builds · {built} built · {pending} need a human. Resume after external reviews or merges."
+                "No active builds · {built} built · {pending} awaiting human input. Resume after external reviews or merges."
             );
             return wait(root, run, "review", summary);
         }

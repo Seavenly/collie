@@ -2,6 +2,7 @@
 mod cache;
 mod github;
 pub(crate) mod jira;
+mod junction;
 mod model;
 mod runs;
 use crate::host;
@@ -362,7 +363,18 @@ impl Workspace {
     }
 }
 
-async fn read(service: &Service, key: Option<String>, force: bool) -> Result<Value> {
+async fn read(
+    service: &Service,
+    key: Option<String>,
+    force: bool,
+    source: Option<String>,
+) -> Result<Value> {
+    if let (Some(key), Some(source)) = (&key, source) {
+        let root = service.root.clone();
+        let key = issue(key).context("Invalid Epic key")?;
+        return tokio::task::spawn_blocking(move || junction::resolve(&root, &key, &source, None))
+            .await?;
+    }
     let state = service.root.clone();
     let (root,mut records)=tokio::task::spawn_blocking(move||{
         let db=database::open(&state,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -381,7 +393,17 @@ async fn read(service: &Service, key: Option<String>, force: bool) -> Result<Val
         let record = records
             .remove(&id)
             .with_context(|| format!("{id} is no longer in the current runs list."))?;
-        workspace.detail(service, &root, record, force).await
+        let model = workspace.detail(service, &root, record, force).await?;
+        if let Some(source) = model["flock"].as_str().map(str::to_owned) {
+            let root = service.root.clone();
+            let original = model.clone();
+            return Ok(tokio::task::spawn_blocking(move || {
+                junction::resolve(&root, &id, &source, Some(model))
+            })
+            .await?
+            .unwrap_or(original));
+        }
+        Ok(model)
     } else {
         Ok(workspace.list(records))
     }
@@ -403,7 +425,7 @@ pub(crate) async fn get(service: &Service, request: Request) -> Result<Response,
         .path()
         .ends_with("/detail")
         .then(|| arg("key").unwrap_or_default());
-    let value = match read(service, key, force).await {
+    let value = match read(service, key, force, arg("source")).await {
         Ok(data) => data,
         Err(error) => return Ok(snapshot::error(StatusCode::CONFLICT, &error.to_string())),
     };

@@ -118,7 +118,9 @@ fn settle(run: &mut V, key: &str, child: &V) {
         story[field] = child[field].clone();
     }
     let result = &child["outcome"];
-    let reason = if child["state"] != "complete" {
+    let reason = if child["reviewUncertain"] == true {
+        Some("Interrupted assessment. Inspect the Feature before requesting a fresh review.")
+    } else if child["state"] != "complete" {
         Some(child["error"].as_str().unwrap_or("Feature interrupted"))
     } else if unfinished(&result["uncoveredAcceptance"]) {
         Some("Uncovered acceptance criteria")
@@ -146,7 +148,19 @@ fn settle(run: &mut V, key: &str, child: &V) {
     tracker::report_story(run, key);
 }
 
+// A partial review may need a human later. Keep the Feature's slot
+// until the owner finishes its audit and records the terminal outcome.
+fn active_child(child: &V) -> bool {
+    matches!(
+        child["state"].as_str(),
+        Some("queued" | "running" | "waiting")
+    )
+}
+
 fn retry(run: &V, key: &str, child: &V) -> Option<&'static str> {
+    if child["reviewUncertain"] == true {
+        return None;
+    }
     let story = &run["stories"][key];
     if child["state"] == "complete"
         && story["continuations"] == 0
@@ -197,7 +211,12 @@ pub(super) fn poll(root: &Path, run: &mut V, recovering: bool) -> Result<bool> {
     for key in names(&run["stories"]) {
         let row = &run["stories"][&key];
         if row["state"] != "running" {
-            if !recovering || row["state"] != "built" {
+            // A user can explicitly re-review an uncertain assessment in
+            // the original Feature. Reconcile its revision without rebuilding.
+            let manual_review = row["state"] == "needs-human"
+                && row["failureKind"] == "uncertain-assessment"
+                && row["child"].is_string();
+            if !recovering || (row["state"] != "built" && !manual_review) {
                 continue;
             }
             let child = feature::handle(
@@ -260,8 +279,15 @@ pub(super) fn poll(root: &Path, run: &mut V, recovering: bool) -> Result<bool> {
             });
             changed = true;
         }
+        if active_child(&child) {
+            continue;
+        }
         match child["state"].as_str() {
-            Some("queued" | "running" | "waiting") => continue,
+            _ if child["reviewUncertain"] == true => {
+                settle(run, &key, &child);
+                changed = true;
+                continue;
+            }
             Some("failed") if recovering && run["stories"][&key]["retryPlatform"] == true => {
                 run["stories"][&key]["retryPlatform"] = false.into();
                 retry_child(root, run, &key, &child, "feature_resume")?;
@@ -333,6 +359,19 @@ pub(super) fn invalidate(run: &mut V) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ambiguous_assessment_requires_explicit_review() {
+        let mut run = json!({"stories":{"A":{"continuations":0}}});
+        let child = json!({"reviewUncertain":true,"state":"complete","failureKind":"review"});
+        for state in ["queued", "running", "waiting"] {
+            assert!(active_child(&json!({"state":state,"reviewUncertain":true})));
+        }
+        assert!(!active_child(&child));
+        assert!(retry(&run, "A", &child).is_none());
+        settle(&mut run, "A", &child);
+        assert_eq!(run["stories"]["A"]["state"], "needs-human");
+    }
+
     #[test]
     fn rejection_invalidates_descendants() {
         let mut run = json!({"stories":{

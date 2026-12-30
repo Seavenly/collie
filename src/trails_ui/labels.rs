@@ -5,6 +5,7 @@ use rune::{El, Span};
 
 pub(super) fn name(value: &str) -> &str {
     match value {
+        "checkpoint" => "Checkpoint",
         "feature" => "Feature",
         "review" => "Review",
         "epic" => "Epic",
@@ -152,6 +153,16 @@ fn generated_title(n: &Node) -> Option<&str> {
 }
 
 pub(super) fn step_title(n: &Node) -> String {
+    if n.kind == "checkpoint"
+        && let Some((event, stage)) = n.title.split_once(" · ")
+    {
+        return match event {
+            "Entered stage" => name(stage).to_owned(),
+            "complete" if stage == "done" => "Completed".into(),
+            "Retry" => format!("Retry {stage} · Attempt {}", n.attempt.unwrap_or(1)),
+            _ => pair(name(event), name(stage)),
+        };
+    }
     if n.kind == "decision" && n.stage == n.title {
         return match n.stage.as_str() {
             "wave" => "Review proposed wave".to_string(),

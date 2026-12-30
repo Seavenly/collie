@@ -51,6 +51,7 @@ fn initialize(root: &Path) -> Result<()> {
     ensure!(version <= 1, "Unsupported workflow store");
     c.execute_batch("BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS flock_calls(seq INTEGER PRIMARY KEY,run TEXT NOT NULL,parent TEXT,role TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,effort TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER,state TEXT NOT NULL,usage TEXT);
+    CREATE TABLE IF NOT EXISTS flock_slots(child TEXT NOT NULL,role TEXT NOT NULL,call_id INTEGER NOT NULL UNIQUE,PRIMARY KEY(child,role));
     CREATE INDEX IF NOT EXISTS flock_by_run ON flock_calls(run);
     CREATE INDEX IF NOT EXISTS flock_by_parent ON flock_calls(parent);
     CREATE TABLE IF NOT EXISTS flock_cancelled(id TEXT PRIMARY KEY);
@@ -663,7 +664,8 @@ pub(crate) fn inspect_reference(
     let request = if evidence {
         json!({"action":"trails_evidence","id":id,"key":step})
     } else {
-        json!({"action":"trails_inspect","id":id,"step":step})
+        json!({"action":"trails_inspect","id":id,"step":step,"junction":true,
+            "history":step.is_some_and(|key|key.starts_with("history-"))})
     };
     trail_query(root, &mut c, &request)
 }

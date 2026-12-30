@@ -151,7 +151,9 @@ pub(super) fn register(run: &mut Run) -> Result<()> {
         publish_story(run, &summary)?;
         run["posted"] = json!(true);
     }
-    run["failureKind"] = if run["reviewErrors"].is_object() {
+    run["failureKind"] = if run["reviewUncertain"] == true {
+        json!("uncertain-assessment")
+    } else if run["reviewErrors"].is_object() {
         json!("review")
     } else {
         V::Null

@@ -585,6 +585,22 @@ delivery from confirmation in the transcript.
 
 ## Trails
 
+Junction uses the same Execution and Details controls for standalone and
+nested work. Preview a child in its parent or focus it to inspect the full
+execution. Keep waiting children visible when completed siblings collapse.
+Execution history shows recorded transitions for the focused run. A past
+decision cannot replace a current approval. Retain the host on every jump.
+
+Keep scope, readiness, story search and dependencies in Epic. An optional
+Epic link selects the exact controller and story. Show a backlink to each
+verified Feature attempt in story details. Suppress missing associations.
+An unavailable historical source must never open a newer same-key record.
+Back restores the originating host, controller, live or recorded mode,
+story and viewport. A different host with the same key cannot satisfy a
+return. A person icon beside a parent opens a waiting child independently
+of list pagination. In Details, show the other pending destinations.
+Copying a History entry preserves its checkpoint identity.
+
 Group runs by attention, then by recency within each group. Show the host
 on every row. Keep the decision action above the selected execution so an
 older attempt never hides a current request. The dialog owns confirmation

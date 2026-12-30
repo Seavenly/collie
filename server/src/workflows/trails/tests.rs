@@ -339,3 +339,255 @@ fn historic_feature_failure_renders_partial_evidence_without_rewriting_the_run()
     assert_eq!(serde_json::from_str::<V>(&raw)?, r);
     Ok(())
 }
+
+#[test]
+fn junction_keeps_replaced_attempt_and_filters_before_paging() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut epic = json!({"id":"epic-old","epic":"DEV-1","revision":1,"stage":"dispatch","state":"running",
+        "stories":{"DEV-2":{"child":"feature-first","runs":["feature-first"],"state":"running"}}});
+    for i in 100..180 {
+        epic["stories"][format!("DEV-{i}")] = json!({"state":"ready"});
+    }
+    let mut child = json!({"id":"feature-first","story":"DEV-2","parent":"epic-old","state":"failed","stage":"build"});
+    persist(&mut c, &mut child, Change::Start)?;
+    record(&c, &epic, Change::Start)?;
+    let q = json!({"action":"trails_inspect","id":"epic-old","junction":true});
+    let first = query(&mut c, &q)?;
+    assert_eq!(first["next"], V::Null);
+    let node = array(&first["events"])
+        .iter()
+        .find(|n| n["child"] == "feature-first")
+        .unwrap();
+    epic["revision"] = json!(2);
+    epic["stories"]["DEV-2"] = json!({"child":"feature-second","runs":["feature-first","feature-second"],"state":"running"});
+    c.execute(
+        "INSERT INTO flock_epics VALUES('epic-old','DEV-1','running',1,'receipt',2,?)",
+        [epic.to_string()],
+    )?;
+    record(&c, &epic, Change::Save)?;
+    let evidence = json!({"action":"trails_evidence","id":"epic-old","key":node["key"]});
+    let text = query(&mut c, &evidence)?["text"].clone();
+    assert!(label(&text).contains("feature-first") && !label(&text).contains("feature-second"));
+    c.execute(
+        "UPDATE feature_runs SET body=json_set(body,'$.parent','epic-other')",
+        [],
+    )?;
+    assert!(query(&mut c, &evidence).is_err());
+    Ok(())
+}
+
+#[test]
+fn junction_scope_history_ignores_unapproved_drift() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut epic = json!({"id":"epic-scope","epic":"DEV-1","revision":1,"stage":"dispatch","state":"running",
+        "stories":{"DEV-2":{"state":"ready"}}});
+    record(&c, &epic, Change::Start)?;
+    epic["revision"] = json!(2);
+    epic["newStories"] = json!(["DEV-3"]);
+    record(&c, &epic, Change::Save)?;
+    let q = json!({"action":"trails_inspect","id":"epic-scope","junction":true,"history":true});
+    assert_eq!(array(&query(&mut c, &q)?["events"]).len(), 1);
+    epic["revision"] = json!(3);
+    epic["stories"]["DEV-3"] = json!({"state":"ready"});
+    record(&c, &epic, Change::Save)?;
+    record(&c, &epic, Change::Save)?;
+    let events = query(&mut c, &q)?;
+    assert_eq!(array(&events["events"]).len(), 2);
+    assert_eq!(events["events"][1]["title"], "Scope expanded");
+    Ok(())
+}
+
+#[test]
+fn junction_history_is_immutable_across_poll_and_recovery() -> Result<()> {
+    let (dir, mut c) = fixture()?;
+    let mut r = json!({"id":"feature-time","state":"running","stage":"plan"});
+    persist(&mut c, &mut r, Change::Start)?;
+    r["question"] = json!("Proceed?");
+    r["state"] = json!("waiting");
+    persist(&mut c, &mut r, Change::Save)?;
+    persist(&mut c, &mut r, Change::Save)?;
+    r["state"] = json!("queued");
+    r["stage"] = json!("build");
+    persist(&mut c, &mut r, Change::Save)?;
+    let q = json!({"action":"trails_inspect","id":"feature-time","junction":true,"history":true});
+    let history = query(&mut c, &q)?;
+    assert_eq!(array(&history["events"]).len(), 3);
+    assert_eq!(history["events"][1]["summary"], "Proceed?");
+    assert_eq!(history["events"][2]["title"], "Resumed · build");
+    drop(c);
+    let mut c = db(dir.path())?;
+    seed(&c)?;
+    assert_eq!(query(&mut c, &q)?["events"], history["events"]);
+    Ok(())
+}
+
+#[test]
+fn junction_child_has_one_owner_and_one_charge() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut run = json!({"id":"feature-owner","state":"running","stage":"review","composition":1});
+    persist(&mut c, &mut run, Change::Start)?;
+    run["assessment"] = json!({"id":"assessment-test","owner":"feature-owner","title":"Implementation review","state":"running","created":1});
+    run["step"] = json!("Implementation review");
+    persist(&mut c, &mut run, Change::Checkpoint)?;
+    let mut q = json!({"action":"trails_inspect","id":"feature-owner","junction":true});
+    let parent = query(&mut c, &q)?;
+    q["expand"] = array(&parent["events"])
+        .iter()
+        .find(|n| n["child"] == "assessment-test")
+        .unwrap()["key"]
+        .clone();
+    c.execute("INSERT INTO flock_calls(run,role,provider,model,effort,started,state) VALUES('feature-owner','critic','codex','model','high',1,'running')",[])?;
+    let seq = c.last_insert_rowid();
+    reserve(&c, &run, "critic", None, seq)?;
+    let preview = query(&mut c, &q)?;
+    assert!(
+        array(&preview["events"])
+            .iter()
+            .any(|n| array(&n["preview"]).iter().any(|s| s["title"] == "critic"))
+    );
+    let detail = json!({"action":"trails_inspect","id":"assessment-test","junction":true});
+    let child = query(&mut c, &detail)?;
+    assert_eq!(child["run"]["parent"], "feature-owner");
+    assert_eq!(child["run"]["callsUsed"], 1);
+    assert_eq!(preview["run"]["callsUsed"], 1);
+    c.execute("UPDATE flock_calls SET state='complete' WHERE seq=?", [seq])?;
+    let updated = query(&mut c, &detail)?;
+    assert_ne!(updated["cursor"], child["cursor"]);
+    assert!(
+        array(&updated["events"])
+            .iter()
+            .any(|n| n["role"] == "critic" && n["state"] == "complete")
+    );
+    run["state"] = json!("cancelled");
+    persist(&mut c, &mut run, Change::Save)?;
+    assert_eq!(query(&mut c, &detail)?["run"]["state"], "cancelled");
+    run["state"] = json!("running");
+    run["assessment"]["state"] = json!("failed");
+    persist(&mut c, &mut run, Change::Save)?;
+    run["assessment"] = V::Null;
+    run["step"] = json!("Repair");
+    persist(&mut c, &mut run, Change::Checkpoint)?;
+    let repaired = query(&mut c, &q)?;
+    assert!(
+        array(&repaired["events"])
+            .iter()
+            .any(|node| { node["child"] == "assessment-test" && node["state"] == "failed" })
+    );
+    Ok(())
+}
+
+#[test]
+fn junction_completed_children_fold_before_paging_and_unfold_by_identity() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    for count in [3, 36, 50] {
+        let id = format!("epic-size-{count}");
+        let mut parent = json!({"id":id,"state":"running","revision":1,"stage":"dispatch"});
+        for i in 0..count {
+            let child = format!("feature-{count}-{i}");
+            let story = format!("T-{}", i + 1);
+            let state = if i == 0 { "waiting" } else { "complete" };
+            record(
+                &c,
+                &json!({"id":child,"story":story,"parent":id,"state":state,"revision":1}),
+                Change::Start,
+            )?;
+            parent["stories"][story] =
+                json!({"child":child,"state":if i==0{"running"}else{"built"}});
+        }
+        record(&c, &parent, Change::Start)?;
+        let mut q = json!({"action":"trails_inspect","id":id,"junction":true});
+        let t = std::time::Instant::now();
+        let view = query(&mut c, &q)?;
+        let visible = array(&view["events"])
+            .iter()
+            .filter(|n| n["kind"] == "story")
+            .count();
+        eprintln!(
+            "Junction {count} children, {visible} slots, {} bytes, {:?}",
+            view.to_string().len(),
+            t.elapsed()
+        );
+        assert_eq!(visible, if count == 3 { 3 } else { 1 });
+        assert!(array(&view["events"]).iter().any(|n| n["story"] == "T-1"));
+        q["completed"] = json!(true);
+        q["since"] = view["cursor"].clone();
+        let expanded = query(&mut c, &q)?;
+        assert_eq!(
+            array(&expanded["events"])
+                .iter()
+                .filter(|n| n["kind"] == "story")
+                .count(),
+            count
+        );
+        if count > 3 {
+            assert_eq!(view["run"]["completedChildren"], count - 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn junction_cross_page_decisions_and_history_references() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut child =
+        json!({"id":"feature-gate","parent":"epic-large","state":"waiting","revision":1});
+    record(&c, &child, Change::Start)?;
+    for i in 0..75 {
+        record(
+            &c,
+            &json!({"id":format!("feature-{i}"),"state":"waiting","revision":1}),
+            Change::Start,
+        )?;
+    }
+    let mut root = json!({"id":"epic-large","state":"running","stage":"dispatch","revision":1});
+    record(&c, &root, Change::Start)?;
+    let list = query(
+        &mut c,
+        &json!({"action":"trails_list","junction":true,"kind":"epic"}),
+    )?;
+    assert_eq!(list["runs"][0]["waitingChildren"], json!(["feature-gate"]));
+    let mut q = json!({"action":"trails_inspect","id":"epic-large","junction":true});
+    let prior = query(&mut c, &q)?;
+    q["since"] = prior["cursor"].clone();
+    child["state"] = json!("complete");
+    child["revision"] = json!(2);
+    record(&c, &child, Change::Save)?;
+    let changed = query(&mut c, &q)?;
+    assert_eq!(changed["run"]["id"], "epic-large");
+    assert!(changed["run"]["waitingChildren"].is_null());
+    for i in 2..80 {
+        root["stage"] = json!(format!("stage-{i}"));
+        root["revision"] = json!(i);
+        record(&c, &root, Change::Save)?;
+    }
+    q["history"] = json!(true);
+    let recent = query(&mut c, &q)?;
+    assert!(recent["next"].is_number());
+    q["step"] = json!("history-checkpoint-1-state");
+    let anchored = query(&mut c, &q)?;
+    assert_eq!(array(&anchored["events"]).last().unwrap()["key"], q["step"]);
+    assert!(anchored["anchor"].is_number());
+    q["history"] = json!(false);
+    assert!(query(&mut c, &q).is_err());
+    Ok(())
+}
+
+#[test]
+fn junction_cursor_tracks_late_epic_admission() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut child =
+        json!({"id":"feature-late","parent":"epic-late","story":"T-1","state":"complete"});
+    persist(&mut c, &mut child, Change::Start)?;
+    let mut q = json!({"action":"trails_inspect","id":"feature-late","junction":true});
+    let first = query(&mut c, &q)?;
+    assert!(first["run"]["epicSource"].is_null());
+    q["since"] = first["cursor"].clone();
+    let epic = json!({"stories":{"T-1":{"runs":["feature-late"]}}});
+    c.execute(
+        "INSERT INTO flock_epics VALUES('epic-late','T-0','running',1,'receipt',2,?)",
+        [epic.to_string()],
+    )?;
+    let admitted = query(&mut c, &q)?;
+    assert_eq!(admitted["run"]["epicSource"], "epic-late");
+    Ok(())
+}

@@ -79,3 +79,10 @@ for review-only work. Do not push, create a PR or remove the worktree.
 Keep the proposed `run` ID with the proposal ID. After approval, use
 that exact run ID for inspection. Until the host has admitted the run,
 the ID is reserved and does not indicate that work started.
+
+On hosts with Junction, implementation review and final audit are nested
+read-only Trails. Follow the recorded child ID to inspect an assessment.
+Resume or cancel through its owner. Do not launch another review to recover
+a missing child or count child calls again in the owner's usage.
+An interrupted assessment with no durable result requires a fresh review
+decision in Collie. Preserve the original attempt and its usage.

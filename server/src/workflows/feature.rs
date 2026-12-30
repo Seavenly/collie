@@ -13,6 +13,7 @@ mod chat;
 mod gate;
 mod git;
 mod handoff;
+mod nested;
 mod process;
 mod recovery;
 mod review;
@@ -441,6 +442,7 @@ fn launch(root: &Path, q: &V) -> Result<V> {
     validate_preview(&mut c, &run)?;
     run.check_profile()?;
     run["revision"] = json!(1);
+    run["composition"] = json!(1);
     run["created"] = json!(now());
     run["updated"] = run["created"].clone();
     run["state"] = json!("queued");

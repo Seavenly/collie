@@ -147,6 +147,14 @@ to approve it in Trails. Do not start or approve generated work, publish
 a review, move a remote branch, update Jira or waive a condition on the
 user's behalf.
 
+A nested assessment runs under the owning Feature's permissions and
+budget. Inspect the child for progress and use the Feature for actions.
+Follow recorded host and run IDs when moving between Epic and Trails.
+Opening a historical run never approves, resumes or expands its scope.
+Inspect shared history checkpoints using the complete step link. If an
+assessment was interrupted and its outcome is uncertain, inspect the
+owning Feature and leave the fresh review decision to the user.
+
 A new feature proposal replaces the previous plan for the same task,
 repository and story (or matching goal without a story). A changed
 repository or base invalidates an unstarted plan. If the baseline fails,

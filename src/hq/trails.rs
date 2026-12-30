@@ -31,6 +31,12 @@ pub struct ReportAttempt {
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
+    pub junction: bool,
+    pub owner_controlled: bool,
+    pub waiting_children: Vec<String>,
+    pub completed_children: u64,
+    pub epic_source: String,
+    pub history_available: bool,
     pub report_history: Vec<ReportAttempt>,
     pub original_review: String,
     pub id: String,
@@ -98,6 +104,12 @@ impl Run {
             id,
             kind,
             title,
+            junction: v["junction"] == true,
+            owner_controlled: v["ownerControlled"] == true,
+            waiting_children: strings(&v["waitingChildren"]),
+            completed_children: v["completedChildren"].as_u64().unwrap_or_default(),
+            epic_source: string(v, "epicSource"),
+            history_available: v["historyAvailable"] == true,
             original_review: string(v, "regenerate"),
             report_history: v["reportHistory"]
                 .as_array()
@@ -148,6 +160,7 @@ impl Run {
 
 #[derive(Default, Clone, Debug)]
 pub struct Node {
+    pub preview: Vec<(String, String, String)>,
     pub key: String,
     pub slice: String,
     pub revision: Option<u64>,
@@ -176,6 +189,13 @@ pub struct Node {
 impl Node {
     fn read(v: &V) -> Option<Self> {
         Some(Self {
+            preview: v["preview"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(6)
+                .map(|s| (string(s, "key"), string(s, "title"), string(s, "state")))
+                .collect(),
             key: v["key"].as_str()?.to_owned(),
             slice: string(v, "slice"),
             revision: v["revision"].as_u64(),

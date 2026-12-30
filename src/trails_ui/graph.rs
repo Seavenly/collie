@@ -94,10 +94,104 @@ fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx, linear: bool) ->
     true
 }
 
+fn expand_child(t: &Trails, n: &Node, touch: bool) -> El {
+    let key = n.key.clone();
+    let expanded = t.location.preview.as_ref() == Some(&key);
+    controls::icon_button(
+        &format!("trail-preview-{key}"),
+        if expanded {
+            "Collapse child"
+        } else {
+            "Expand child"
+        },
+        if expanded {
+            ActionIcon::Compress
+        } else {
+            ActionIcon::Layers
+        },
+        touch,
+        move |s, tx| {
+            let t = &mut s.trails;
+            select_step(t, &key, tx);
+            t.location.preview = (!expanded).then(|| key.clone());
+            if !expanded && !t.linear && t.map_size[0] >= MAP_MIN {
+                tx.scroll_to_instant("trail-graph", 0., 0.);
+            }
+            t.detail = Default::default();
+        },
+    )
+    .expanded(expanded)
+}
+
+fn preview(t: &Trails, n: &Node, touch: bool) -> El {
+    let mut area = col()
+        .key("trail-preview")
+        .w_full()
+        .px(10.)
+        .py(6.)
+        .fill(color(theme::CHROME))
+        .gap(3.);
+    let address = Address {
+        host: t.location.address.as_ref().unwrap().host.clone(),
+        id: n.child.clone(),
+    };
+    let target = address.clone();
+    area = area.child(
+        row()
+            .items_center()
+            .w_full()
+            .child(heading(&step_title(n)).truncate().grow(1.))
+            .child(controls::icon_button(
+                "trail-focus-child",
+                "Focus child Trail",
+                ActionIcon::NextPage,
+                touch,
+                move |s, tx| {
+                    s.trails.select(target.clone(), true);
+                    s.trails.pane(Pane::Execution, tx);
+                },
+            )),
+    );
+    for (i, (key, title, state)) in n.preview.iter().enumerate() {
+        let step = key.clone();
+        let target = address.clone();
+        area = area.child(controls::settings_link(
+            &format!("trail-preview-step-{i}"),
+            labels::name(title),
+            labels::name(state),
+            controls::target_size(touch, 30.),
+            move |s, tx| {
+                s.trails.select(target.clone(), true);
+                s.trails.reset_node(Some(step.clone()));
+                s.trails.location.locate_step = true;
+                s.trails.paused = true;
+                s.trails.pane(Pane::Execution, tx);
+            },
+        ));
+    }
+    area
+}
+
 fn tile(n: &Node, selected: bool, linear: bool) -> El {
     let key = n.key.clone();
     let title = step_title(n);
     let mut detail = labels::name(&n.state).to_owned();
+    if n.kind == "checkpoint"
+        && let Some(when) = n
+            .started
+            .and_then(|s| time::OffsetDateTime::from_unix_timestamp(s).ok())
+    {
+        detail = labels::pair(
+            &detail,
+            &format!(
+                "{} {} {:02}:{:02} UTC",
+                when.month(),
+                when.day(),
+                when.hour(),
+                when.minute()
+            ),
+        );
+    }
     if n.kind == "call" && !n.provider.is_empty() {
         detail = labels::pair(&detail, crate::workflows_ui::provider_name(&n.provider));
     }
@@ -262,6 +356,10 @@ fn with_action(t: &Trails, mut head: El, touch: bool) -> El {
                 )
             });
         }
+        // Assessment authorizations belong to the owning Feature.
+        if trace.run.owner_controlled {
+            return head;
+        }
         let waiting = trace.run.group() == 0;
         let show = move |s: &mut State, tx: &mut Tx| {
             if s.trails.showing(&a.host, &a.id) && s.trails.trace.is_some() {
@@ -314,7 +412,7 @@ pub(super) fn run_header(t: &Trails, mut head: El, touch: bool, width: Option<f3
             head = head.px(4.).gap(1.);
         }
         head = head.child(run_title(r, tight));
-        if width.is_some_and(|w| w >= MAP_MIN) {
+        if !t.location.checkpoints && width.is_some_and(|w| w >= MAP_MIN) {
             head = head.child(view_toggle(t, touch));
         }
         if width.is_some() && t.paused {
@@ -376,7 +474,11 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
     if !t.history.is_empty() {
         head = head.child(controls::icon_button(
             "trail-up",
-            "Back to parent",
+            if t.location.checkpoints {
+                "Back to execution"
+            } else {
+                "Back to parent"
+            },
             ActionIcon::Back,
             touch,
             |s, tx| parent(&mut s.trails, tx),
@@ -404,7 +506,7 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
     if t.layout.get() == Layout::Wide {
         head = head.child(pane_toggle(t, false, touch));
     }
-    let linear = t.linear || width < MAP_MIN;
+    let linear = t.location.checkpoints || t.linear || width < MAP_MIN;
     let mut pane = col()
         .key("trail-execution-pane")
         .h_full()
@@ -483,6 +585,9 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
             .fill(color(theme::CANVAS));
     }
     if let Some(trace) = &t.trace {
+        if t.location.checkpoints {
+            pane = pane.child(bar().child(heading("Execution history")));
+        }
         if !combined {
             let r = &trace.run;
             let mut controls = bar().key("trail-run-header");
@@ -518,7 +623,7 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
                     |s, tx| page(&mut s.trails, false, tx),
                 ));
             }
-            if width >= MAP_MIN {
+            if !t.location.checkpoints && width >= MAP_MIN {
                 controls = controls.child(view_toggle(t, touch));
             }
             if t.paused {
@@ -526,10 +631,27 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
             }
             pane = pane.child(controls).child(divider().key("trail-run-rule"));
         }
-        if height >= 470.
+        if !t.location.checkpoints
+            && height >= 470.
             && let Some(stages) = stages::view(t, trace, width, touch)
         {
             pane = pane.child(stages).child(divider().key("trail-stages-rule"));
+        }
+        if trace.run.completed_children > 0 {
+            let expanded = t.location.completed;
+            pane = pane.child(controls::settings_disclosure(
+                "trail-completed-children",
+                &format!("{} completed child Trails", trace.run.completed_children),
+                expanded,
+                controls::target_size(touch, 32.),
+                move |s, tx| {
+                    let t = &mut s.trails;
+                    t.location.completed = !expanded;
+                    t.location.preview = None;
+                    t.location.pages.clear();
+                    page(t, false, tx);
+                },
+            ));
         }
         if trace.legacy {
             body = body.child(
@@ -555,10 +677,24 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
                 } else if !n.parent.is_empty() {
                     line = line.child(el().w(2.).h(52.).mx(8.).fill(color(theme::BORDER)));
                 }
-                body = body.child(line.child(tile(n, focus.is_some_and(|f| f.key == n.key), true)));
+                line = line.child(tile(n, focus.is_some_and(|f| f.key == n.key), true));
+                if trace.run.junction && !n.child.is_empty() && !t.location.checkpoints {
+                    line = line.child(expand_child(t, n, touch));
+                }
+                body = body.child(line);
+                if t.location.preview.as_ref() == Some(&n.key) {
+                    body = body.child(preview(t, n, touch));
+                }
             }
         } else {
             let canvas = map::draw(t, trace, touch);
+            if let Some(n) = trace
+                .nodes
+                .iter()
+                .find(|n| t.location.preview.as_ref() == Some(&n.key))
+            {
+                body = body.child(preview(t, n, touch));
+            }
             body = body.child(canvas);
         }
     } else if !t.location.pages.is_empty() {

@@ -103,11 +103,18 @@ pub(super) struct EpicView {
     index_size: PaneSize,
     search: index::Search,
     chosen: Option<String>,
+    source: Option<String>,
+    binding: Option<Binding>,
+    returning: Option<([f32;2],f32)>,
+    story_scroll: crate::ui::controls::ListViewport,
+    reveal_done: bool,
+    pending_story: Option<String>,
     selected: Option<String>,
     models: HashMap<String, Arc<Model>>,
     recency: VecDeque<String>,
     graph_width: f32,
     graph_viewport: graph::Viewport,
+    graph_offset: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     focused_compact_tab: Option<CompactPane>,
     panels_open: bool,
     opening: Option<Opening>,
@@ -117,6 +124,27 @@ pub(super) struct EpicView {
     index_error: Option<String>,
     detail_error: Option<String>,
     feedback: Option<(Instant, String)>,
+}
+
+// A return frame owns identities and UI state, never a mutable controller
+// snapshot. An intervening Epic visit may have populated the same ticket key.
+struct Binding {
+    host: String,
+    controller: Option<String>,
+}
+
+pub(crate) struct ReturnVisit {
+    pub(crate) host: String,
+    key: Option<String>,
+    source: Option<String>,
+    controller: Option<String>,
+    story_offset: f32,
+    reveal_done: bool,
+    story: Option<String>,
+    pane: CompactPane,
+    origin: Origin,
+    search: index::Search,
+    offset: [f32; 2],
 }
 
 enum Opening {
@@ -130,10 +158,95 @@ impl State {
     }
 
     pub(super) fn show_epic_at(&mut self, key: &str, tx: &mut Tx) {
+        self.epic.unpin();
+        self.open_epic(Some(key), Opening::Workspace, tx);
+    }
+
+    pub(super) fn open_epic_execution(&mut self, host: &str, id: &str, tx: &mut Tx) {
+        if self.epic.worker.as_ref().is_none_or(|w| w.server() != host) {
+            return;
+        }
+        if matches!(self.epic.origin, Origin::Trails) && self.trails.at_run(host, id) {
+            self.hide_epic(tx);
+            return;
+        }
+        crate::trails_ui::from_epic(self, tx, host, id);
+    }
+
+    pub(super) fn epic_return_visit(&mut self, host: &str) -> ReturnVisit {
+        let e = &mut self.epic;
+        ReturnVisit {
+            host: host.into(),
+            key: e.chosen.clone(),
+            source: e.source.clone(),
+            controller: e.model().and_then(|m| m.flock.clone()),
+            story_offset: e.story_scroll.offset(),
+            reveal_done: e.reveal_done,
+            story: e.selected.clone(),
+            pane: self.compact_epic_pane,
+            origin: std::mem::take(&mut e.origin),
+            search: std::mem::take(&mut e.search),
+            offset: e.graph_offset.get(),
+        }
+    }
+
+    pub(super) fn restore_epic_visit(&mut self, visit: ReturnVisit, tx: &mut Tx) {
+        let e = &mut self.epic;
+        e.open = true;
+        e.next_refresh = None;
+        e.origin = visit.origin;
+        e.opening = None;
+        e.search = visit.search;
+        e.request = e.request.wrapping_add(1);
+        e.pending = false;
+        e.selected = None;
+        e.pending_story = None;
+        self.compact_epic_pane = visit.pane;
+        tx.focus_when_shown(FOCUS, false);
+        e.binding = Some(Binding {
+            host: visit.host,
+            controller: visit.controller,
+        });
+        e.source = visit.source;
+        e.chosen = visit.key;
+        e.reveal_done = visit.reveal_done;
+        e.detail_error = None;
+        e.pending_story = visit.story;
+        e.returning = Some((visit.offset, visit.story_offset));
+        if let Some(key) = &e.chosen {
+            e.models.remove(key);
+        }
+        e.read_detail(false);
+    }
+
+    fn hide_completed_epic_stories(&self) -> bool {
+        self.command.epic_hide_done() && !self.epic.reveal_done
+    }
+
+    pub(super) fn show_epic_source(
+        &mut self,
+        key: &str,
+        id: &str,
+        story: Option<String>,
+        tx: &mut Tx,
+    ) {
+        if !self.hq_expected() {
+            return;
+        }
+        self.epic.unpin();
+        self.epic.binding = self.epic.worker.as_ref().map(|w| Binding {
+            host: w.server().to_owned(),
+            controller: Some(id.to_owned()),
+        });
+        self.epic.source = Some(id.to_owned());
+        self.epic.pending_story = story;
+        self.epic.models.remove(key);
+        self.epic.chosen = None;
         self.open_epic(Some(key), Opening::Workspace, tx);
     }
 
     pub(super) fn show_epic_for(&mut self, target: Option<&Target>, tx: &mut Tx) {
+        self.epic.unpin();
         let holder = target
             .and_then(|target| self.active_terminal_agent(target))
             .map(|agent| agent.id.clone());
@@ -394,6 +507,16 @@ impl State {
                     self.epic.pending = false;
                     match result {
                         Ok(model) => {
+                            if self
+                                .epic
+                                .binding
+                                .as_ref()
+                                .is_some_and(|b| b.controller != model.flock)
+                            {
+                                self.epic.models.remove(&key);
+                                self.epic.detail_error = Some("The original execution is no longer available here. Select an Epic to open its latest run.".into());
+                                continue;
+                            }
                             if model.sources_pending && self.epic.open {
                                 let fallback = Duration::from_secs(1);
                                 let delay = self.epic.worker.as_ref().map_or(fallback, |reader| {
@@ -401,9 +524,29 @@ impl State {
                                 });
                                 self.epic.schedule_refresh(delay, tx);
                             }
+                            let offsets = self.epic.returning.take();
                             self.epic.record(key, model);
                             self.epic.detail_error = None;
-                            self.reconcile_epic_story(tx);
+                            if let Some(story) = self.epic.pending_story.take() {
+                                if !self.select_story(&story, tx) {
+                                    self.epic.detail_error =
+                                        Some(format!("{story} is unavailable in this execution"));
+                                }
+                            } else {
+                                self.reconcile_epic_story(tx);
+                            }
+                            if let Some(([x, y], story_y)) = offsets {
+                                tx.scroll_to_instant(FOCUS, x, y);
+                                tx.scroll_to_instant(STORY_SCROLL, 0., story_y);
+                                if let Some(story) = &self.epic.selected {
+                                    reveal_story(tx, story);
+                                }
+                                if self.compact_layout
+                                    && self.compact_epic_pane == CompactPane::Story
+                                {
+                                    tx.focus_when_shown(STORY_SCROLL, false);
+                                }
+                            }
                         }
                         Err(error) => self.epic.detail_error = Some(error),
                     }
@@ -443,7 +586,7 @@ impl State {
             .as_deref()
             .and_then(|epic| self.command.last_epic_story(epic));
         self.epic
-            .reconcile_story(self.command.epic_hide_done(), saved, tx);
+            .reconcile_story(self.hide_completed_epic_stories(), saved, tx);
     }
 
     fn choose_story(&mut self, key: &str, tx: &mut Tx) {
@@ -461,7 +604,11 @@ impl State {
             return false;
         };
         if self.command.epic_hide_done() && story.status == Status::Done && !story.follow_up {
-            CommandView::toggle_epic_done(self);
+            if self.epic.binding.is_some() {
+                self.epic.reveal_done=true;
+            } else {
+                CommandView::toggle_epic_done(self);
+            }
         }
         if self.epic.selected.as_deref() != Some(key) {
             self.epic.selected = Some(key.to_owned());
@@ -476,7 +623,11 @@ impl State {
     }
 
     pub(crate) fn toggle_epic_done(&mut self, tx: &mut Tx) {
-        CommandView::toggle_epic_done(self);
+        if self.epic.reveal_done {
+            self.epic.reveal_done=false;
+        } else {
+            CommandView::toggle_epic_done(self);
+        }
         self.reconcile_epic_story(tx);
         tx.focus(FOCUS, false);
     }
@@ -595,6 +746,17 @@ impl State {
 }
 
 impl EpicView {
+    #[cfg(feature = "desktop")]
+    pub(crate) fn live_visit(&self, id: &str) -> bool {
+        self.source.is_none() && self.model().and_then(|m| m.flock.as_deref()) == Some(id)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn matches_visit(&self, source: &str, story: &str) -> bool {
+        self.model().and_then(|m| m.flock.as_deref()) == Some(source)
+            && self.selected.as_deref() == Some(story)
+    }
+
     fn schedule_refresh(&mut self, delay: Duration, tx: &mut Tx) {
         // Use the same clock as Rune's wake deadline, including in headless proofs.
         self.next_refresh = Some(tx.clock() + delay.as_secs_f64());
@@ -609,6 +771,22 @@ impl EpicView {
     }
 
     pub(super) fn replace_reader(&mut self, worker: Option<epic::Worker>) {
+        if self.worker.as_ref().map(|w| w.server()) != worker.as_ref().map(|w| w.server()) {
+            if self.binding.is_none() {
+                self.unpin();
+                self.chosen = None;
+            } else {
+                if self.pending_story.is_none() {
+                    self.pending_story = self.selected.clone();
+                }
+                self.detail_error = Some("Reconnect to the original Epic host".into());
+            }
+            self.selected = None;
+            self.index = None;
+            self.models.clear();
+            self.recency.clear();
+            self.request = self.request.wrapping_add(1);
+        }
         self.worker = worker;
         self.pending = false;
         self.next_refresh = None;
@@ -660,6 +838,17 @@ impl EpicView {
         parts.join(" · ")
     }
 
+    fn unpin(&mut self) {
+        self.returning = None;
+        self.reveal_done = false;
+        let bound = self.binding.take().is_some();
+        if self.source.take().is_some() || bound {
+            if let Some(key) = self.chosen.take() {
+                self.models.remove(&key);
+            }
+            self.pending_story = None;
+        }
+    }
     fn model(&self) -> Option<&Model> {
         self.models.get(self.chosen.as_ref()?).map(Arc::as_ref)
     }
@@ -670,6 +859,9 @@ impl EpicView {
         preferred: Option<&str>,
         tx: &mut Tx,
     ) -> Option<String> {
+        if self.source.is_some() || self.binding.is_some() {
+            return None;
+        }
         self.index.as_ref()?;
         let (agent, terminal) = match self.opening.take() {
             Some(Opening::Workspace) => (agent, false),
@@ -718,11 +910,21 @@ impl EpicView {
     }
 
     fn read_detail(&mut self, force: bool) {
+        if let Some(binding) = &self.binding
+            && self
+                .worker
+                .as_ref()
+                .is_none_or(|w| w.server() != binding.host)
+        {
+            let host = if binding.host.is_empty() { "the local server" } else { &binding.host };
+            self.detail_error = Some(format!("Reconnect to {host} to return to this Epic"));
+            return;
+        }
         let (Some(worker), Some(key)) = (&self.worker, self.chosen.as_ref()) else {
             return;
         };
         self.request = self.request.wrapping_add(1);
-        match worker.detail(self.request, key.clone(), force) {
+        match worker.detail_at(self.request, key.clone(), self.source.clone(), force) {
             Ok(()) => self.pending = true,
             Err(error) => {
                 self.pending = false;
@@ -836,7 +1038,7 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         _ => None,
     };
     if let Some((x, y)) = movement {
-        if let Some(key) = s.epic.move_story(s.command.epic_hide_done(), x, y) {
+        if let Some(key) = s.epic.move_story(s.hide_completed_epic_stories(), x, y) {
             s.select_story(&key, tx);
             tx.focus(FOCUS, false);
         } else {
@@ -876,6 +1078,7 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "/" => State::find_epic,
             "[" | "]" => {
                 if let Some(key) = s.epic.next_epic(text == "]") {
+                    s.epic.unpin();
                     s.choose_epic(&key, tx);
                 } else {
                     tx.live_only();
@@ -1194,7 +1397,7 @@ pub(super) fn panels_menu(s: &State, touch: bool) -> Option<El> {
 }
 
 fn completed_action(s: &State) -> &'static str {
-    if s.command.epic_hide_done() {
+    if s.hide_completed_epic_stories() {
         "Show completed"
     } else {
         "Hide completed"
@@ -1205,7 +1408,7 @@ fn completed_action(s: &State) -> &'static str {
 /// On touch devices the controls replace the keyboard hints below the graph.
 fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
     let size = target_size(touch, 25.0);
-    let hidden = s.command.epic_hide_done();
+    let hidden = s.hide_completed_epic_stories();
     let completed = completed_action(s);
     let width = s.epic.graph_width;
     let locate = width >= if beside_progress { 540.0 } else { 272.0 };
@@ -1298,13 +1501,28 @@ fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: boo
                         .grow(1.0),
                 )
                 .children(model.flock.as_ref().and_then(|run| {
-                    let host=s.epic.worker.as_ref()?.server().to_owned();
-                    if !s.hq_worker.as_ref()?.supports_flock(&host){return None;}
-                    let run=run.clone();
-                    Some(controls::icon_button("epic-flock","Open in Trails",ActionIcon::Layers,touch,move |s,tx|{
-                        crate::trails_ui::open(s,tx,&host,Some(&run));
-                    }).help("Open this run in Trails"))
+                    let host = s.epic.worker.as_ref()?.server().to_owned();
+                    if !s.hq_worker.as_ref()?.supports_flock(&host) {
+                        return None;
+                    }
+                    let run = run.clone();
+                    Some(
+                        controls::icon_button(
+                            "epic-flock",
+                            "Open in Trails",
+                            ActionIcon::Layers,
+                            touch,
+                            move |s, tx| {
+                                s.open_epic_execution(&host, &run, tx);
+                            },
+                        )
+                        .help("Open this run in Trails"),
+                    )
                 }))
+                .children(
+                    (model.new_stories > 0)
+                        .then(|| label(format!("{} outside scope", model.new_stories))),
+                )
                 .children(graph_feedback(s, model, compact))
                 .children(graph_driver(s, model, compact, touch)),
         )
@@ -1352,7 +1570,7 @@ impl GraphLayout {
 fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El {
     let short = layout != GraphLayout::Full;
     let model = s.epic.model();
-    let hide_done = s.command.epic_hide_done();
+    let hide_done = s.hide_completed_epic_stories();
     let large = model.is_some_and(|model| model.stories.len() > graph::VIRTUALIZE_ABOVE);
     let mut pane = col()
         .key("epic-graph-pane")
@@ -1391,6 +1609,10 @@ fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El 
             }
         })
         .scroll_xy()
+        .on_scroll_offset({
+            let offset = s.epic.graph_offset.clone();
+            move |position| offset.set(position.offset)
+        })
         .scroll_margin(16.0)
         .scroll_edge_fade(if short { 5.0 } else { 13.0 });
     if let Some(model) = model {

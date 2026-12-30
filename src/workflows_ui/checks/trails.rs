@@ -253,10 +253,76 @@ pub(super) fn verify(
     Ok(())
 }
 
+fn reveal_tap(rt: &mut rune::Runtime<State>, pane: &str, key: &str) -> anyhow::Result<()> {
+    rt.update(|_, tx| tx.scroll_center_in_instant(pane, key.to_owned()));
+    for _ in 0..12 {
+        step(rt);
+    }
+    tap(rt, key)
+}
+
 fn child_story(rt: &mut rune::Runtime<State>, dir: &Path, id: &str) -> anyhow::Result<()> {
     rt.update(|_, tx| tx.scroll_into_view_in("trail-inspector", "trail-child"));
     for _ in 0..16 {
         step(rt);
+    }
+    let slot = crate::trails_ui::resume(&rt.state)["location"]["node"]
+        .as_str()
+        .context("Missing invocation")?
+        .to_owned();
+    if rt
+        .state
+        .trails
+        .trace
+        .as_ref()
+        .is_some_and(|trace| trace.run.junction)
+    {
+        let expand = format!("trail-preview-{slot}");
+        tap(rt, &expand)?;
+        wait(rt, |s| {
+            s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.nodes.iter().any(|n| !n.preview.is_empty()))
+        })?;
+        rt.update(|_, tx| tx.scroll_to_instant("trail-graph", 0., 0.));
+        for _ in 0..8 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join("junction-expanded.png"))?;
+        let preview_key = rt
+            .state
+            .trails
+            .trace
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.key == slot)
+            .unwrap()
+            .preview[0]
+            .0
+            .clone();
+        tap(rt, "trail-preview-step-0")?;
+        wait(rt, |s| {
+            s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.parent == id && t.nodes.iter().any(|n| n.key == preview_key))
+        })?;
+        ensure!(crate::trails_ui::resume(&rt.state)["location"]["node"] == preview_key);
+        tap(rt, "trail-up")?;
+        wait(rt, |s| {
+            s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.id == id && t.nodes.iter().any(|n| !n.preview.is_empty()))
+        })?;
+        rt.update(|_, tx| tx.scroll_center_in_instant("trail-graph", expand.clone()));
+        for _ in 0..8 {
+            step(rt);
+        }
+        tap(rt, &expand)?;
     }
     tap(rt, "trail-filters")?;
     tap(rt, "trail-child")?;
@@ -268,6 +334,95 @@ fn child_story(rt: &mut rune::Runtime<State>, dir: &Path, id: &str) -> anyhow::R
         step(rt);
     }
     screenshot(rt, &dir.join("trails-child.png"))?;
+    let feature = rt.state.trails.trace.as_ref().unwrap().run.id.clone();
+    ensure!(rt.state.trails.trace.as_ref().unwrap().run.epic_source == id);
+    reveal_tap(rt, "trail-inspector", "trail-checkpoints")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.nodes.iter().any(|n| n.kind == "checkpoint"))
+    })?;
+    screenshot(rt, &dir.join("junction-history.png"))?;
+    let child = rt
+        .state
+        .trails
+        .trace
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| !n.child.is_empty())
+        .context("No assessment checkpoint")?
+        .clone();
+    reveal_tap(rt, "trail-graph", &format!("trail-node-{}", child.key))?;
+    reveal_tap(rt, "trail-inspector", "trail-child")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == child.child)
+    })?;
+    let run = &rt.state.trails.trace.as_ref().unwrap().run;
+    ensure!(run.owner_controlled && run.parent == feature && run.epic_source == id);
+    screenshot(rt, &dir.join("junction-assessment.png"))?;
+    reveal_tap(rt, "trail-inspector", "trail-epic")?;
+    crate::proof::expect_element(rt, "epic-open-trail-0")?;
+    screenshot(rt, &dir.join("junction-epic.png"))?;
+    reveal_tap(rt, "epic-story-scroll", "epic-open-trail-0")?;
+    wait(rt, |s| {
+        s.trails.open && s.trails.trace.as_ref().is_some_and(|t| t.run.id == feature)
+    })?;
+    // Change the mutable Epic selection while the original return frame is parked.
+    rt.update(|s, tx| s.show_epic_source("DEMO-10", id, Some("DEMO-13".into()), tx));
+    wait(rt, |s| s.epic.open && s.epic.matches_visit(id, "DEMO-13"))?;
+    rt.update(|s, tx| s.hide_epic(tx));
+    wait(rt, |s| s.trails.open)?;
+    rt.set_viewport((390., 780.), 1.);
+    for _ in 0..12 {
+        step(rt);
+    }
+    let worker = rt.state.hq_worker.clone().context("Missing host")?;
+    // The other reader can return identical keys and controller IDs. Even
+    // after its index refresh, the original frame must stay unavailable.
+    let other =
+        collie::hq::Worker::combine(vec![("mac".into(), worker.clone())], "mac")?.epic(|| {})?;
+    rt.update(move |s, _| s.epic.replace_reader(Some(other)));
+    android_back(rt);
+    wait(rt, |s| s.epic.open && !s.epic.entries().is_empty())?;
+    ensure!(rt.find("epic-open-trail-0").is_none() && !rt.state.epic.matches_visit(id, "DEMO-11"));
+    screenshot(rt, &dir.join("junction-offline.png"))?;
+    let primary = worker.epic(|| {})?;
+    rt.update(move |s, _| s.epic.replace_reader(Some(primary)));
+    wait(rt, |s| s.epic.open && s.epic.matches_visit(id, "DEMO-11"))?;
+    for _ in 0..18 {
+        step(rt);
+    }
+    visible_controls(rt, &["epic-story/DEMO-11"])?;
+    screenshot(rt, &dir.join("junction-back-phone.png"))?;
+    rt.set_viewport((1100., 780.), 1.);
+    for _ in 0..12 {
+        step(rt);
+    }
+    rt.update(|s, tx| s.hide_epic(tx));
+    wait(rt, |s| {
+        s.trails.open
+            && s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.id == child.child)
+    })?;
+    tap(rt, "trail-up")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.nodes.iter().any(|n| n.key == child.key))
+    })?;
+    tap(rt, "trail-up")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.run.id == feature)
+    })?;
     tap(rt, "trail-up")?;
     ensure!(
         crate::trails_ui::resume(&rt.state)["location"]["address"]["id"] == id,
@@ -433,5 +588,91 @@ fn browse_stages(rt: &mut rune::Runtime<State>, dir: &Path, width: u32) -> anyho
             "Stage browsing changed following"
         );
     }
+    Ok(())
+}
+
+pub(super) fn large(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result<()> {
+    let id = "epic-large";
+    rt.set_viewport((1480., 920.), 1.);
+    rt.update(|s, tx| crate::trails_ui::open(s, tx, "", Some(id)));
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.run.id == id)
+    })?;
+    let trace = rt.state.trails.trace.as_ref().unwrap();
+    ensure!(
+        trace.run.completed_children == 24 && trace.run.waiting_children == ["feature-scale-27"]
+    );
+    ensure!(trace.nodes.iter().filter(|n| !n.child.is_empty()).count() == 5);
+    for width in [1480, 1100, 949, 740, 390, 256] {
+        rt.set_viewport((width as f32, 820.), 1.);
+        for _ in 0..16 {
+            step(rt);
+        }
+        if width < 740 {
+            tap(rt, "trail-execution")?;
+        }
+        visible_controls(rt, &["trail-completed-children"])?;
+        screenshot(rt, &dir.join(format!("junction-large-{width}.png")))?;
+    }
+    rt.set_viewport((1480., 920.), 1.);
+    for _ in 0..12 {
+        step(rt);
+    }
+    tap(rt, "trail-completed-children")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.nodes.len() >= 29)
+    })?;
+    tap(rt, "trail-completed-children")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.nodes.len() < 10)
+    })?;
+    reveal_tap(rt, "trail-inspector", "trail-waiting-child-0")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == "feature-scale-27")
+    })?;
+    visible_controls(rt, &["trail-actions"])?;
+    tap(rt, "trail-up")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.run.id == id)
+    })?;
+    reveal_tap(rt, "trail-inspector", "trail-checkpoints")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.nodes.len() == 64)
+    })?;
+    tap(rt, "trail-older")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.nodes.len() == 16)
+    })?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.focus("trail-graph", true));
+    step(rt);
+    rt.key(rune::Key::Text("y".into()).into());
+    step(rt);
+    let url = clipboard
+        .text()
+        .context("Missing checkpoint link")?
+        .to_string();
+    ensure!(
+        url.ends_with("/step/history-checkpoint-15-state"),
+        "Wrong link {url}"
+    );
+    tap(rt, "show-finder")?;
+    rt.paste(&url);
+    for _ in 0..8 {
+        step(rt);
+    }
+    rt.key(rune::Key::Enter.into());
+    wait(rt, |s| {
+        crate::trails_ui::resume(s)["location"]["node"] == "history-checkpoint-15-state"
+            && s.trails.trace.as_ref().is_some_and(|t| {
+                t.nodes
+                    .last()
+                    .is_some_and(|n| n.key == "history-checkpoint-15-state")
+            })
+    })?;
     Ok(())
 }

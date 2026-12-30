@@ -28,3 +28,13 @@ push or delete work from an unattended run.
 Keep the proposed `run` ID with the proposal ID. After approval, use
 that exact run ID for inspection. Until the host has admitted the run,
 the ID is reserved and does not indicate that work started.
+
+Open the recorded Epic execution for historical evidence. Multiple runs
+can share a tracker key. A matching key alone cannot identify an attempt.
+Keep dependency and scope questions in Epic. Inspect execution checkpoints
+and child results in Trails. Newly discovered stories stay outside scope.
+
+If an assessment ended with an uncertain outcome, keep its Feature and
+worktree. Leave the decision to request a fresh Feature review to the
+user in Collie. After that review finishes, resume the same Epic to
+reconcile the new evidence. Reopening the story would rebuild it.

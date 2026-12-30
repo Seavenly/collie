@@ -5,6 +5,8 @@ use super::*;
 
 pub(super) fn reset(run: &mut Run) {
     for key in [
+        "assessment",
+        "reviewUncertain",
         "review",
         "final",
         "coverage",
@@ -183,6 +185,9 @@ fn accepted(run: &mut Run, stage: &str, result: Result<V>) -> V {
             item
         }
         Err(e) => {
+            if e.is::<flock::UncertainAssessment>() {
+                run["reviewUncertain"] = json!(true);
+            }
             run.status(stage, "failed");
             run["failureKind"] = json!("review");
             run["reviewErrors"][stage] = json!(format!("{e:#}"));
@@ -211,16 +216,30 @@ fn inspect(run: &mut Run, phase: &str, final_round: bool) -> Result<()> {
     let wt = run.tree();
     let changes = diff(run)?;
     let prompt = critic_prompt(&changes, final_round);
+    let stage = if final_round {
+        nested::Assessment::Final
+    } else {
+        nested::Assessment::Implementation
+    };
+    stage.admit(run)?;
     let critique = if final_round {
-        let result = build::ask(run, "auditor", &prompt, wt, false).and_then(validate_findings);
+        let result = if run["composition"] == 1 {
+            increment(&mut run["runStats"]["agents"]);
+            nested::invoke(run, "auditor", &prompt, &wt)
+        } else {
+            build::ask(run, "auditor", &prompt, wt, false)
+        }
+        .and_then(validate_findings);
         accepted(run, "final-review", result)
     } else {
-        run.checkpoint("Acceptance and design review")?;
+        if run["composition"] != 1 {
+            run.checkpoint("Acceptance and design review")?;
+        }
         let acceptance = coverage_prompt(run, &changes);
         let (covered, critiqued) = thread::scope(|scope| {
             let r = &*run;
-            let covered = scope.spawn(|| build::invoke(r, "reviewer", &acceptance, &wt, false));
-            let critiqued = build::invoke(r, "critic", &prompt, &wt, false);
+            let covered = scope.spawn(|| nested::invoke(r, "reviewer", &acceptance, &wt));
+            let critiqued = nested::invoke(r, "critic", &prompt, &wt);
             (
                 covered
                     .join()
@@ -249,8 +268,19 @@ fn inspect(run: &mut Run, phase: &str, final_round: bool) -> Result<()> {
     for d in array(&critique["decisions"]) {
         push(&mut run["decisionLog"], d.clone())
     }
+    if run["composition"] == 1 {
+        run["assessment"]["state"] = json!(if critique.is_null()
+            || (!final_round && run["coverage"].is_null())
+        {
+            "failed"
+        } else {
+            "complete"
+        });
+    }
     run[phase] = json!({"head":run["head"],"findings":items,"report":critique});
-    run.save()
+    run.save()?;
+    run["assessment"] = V::Null;
+    Ok(())
 }
 fn triage(run: &mut Run, phase: &str) -> Result<()> {
     let stage = format!("triage-{phase}");

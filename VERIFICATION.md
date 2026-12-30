@@ -883,6 +883,16 @@ first publication, wrong-host rejection, agent lookup and decisions.
 
 ## Trails and built-in workflows
 
+Run the Junction server regressions with the workspace suite. In the
+disposable Flock UI journey inspect `junction-history.png` and
+`trails-child.png`. Open a child preview and focus a recorded step. Back
+must restore its parent and selection. Check the same journey on narrow
+layouts. Verify that completed siblings can be expanded and that a waiting
+child remains reachable. Follow the Epic link from a nested assessment,
+open the exact Feature attempt and return. Verify that a standalone
+script has no Epic shortcut. Test a stale link with a later controller
+for the same ticket and a secondary host with the same key.
+
 The proposal fixture exercises Rex block-only session lookup for both
 feature and epic previews and checks that approval stays in Collie.
 
@@ -940,6 +950,10 @@ collie-build-safe python3 scripts/test-flock-feature.py "$server" --handoff-only
 # Check Chat receipt expiry, replay, stale pairs, baseline retry and unchanged plan approvals.
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --chat-resume-only
 collie-build-safe python3 scripts/test-flock-epic.py "$server"
+# Crash with one saved assessment sibling and one unresolved dispatch.
+collie-build-safe python3 scripts/test-flock-feature.py "$server" --assessment-restart
+# Verify a 36-story projection, folding, checkpoint links and off-page ownership.
+collie-build-safe python3 scripts/test-junction.py "$server" "$client" artifacts/flock
 collie-build-safe python3 scripts/test-flock-ui.py "$server" "$client" artifacts/flock
 collie-build-safe python3 scripts/test-workflows.py "$server" "$cases" "$client"
 collie-build-safe python3 scripts/test-chat.py "$client" "$server" artifacts/workflows/chat
