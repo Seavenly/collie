@@ -1210,16 +1210,15 @@ for the task you see in Chat or Terminal. Alerts for other tasks stay on
 your phone. Visiting a task leaves Activity entries and pending decisions
 unchanged.
 
-- **Model and effort** is in the Chat menu for a registered task. When
-  the task is idle, open it there or send `/model` by itself. Choose a model
-  and effort in the same dialog, then select **Apply** for this session.
-  The dropdown lists the models and versions offered by the running
-  provider’s session picker. When Claude reports the model behind Default,
-  Collie shows its name alongside it. Use the segments below to set effort.
-  Opening the menu keeps your draft and attachments.
-  Collie reads the running provider’s picker through Rex. If the prompt is
-  occupied or the provider does not show a supported session-only picker,
-  use **Show terminal** to inspect it.
+- **Model and effort** is in the Chat menu for a registered task. Open it
+  there or send `/model` by itself. The dropdown lists the models the
+  provider reports to Collie Server, with **Default** first to follow the
+  provider’s own settings. The dialog names the model the conversation last
+  reported. Use the segments below to set effort. Select **Apply** when the
+  task is idle and no message is on its way. Collie restarts the conversation
+  with that model and effort, and keeps the choice for later restarts and
+  restores of this task. Your draft moves to the restarted conversation.
+  Collie never types into or reads the provider’s own picker in the terminal.
 - **Command suggestions** open when you start a draft with `/` in Chat or
   the terminal composer for a tracked task. In Codex, type `$` at the start
   of any word to mention a skill. Keep typing to filter, then tap a suggestion
@@ -1313,19 +1312,25 @@ view is active. A reply can appear after it finishes streaming in Terminal.
 Hooks supply activity and requests. Rex delivers your input. Opening Chat
 does not launch a second agent or call a model.
 
-On the first request for suggestions, Collie Server can start a short-lived
-provider process in the verified task directory. It requests Claude Code's
-command list or Codex's skills without sending a prompt. Results are cached
-briefly and filtered on the device. Common built-ins supplement discovery.
+On the first request for suggestions or models, Collie Server can start a
+short-lived provider process in the verified task directory. It requests
+Claude Code's commands and models, or Codex's skills and models, without
+sending a prompt. Results are cached briefly and filtered on the device. Common built-ins supplement discovery.
 Commands that depend on the live session, including MCP commands, may be missing.
 
 Claude discovery disables hooks for that invocation, isolates MCP servers
 and skips session persistence. Managed hooks can override this setting.
 The server uses local file names instead when it detects managed Claude
-settings. For hosts where policy may be delivered remotely, set
+settings, unless each managed settings file holds only `env`, `permissions`
+and hooks for tool events (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`
+and `PermissionRequest`). The probe uses no tools, so those hooks never run.
+Managed MCP servers or a managed preferences profile always disable the probe.
+For hosts where policy may be delivered remotely, set
 `COLLIE_HQ_COMPLETION_PROBES=0` in the server environment to prevent either
-provider from being started for suggestions. This fallback lists conventional
-project and user commands and skills and may differ from the CLI menu.
+provider from being started for suggestions or models. This fallback lists
+conventional project and user commands and skills and may differ from the CLI
+menu. Without the probe, **Model and effort** says that the provider didn’t
+list its models.
 
 Conversation text, tool output and images can contain private information.
 The server accepts a tracked agent ID and checks the provider session and

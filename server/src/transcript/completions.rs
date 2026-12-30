@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use collie_protocol::chat::{Completion, completion_name};
+use collie_protocol::chat::{Completion, ModelOption, completion_name};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -29,6 +29,14 @@ struct Catalog {
     codex: bool,
     expires: Instant,
     items: Vec<Completion>,
+    /// None when the provider couldn't be asked. Never guessed from files.
+    models: Option<Vec<ModelOption>>,
+}
+
+/// One provider startup answers both the command and the model catalog.
+pub(super) struct Probe {
+    pub items: Vec<Completion>,
+    pub models: Option<Vec<ModelOption>>,
 }
 
 // Serialize cold starts and coalesce simultaneous phone and desktop requests.
@@ -42,6 +50,11 @@ pub(crate) async fn get(
     if !snapshot::authorized(headers, &service.authorization) {
         return Err(StatusCode::NOT_FOUND);
     }
+    Ok(Json(probe(service, agent).await?.items).into_response())
+}
+
+/// Callers must authorize the request first.
+pub(super) async fn probe(service: &Service, agent: &str) -> Result<Probe, StatusCode> {
     static READS: Semaphore = Semaphore::const_new(4);
     let _permit = READS
         .try_acquire()
@@ -59,7 +72,10 @@ pub(crate) async fn get(
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     cache.retain(|c| c.expires > Instant::now());
     if let Some(c) = cache.iter().find(|c| c.codex == codex && c.cwd == cwd) {
-        return Ok(Json(&c.items).into_response());
+        return Ok(Probe {
+            items: c.items.clone(),
+            models: c.models.clone(),
+        });
     }
     let dir = Path::new(&cwd);
     let active = host::setting("COLLIE_HQ_COMPLETION_PROBES").as_deref() != Some("0")
@@ -70,16 +86,16 @@ pub(crate) async fn get(
         None
     };
     let ttl = if result.is_some() { 60 } else { 15 };
-    let items = match result {
-        Some(items) => items,
+    let (items, models) = match result {
+        Some(found) => found,
         None => {
             let path = dir.to_owned();
-            tokio::task::spawn_blocking(move || passive(codex, &path))
+            let items = tokio::task::spawn_blocking(move || passive(codex, &path))
                 .await
-                .unwrap_or_default()
+                .unwrap_or_default();
+            (items, None)
         }
     };
-    let response = Json(&items).into_response();
     if cache.len() >= 16 {
         cache.pop_front();
     }
@@ -87,9 +103,13 @@ pub(crate) async fn get(
         codex,
         cwd,
         expires: Instant::now() + Duration::from_secs(ttl),
-        items,
+        items: items.clone(),
+        models: models.clone(),
     });
-    Ok(response)
+    Ok(Probe {
+        items,
+        models,
+    })
 }
 
 fn config(codex: bool) -> Option<PathBuf> {
@@ -102,26 +122,30 @@ fn config(codex: bool) -> Option<PathBuf> {
 }
 
 // Per-run settings cannot override managed hooks. Err on the side of
-// passive discovery when policy files exist or cannot be inspected.
+// passive discovery when policy files exist or cannot be inspected, unless
+// every policy file only adds hooks a startup without a prompt never runs.
 fn managed() -> bool {
     let Some(root) = config(false) else {
         return true;
     };
     let present = |p: PathBuf| p.try_exists().unwrap_or(true);
-    present(root.join("remote-settings.json"))
+    let unsafe_policy = |p: PathBuf| present(p.clone()) && !inert(&p);
+    unsafe_policy(root.join("remote-settings.json"))
         || [
             "/etc/claude-code",
             "/Library/Application Support/ClaudeCode",
         ]
         .iter()
         .any(|dir| {
-            [
-                "managed-settings.json",
-                "managed-settings.d",
-                "managed-mcp.json",
-            ]
-            .iter()
-            .any(|name| present(Path::new(dir).join(name)))
+            let dir = Path::new(dir);
+            unsafe_policy(dir.join("managed-settings.json"))
+                || present(dir.join("managed-mcp.json"))
+                || (present(dir.join("managed-settings.d"))
+                    && std::fs::read_dir(dir.join("managed-settings.d")).map_or(true, |entries| {
+                        entries
+                            .take(64)
+                            .any(|e| e.map_or(true, |e| !inert(&e.path())))
+                    }))
         })
         || present("/Library/Managed Preferences/com.anthropic.claudecode.plist".into())
         || host::setting("USER").is_some_and(|user| {
@@ -133,14 +157,58 @@ fn managed() -> bool {
         })
 }
 
-async fn discover(codex: bool, cwd: &Path) -> Result<Vec<Completion>> {
+// An initialize-only probe sends no prompt and calls no tools. Accept a
+// policy file only when it is plain JSON whose hooks all wait for a tool.
+fn inert(path: &Path) -> bool {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let Ok(file) = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    let mut text = String::new();
+    if !file.metadata().is_ok_and(|m| m.is_file())
+        || file.take(256 * 1024).read_to_string(&mut text).is_err()
+    {
+        return false;
+    }
+    serde_json::from_str::<Value>(&text).is_ok_and(|v| policy_inert(&v))
+}
+
+fn policy_inert(policy: &Value) -> bool {
+    const KEYS: [&str; 5] = ["$schema", "env", "hooks", "parentSettingsBehavior", "permissions"];
+    const TOOL_EVENTS: [&str; 4] = [
+        "PermissionRequest",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PreToolUse",
+    ];
+    let Some(policy) = policy.as_object() else {
+        return false;
+    };
+    policy.keys().all(|k| KEYS.contains(&k.as_str()))
+        && policy.get("hooks").is_none_or(|hooks| {
+            hooks
+                .as_object()
+                .is_some_and(|h| h.keys().all(|e| TOOL_EVENTS.contains(&e.as_str())))
+        })
+}
+
+async fn discover(codex: bool, cwd: &Path) -> Result<(Vec<Completion>, Option<Vec<ModelOption>>)> {
     let mut cmd = Command::new(
         host::executable(if codex { "codex" } else { "claude" }).context("Missing provider")?,
     );
     cmd.current_dir(cwd);
     let response = if codex {
         cmd.arg("app-server");
-        tokio::time::timeout(Duration::from_secs(5), skills(cmd, cwd)).await??
+        let (skills, models) =
+            tokio::time::timeout(Duration::from_secs(5), skills(cmd, cwd)).await??;
+        return Ok((
+            parse(&skills, true, cwd)?,
+            models.and_then(|m| super::models::codex(&m)),
+        ));
     } else {
         cmd.args([
             "-p",
@@ -170,12 +238,16 @@ async fn discover(codex: bool, cwd: &Path) -> Result<Vec<Completion>> {
             .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == "catalog")
             .context("No initialization response")?
     };
-    parse(&response, codex, cwd)
+    Ok((
+        parse(&response, codex, cwd)?,
+        super::models::claude(&response["response"]["response"]["models"]),
+    ))
 }
 
 // Codex cancels pending requests on stdin EOF. Hold the pipe open until
-// skills/list replies and stop the isolated process group on every exit.
-async fn skills(mut cmd: Command, cwd: &Path) -> Result<Value> {
+// skills/list and model/list reply and stop the isolated process group on
+// every exit. Older Codex versions without model/list still list skills.
+async fn skills(mut cmd: Command, cwd: &Path) -> Result<(Value, Option<Vec<Value>>)> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -189,15 +261,40 @@ async fn skills(mut cmd: Command, cwd: &Path) -> Result<Value> {
     let init = json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"collie","version":env!("CARGO_PKG_VERSION")}}});
     input.write_all(format!("{init}\n").as_bytes()).await?;
     let list = json!({"method":"skills/list","id":2,"params":{"cwds":[cwd]}});
+    let models = |id: u64, cursor: &Value| {
+        let params = if cursor.is_string() { json!({"cursor": cursor}) } else { json!({}) };
+        format!("{}\n", json!({"method":"model/list","id":id,"params":params}))
+    };
+    let mut skills = None;
+    let mut pages = Some(Vec::new());
+    let mut waiting = 3;
     while let Some(line) = lines.next_line().await? {
         let v: Value = serde_json::from_str(&line)?;
         if v["id"] == 1 {
             ensure!(v["result"].is_object(), "Initialization failed");
+            let first = models(waiting, &Value::Null);
             input
-                .write_all(format!("{{\"method\":\"initialized\"}}\n{list}\n").as_bytes())
+                .write_all(format!("{{\"method\":\"initialized\"}}\n{list}\n{first}").as_bytes())
                 .await?;
         } else if v["id"] == 2 {
-            return Ok(v);
+            skills = Some(v);
+        } else if v["id"] == waiting {
+            let next = &v["result"]["nextCursor"];
+            match (&mut pages, v["result"]["data"].as_array()) {
+                (Some(found), Some(data)) => found.extend(data.iter().cloned()),
+                _ => pages = None,
+            }
+            waiting += 1;
+            if pages.is_some() && next.is_string() && waiting < 8 {
+                input.write_all(models(waiting, next).as_bytes()).await?;
+                continue;
+            }
+            waiting = 0;
+        }
+        if waiting == 0
+            && let Some(skills) = skills.take()
+        {
+            return Ok((skills, pages.filter(|p| !p.is_empty())));
         }
     }
     anyhow::bail!("Missing skills reply")
@@ -316,6 +413,19 @@ fn passive(codex: bool, cwd: &Path) -> Vec<Completion> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_policies_whose_hooks_wait_for_tools_allow_a_startup_probe() {
+        let tool = json!({"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"x"}]}]},
+            "parentSettingsBehavior":"merge"});
+        assert!(policy_inert(&tool));
+        assert!(policy_inert(&json!({"env":{"A":"1"}})));
+        assert!(!policy_inert(&json!({"hooks":{"SessionStart":[]}})));
+        assert!(!policy_inert(&json!({"hooks":{"SessionEnd":[]}})));
+        assert!(!policy_inert(&json!({"enabledPlugins":{}})));
+        assert!(!policy_inert(&json!({"hooks":[]})));
+        assert!(!policy_inert(&json!([])));
+    }
 
     #[test]
     fn provider_catalogs_filter_internal_disabled_and_unsafe_entries() {

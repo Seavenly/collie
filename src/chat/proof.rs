@@ -1958,7 +1958,7 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(icon.0 < title.0 && (icon.1 - title.1).abs() < 3.);
     screenshot(rt, &dir.join("live.png"))?;
     tap(rt, "compact-terminal-input")?;
-    let target = rt.state.snapshot.selected.clone().context("Completion target")?;
+    let mut target = rt.state.snapshot.selected.clone().context("Completion target")?;
     let prefix = if provider == "codex" { "Use $fixture" } else { "/fixture" };
     rt.ime(rune::Ime::Commit(prefix.into()));
     wait(rt, |s| crate::terminal::composer::completion::fixture_ready(s))
@@ -1988,11 +1988,29 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         screenshot(rt, &dir.join("model-menu.png"))?;
         tap(rt, "chat-model")?;
     }
-    model::proof(rt, dir, provider)?;
+    let unavailable = std::env::var_os("COLLIE_CHAT_MODELS_UNAVAILABLE").is_some();
+    model::proof(rt, dir, unavailable)?;
+    if !unavailable {
+        // Apply restarted the conversation in a new terminal. The draft follows.
+        let moved = rt.state.snapshot.selected.clone().context("Restarted terminal")?;
+        ensure!(moved != target, "Apply should restart the conversation");
+        ensure!(
+            rt.state.compact_drafts.get(&target).is_none_or(|d| d.text.is_empty()),
+            "The draft stayed with the closed terminal"
+        );
+        target = moved;
+    }
     ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
     let expected = if provider == "codex" { "" } else { "Keep this draft" };
-    ensure!(rt.state.compact_drafts[&target].text == expected);
-    rt.update(|s, _| s.compact_drafts.get_mut(&target).unwrap().clear());
+    ensure!(
+        rt.state.compact_drafts.get(&target).map_or("", |d| d.text.as_str()) == expected,
+        "The draft should follow the restarted conversation"
+    );
+    rt.update(|s, _| {
+        if let Some(draft) = s.compact_drafts.get_mut(&target) {
+            draft.clear()
+        }
+    });
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("/collie-workflows".into()));
     for _ in 0..3 { step(rt); }

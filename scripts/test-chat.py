@@ -18,13 +18,35 @@ from urllib.request import Request, urlopen
 
 
 def claude_managed():
-    """Mirror collie-server's managed Claude Code policy check for this host."""
-    names = ("managed-settings.json", "managed-settings.d", "managed-mcp.json")
-    folders = ("/etc/claude-code", "/Library/Application Support/ClaudeCode")
+    """Mirror collie-server's managed Claude Code policy check for this host.
+
+    A policy only allows the startup probe when it is plain JSON whose hooks
+    all wait for a tool call, which an initialize-only probe never makes."""
+    keys = {"$schema", "env", "hooks", "parentSettingsBehavior", "permissions"}
+    tool_events = {"PermissionRequest", "PostToolUse", "PostToolUseFailure", "PreToolUse"}
+
+    def inert(path):
+        try:
+            policy = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False
+        hooks = policy.get("hooks", {}) if isinstance(policy, dict) else None
+        return (isinstance(policy, dict) and set(policy) <= keys and isinstance(hooks, dict)
+                and set(hooks) <= tool_events)
+
+    def blocks(path):
+        return path.exists() and not inert(path)
+
+    folders = [Path("/etc/claude-code"), Path("/Library/Application Support/ClaudeCode")]
     plists = [Path("/Library/Managed Preferences/com.anthropic.claudecode.plist")]
     if user := os.environ.get("USER"):
         plists.append(Path("/Library/Managed Preferences") / user / "com.anthropic.claudecode.plist")
-    return any(Path(f, n).exists() for f in folders for n in names) or any(p.exists() for p in plists)
+    for folder in folders:
+        drop_ins = folder / "managed-settings.d"
+        if (blocks(folder / "managed-settings.json") or (folder / "managed-mcp.json").exists()
+                or (drop_ins.exists() and any(not inert(p) for p in drop_ins.iterdir()))):
+            return True
+    return any(p.exists() for p in plists)
 
 
 def run(app, server, captures, provider, root, stack):
@@ -37,10 +59,34 @@ def run(app, server, captures, provider, root, stack):
     # A second provider invocation may only enumerate the catalog. It must
     # never receive a draft, launch tools or start a model turn.
     probe = tools / provider
-    probe.write_text("""#!/usr/bin/python3
-import json, sys
+    probe.write_text(f"#!{sys.executable}\n" + """
+import json, os, shlex, subprocess, sys, tomllib
 from pathlib import Path
 root = Path.cwd()
+if sys.argv[1:] == ["agents", "--json"]:
+    # Before a restart, Collie asks Claude for background work in this folder.
+    print("[]")
+    raise SystemExit(0)
+if sys.argv[1] in ("--resume", "resume"):
+    # Apply in the model picker restarts the conversation with its choice.
+    # Report the resume as the real provider does, then keep serving Chat.
+    # Rex starts the terminal with the account's home, not the fixture's.
+    (root / "resumed.json").write_text(json.dumps(sys.argv[1:]))
+    if sys.argv[1] == "--resume":
+        hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]
+    else:
+        hooks = {}
+        for i, option in enumerate(sys.argv):
+            if option == "-c" and sys.argv[i + 1].startswith("hooks."):
+                hooks.update(tomllib.loads(sys.argv[i + 1])["hooks"])
+    payload = {"hook_event_name": "SessionStart", "source": "resume",
+               "session_id": sys.argv[2], "cwd": str(root)}
+    for group in hooks["SessionStart"]:
+        for hook in group["hooks"]:
+            subprocess.run(shlex.split(hook["command"]), input=json.dumps(payload), text=True,
+                           check=True, stdout=subprocess.DEVNULL)
+    fake = json.loads((root / "provider-args.json").read_text())
+    os.execv(sys.executable, [sys.executable, *fake, "--resumed"])
 assert root == Path.home()
 command = {"name": "fixture-review", "description": "Review the changes", "enabled": True}
 first = json.loads(input())
@@ -52,18 +98,41 @@ if Path(sys.argv[0]).name == "codex":
     assert request["method"] == "skills/list" and request["params"]["cwds"] == [str(root)]
     result = {"cwd": str(root), "skills": [command, dict(command, name="fixture-hidden", enabled=False)]}
     print(json.dumps({"id": request["id"], "result": {"data": [result]}}), flush=True)
+    request = json.loads(input())
+    assert request["method"] == "model/list"
+    efforts = [{"reasoningEffort": e, "description": f"{e.title()} reasoning"} for e in ("low", "medium", "high")]
+    models = [{"model": f"gpt-fixture-{name.lower()}", "displayName": f"GPT Fixture {name}", "hidden": False,
+               "description": f"{name} fixture model", "supportedReasoningEfforts": efforts}
+              for name in ("Terra", "Luna")]
+    models.append(dict(models[0], model="gpt-fixture-hidden", hidden=True))
+    print(json.dumps({"id": request["id"], "result": {"data": models, "nextCursor": None}}), flush=True)
 else:
     assert json.loads(sys.argv[sys.argv.index("--settings")+1])["disableAllHooks"] is True
     assert "--strict-mcp-config" in sys.argv and "--no-session-persistence" in sys.argv
     assert first["request"]["subtype"] == "initialize" and not sys.stdin.read()
+    levels = ["low", "medium", "high", "xhigh", "max"]
+    models = [{"value": "default", "displayName": "Default (recommended)",
+               "description": "Use the default model (currently Opus 5.6)",
+               "supportsEffort": True, "supportedEffortLevels": levels}]
+    models += [{"value": value, "displayName": name, "description": f"{name} 5.6 · fixture",
+                "supportsEffort": True, "supportedEffortLevels": levels}
+               for value, name in (("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))]
     print(json.dumps({"type": "control_response", "response": {"request_id": first["request_id"],
-          "response": {"commands": [command]}}}))
+          "response": {"commands": [command], "models": models}}}))
 """)
     probe.chmod(0o700)
-    if provider == "claude" and claude_managed():
+    # Collie prefers mise shims over PATH, and a Rex terminal starts with the
+    # account's home. Give both the fixture's own shims, so no test ever
+    # launches a real provider.
+    shims = root / "mise" / "shims"
+    shims.mkdir(parents=True)
+    (shims / provider).symlink_to(probe)
+    managed = provider == "claude" and claude_managed()
+    if managed:
         # Collie never runs Claude Code to list commands under a managed
-        # policy, since per-run settings cannot override managed hooks.
-        # Check the passive discovery it uses instead.
+        # policy that could run hooks at startup, since per-run settings
+        # cannot override managed hooks. Check the passive discovery it uses
+        # instead. Without the provider's own answer there is no model list.
         command = root / ".claude" / "commands" / "fixture-review.md"
         command.parent.mkdir(parents=True)
         command.write_text("Review the changes\n")
@@ -80,6 +149,7 @@ else:
         "XDG_CONFIG_HOME": str(root / "config"),
         "XDG_STATE_HOME": str(root / "state"),
         "COLLIE_SOCKET": str(socket),
+        "MISE_DATA_DIR": str(root / "mise"),
     }
 
     def start(*args):
@@ -253,10 +323,12 @@ else:
     fake = root / "provider.py"
     fake.write_text("""from pathlib import Path
 import json,sys,time
-line = input()
-Path(sys.argv[1]).write_text(line)
-with open(sys.argv[2], 'a') as stream:
-    stream.write(sys.argv[3]+'\\n'+sys.argv[4]+'\\n')
+# A restart from the model picker resumes after the first exchange.
+if sys.argv[6:] != ["--resumed"]:
+    line = input()
+    Path(sys.argv[1]).write_text(line)
+    with open(sys.argv[2], 'a') as stream:
+        stream.write(sys.argv[3]+'\\n'+sys.argv[4]+'\\n')
 import os, sqlite3, tty, termios
 def phase(value):
     with sqlite3.connect(Path(sys.argv[1]).parent/"hq/attention.sqlite3") as db:
@@ -267,50 +339,6 @@ codex = sys.argv[5] == "codex"
 prompt = "──────────\\n" + ("› " if codex else "❯ ") + "\\n──────────\\033[2;3H"
 show(prompt)
 phase("idle")
-assert input() == "/model"
-fd = sys.stdin.fileno()
-saved = termios.tcgetattr(fd)
-tty.setcbreak(fd)
-def expect(keys):
-    for byte in keys:
-        assert os.read(fd, 1) == bytes([byte])
-def models(second, level="Low", later=False):
-    marker = "›" if codex else "❯"
-    prefix = [" ", " "]
-    prefix[second] = marker
-    if codex and later:
-        show(f"  Select Model and Effort\\n↑\\n{prefix[0]} 9. GPT-5.6 Terra\\n{prefix[1]}     GPT-5.6 Luna\\n  enter select · esc back")
-    elif codex:
-        show(f"  Select Model and Effort\\n{prefix[0]} 1. GPT-6.1 Terra (current)\\n{prefix[1]} 2. GPT-6.1 Sol\\n↓\\n  enter select · esc back")
-    else:
-        show(f"  Select model\\n  {prefix[0]} 1. Default ✔  Use the default model (currently Opus 5.5)\\n  {prefix[1]} 2. Opus  Opus 5.6 · Complex tasks\\n    3. Opus  Opus 5.5 · Everyday tasks\\n    4. Sonnet  Sonnet 5.5 · Routine tasks\\n    5. Haiku  Haiku 5.5 · Quick tasks\\n  ◐ {level} effort ←/→ to adjust\\n  Enter to set as default · s to use this session only · Esc to cancel")
-models(False)
-if codex:
-    expect(b"\\n")
-    show("  Select Reasoning Level for GPT-6.1 Terra\\n› 1. Medium\\n  2. High\\n  enter default · s session · esc back")
-    expect(b"\\033")
-    models(False)
-    expect(b"\\033[6~")
-    models(False, later=True)
-    expect(b"\\n")
-    show("  Select Reasoning Level for GPT-5.6 Terra\\n› 1. Low\\n  2. High\\n  enter default · s session · esc back")
-    expect(b"\\033")
-    models(False, later=True)
-expect(b"\\033[B")
-models(True, later=codex)
-if codex:
-    expect(b"\\n")
-    show("  Select Reasoning Level for GPT-5.6 Luna\\n  1. Low\\n› 2. Medium (default)\\n  3. High\\n  4. Extra high\\n  enter default · s session · esc back")
-    expect(b"\\033[B")
-    show("  Select Reasoning Level for GPT-5.6 Luna\\n  1. Low\\n  2. Medium (default)\\n› 3. High\\n  4. Extra high\\n  enter default · s session · esc back")
-else:
-    expect(b"\\033[C")
-    models(True, "Medium")
-    expect(b"\\033[C")
-    models(True, "High")
-expect(b"s")
-termios.tcsetattr(fd, termios.TCSANOW, saved)
-show(prompt)
 for suffix in ("retro", "consume"):
     request = input()
     Path(sys.argv[1]+"."+suffix).write_text(request)
@@ -349,6 +377,7 @@ time.sleep(40)
         json.dumps(message("assistant", "Received the follow-up.")),
         provider,
     ]
+    (root / "provider-args.json").write_text(json.dumps(command[1:]))
     block = {
         "flavor": "com.superlogical.terminal.shell",
         "options": {"shell": "none", "command": command},
@@ -411,6 +440,8 @@ time.sleep(40)
         plan=json.loads(subprocess.check_output([server,"workflow","propose","-"],input=json.dumps(request),text=True,env=owner_env))
         assert plan["state"]=="awaiting approval"
         env["COLLIE_CHAT_WORKFLOW_PROOF"]=plan["proposal"]
+    if managed:
+        env["COLLIE_CHAT_MODELS_UNAVAILABLE"] = "1"
     env.update(
         COLLIE_HQ_URL=url,
         COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
@@ -436,6 +467,17 @@ time.sleep(40)
         assert [item["name"] for item in catalog if item["name"].startswith("fixture-")] == ["fixture-review"]
         assert all(set(item) == {"name", "description"} for item in catalog)
     assert (captures / provider / "original.png").read_bytes() == base64.b64decode(image)
+    choices = hq / "model-choices" / f"{task}.json"
+    if managed:
+        assert not choices.exists() and not (root / "resumed.json").exists()
+    else:
+        # The proof picks the second model and the second listed effort.
+        model = "gpt-fixture-terra" if provider == "codex" else "opus"
+        assert json.loads(choices.read_text()) == {"model": model, "effort": "medium"}
+        resumed = json.loads((root / "resumed.json").read_text())
+        flags = (["-m", model, "-c", 'model_reasoning_effort="medium"'] if provider == "codex"
+                 else ["--model", model, "--effort", "medium"])
+        assert resumed[1] == native and any(resumed[i:i + 4] == flags for i in range(len(resumed))), resumed
     if provider == "claude":
         assert (root / "sent.stop").read_bytes() == b"\x1b", "Stop should send only Escape"
     assert (root / "sent.retro").read_text().endswith("`collie-hq retro skill` on this host for /collie-retro decisions")

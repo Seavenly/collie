@@ -133,3 +133,51 @@ pub fn completion_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128 && !name.starts_with("__")
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
 }
+
+/// A model the provider offers this conversation. `id` None is the
+/// provider's own default, launched without a model flag.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelOption {
+    pub id: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub efforts: Vec<Effort>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Effort {
+    pub id: String,
+    pub description: String,
+}
+
+/// What Collie passes when it resumes the conversation. None leaves the
+/// provider's configured value in place.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelCatalog {
+    pub models: Vec<ModelOption>,
+    pub choice: ModelChoice,
+}
+
+/// Model and effort names become launch arguments. Allow only the
+/// characters provider names use, including Claude's `[1m]` suffix.
+pub fn model_value(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 96 && !value.starts_with('-')
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:[]".contains(&b))
+}
+
+/// The label a user sees for an effort id.
+pub fn effort_label(id: &str) -> String {
+    match id {
+        "xhigh" => "xHigh".into(),
+        _ => {
+            let mut chars = id.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
+}

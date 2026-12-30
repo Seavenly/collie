@@ -145,6 +145,7 @@ async fn dispatch(
     }
     if request.method() == Method::POST
         && (launch::resume::route(request.uri().path()).is_some()
+            || launch::resume::model_route(request.uri().path()).is_some()
             || matches!(
                 request.uri().path(),
                 "/v1/today/conversation"
@@ -227,6 +228,15 @@ async fn dispatch(
             .filter(|id| commands::valid(id))
         {
             return transcript::completions::get(&service, request.headers(), agent).await;
+        }
+        if let Some(agent) = request
+            .uri()
+            .path()
+            .strip_prefix("/v1/agents/")
+            .and_then(|s| s.strip_suffix("/models"))
+            .filter(|id| commands::valid(id))
+        {
+            return transcript::models::get(&service, request.headers(), agent).await;
         }
         if let Some(agent) = request
             .uri()

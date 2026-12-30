@@ -192,6 +192,13 @@ pub(crate) async fn handle(
             feed.wake();
             Ok(target)
         })
+    } else if let Some(id) = super::resume::model_route(&route).map(str::to_owned) {
+        let service = service.clone();
+        tokio::spawn(async move {
+            let target = super::model_choice::apply(&service, &id, &data).await?;
+            feed.wake();
+            Ok(target)
+        })
     } else if let Some(id) = resume {
         let service = service.clone();
         tokio::task::spawn_blocking(move || {

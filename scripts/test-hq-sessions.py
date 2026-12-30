@@ -395,6 +395,30 @@ if os.environ.get("COLLIE_FAKE_SETTLING"):
 if provider == "claude" and sys.argv[1:] == ["agents", "--json"]:
     print("[]")
     raise SystemExit(0)
+# Collie's startup probe lists commands and models. It never resumes a turn.
+fixture_levels = ["low", "high"]
+if provider == "claude" and sys.argv[1:2] == ["-p"]:
+    first = json.loads(input())
+    models = [{"value": value, "displayName": value.title(), "supportsEffort": True,
+               "supportedEffortLevels": fixture_levels} for value in ("default", "fixture-model")]
+    print(json.dumps({"type": "control_response", "response": {"request_id": first["request_id"],
+          "response": {"commands": [], "models": models}}}), flush=True)
+    raise SystemExit(0)
+if provider == "codex" and sys.argv[1:] == ["app-server"]:
+    for line in sys.stdin:
+        message = json.loads(line)
+        result = None
+        if message.get("method") == "initialize":
+            result = {}
+        elif message.get("method") == "skills/list":
+            result = {"data": [{"cwd": message["params"]["cwds"][0], "skills": []}]}
+        elif message.get("method") == "model/list":
+            efforts = [{"reasoningEffort": level, "description": level} for level in fixture_levels]
+            result = {"data": [{"model": "fixture-model", "displayName": "Fixture", "hidden": False,
+                                "supportedReasoningEfforts": efforts}], "nextCursor": None}
+        if result is not None:
+            print(json.dumps({"id": message["id"], "result": result}), flush=True)
+    raise SystemExit(0)
 result = pathlib.Path(os.environ["HQ_PROOF_DIR"]) / f"{provider}-{os.getpid()}.json"
 pending = result.with_suffix(".pending")
 pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
@@ -1884,6 +1908,45 @@ Should I start a canary after review?
         assert after["archived_at"] is None and not after["outdated"], after
         assert after["phase"] == "done", f"{provider} lost its unread reply in the restart: {after['phase']}"
         assert (after["session"], after["block"]) == (restarted["session"], restarted["block"])
+        if server:
+            # Chat's model picker: the provider's own catalog, a saved choice,
+            # and a restart that passes it as launch flags. Chat only serves a
+            # transcript whose folder matches the stored one, and this fixture
+            # stored the folder through macOS's /var link.
+            with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
+                [stored] = db.execute("SELECT cwd FROM agent_sessions WHERE id = ?", (agent["id"],)).fetchone()
+            [source] = Path(provider_dir(env, provider)).rglob(f"*{conversation}.jsonl")
+            header, *rest = source.read_text().splitlines(keepends=True)
+            header = json.loads(header)
+            (header.get("payload") or header)["cwd"] = stored
+            source.write_text(json.dumps(header) + "\n" + "".join(rest))
+            catalog = request(f"/v1/agents/{agent['id']}/models")
+            assert [m["id"] for m in catalog["models"]] == [None, "fixture-model"], catalog
+            assert catalog["choice"] == {"model": None, "effort": None}, catalog
+            try:
+                request(f"/v1/agents/{agent['id']}/model", post=True,
+                        payload={"model": "fixture-model", "effort": "max"})
+            except HTTPError as error:
+                assert error.code == 409 and "isn't available" in json.load(error)["message"]
+            else:
+                raise AssertionError(f"{provider} accepted an effort its model doesn't list")
+            before = set(root.glob(f"{provider}-*.json"))
+            chosen = {"model": "fixture-model", "effort": "high"}
+            moved = request(f"/v1/agents/{agent['id']}/model", post=True, payload=chosen)
+            record = json.loads(next(iter(eventually(
+                lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
+            flags = (["--model", "fixture-model", "--effort", "high"] if provider == "claude"
+                     else ["-m", "fixture-model", "-c", 'model_reasoning_effort="high"'])
+            argv = record["argv"]
+            assert argv[1] == conversation and any(
+                argv[i:i + 4] == flags for i in range(len(argv))), argv
+            subprocess.run(native + [f"{provider}-hook"], text=True, stdout=subprocess.DEVNULL, check=True,
+                           input=json.dumps(dict(payload, source="resume")),
+                           env=dict(env, REX_SESSION=moved["session"], REX_BLOCK=moved["block"],
+                                    COLLIE_HQ_LAUNCH=record["launch"]))
+            assert request(f"/v1/agents/{agent['id']}/models")["choice"] == chosen
+            print(f"PASS {provider} lists its own models and restarts with the chosen model and effort")
+            restarted = moved
         snapshot = attention()
         assert {"key": pull, "agent": agent["id"]} in snapshot["review_links"], snapshot["review_links"]
         kept = [question for question in snapshot["questions"] if question["id"] == hold]

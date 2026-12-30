@@ -54,7 +54,7 @@ impl Ticket {
         let evidence = pending.inspect(db, &config, Some(self.background_job.as_deref()))?;
         let cwd = std::env::current_dir()?;
         let (mut command, stamp) =
-            program(&self.state, provider, &pending.thread, &config, evidence)?;
+            program(&self.state, provider, Some(&pending.id), &pending.thread, &config, evidence)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = self.pending(&tx)?;
         ensure!(
@@ -122,6 +122,8 @@ impl Ticket {
 pub(super) fn program(
     root: &Path,
     provider: &str,
+    // None for a conversation Collie doesn't track yet, so it has no choice.
+    agent: Option<&str>,
     thread: &str,
     config: &Path,
     evidence: Evidence,
@@ -163,6 +165,11 @@ pub(super) fn program(
                 })
                 .arg(thread)
                 .args(flags)
+                // Outside the launch stamp, which identifies Collie's hooks.
+                .args(agent.map_or_else(Vec::new, |agent| {
+                    let choice = crate::launch::model_choice::load(root, agent);
+                    crate::launch::model_choice::arguments(provider, &choice)
+                }))
                 .env("COLLIE_HQ_LAUNCH", &stamp);
             crate::workflows::attach(&mut command, provider, root);
             Some(stamp)

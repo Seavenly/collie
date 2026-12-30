@@ -112,7 +112,7 @@ impl Restore {
         if let Evidence::Live(_) = evidence {
             return Err(Refusal::Running);
         }
-        let (mut command, stamp) = ticket::program(root, &provider, &row.thread, &config, evidence)
+        let (mut command, stamp) = ticket::program(root, &provider, Some(id), &row.thread, &config, evidence)
             .map_err(Refusal::Final)?;
         let title = commit(&mut db, &row, address, stamp.as_deref()).map_err(Refusal::Final)?;
         command.env("COLLIE_HQ_TITLE", title);

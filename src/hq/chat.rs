@@ -70,6 +70,41 @@ fn fetch<T: Send + 'static>(
     Ok(receive)
 }
 
+/// Keep the server's own explanation, unlike transcript reads.
+fn exchange<R: serde::de::DeserializeOwned, T: Send + 'static>(
+    client: Client,
+    url: String,
+    body: Option<serde_json::Value>,
+    timeout: Duration,
+    finish: impl FnOnce(R) -> Result<T> + Send + 'static,
+) -> Result<Pending<T>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::Builder::new().name("hq-model".into()).spawn(move || {
+        let run = || -> Result<T> {
+            let response = match body {
+                Some(body) => client.agent.post(url).config().timeout_global(Some(timeout))
+                    .http_status_as_error(false).build()
+                    .header("Authorization", &client.authorization).send_json(body)?,
+                None => client.agent.get(url).config().timeout_global(Some(timeout))
+                    .http_status_as_error(false).build()
+                    .header("Authorization", &client.authorization).call()?,
+            };
+            if response.status() == ureq::http::StatusCode::NOT_FOUND {
+                anyhow::bail!("Model choices need a newer Collie Server, or this conversation has ended.");
+            }
+            finish(decode(response, 256 * 1024)?)
+        };
+        let _ = send.send(run().map_err(|e| {
+            if e.downcast_ref::<ureq::Error>().is_some() {
+                "Couldn’t reach Collie Server. Check your connection.".to_owned()
+            } else {
+                e.to_string()
+            }
+        }));
+    })?;
+    Ok(receive)
+}
+
 impl Worker {
     fn agent_endpoint(&self, agent: &str, endpoint: &str) -> Result<(Client, String)> {
         let client = self.client_for(server_of(agent))?;
@@ -169,6 +204,22 @@ impl Worker {
     pub fn completions(&self, agent: &str) -> Result<Pending<Vec<collie_protocol::chat::Completion>>> {
         let (client, url) = self.agent_endpoint(agent, "completions")?;
         request(client, url, None, |response| decode(response, 1024 * 1024))
+    }
+
+    /// The models the provider lists for this conversation, and its saved choice.
+    pub fn models(&self, agent: &str) -> Result<Pending<collie_protocol::chat::ModelCatalog>> {
+        let (client, url) = self.agent_endpoint(agent, "models")?;
+        exchange(client, url, None, Duration::from_secs(10), Ok)
+    }
+
+    /// Save the choice and restart the conversation with it. Returns the
+    /// replacement terminal.
+    pub fn choose_model(&self, agent: &str, choice: &collie_protocol::chat::ModelChoice)
+        -> Result<Pending<crate::backend::Target>> {
+        let (client, url) = self.agent_endpoint(agent, "model")?;
+        let server = client.server.clone();
+        exchange(client, url, Some(serde_json::to_value(choice)?), Duration::from_secs(45),
+            move |target| Ok(super::servers::qualified_target(&server, target)))
     }
 
     pub fn chat_page(&self, agent: &str, cursor: Option<(&str, u64, bool)>) -> Result<Pending> {

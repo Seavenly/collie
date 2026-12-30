@@ -25,6 +25,9 @@ pub(crate) struct Routing {
     returns: std::collections::VecDeque<LinkReturn>,
     pending: bool,
     completion: Option<(String, Target, Instant)>,
+    /// A model restart in progress, kept for the conversation's next visit
+    /// while its terminal is replaced.
+    restarting: Option<(String, super::model::Picker)>,
 }
 
 // Keep only completed tail windows, never UI actions, requests, drafts or
@@ -46,6 +49,9 @@ impl Cached {
 
 pub(super) fn retire(s: &mut State) {
     let Some(mut c) = s.chat.take() else { return };
+    if c.picker.restarting() {
+        s.chat_routing.restarting = Some((c.owner.clone(), std::mem::take(&mut c.picker)));
+    }
     if c.archive || c.launching || !c.validated || c.history || c.error.is_some()
         || c.entries.is_empty() || c.generation.is_empty() || c.end != c.source_end
     {
@@ -236,6 +242,13 @@ pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx
             && jump.is_none_or(|at| item.page.entries.iter().any(|entry| entry.offset == at)))
     {
         c.cached = s.chat_routing.recent.remove(i);
+    }
+    if let Some((owner, picker)) = s.chat_routing.restarting.take() {
+        if owner == c.owner && !archive {
+            c.picker = picker.resume(s.selection_request);
+        } else {
+            s.chat_routing.restarting = Some((owner, picker));
+        }
     }
     let fetch_anchor = jump.filter(|_| c.cached.is_none());
     if fetch_anchor.is_some() {

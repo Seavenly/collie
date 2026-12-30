@@ -304,7 +304,7 @@ impl Ticket {
             Evidence::Resume
         };
         let (mut command, stamp) =
-            ticket::program(&self.state, provider, thread, folder, evidence)?;
+            ticket::program(&self.state, provider, None, thread, folder, evidence)?;
         let import = wait(hooks::Import::prepare(cwd, title, stamp.is_none()))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(

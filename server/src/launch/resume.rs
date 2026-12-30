@@ -396,6 +396,13 @@ pub(super) fn open(service: &Service, id: &str, data: &Value, restarting: bool) 
     result
 }
 
+/// `POST /v1/agents/<id>/model` saves a model choice and restarts with it.
+pub(crate) fn model_route(path: &str) -> Option<&str> {
+    path.strip_prefix("/v1/agents/")?
+        .strip_suffix("/model")
+        .filter(|s| commands::valid(s))
+}
+
 pub(crate) fn route(path: &str) -> Option<&str> {
     let route = path.strip_prefix("/v1/agents/")?;
     route

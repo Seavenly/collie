@@ -2,6 +2,7 @@
 //! claims the file once, so reconnects and catalog snapshots carry only its ID.
 mod editor;
 mod http;
+pub(crate) mod model_choice;
 pub(crate) mod provider;
 pub(crate) mod resume;
 mod review;

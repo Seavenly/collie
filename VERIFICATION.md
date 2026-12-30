@@ -160,22 +160,28 @@ captures. Check the highlighted match, keyboard clearance, truncation and
 touch targets. The live fixture uses isolated provider executables and a
 recording terminal to check discovery and selection without sending a draft.
 
-Inspect `claude/model-menu.png` and each provider’s `model.png` and
-`effort.png`. Check that the dialog fits its contents over the conversation,
-the selected segments remain legible, and Apply stays in the footer.
-Inspect each provider’s `model-versions.png` and the narrow phone dropdown
-in `claude/model-overflow.png`. Check that Claude’s Default shows the
-reported model and that both Opus versions have separate rows. Selecting
-a version should collapse the list and leave effort in the same dialog.
-Compare the open and closed captures. The menu should align with the field,
-float over the effort controls and have a distinct fill and visible outline
-on all four sides. Opening it must preserve the dialog bounds. Escape or a
-tap outside the menu should return to the dialog without applying a change.
-The fixture opens the picker through the Chat menu with a draft for Claude
-and through `/model` for Codex. It checks the provider keystrokes and
-returns to Chat without adding a message. On an idle live task, also close
-the picker after adjusting effort and verify that the provider is back at
-its prompt before sending another message.
+Inspect `claude/model-menu.png` and each provider’s `model.png`,
+`effort.png` and `model-applying.png`. Check that the dialog fits its
+contents over the conversation, the selected segments remain legible, and
+Apply stays in the footer. Inspect each provider’s `model-versions.png` and
+the narrow phone dropdown in `claude/model-overflow.png`. Check that Default
+comes first and each model the fixture provider lists has its own row.
+Selecting a model should collapse the list and leave effort in the same
+dialog. Compare the open and closed captures. The menu should align with the
+field, float over the effort controls and have a distinct fill and visible
+outline on all four sides. Opening it must preserve the dialog bounds. Escape
+or a tap outside the menu should return to the dialog without applying a
+change. The fixture opens the picker through the Chat menu with a draft for
+Claude and through `/model` for Codex. Its provider stubs list their models
+when Collie Server probes them. Apply restarts the conversation. The fixture
+checks that the provider resumed with the chosen model and effort flags, that
+the choice was saved, and that the Claude draft moved to the new terminal.
+When the host has managed Claude settings that disable the probe, inspect
+`claude/model-unavailable.png` instead. `python3 scripts/test-hq-sessions.py`
+also checks the catalog, a refused effort level and the relaunch flags for
+both providers. On an idle live task, choose another model, select Apply and
+check that the restarted provider reports that model before you send another
+message.
 
 ### Chat network regression checks
 
