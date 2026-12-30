@@ -88,7 +88,14 @@ impl Ticket {
         command.env("COLLIE_HQ_TITLE", &current.title);
         Ok(Claim {
             command,
-            watch: record::Watch::new(&self.state, &address[1], provider, &config, Some(owner)),
+            watch: record::Watch::new(
+                &self.state,
+                &address[1],
+                provider,
+                &config,
+                Some(owner),
+                None,
+            ),
         })
     }
 
@@ -131,6 +138,7 @@ pub(super) fn program(
     command
         .env("COLLIE_HQ_STATE", root)
         .env_remove("COLLIE_HQ_LAUNCH")
+        .env_remove(record::RUN)
         // Only the Collie wrapper reports this terminal's restart record.
         .env_remove("OSC7577_TOKEN");
     let stamp = match evidence {
@@ -175,9 +183,22 @@ extern "C" fn stopping(signal: libc::c_int) {
     }
 }
 
-/// Stay alive through a hangup or termination until the provider exits.
+extern "C" fn ignore(_: libc::c_int) {}
+
+/// Stay alive through a hangup or termination until the provider exits, and
+/// leave Ctrl+C and Ctrl+\\ to the provider. Unlike SIG_IGN, a handler resets
+/// to the default when the provider starts.
 fn trap() {
-    super::shelter();
+    for signal in [libc::SIGINT, libc::SIGQUIT] {
+        // SAFETY: the handler does nothing.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = ignore as *const () as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
     for signal in [libc::SIGHUP, libc::SIGTERM] {
         // SAFETY: the handler only stores atomics and calls kill.
         unsafe {
@@ -212,11 +233,7 @@ fn finished(status: &std::io::Result<std::process::ExitStatus>) -> bool {
 /// Archive whichever conversation the terminal holds by then: the provider
 /// may have switched conversations in place.
 pub(super) fn run_provider(root: &Path, address: &[String; 2], mut command: Command) -> Result<()> {
-    trap();
-    let result = command.spawn().and_then(|mut child| {
-        PROVIDER.store(child.id() as i32, Ordering::SeqCst);
-        child.wait()
-    });
+    let result = supervise(&mut command);
     if finished(&result) {
         let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -233,7 +250,21 @@ pub(super) fn run_provider(root: &Path, address: &[String; 2], mut command: Comm
         }
     }
     record::discard_input();
-    let status = result?;
+    exit(result?)
+}
+
+/// Run a provider in this terminal and wait for it, as its wrapper. A
+/// termination sent to the wrapper alone reaches the provider too.
+pub(crate) fn supervise(command: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+    trap();
+    command.spawn().and_then(|mut child| {
+        PROVIDER.store(child.id() as i32, Ordering::SeqCst);
+        child.wait()
+    })
+}
+
+/// Exit as the provider did.
+pub(crate) fn exit(status: std::process::ExitStatus) -> ! {
     std::process::exit(
         status
             .code()

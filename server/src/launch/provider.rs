@@ -10,7 +10,7 @@ use std::{
     ffi::OsString,
     fs::File,
     io::Read,
-    os::unix::process::{CommandExt, ExitStatusExt},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -49,27 +49,25 @@ fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
 /// Codex subcommands that don't open a conversation. resume and fork do.
 const CODEX_SUBCOMMANDS: &str = "agents exec e review login logout mcp plugin app-server remote-control app completion update doctor sandbox debug queue archive delete unarchive migrate-rollouts migrate-nfs-db exec-server features help";
 
-/// Whether a typed command opens a conversation Collie should track.
+const CODEX_UNTRACKED: &[&str] = &["-h", "--help", "-V", "--version"];
+
+/// Whether a typed command opens a conversation Collie should track. Global
+/// options can come before a subcommand, so every argument before -- counts.
+/// A prompt that is only a subcommand's name runs as typed.
 fn conversation(provider: &str, args: &[OsString]) -> bool {
-    let subcommands = if provider == "claude" {
-        SUBCOMMANDS
+    let (subcommands, untracked) = if provider == "claude" {
+        (SUBCOMMANDS, UNTRACKED)
     } else {
-        CODEX_SUBCOMMANDS
+        (CODEX_SUBCOMMANDS, CODEX_UNTRACKED)
     };
-    let subcommand = args
-        .first()
-        .and_then(|arg| arg.to_str())
-        .is_some_and(|arg| subcommands.split_whitespace().any(|s| s == arg));
-    let untracked: &[&str] = if provider == "claude" {
-        UNTRACKED
-    } else {
-        &["-h", "--help", "-V", "--version"]
-    };
-    let passthrough = args
+    !args
         .iter()
-        .filter_map(|a| a.to_str())
-        .any(|arg| untracked.contains(&arg.split('=').next().unwrap()));
-    !subcommand && !passthrough
+        .take_while(|arg| *arg != "--")
+        .filter_map(|arg| arg.to_str())
+        .any(|arg| {
+            subcommands.split_whitespace().any(|s| s == arg)
+                || untracked.contains(&arg.split('=').next().unwrap())
+        })
 }
 
 // A typed command inherits the caller's umask. Handle it before the server
@@ -78,7 +76,8 @@ fn conversation(provider: &str, args: &[OsString]) -> bool {
 /// Collie's hooks and runs under this process, which keeps the terminal's
 /// restart record so Rex can start it again. Anything else runs as typed.
 pub(crate) fn typed(provider: &str, args: Vec<OsString>) -> Result<()> {
-    let mut cmd = command(provider)?;
+    // Run what the caller's PATH names, like the shell would.
+    let mut cmd = Command::new(provider);
     let block = env::var("REX_BLOCK").ok().filter(|v| !v.is_empty());
     let block = block
         .filter(|_| conversation(provider, &args))
@@ -93,18 +92,17 @@ pub(crate) fn typed(provider: &str, args: Vec<OsString>) -> Result<()> {
     };
     let root = host::state()?;
     configure(&mut cmd, provider, &root)?;
-    cmd.env_remove("COLLIE_HQ_TITLE").args(args);
     // Only this process reports the terminal's restart record.
-    if super::resume::follow(&root, &block, provider).is_ok() {
-        cmd.env_remove("OSC7577_TOKEN");
+    cmd.env_remove("COLLIE_HQ_TITLE")
+        .env_remove("OSC7577_TOKEN")
+        .args(args);
+    let run = super::resume::follow(&root, &block, provider).ok();
+    if let Some(run) = &run {
+        cmd.env(super::resume::RUN, &run.id);
     }
-    super::resume::shelter();
-    let status = cmd.status()?;
-    std::process::exit(
-        status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
-    )
+    let status = super::resume::supervise(&mut cmd);
+    drop(run);
+    super::resume::exit(status?)
 }
 
 #[derive(clap::Args)]
@@ -231,22 +229,20 @@ impl Interactive {
         }
         // A restart resumes the conversation and never sends this prompt again.
         // Only this wrapper reports the terminal's restart record.
-        let _ = super::resume::follow(root, &address[1], provider);
         cmd.env_remove("OSC7577_TOKEN");
-        super::resume::shelter();
-        let status = cmd.status();
+        let run = super::resume::follow(root, &address[1], provider).ok();
+        if let Some(run) = &run {
+            cmd.env(super::resume::RUN, &run.id);
+        }
+        let status = super::resume::supervise(&mut cmd);
+        drop(run);
         if let Some((db, key)) = review {
             db.execute(
                 "DELETE FROM review_launches WHERE session=? AND block=? AND provider=? AND pr=?",
                 params![address[0], address[1], provider, key],
             )?;
         }
-        let status = status?;
-        std::process::exit(
-            status
-                .code()
-                .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
-        )
+        super::resume::exit(status?)
     }
 }
 
@@ -273,6 +269,7 @@ mod tests {
             &["--print=x"],
             &["mcp", "list"],
             &["--help"],
+            &["--model", "x", "mcp"],
         ] {
             assert!(!opens("claude", args), "claude {args:?}");
         }
@@ -281,6 +278,8 @@ mod tests {
             &["fix the tests"],
             &["resume", "--last"],
             &["fork"],
+            &["--", "--help"],
+            &["-m", "x", "--", "exec"],
         ] {
             assert!(opens("codex", args), "codex {args:?}");
         }
@@ -291,6 +290,8 @@ mod tests {
             &["mcp"],
             &["-V"],
             &["--help"],
+            &["-m", "x", "exec", "hi"],
+            &["--model", "x", "help", "exec"],
         ] {
             assert!(!opens("codex", args), "codex {args:?}");
         }

@@ -15,34 +15,21 @@ mod ticket;
 use super::Destination;
 use crate::{Service, commands, database, git::Checkout, host, runtime, terminal::hooks};
 use anyhow::{Context, Result, ensure};
+pub(crate) use record::{RUN, Run, register_run};
 pub(crate) use restore::{Restore, status as restore_status};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 pub(crate) use ticket::Ticket;
+pub(crate) use ticket::{exit, supervise};
 
 /// Follow the conversation in a terminal that started its provider directly,
-/// so Rex can start that conversation again after a restart.
-pub(crate) fn follow(root: &Path, block: &str, provider: &str) -> Result<()> {
-    record::Watch::new(root, block, provider, &config(provider)?, None).start();
-    Ok(())
-}
-
-extern "C" fn ignore(_: libc::c_int) {}
-
-/// A wrapper leaves Ctrl+C and Ctrl+\ to the provider it waits on. Unlike
-/// SIG_IGN, a handler resets to the default when the provider starts.
-pub(crate) fn shelter() {
-    for signal in [libc::SIGINT, libc::SIGQUIT] {
-        // SAFETY: the handler does nothing.
-        unsafe {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = ignore as *const () as libc::sighandler_t;
-            action.sa_flags = libc::SA_RESTART;
-            libc::sigemptyset(&mut action.sa_mask);
-            libc::sigaction(signal, &action, std::ptr::null_mut());
-        }
-    }
+/// so Rex can start that conversation again after a restart. The provider
+/// needs the run in its environment, and the run lasts until it exits.
+pub(crate) fn follow(root: &Path, block: &str, provider: &str) -> Result<Run> {
+    let run = Run::create(root)?;
+    record::Watch::new(root, block, provider, &config(provider)?, None, Some(&run)).start();
+    Ok(run)
 }
 
 fn wait<T>(future: impl Future<Output = T>) -> T {

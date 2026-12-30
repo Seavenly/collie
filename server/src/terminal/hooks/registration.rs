@@ -225,6 +225,11 @@ impl Hook<'_> {
         for (_, address) in retire {
             super::remove_markers(self.root, address)?;
         }
+        // Tell a typed or interactive wrapper which conversation its
+        // provider runs, so it never restarts an earlier one.
+        if let Some(run) = setting(crate::launch::resume::RUN) {
+            let _ = crate::launch::resume::register_run(self.root, &run, &agent);
+        }
         self.agent = Some(agent);
         Ok(())
     }

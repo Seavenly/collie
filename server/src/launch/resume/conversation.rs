@@ -320,7 +320,7 @@ impl Ticket {
         tx.commit()?;
         command.env("COLLIE_HQ_TITLE", title);
         // The import holds no lock yet. The watch takes it on its first look.
-        let watch = record::Watch::new(&self.state, &address[1], provider, folder, None);
+        let watch = record::Watch::new(&self.state, &address[1], provider, folder, None, None);
         Ok(ticket::Claim { command, watch })
     }
 

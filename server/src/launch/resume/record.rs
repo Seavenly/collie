@@ -162,6 +162,63 @@ pub(super) fn remembered(root: &Path, id: &str, provider: &str) -> Option<PathBu
     (value["provider"] == provider && config.is_absolute()).then_some(config)
 }
 
+/// Names a wrapper's run in its provider's environment. The provider's hooks
+/// write each conversation they register into the run's file.
+pub(crate) const RUN: &str = "COLLIE_HQ_RUN";
+
+fn run_file(root: &Path, run: &str) -> Result<PathBuf> {
+    ensure!(commands::valid(run), "Invalid run");
+    Ok(root.join("runs").join(run))
+}
+
+fn registered(path: &Path) -> Option<String> {
+    let id = std::fs::read_to_string(path).ok()?;
+    commands::valid(id.trim()).then(|| id.trim().to_owned())
+}
+
+/// A wrapper started in a terminal that may still list an earlier
+/// conversation, such as a shell where someone typed claude before. Only a
+/// conversation its own provider registered is the wrapper's to restart.
+pub(crate) struct Run {
+    pub(crate) id: String,
+    path: PathBuf,
+}
+
+impl Run {
+    pub(super) fn create(root: &Path) -> Result<Self> {
+        let id = host::random_hex::<16>()?;
+        let path = run_file(root, &id)?;
+        host::create(path.parent().context("Invalid state folder")?)?;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)?;
+        Ok(Self { id, path })
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Record that a provider started by a wrapper registered this
+/// conversation. Only the wrapper's own run file is replaced.
+pub(crate) fn register_run(root: &Path, run: &str, agent: &str) -> Result<()> {
+    ensure!(commands::valid(agent), "Invalid conversation");
+    let path = run_file(root, run)?;
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().context("Invalid run")?)?;
+    file.write_all(agent.as_bytes())?;
+    file.persist(path)?;
+    Ok(())
+}
+
 /// Stop Rex from starting anything in this terminal after a restart.
 pub(super) fn clear_terminal(root: &Path) {
     if let Some(reporter) = Reporter::new(root) {
@@ -211,6 +268,8 @@ pub(super) struct Watch {
     provider: String,
     config: PathBuf,
     owner: Option<Owner>,
+    /// The run file of a wrapper that follows only its own conversations.
+    run: Option<PathBuf>,
     reporter: Option<Reporter>,
     /// What this terminal's record says, after the last successful write.
     reported: Option<(String, String)>,
@@ -223,6 +282,7 @@ impl Watch {
         provider: &str,
         config: &Path,
         owner: Option<Owner>,
+        run: Option<&Run>,
     ) -> Self {
         Self {
             root: root.to_owned(),
@@ -230,6 +290,7 @@ impl Watch {
             provider: provider.to_owned(),
             config: config.to_owned(),
             owner,
+            run: run.map(|run| run.path.clone()),
             reporter: Reporter::new(root),
             reported: None,
         }
@@ -245,14 +306,26 @@ impl Watch {
                     if db.is_none() {
                         db = database::open(&self.root, OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
                     }
-                    match db.as_ref().map(|db| active(db, &self.block)) {
-                        Some(Ok(found)) => self.update(found.map(|(id, _, cwd)| (id, cwd))),
+                    let looked = db.as_ref().map(|db| self.look(db));
+                    match looked {
+                        Some(Ok(found)) => self.update(found),
                         Some(Err(_)) => db = None,
                         None => (),
                     }
                     std::thread::sleep(POLL);
                 }
             });
+    }
+
+    /// The conversation this terminal runs and its folder.
+    fn look(&self, db: &Connection) -> Result<Option<(String, String)>> {
+        let found = active(db, &self.block)?.map(|(id, _, cwd)| (id, cwd));
+        let ours = |id: &String| {
+            self.run
+                .as_deref()
+                .is_none_or(|run| registered(run).as_ref() == Some(id))
+        };
+        Ok(found.filter(|(id, _)| ours(id)))
     }
 
     fn update(&mut self, found: Option<(String, String)>) {
@@ -345,7 +418,14 @@ mod tests {
         let address = ["s".to_owned(), "b".to_owned()];
         let held =
             |id| Ok::<_, anyhow::Error>(Owner::acquire(root.path(), id, Duration::ZERO)?.is_none());
-        let mut watch = Watch::new(root.path(), &address[1], "claude", Path::new("/c"), None);
+        let mut watch = Watch::new(
+            root.path(),
+            &address[1],
+            "claude",
+            Path::new("/c"),
+            None,
+            None,
+        );
         watch.update(Some((A.into(), "/work".into())));
         assert!(held(A)?);
         watch.update(Some((B.into(), "/work".into())));
@@ -379,6 +459,55 @@ mod tests {
         );
         db.execute("UPDATE agent_sessions SET archived_at=1", [])?;
         assert!(active(&db, "b")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_wrapper_follows_only_what_its_provider_registered() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../../schema.sql"))?;
+        let open = |id: &str, agent: &str| {
+            db.execute(
+                "UPDATE agent_sessions SET archived_at=1 WHERE block='b'",
+                [],
+            )?;
+            db.execute(
+                "INSERT INTO agent_sessions (id,provider,agent_id,session,block,cwd,title)
+                VALUES (?1,'claude',?2,'s','b','/w','title')
+                ON CONFLICT(provider,agent_id) DO UPDATE SET archived_at=NULL",
+                [id, agent],
+            )
+        };
+        // Someone typed claude here earlier, and that conversation is still listed.
+        open(A, "earlier")?;
+        let run = Run::create(root.path())?;
+        let watch = Watch::new(
+            root.path(),
+            "b",
+            "claude",
+            Path::new("/c"),
+            None,
+            Some(&run),
+        );
+        assert_eq!(watch.look(&db)?, None);
+        // The new provider resumes the earlier conversation itself.
+        register_run(root.path(), &run.id, A)?;
+        assert_eq!(watch.look(&db)?, Some((A.into(), "/w".into())));
+        // Then switches conversations in place.
+        open(B, "next")?;
+        assert_eq!(watch.look(&db)?, None);
+        register_run(root.path(), &run.id, B)?;
+        assert_eq!(watch.look(&db)?, Some((B.into(), "/w".into())));
+        // Another wrapper's run never names this one's conversations.
+        let other = Run::create(root.path())?;
+        register_run(root.path(), &other.id, C)?;
+        assert_eq!(watch.look(&db)?, Some((B.into(), "/w".into())));
+        // Without a run file, nothing is written: the wrapper has gone.
+        let path = run.path.clone();
+        drop(run);
+        register_run(root.path(), &crate::host::random_hex::<16>()?, A)?;
+        assert!(!path.exists() && watch.look(&db)?.is_none());
         Ok(())
     }
 }
