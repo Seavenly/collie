@@ -19,6 +19,20 @@ use std::{
 
 const INPUT: &str = "compact-terminal-input";
 const LIST: &str = "composer-suggestions";
+const RETROS: [(&str, &str); 2] = [
+    ("collie-retro", "Reflect on this session and save learnings"),
+    ("collie-retro-consume", "Review or apply accepted improvements"),
+];
+
+// Selection only edits the draft. Expand on Send so both providers receive
+// the same request, including on hosts without a personal slash command.
+pub(super) fn retro_prompt(text: &str) -> Option<String> {
+    let head = text.split_whitespace().next()?.strip_prefix('/')?;
+    let (name, _) = RETROS.iter().find(|(name, _)| *name == head)?;
+    let flag = if *name == "collie-retro-consume" { " --consume" } else { "" };
+    Some(format!("Follow `collie-hq retro skill{flag}` on this host for {}", text.trim()))
+}
+
 const CODEX: &[(&str, &str)] = &[
     ("compact", "Summarize this conversation"),
     ("diff", "Show changes in Terminal"),
@@ -182,7 +196,7 @@ fn ranked(provider: Provider, t: &Token, catalog: &[Completion]) -> Vec<Completi
                 })
             }
         }
-        for (name, description) in collie::hq::flock::COMMANDS {
+        for (name, description) in collie::hq::flock::COMMANDS.into_iter().chain(RETROS) {
             // The slash namespace belongs to the local command on both
             // providers. Never offer a lookalike that cannot be submitted.
             items.retain(|c| c.name != name);
@@ -196,7 +210,9 @@ fn ranked(provider: Provider, t: &Token, catalog: &[Completion]) -> Vec<Completi
     items.retain(|c| completion_name(&c.name) && c.name.to_ascii_lowercase().contains(&query));
     items.sort_by_cached_key(|c| {
         let name = c.name.to_ascii_lowercase();
-        (name != query, !name.starts_with(&query), name)
+        // Preserve the existing keyboard order for a bare slash.
+        let retro = query.is_empty() && RETROS.iter().any(|(cmd, _)| *cmd == name);
+        (retro, name != query, !name.starts_with(&query), name)
     });
     items
 }
@@ -213,6 +229,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             ..Default::default()
         };
     }
+    let chat = crate::chat::active(s);
     let m = &mut s.completion;
     let edited = m.token.as_ref() != Some(&t);
     let mut changed = edited;
@@ -265,7 +282,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 .as_ref()
                 .is_some_and(|w| w.supports_workflows(host));
             let native = s.hq_worker.as_ref().is_some_and(|w| w.supports_flock(host));
-            matches.retain(|item| !local(item) || supported(&item.name, workflows, native));
+            matches.retain(|item| {
+                if RETROS.iter().any(|(name, _)| item.name == *name) {
+                    return !owner.review && chat;
+                }
+                !local(item) || supported(&item.name, workflows, native)
+            });
         }
         m.selected = if edited || m.selected == 0 {
             0
@@ -512,6 +534,25 @@ pub(crate) fn fixture_ready(s: &State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retro_suggestions_are_editable_and_expand_only_exact_commands() {
+        for provider in [Provider::Claude, Provider::Codex] {
+            let t = token(&TextEdit::new("/collie-ret"), provider).unwrap();
+            let items = ranked(provider, &t, &[Completion {
+                name: "collie-retro".into(), description: "Personal".into(),
+            }]);
+            assert_eq!(items.len(), 2);
+            assert!(items.iter().all(|item| !local(item)));
+        }
+        let request = "/collie-retro focus on step 2";
+        let prompt = retro_prompt(request).unwrap();
+        assert!(prompt.contains("retro skill`") && prompt.ends_with(request));
+        assert!(retro_prompt("/collie-retro-consume --pending").unwrap().contains("skill --consume"));
+        for other in ["/retro", "/retro-consume", "/collie-retros", "Explain /collie-retro"] {
+            assert!(retro_prompt(other).is_none());
+        }
+    }
+
     #[test]
     fn discovery_reserves_only_local_names_on_both_providers() {
         let catalog = ["trail-review", "collie-workflows", "review-flow"].map(|name| Completion {

@@ -71,7 +71,11 @@ pub(crate) struct Destination {
 }
 
 fn payload(s: &State, review: bool, target: &Target, text: &str) -> String {
-    let mut message = text.to_owned();
+    let mut message = if !review && crate::chat::input_owner(s, target).is_some() {
+        completion::retro_prompt(text).unwrap_or_else(|| text.to_owned())
+    } else {
+        text.to_owned()
+    };
     for image in crate::chat::draft_images(s, review, target) {
         if !message.is_empty() && !message.ends_with(char::is_whitespace) {
             message.push(' ');

@@ -311,6 +311,13 @@ else:
 expect(b"s")
 termios.tcsetattr(fd, termios.TCSANOW, saved)
 show(prompt)
+for suffix in ("retro", "consume"):
+    request = input()
+    Path(sys.argv[1]+"."+suffix).write_text(request)
+    entry = json.loads(sys.argv[3])
+    entry.get("payload", entry.get("message"))["content"][0]["text"] = request
+    with open(sys.argv[2], 'a') as stream:
+        stream.write(json.dumps(entry)+'\\n')
 line = input()
 phase("working")
 Path(sys.argv[1]+".image").write_text(line)
@@ -431,6 +438,8 @@ time.sleep(40)
     assert (captures / provider / "original.png").read_bytes() == base64.b64decode(image)
     if provider == "claude":
         assert (root / "sent.stop").read_bytes() == b"\x1b", "Stop should send only Escape"
+    assert (root / "sent.retro").read_text().endswith("`collie-hq retro skill` on this host for /collie-retro decisions")
+    assert (root / "sent.consume").read_text().endswith("`collie-hq retro skill --consume` on this host for /collie-retro-consume --pending")
     prompt = shlex.split((root / "sent.image").read_text())
     assert prompt[:-2] == ["Inspect", "this", "image"]
     uploaded, logo = map(Path, prompt[-2:])

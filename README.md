@@ -613,11 +613,10 @@ the connection indicator. Repeated failures show **HQ recovering**.
    chosen most, and agent waits. Use `--days` to change the window, `--profile` to select a named
    profile, or `--json` for aggregate data. The summary stays local and omits
    task identities.
-   Ask a Claude or Codex session in this checkout to use
-   `skills/collie-retro/SKILL.md` for a retrospective. The workflow reads the
-   local summary and your last two retrospectives, presents evidence and
-   cost for each suggestion, and saves your explicit choices in the profile
-   only after you respond.
+   In a tracked session use [`/collie-retro --days 7`](#session-retrospectives)
+   for the journal summary and the last two profile notes. From a source
+   checkout you can still use the [journal workflow](skills/collie-retro/SKILL.md)
+   and save explicit choices with `scripts/retro-notes.py`.
    Enable **Ctrl-A prefix** under **Settings** to use two-key shortcuts from any focus in
    every view: a terminal, the sidebar, Epic, Review, a text field.
    Pause after **Ctrl-A** to see what you can do from there, in layers from
@@ -3132,6 +3131,55 @@ since. The Epic list names each epic by its Jira summary, unless its run names i
 ```sh
 python3 scripts/test-epic.py ./target/debug/collie artifacts/epic
 ```
+
+## Session retrospectives
+
+In Collie Chat with Claude or Codex, type `/collie-ret`, select a command,
+add any focus and press Send. The current agent reads the instructions
+bundled with the task host and responds in the same conversation. The
+personal `/retro` and `/retro-consume` commands are unchanged.
+
+| Try this in Chat | Scope |
+| --- | --- |
+| `/collie-retro` | This session, user feedback and related activity |
+| `/collie-retro trail` | Runs owned by or discussed in this conversation |
+| `/collie-retro focus on why verification kept failing` | One question across the relevant attempts |
+| `/collie-retro decisions` | Questions, follow-ups, submitted answers and dismissals |
+| `/collie-retro --days 7` | Desktop journal on this host, optionally with `--profile NAME`. Requires Python 3 |
+| `/collie-retro-consume --pending` | Discuss outstanding findings without editing source |
+| `/collie-retro-consume` | Verify and apply accepted improvements |
+| `/collie-retro-consume --target trail-feature` | Limit accepted work to a specific target |
+
+Paste a Collie reference after `/collie-retro` to select another session,
+Trail, step, report, decision, inbox or Epic on the same host. The agent
+can follow evidence links and review the relevant transcript locally.
+A successful run can still have involved unnecessary retries or confusing
+interactions. Include what worked well and should be preserved.
+
+The [capture skill](skills/collie-retro/SKILL.md) saves proposals and gives
+you a retro ID. Ask for discussion only to skip saving. Choose what to accept,
+watch, defer or decline. Later, use `/collie-retro-consume` followed by the
+retro ID in a session with the owning checkout. The [consumer](skills/collie-retro-consume/SKILL.md)
+checks for prior fixes, conflicts and reversals. It records an implementation
+after verification. Merging, installing and publishing are separate requests.
+
+From any repository, use `collie-hq retro skill` or `collie-hq retro skill --consume`
+for the same instructions. To look up previous work, run
+
+```sh
+collie-hq retro recent
+collie-hq retro list --pending
+collie-hq retro list --pattern surface-unread-outcomes
+collie-hq retro list --status implemented --target decision-inbox
+```
+
+`collie-hq retro show ID` includes every choice for that capture. Capture IDs
+identify reviews. Numeric finding IDs and versions identify individual
+decisions. The history is private to the task host's HQ state directory
+(`retros.sqlite3`), shared across that host's sessions. The optional journal
+profile selects desktop evidence only. Store short observations and references
+instead of raw transcripts. Evidence may expire independently of the ledger.
+Submitted decision history is available to retros. Draft answers remain private.
 
 ## Trails
 

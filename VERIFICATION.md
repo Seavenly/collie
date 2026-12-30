@@ -147,6 +147,14 @@ HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
 python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
 ```
 
+Inspect `demo/chat-retro-menu.png` at phone width. Both commands should
+fit, and choosing one should leave an editable draft. The live Chat
+fixture submits both requests to a recording terminal and checks the
+provider transcript acknowledgment. The server's `decision_inbox_round_trip`
+exercises private drafts, session scope, the bundled retro example,
+history, stale choices and reverts for both providers. Run
+`python3 scripts/test-journal-summary.py` for the optional journal mode.
+
 Inspect `demo/chat-commands.png` and both providers’ `skill-menu.png`
 captures. Check the highlighted match, keyboard clearance, truncation and
 touch targets. The live fixture uses isolated provider executables and a

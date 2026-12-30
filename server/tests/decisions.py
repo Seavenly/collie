@@ -9,6 +9,49 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+def retro_checks(run, url, provider, home):
+    def retro(*args, **kw):
+        result = run("retro", *args, **kw)
+        if not kw.get("fail"):
+            return json.loads(result)
+
+    # Use the actual example to catch drift between the bundled instructions and CLI.
+    example = json.loads(run("retro", "skill").split("```json")[1].split("```")[0])
+    example["source"] = url
+    item = example["findings"][0]
+    item["refs"] = [url.replace("/agent/", "/trail/")]
+    retro("save", payload=dict(example, findings=[item, item]), fail=True)
+    retro("save", payload=dict(example, findings=[dict(item, status="accepted")]), fail=True)
+    retro("save", payload=dict(example, findings=[dict(item, refs=["https://example.com"])]), fail=True)
+    assert not retro("recent", "--source", url)
+    capture = retro("save", payload=example)
+    assert (home / "retros.sqlite3").stat().st_mode & 0o077 == 0
+    assert retro("save", payload=example) == capture
+    assert retro("show", capture["id"]) == capture
+    [finding] = retro("list", "--pending", "--source", url)
+    assert finding["status"] == "proposed" and finding["target"] == item["target"]
+    assert finding["sources"] == (1 if provider == "claude" else 2)
+    def change(status, version, fail=False):
+        return retro("set", str(finding["id"]), status, "--version", str(version),
+                     "--note", "Fixture check", fail=fail)
+    change("implemented", 1, fail=True)
+    change("watching", 1)
+    change("accepted", 1, fail=True)
+    change("deferred", 2)
+    assert not retro("list", "--pending", "--source", url)
+    change("accepted", 3)
+    [ready] = retro("list", "--status", "accepted", "--target", item["target"])
+    assert ready["version"] == 4
+    change("implemented", 4)
+    change("accepted", 5, fail=True)
+    final = change("reverted", 5)
+    assert len(final["findings"][0]["history"]) == 6
+    assert retro("save", payload=example) == final
+    clean = retro("save", payload=dict(example, findings=[]))
+    assert retro("recent", "--limit", "1")[0]["id"] == clean["id"]
+    assert retro("list", "--pattern", item["pattern"])[0]["status"] == "reverted"
+
+
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as folder:
     home = Path(folder).resolve()
@@ -26,6 +69,8 @@ with tempfile.TemporaryDirectory() as folder:
 
     skill = Path(__file__).resolve().parents[2] / "skills/collie/SKILL.md"
     assert run("skill") == skill.read_text().strip()
+    for flags, name in [((), "collie-retro"), (("--consume",), "collie-retro-consume")]:
+        assert run("retro", "skill", *flags) == (skill.parents[1] / name / "SKILL.md").read_text().strip()
     assert not (home / "attention.sqlite3").exists()
     child = subprocess.Popen([binary, "serve", "--port", "0"], env=env, cwd=home,
                              text=True, stdout=subprocess.PIPE)
@@ -55,7 +100,7 @@ with tempfile.TemporaryDirectory() as folder:
             assert "request_user_input_async" in start and "AskUserQuestion" in start
             assert "MUST publish" in start and "collie-hq ask --decision" in start
             assert "collie-hq inspect" in start
-            assert "collie-hq workflow skill" in start
+            assert "collie-hq workflow skill" in start and "collie-hq retro skill" in start
             for kind in ("review", "feature", "epic"):
                 assert f"trail-{kind}" in start
                 assert f"flock-{kind}" not in start
@@ -284,6 +329,17 @@ with tempfile.TemporaryDirectory() as folder:
             q = run("ask", "--decision", "--context", "Immediate", "Where first?")
             later = run("ask", "--decision", "--context", "Immediate", "Where next?")
             post(1, "stage", "Here", roster=roster())
+            with sqlite3.connect(home / "workflows.sqlite3") as workflows:
+                workflows.execute("INSERT INTO flock_history(id,program,owner,state,created) VALUES(?,?,?,'complete',1)",
+                                  ("feature-" + provider, "Feature", agent))
+            evidence = json.loads(run("retro", "context"))
+            assert evidence["reference"] == url
+            assert [t["id"] for t in evidence["trails"]] == ["feature-" + provider]
+            assert any(d["state"] == "accepted" for d in evidence["decisions"])
+            assert "Here" not in json.dumps(evidence)
+            assert "journal" in json.loads(run("retro", "context", url, "--days", "7", "--profile", "demo"))
+            run("retro", "context", f"collie://{wrong}/agent/{agent}", fail=True)
+            retro_checks(run, url, provider, home)
             q, later = later, q
             post(1, "now", "", roster=roster())
             q, later = later, q

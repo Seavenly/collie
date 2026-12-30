@@ -191,6 +191,19 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     screenshot(&mut rt, &dir.join("chat-phone.png"))?;
+    tap(&mut rt, "compact-terminal-input")?;
+    rt.update(|s, _| s.compact_drafts.get_mut(&target).unwrap().clear());
+    rt.ime(rune::Ime::Commit("/collie-ret".into()));
+    for _ in 0..6 { step(&mut rt); }
+    ensure!(rt.presented("completion-1").is_some(), "Both retro commands");
+    screenshot(&mut rt, &dir.join("chat-retro-menu.png"))?;
+    tap(&mut rt, "completion-0")?;
+    ensure!(rt.state.compact_drafts[&target].text == "/collie-retro ");
+    ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
+    rt.update(|s, _| {
+        s.compact_drafts.insert(target.clone(), TextEdit::new("Keep my notes"));
+    });
+    for _ in 0..5 { step(&mut rt); }
     // A prompt that ran a slash command shows the command as a chip.
     rt.update(|s, _| {
         let c = s.chat.as_mut().unwrap();
@@ -2065,6 +2078,17 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         s.notice.clear();
         s.compact_drafts.get_mut(&target).unwrap().clear();
     });
+    for request in ["/collie-retro decisions", "/collie-retro-consume --pending"] {
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit(request.into()));
+        step(rt);
+        tap(rt, "compact-terminal-send")?;
+        wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+            c.outbox.is_empty() && c.entries.last().is_some_and(|e| e.text.ends_with(request))
+        })).context("Retro request acknowledged by the originating agent")?;
+        step(rt);
+        ensure!(rt.state.compact_drafts[&target].text.is_empty());
+    }
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Inspect this image".into()));
     step(rt);
