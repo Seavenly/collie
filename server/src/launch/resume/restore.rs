@@ -148,8 +148,8 @@ fn owns(row: &Agent, address: &[String; 2]) -> Result<()> {
 
 fn ensure_folder(config: &Path) -> Result<()> {
     ensure!(
-        config.is_absolute() && config.is_dir(),
-        "The provider's configuration folder is unavailable."
+        config.is_absolute(),
+        "Invalid provider configuration folder."
     );
     Ok(())
 }

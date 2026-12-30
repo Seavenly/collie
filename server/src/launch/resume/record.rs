@@ -161,12 +161,16 @@ pub(super) fn remembered(root: &Path, id: &str, provider: &str) -> Option<PathBu
     (value["provider"] == provider && config.is_absolute()).then_some(config)
 }
 
-/// Remove the record once the conversation ends in this terminal, so a
-/// later restart opens a shell there instead of a closed conversation.
-pub(super) fn forget(root: &Path, id: &str) {
+fn discard(root: &Path, id: &str) {
     if let Ok(path) = descriptor(root, id) {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Remove the record once the conversation ends in this terminal, so a
+/// later restart opens a shell there instead of a closed conversation.
+pub(super) fn forget(root: &Path, id: &str) {
+    discard(root, id);
     if let Some(reporter) = Reporter::new(root) {
         reporter.clear();
     }
@@ -228,6 +232,11 @@ impl Watch {
             return;
         }
         let id = found.as_ref().map(|(id, _)| id.as_str());
+        if let Some((old, _)) = &self.reported
+            && Some(old.as_str()) != id
+        {
+            discard(&self.root, old);
+        }
         if self.owner.as_ref().map(|o| o.id.as_str()) != id {
             self.owner = None;
             self.owner = id.and_then(|id| Owner::acquire(&self.root, id, Duration::ZERO).ok()?);
