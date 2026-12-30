@@ -9,6 +9,7 @@ mod patch;
 mod pins;
 pub(crate) use pins::line as title_line;
 mod inspect;
+pub(crate) mod retro;
 mod session;
 mod tasks;
 pub(crate) mod workflow_gate;
@@ -30,6 +31,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Gather retrospective evidence and maintain the private learning history
+    #[command(subcommand)]
+    Retro(retro::Command),
     /// Preview, launch or inspect a Collie workflow
     Workflow(crate::workflows::Cli),
     #[command(hide = true)]
@@ -372,6 +376,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<Dispatch> {
         }
         Action::RecordClaude { root } => {
             crate::usage::record(&root);
+            Dispatch::Done
+        }
+        Action::Retro(cmd) => {
+            retro::run(cmd)?;
             Dispatch::Done
         }
         Action::Skill => {

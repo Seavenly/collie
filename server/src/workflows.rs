@@ -986,6 +986,7 @@ pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
     let skill = include_str!("../../skills/workflow/SKILL.md");
     let mut skills = flock::SKILLS.to_vec();
     skills.push(("workflow", skill));
+    skills.extend(crate::terminal::retro::SKILLS);
     let version = hash(&json!([manifest, skills]));
     let dir = root.join(format!("workflow-plugin-{version}"));
     if !dir.exists() {

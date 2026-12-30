@@ -241,6 +241,7 @@ def handoffs(home):
         assert response["hookEventName"] == "SessionStart"
         assert "collie-hq inspect" in response["additionalContext"]
         assert "collie-hq workflow skill" in response["additionalContext"]
+        assert "collie-hq retro skill" in response["additionalContext"]
         for kind in ("review", "feature", "epic"):
             assert f"trail-{kind}" in response["additionalContext"]
             assert f"flock-{kind}" not in response["additionalContext"]
