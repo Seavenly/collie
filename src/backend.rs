@@ -273,8 +273,12 @@ impl Backend {
 
     /// Whether an interactive shell may own the terminal's foreground. A
     /// terminal Rex can't describe counts as one: a chat message must never
-    /// run as a command.
+    /// run as a command. Rex describes a terminal only to a connection
+    /// attached to its session, which a new one isn't until it attaches.
     pub async fn runs_shell(&mut self, t: &Target) -> bool {
+        if self.attach(&t.session).await.is_err() {
+            return true;
+        }
         self.terminal_call(t, "process", json!({}))
             .await
             .ok()
