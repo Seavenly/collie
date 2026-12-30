@@ -172,14 +172,23 @@ pub(super) fn program(
 }
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// A termination the provider must get, even one sent before it started.
+static TERMINATED: AtomicBool = AtomicBool::new(false);
 static PROVIDER: AtomicI32 = AtomicI32::new(0);
+
+fn terminate() {
+    let pid = PROVIDER.load(Ordering::SeqCst);
+    if TERMINATED.load(Ordering::SeqCst) && pid > 0 {
+        // SAFETY: kill is async-signal-safe and names the unreaped provider.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
 
 extern "C" fn stopping(signal: libc::c_int) {
     STOPPING.store(true, Ordering::SeqCst);
-    let pid = PROVIDER.load(Ordering::SeqCst);
-    if signal == libc::SIGTERM && pid > 0 {
-        // SAFETY: kill is async-signal-safe and names the provider child.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+    if signal == libc::SIGTERM {
+        TERMINATED.store(true, Ordering::SeqCst);
+        terminate();
     }
 }
 
@@ -259,7 +268,12 @@ pub(crate) fn supervise(command: &mut Command) -> std::io::Result<std::process::
     trap();
     command.spawn().and_then(|mut child| {
         PROVIDER.store(child.id() as i32, Ordering::SeqCst);
-        child.wait()
+        // A termination that arrived while the provider was starting.
+        terminate();
+        let status = child.wait();
+        // Never signal a reused process ID.
+        PROVIDER.store(0, Ordering::SeqCst);
+        status
     })
 }
 

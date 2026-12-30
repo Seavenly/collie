@@ -171,9 +171,28 @@ fn run_file(root: &Path, run: &str) -> Result<PathBuf> {
     Ok(root.join("runs").join(run))
 }
 
+/// A run file is only ever this regular file, holding one conversation ID.
+fn open_run(path: &Path, write: bool) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(!write)
+        .write(write)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
 fn registered(path: &Path) -> Option<String> {
-    let id = std::fs::read_to_string(path).ok()?;
-    commands::valid(id.trim()).then(|| id.trim().to_owned())
+    use std::io::Read;
+    let mut id = String::new();
+    open_run(path, false)
+        .ok()?
+        .take(64)
+        .read_to_string(&mut id)
+        .ok()?;
+    commands::valid(&id).then_some(id)
 }
 
 /// A wrapper started in a terminal that may still list an earlier
@@ -188,7 +207,9 @@ impl Run {
     pub(super) fn create(root: &Path) -> Result<Self> {
         let id = host::random_hex::<16>()?;
         let path = run_file(root, &id)?;
-        host::create(path.parent().context("Invalid state folder")?)?;
+        let dir = path.parent().context("Invalid state folder")?;
+        host::create(dir)?;
+        ensure!(dir.symlink_metadata()?.is_dir(), "Invalid runs folder");
         OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -206,17 +227,17 @@ impl Drop for Run {
 }
 
 /// Record that a provider started by a wrapper registered this
-/// conversation. Only the wrapper's own run file is replaced.
+/// conversation, after the registration commits. Every ID has the same
+/// length, so one write replaces the last. A run whose wrapper has gone
+/// has no file, and none is made.
 pub(crate) fn register_run(root: &Path, run: &str, agent: &str) -> Result<()> {
+    use std::os::unix::fs::FileExt;
     ensure!(commands::valid(agent), "Invalid conversation");
-    let path = run_file(root, run)?;
-    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Ok(());
+    match open_run(&run_file(root, run)?, true) {
+        Ok(file) => Ok(file.write_all_at(agent.as_bytes(), 0)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().context("Invalid run")?)?;
-    file.write_all(agent.as_bytes())?;
-    file.persist(path)?;
-    Ok(())
 }
 
 /// Stop Rex from starting anything in this terminal after a restart.

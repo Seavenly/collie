@@ -48,26 +48,133 @@ fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
 
 /// Codex subcommands that don't open a conversation. resume and fork do.
 const CODEX_SUBCOMMANDS: &str = "agents exec e review login logout mcp plugin app-server remote-control app completion update doctor sandbox debug queue archive delete unarchive migrate-rollouts migrate-nfs-db exec-server features help";
-
 const CODEX_UNTRACKED: &[&str] = &["-h", "--help", "-V", "--version"];
 
-/// Whether a typed command opens a conversation Collie should track. Global
-/// options can come before a subcommand, so every argument before -- counts.
-/// A prompt that is only a subcommand's name runs as typed.
+/// How a provider's command line reads, from its --help: options that take
+/// one value, and options that take every value up to the next option.
+struct Grammar {
+    subcommands: &'static str,
+    untracked: &'static [&'static str],
+    value: &'static [&'static str],
+    values: &'static [&'static str],
+}
+
+const CLAUDE: Grammar = Grammar {
+    subcommands: SUBCOMMANDS,
+    untracked: UNTRACKED,
+    value: &[
+        "--agent",
+        "--agents",
+        "--append-system-prompt",
+        "--autocompact",
+        "--cloud",
+        "-d",
+        "--debug",
+        "--debug-file",
+        "--effort",
+        "--environment",
+        "--fallback-model",
+        "--from-pr",
+        "--input-format",
+        "--json-schema",
+        "--max-budget-usd",
+        "--model",
+        "-n",
+        "--name",
+        "--output-format",
+        "--permission-mode",
+        "--permission-prompts",
+        "--plugin-dir",
+        "--plugin-url",
+        "--prompt-suggestions",
+        "--remote-control",
+        "--remote-control-session-name-prefix",
+        "-r",
+        "--resume",
+        "--session-id",
+        "--setting-sources",
+        "--system-prompt",
+        "--system-prompt-snapshot",
+        "--teleport",
+        "-w",
+        "--worktree",
+    ],
+    values: &[
+        "--add-dir",
+        "--allowedTools",
+        "--allowed-tools",
+        "--betas",
+        "--disallowedTools",
+        "--disallowed-tools",
+        "--file",
+        "--mcp-config",
+        "--tools",
+    ],
+};
+
+const CODEX: Grammar = Grammar {
+    subcommands: CODEX_SUBCOMMANDS,
+    untracked: CODEX_UNTRACKED,
+    value: &[
+        "-c",
+        "--config",
+        "--enable",
+        "--disable",
+        "--remote",
+        "--remote-auth-token-env",
+        "--env",
+        "-m",
+        "--model",
+        "--local-provider",
+        "-p",
+        "--profile",
+        "-s",
+        "--sandbox",
+        "-C",
+        "--cd",
+        "--add-dir",
+        "-a",
+        "--ask-for-approval",
+    ],
+    values: &["-i", "--image"],
+};
+
+/// Whether a typed command opens a conversation Collie should track: no
+/// option that prints or runs once, and a first argument that isn't a
+/// subcommand. Options can come before a subcommand, and their values never
+/// count as one, so a profile or folder named review is still a value.
 fn conversation(provider: &str, args: &[OsString]) -> bool {
-    let (subcommands, untracked) = if provider == "claude" {
-        (SUBCOMMANDS, UNTRACKED)
+    let grammar = if provider == "claude" {
+        &CLAUDE
     } else {
-        (CODEX_SUBCOMMANDS, CODEX_UNTRACKED)
+        &CODEX
     };
-    !args
+    let mut args = args
         .iter()
         .take_while(|arg| *arg != "--")
-        .filter_map(|arg| arg.to_str())
-        .any(|arg| {
-            subcommands.split_whitespace().any(|s| s == arg)
-                || untracked.contains(&arg.split('=').next().unwrap())
-        })
+        .map(|arg| arg.to_str().unwrap_or("?"))
+        .peekable();
+    let option = |arg: &&str| arg.starts_with('-');
+    while let Some(arg) = args.next() {
+        if !option(&arg) {
+            return !grammar.subcommands.split_whitespace().any(|s| s == arg);
+        }
+        let (name, inline) = arg
+            .split_once('=')
+            .map_or((arg, false), |(name, _)| (name, true));
+        if grammar.untracked.contains(&name) {
+            return false;
+        }
+        if inline {
+            continue;
+        }
+        if grammar.value.contains(&name) {
+            args.next_if(|arg| !option(arg));
+        } else if grammar.values.contains(&name) {
+            while args.next_if(|arg| !option(arg)).is_some() {}
+        }
+    }
+    true
 }
 
 // A typed command inherits the caller's umask. Handle it before the server
@@ -76,8 +183,11 @@ fn conversation(provider: &str, args: &[OsString]) -> bool {
 /// Collie's hooks and runs under this process, which keeps the terminal's
 /// restart record so Rex can start it again. Anything else runs as typed.
 pub(crate) fn typed(provider: &str, args: Vec<OsString>) -> Result<()> {
-    // Run what the caller's PATH names, like the shell would.
+    // Run what the caller's PATH names, like the shell would. The terminal's
+    // resume token and an outer wrapper's run are never the provider's.
     let mut cmd = Command::new(provider);
+    cmd.env_remove("OSC7577_TOKEN")
+        .env_remove(super::resume::RUN);
     let block = env::var("REX_BLOCK").ok().filter(|v| !v.is_empty());
     let block = block
         .filter(|_| conversation(provider, &args))
@@ -93,9 +203,7 @@ pub(crate) fn typed(provider: &str, args: Vec<OsString>) -> Result<()> {
     let root = host::state()?;
     configure(&mut cmd, provider, &root)?;
     // Only this process reports the terminal's restart record.
-    cmd.env_remove("COLLIE_HQ_TITLE")
-        .env_remove("OSC7577_TOKEN")
-        .args(args);
+    cmd.env_remove("COLLIE_HQ_TITLE").args(args);
     let run = super::resume::follow(&root, &block, provider).ok();
     if let Some(run) = &run {
         cmd.env(super::resume::RUN, &run.id);
@@ -229,7 +337,8 @@ impl Interactive {
         }
         // A restart resumes the conversation and never sends this prompt again.
         // Only this wrapper reports the terminal's restart record.
-        cmd.env_remove("OSC7577_TOKEN");
+        cmd.env_remove("OSC7577_TOKEN")
+            .env_remove(super::resume::RUN);
         let run = super::resume::follow(root, &address[1], provider).ok();
         if let Some(run) = &run {
             cmd.env(super::resume::RUN, &run.id);
@@ -261,6 +370,8 @@ mod tests {
             &["fix the tests"],
             &["--model", "x"],
             &["--resume"],
+            &["--resume", "logs"],
+            &["--add-dir", "logs"],
         ] {
             assert!(opens("claude", args), "claude {args:?}");
         }
@@ -270,6 +381,7 @@ mod tests {
             &["mcp", "list"],
             &["--help"],
             &["--model", "x", "mcp"],
+            &["--add-dir", "a", "b", "--model", "x", "mcp"],
         ] {
             assert!(!opens("claude", args), "claude {args:?}");
         }
@@ -280,6 +392,10 @@ mod tests {
             &["fork"],
             &["--", "--help"],
             &["-m", "x", "--", "exec"],
+            &["-C", "app"],
+            &["-p", "review", "fix it"],
+            &["--profile=review"],
+            &["-i", "a.png", "b.png", "--model", "x"],
         ] {
             assert!(opens("codex", args), "codex {args:?}");
         }

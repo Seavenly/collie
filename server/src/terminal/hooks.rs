@@ -192,6 +192,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
         None
     };
     loop {
+        let mut registered = false;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         database::check(&tx)?;
         let agent = super::active_agent(&tx, &address[0], &address[1])?;
@@ -216,6 +217,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
             }
         } else if start {
             hook.register(registration.as_ref().unwrap())?;
+            registered = true;
         } else {
             let eligible = hook.eligible()?;
             if provider == "codex" && !delegated && event == "UserPromptSubmit" {
@@ -240,6 +242,7 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                 }
                 if implicit {
                     hook.register(registration.as_ref().unwrap())?;
+                    registered = true;
                 }
                 hook.begin()?;
             } else if eligible && event == "PermissionRequest" {
@@ -270,7 +273,13 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
                 ));
             }
         }
+        let agent = hook.agent.clone().filter(|_| registered);
         tx.commit()?;
+        // Tell a typed or interactive wrapper which conversation its provider
+        // now runs, so it never restarts an earlier one.
+        if let (Some(agent), Some(run)) = (agent, registration.as_ref().and_then(|r| r.run())) {
+            let _ = crate::launch::resume::register_run(&root, &run, &agent);
+        }
         if !text.is_empty() {
             return Ok(Outcome::Context {
                 event: event.to_owned(),
