@@ -91,6 +91,8 @@ def install_rule(home, rex, reload, environ=os.environ):
             file.write(updated)
         os.chmod(name, mode)
         checked(rex, name)
+        if (path.read_text() if path.exists() else "") != current:
+            raise RuntimeError("Rex's init.lua changed during installation. Install again.")
         os.replace(name, path)
     except BaseException:
         Path(name).unlink(missing_ok=True)
@@ -99,11 +101,16 @@ def install_rule(home, rex, reload, environ=os.environ):
     return True
 
 
-def login_item(home):
+def login_item(home, config):
     log = home / "Library/Logs/collie-rex.log"
+    command = [str(home / ".local/bin/rex"), "server", "start"]
+    # A login item doesn't see variables set by shell startup, such as
+    # REX_CONFIG. Name a config file outside the default place.
+    if config != config_path(home, {}):
+        command += ["--config", str(config)]
     return plistlib.dumps({
         "Label": LABEL,
-        "ProgramArguments": [str(home / ".local/bin/rex"), "server", "start"],
+        "ProgramArguments": command,
         "RunAtLoad": True,
         # `rex server start` leaves a detached server running after it exits.
         "AbandonProcessGroup": True,
@@ -112,10 +119,10 @@ def login_item(home):
     })
 
 
-def install_login_item(home, launchctl):
+def install_login_item(home, launchctl, environ=os.environ):
     """Start Rex at login. Loading the item also starts Rex now if it isn't running."""
     path = home / "Library/LaunchAgents" / f"{LABEL}.plist"
-    body = login_item(home)
+    body = login_item(home, config_path(home, environ))
     if path.exists() and path.read_bytes() == body:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)

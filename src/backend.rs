@@ -271,12 +271,14 @@ impl Backend {
             .await
     }
 
-    /// Whether an interactive shell owns the terminal's foreground. An
-    /// unanswered question counts as no, so an older Rex keeps sending.
+    /// Whether an interactive shell may own the terminal's foreground. A
+    /// terminal Rex can't describe counts as one: a chat message must never
+    /// run as a command.
     pub async fn runs_shell(&mut self, t: &Target) -> bool {
         self.terminal_call(t, "process", json!({}))
             .await
-            .is_ok_and(|reply| shell(&reply["foreground"]))
+            .ok()
+            .is_none_or(|reply| shell(&reply["foreground"]))
     }
 
     pub async fn catalog(&mut self) -> Result<Vec<Session>> {

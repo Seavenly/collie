@@ -26,7 +26,6 @@ const EXPIRED: &str = "This resume request has already been used or expired.";
 pub(super) const CLOSING: Duration = Duration::from_secs(10);
 
 pub(super) struct Claim {
-    pub(super) id: String,
     pub(super) command: Command,
     pub(super) watch: record::Watch,
 }
@@ -88,7 +87,6 @@ impl Ticket {
         tx.commit()?;
         command.env("COLLIE_HQ_TITLE", &current.title);
         Ok(Claim {
-            id: current.id,
             command,
             watch: record::Watch::new(&self.state, address, provider, &config, Some(owner)),
         })
@@ -108,7 +106,7 @@ impl Ticket {
             };
             drop(db);
             claim.watch.start();
-            run_provider(&self.state, &address, &claim.id, claim.command)
+            run_provider(&self.state, &address, claim.command)
         })
         .await?
     }
@@ -132,7 +130,9 @@ pub(super) fn program(
     }
     command
         .env("COLLIE_HQ_STATE", root)
-        .env_remove("COLLIE_HQ_LAUNCH");
+        .env_remove("COLLIE_HQ_LAUNCH")
+        // Only the Collie wrapper reports this terminal's restart record.
+        .env_remove("OSC7577_TOKEN");
     let stamp = match evidence {
         Evidence::Live(_) => {
             anyhow::bail!("This conversation is already running in another Rex terminal.")
@@ -208,12 +208,9 @@ fn finished(status: &std::io::Result<std::process::ExitStatus>) -> bool {
 
 /// Archive the conversation only when the person ended it. After a restart
 /// or shutdown it stays open, so Rex can start it again in this terminal.
-pub(super) fn run_provider(
-    root: &Path,
-    address: &[String; 2],
-    id: &str,
-    mut command: Command,
-) -> Result<()> {
+/// Archive whichever conversation the terminal holds by then: the provider
+/// may have switched conversations in place.
+pub(super) fn run_provider(root: &Path, address: &[String; 2], mut command: Command) -> Result<()> {
     trap();
     let result = command.spawn().and_then(|mut child| {
         PROVIDER.store(child.id() as i32, Ordering::SeqCst);
@@ -223,12 +220,18 @@ pub(super) fn run_provider(
         let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         database::check(&tx)?;
-        if commands::close::archive(&tx, id, address, None)? {
-            hooks::remove_markers(root, address)?;
+        // A hangup can arrive while this waits for the write lock.
+        if !STOPPING.load(Ordering::SeqCst)
+            && let Some((id, address, _)) = record::active(&tx, &address[1])?
+        {
+            if commands::close::archive(&tx, &id, &address, None)? {
+                hooks::remove_markers(root, &address)?;
+            }
+            tx.commit()?;
+            record::forget(root, &id);
         }
-        tx.commit()?;
-        record::forget(root, id);
     }
+    record::discard_input();
     let status = result?;
     std::process::exit(
         status

@@ -10,7 +10,7 @@
 use crate::{commands, database, host};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use rustix::fs::{FlockOperation, flock};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -76,22 +76,23 @@ impl Reporter {
         (same(&host::state().ok()?)? == same(root)?).then_some(Self { token, command })
     }
 
-    fn send(&self, sequence: &str) {
-        // One write, so the provider's own output can't split the sequence.
-        let _ = OpenOptions::new()
+    /// One write, so the provider's own output can't split the sequence.
+    fn send(&self, sequence: &str) -> bool {
+        OpenOptions::new()
             .write(true)
             .open("/dev/tty")
-            .and_then(|mut tty| tty.write_all(sequence.as_bytes()));
+            .and_then(|mut tty| tty.write_all(sequence.as_bytes()))
+            .is_ok()
     }
 
-    fn report(&self, agent: &str, cwd: &str) {
+    fn report(&self, agent: &str, cwd: &str) -> bool {
         let cwd = Path::new(cwd).is_absolute().then_some(cwd);
         let argv = [self.command.as_str(), RESTORE, agent];
-        self.send(&report(std::process::id(), now(), &argv, cwd, &self.token));
+        self.send(&report(std::process::id(), now(), &argv, cwd, &self.token))
     }
 
-    fn clear(&self) {
-        self.send(&clear(std::process::id(), now(), &self.token));
+    fn clear(&self) -> bool {
+        self.send(&clear(std::process::id(), now(), &self.token))
     }
 }
 
@@ -161,30 +162,57 @@ pub(super) fn remembered(root: &Path, id: &str, provider: &str) -> Option<PathBu
     (value["provider"] == provider && config.is_absolute()).then_some(config)
 }
 
-fn discard(root: &Path, id: &str) {
-    if let Ok(path) = descriptor(root, id) {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-/// Remove the record once the conversation ends in this terminal, so a
-/// later restart opens a shell there instead of a closed conversation.
-pub(super) fn forget(root: &Path, id: &str) {
-    discard(root, id);
+/// Stop Rex from starting anything in this terminal after a restart.
+pub(super) fn clear_terminal(root: &Path) {
     if let Some(reporter) = Reporter::new(root) {
         reporter.clear();
     }
+}
+
+/// The conversation ended in this terminal. Also drop its saved folder.
+pub(super) fn forget(root: &Path, id: &str) {
+    if let Ok(path) = descriptor(root, id) {
+        let _ = std::fs::remove_file(path);
+    }
+    clear_terminal(root);
+}
+
+/// Drop input the provider never read, so the shell that gets the terminal
+/// back doesn't run a queued chat message as a command.
+pub(super) fn discard_input() {
+    // SAFETY: both calls only inspect or flush standard input.
+    unsafe {
+        if libc::isatty(0) == 1 {
+            libc::tcflush(0, libc::TCIFLUSH);
+        }
+    }
+}
+
+/// The conversation tracked in a terminal, found by block alone: moving a
+/// terminal to another Space changes its session.
+pub(super) fn active(
+    db: &Connection,
+    block: &str,
+) -> Result<Option<(String, [String; 2], String)>> {
+    Ok(db
+        .query_row(
+            "SELECT id,session,block,cwd FROM agent_sessions WHERE block=? AND archived_at IS NULL",
+            [block],
+            |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?], r.get(3)?)),
+        )
+        .optional()?)
 }
 
 /// Follow the conversation tracked in this terminal. A provider can switch
 /// conversations in place, such as Claude's /clear or a Codex fork.
 pub(super) struct Watch {
     root: PathBuf,
-    address: [String; 2],
+    block: String,
     provider: String,
     config: PathBuf,
     owner: Option<Owner>,
     reporter: Option<Reporter>,
+    /// What this terminal's record says, after the last successful write.
     reported: Option<(String, String)>,
 }
 
@@ -198,7 +226,7 @@ impl Watch {
     ) -> Self {
         Self {
             root: root.to_owned(),
-            address: address.clone(),
+            block: address[1].clone(),
             provider: provider.to_owned(),
             config: config.to_owned(),
             owner,
@@ -217,8 +245,8 @@ impl Watch {
                     if db.is_none() {
                         db = database::open(&self.root, OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
                     }
-                    match db.as_ref().map(|db| current(db, &self.address)) {
-                        Some(Ok(found)) => self.update(found),
+                    match db.as_ref().map(|db| active(db, &self.block)) {
+                        Some(Ok(found)) => self.update(found.map(|(id, _, cwd)| (id, cwd))),
                         Some(Err(_)) => db = None,
                         None => (),
                     }
@@ -228,42 +256,35 @@ impl Watch {
     }
 
     fn update(&mut self, found: Option<(String, String)>) {
-        if found == self.reported {
-            return;
-        }
-        let id = found.as_ref().map(|(id, _)| id.as_str());
-        if let Some((old, _)) = &self.reported
-            && Some(old.as_str()) != id
+        // Keep the lock after the conversation closes: its provider may
+        // still be exiting. Release it only for the next conversation here.
+        if let Some((id, _)) = &found
+            && self.owner.as_ref().is_none_or(|o| &o.id != id)
         {
-            discard(&self.root, old);
-        }
-        if self.owner.as_ref().map(|o| o.id.as_str()) != id {
             self.owner = None;
-            self.owner = id.and_then(|id| Owner::acquire(&self.root, id, Duration::ZERO).ok()?);
+            self.owner = Owner::acquire(&self.root, id, Duration::ZERO)
+                .ok()
+                .flatten();
         }
         let owned = found.filter(|(id, _)| self.owner.as_ref().is_some_and(|o| &o.id == id));
-        let reporter = self.reporter.as_ref();
-        match (&owned, reporter) {
-            (Some((id, cwd)), Some(reporter)) => {
-                if remember(&self.root, id, &self.provider, &self.config).is_ok() {
-                    reporter.report(id, cwd);
-                }
-            }
-            (None, Some(reporter)) if self.reported.is_some() => reporter.clear(),
-            _ => (),
+        if owned == self.reported {
+            return;
         }
-        self.reported = owned;
+        let Some(reporter) = &self.reporter else {
+            return;
+        };
+        let written = match &owned {
+            Some((id, cwd)) => {
+                remember(&self.root, id, &self.provider, &self.config).is_ok()
+                    && reporter.report(id, cwd)
+            }
+            None => reporter.clear(),
+        };
+        // A failed write is retried on the next look.
+        if written {
+            self.reported = owned;
+        }
     }
-}
-
-fn current(db: &Connection, address: &[String; 2]) -> Result<Option<(String, String)>> {
-    Ok(db
-        .query_row(
-            "SELECT id,cwd FROM agent_sessions WHERE session=? AND block=? AND archived_at IS NULL",
-            params![address[0], address[1]],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
 }
 
 #[cfg(test)]
@@ -314,26 +335,50 @@ mod tests {
         assert_eq!(remembered(root.path(), B, "claude"), None);
         forget(root.path(), A);
         assert_eq!(remembered(root.path(), A, "claude"), None);
+        assert_eq!(remembered(root.path(), B, "claude"), None);
         Ok(())
     }
 
     #[test]
-    fn the_watch_locks_and_releases_the_conversation_it_follows() -> Result<()> {
+    fn the_watch_holds_the_conversation_it_follows_until_the_next_one() -> Result<()> {
         let root = tempfile::tempdir()?;
         let address = ["s".to_owned(), "b".to_owned()];
+        let held =
+            |id| Ok::<_, anyhow::Error>(Owner::acquire(root.path(), id, Duration::ZERO)?.is_none());
         let mut watch = Watch::new(root.path(), &address, "claude", Path::new("/c"), None);
         watch.update(Some((A.into(), "/work".into())));
-        assert!(Owner::acquire(root.path(), A, Duration::ZERO)?.is_none());
+        assert!(held(A)?);
         watch.update(Some((B.into(), "/work".into())));
-        assert!(Owner::acquire(root.path(), A, Duration::ZERO)?.is_some());
-        assert!(Owner::acquire(root.path(), B, Duration::ZERO)?.is_none());
+        assert!(!held(A)? && held(B)?);
+        // Closed, but its provider may still be exiting.
         watch.update(None);
-        assert!(Owner::acquire(root.path(), B, Duration::ZERO)?.is_some());
-        // A conversation another process holds is never reported here.
+        assert!(held(B)?);
+        // Another process holds the next conversation. Never report it here.
         let elsewhere = Owner::acquire(root.path(), C, Duration::ZERO)?;
         watch.update(Some((C.into(), "/work".into())));
-        assert_eq!(watch.reported, None);
+        assert!(watch.owner.is_none() && !held(B)?);
         drop(elsewhere);
+        watch.update(Some((C.into(), "/work".into())));
+        assert!(held(C)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_terminal_is_found_by_block_after_it_moves() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../../schema.sql"))?;
+        db.execute(
+            "INSERT INTO agent_sessions (id,provider,agent_id,session,block,cwd,title)
+            VALUES ('a','claude','t','moved','b','/w','title')",
+            [],
+        )?;
+        let found = active(&db, "b")?.context("active")?;
+        assert_eq!(
+            found,
+            ("a".into(), ["moved".into(), "b".into()], "/w".into())
+        );
+        db.execute("UPDATE agent_sessions SET archived_at=1", [])?;
+        assert!(active(&db, "b")?.is_none());
         Ok(())
     }
 }

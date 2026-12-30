@@ -188,7 +188,9 @@ impl Interactive {
             cmd.arg("--").arg(prompt);
         }
         // A restart resumes the conversation and never sends this prompt again.
+        // Only this wrapper reports the terminal's restart record.
         let _ = super::resume::follow(root, &address, provider);
+        cmd.env_remove("OSC7577_TOKEN");
         let status = cmd.status();
         if let Some((db, key)) = review {
             db.execute(

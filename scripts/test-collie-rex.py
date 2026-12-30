@@ -59,6 +59,22 @@ class Rule(unittest.TestCase):
         self.assertEqual([p.name for p in self.config().parent.iterdir()], ["init.lua"])
 
     @unittest.skipUnless(REX, "Rex is not installed")
+    def test_an_edit_during_installation_is_kept(self):
+        self.config().parent.mkdir(parents=True)
+        self.config().write_text("-- mine\n")
+        checked = collie_rex.checked
+
+        def edit(rex, path):
+            checked(rex, path)
+            self.config().write_text("-- edited\n")
+        collie_rex.checked = edit
+        self.addCleanup(setattr, collie_rex, "checked", checked)
+        with self.assertRaises(RuntimeError):
+            self.install()
+        self.assertEqual(self.config().read_text(), "-- edited\n")
+        self.assertEqual([p.name for p in self.config().parent.iterdir()], ["init.lua"])
+
+    @unittest.skipUnless(REX, "Rex is not installed")
     def test_a_rule_rex_rejects_leaves_init_lua_alone(self):
         self.config().parent.mkdir(parents=True)
         self.config().write_text("-- mine\n")
@@ -77,14 +93,21 @@ class LoginItem(unittest.TestCase):
         home = Path(tempfile.mkdtemp(prefix="collie-rex-")).resolve()
         self.addCleanup(shutil.rmtree, home)
         loaded = []
-        self.assertTrue(collie_rex.install_login_item(home, loaded.append))
-        self.assertFalse(collie_rex.install_login_item(home, loaded.append))
+        self.assertTrue(collie_rex.install_login_item(home, loaded.append, {}))
+        self.assertFalse(collie_rex.install_login_item(home, loaded.append, {}))
         path = home / "Library/LaunchAgents/local.collie.rex.plist"
         self.assertEqual(loaded, [path])
         item = plistlib.loads(path.read_bytes())
         self.assertEqual(item["ProgramArguments"], [str(home / ".local/bin/rex"), "server", "start"])
         self.assertTrue(item["RunAtLoad"] and item["AbandonProcessGroup"])
         self.assertNotIn("KeepAlive", item)
+
+    def test_names_a_config_outside_the_default_place(self):
+        home = Path("/home/me")
+        item = plistlib.loads(collie_rex.login_item(home, Path("/elsewhere/init.lua")))
+        self.assertEqual(item["ProgramArguments"][-2:], ["--config", "/elsewhere/init.lua"])
+        item = plistlib.loads(collie_rex.login_item(home, home / ".config/rex/init.lua"))
+        self.assertNotIn("--config", item["ProgramArguments"])
 
 
 if __name__ == "__main__":

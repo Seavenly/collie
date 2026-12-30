@@ -62,9 +62,10 @@ impl Restore {
                         config,
                     } = prepared;
                     record::Watch::new(root, address, &provider, &config, Some(owner)).start();
-                    return ticket::run_provider(root, address, &self.agent, command);
+                    return ticket::run_provider(root, address, command);
                 }
                 Err(Refusal::Running) => {
+                    record::discard_input();
                     eprintln!("This conversation is already running in another terminal.");
                     return Ok(());
                 }
@@ -120,27 +121,41 @@ impl Restore {
     }
 
     /// Move the conversation to Archive when this terminal still owns it, so
-    /// Collie stops treating the restored shell as the conversation.
+    /// Collie stops treating the restored shell as the conversation. Either
+    /// way, Rex must not start it here again.
     fn give_up(&self, root: &Path, address: &[String; 2]) -> Result<()> {
+        record::discard_input();
         let mut db = database::open(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         database::check(&tx)?;
-        if commands::close::archive(&tx, &self.agent, address, None)? {
-            hooks::remove_markers(root, address)?;
+        let mut archived = false;
+        if let Some((id, address, _)) = record::active(&tx, &address[1])?
+            && id == self.agent
+        {
+            archived = commands::close::archive(&tx, &id, &address, None)?;
+            if archived {
+                hooks::remove_markers(root, &address)?;
+            }
         }
         tx.commit()?;
-        record::forget(root, &self.agent);
+        if archived {
+            record::forget(root, &self.agent);
+        } else {
+            record::clear_terminal(root);
+        }
         Ok(())
     }
 }
 
+/// A terminal keeps its block when it moves to another Space. Collie
+/// updates the session when it next looks.
 fn owns(row: &Agent, address: &[String; 2]) -> Result<()> {
     ensure!(
         row.archived.is_none(),
         "This conversation was closed before the restart."
     );
     ensure!(
-        row.address == *address,
+        row.address[1] == address[1],
         "This conversation moved to another terminal."
     );
     Ok(())
@@ -256,6 +271,7 @@ mod tests {
         let here = ["s".to_owned(), "b".to_owned()];
         let initial = agent(&db)?;
         owns(&initial, &here)?;
+        owns(&initial, &["moved".to_owned(), "b".to_owned()])?;
         assert!(owns(&initial, &["s".to_owned(), "other".to_owned()]).is_err());
         assert_eq!(
             commit(&mut db, &initial, &here, Some("0123456789abcdef"))?,

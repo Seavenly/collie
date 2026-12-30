@@ -321,7 +321,7 @@ impl Ticket {
         command.env("COLLIE_HQ_TITLE", title);
         // The import holds no lock yet. The watch takes it on its first look.
         let watch = record::Watch::new(&self.state, address, provider, folder, None);
-        Ok(ticket::Claim { id, command, watch })
+        Ok(ticket::Claim { command, watch })
     }
 
     pub(crate) async fn run(self) -> Result<()> {
@@ -338,7 +338,7 @@ impl Ticket {
             };
             drop(db);
             claim.watch.start();
-            ticket::run_provider(&self.state, &address, &claim.id, claim.command)
+            ticket::run_provider(&self.state, &address, claim.command)
         })
         .await?
     }
