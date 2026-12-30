@@ -1439,7 +1439,9 @@ and a short reminder on the next user prompt. For choices and missing
 input they use Collie decisions in preference to provider question tools.
 Permissions and required provider prompts stay native. It handles the dialogue in the existing
 conversation. The host batches new follow-ups and submitted answers for each
-agent. Once the provider is idle and the live Rex prompt looks empty, Collie
+agent. Submitting an answer or follow-up wakes delivery immediately, even
+during an active turn or background work. The harness controls when it reads
+the new message. Collie verifies session ownership and an empty input, then
 submits a short reference as a bracketed paste followed by Enter in one Rex
 `terminal.write` call. Collie marks the batch notified only when Rex confirms
 the full byte count. A single follow-up links to its decision. For answers,
@@ -1447,8 +1449,10 @@ the agent runs `collie-hq inspect 'collie://HOST/inbox/ID'` and reads the
 group together. In the owning session, `collie-hq ack-inbox 'URL'` acknowledges
 all answers at the referenced revisions in one transaction. Follow-ups
 still need individual replies. A link carries no permission to act.
-User text stays in the decision store until the agent reads it. Active turns,
-native approvals, drafts and unverified prompts defer delivery. An ambiguous
+User text stays in the decision store until the agent reads it. Native
+approvals, drafts and unverified prompts defer delivery. The inbox shows
+the reason and retries every two seconds. Restart safety checks and the
+idle grace period for Trail notices are unchanged. An ambiguous
 write is never replayed automatically. If delivery is unconfirmed, ask the
 agent to check Collie in its session. Notifications can start a billable turn.
 

@@ -132,6 +132,10 @@ fn read(db: &Connection, id: &str, agent: &str) -> Result<Value> {
         value["decision"]["revision"].is_u64(),
         "Use the original terminal for this request."
     );
+    // Transient delivery feedback is for the inbox, not agent discussion history.
+    if let Some(thread) = value["decision"].as_object_mut() {
+        thread.remove("delivery_wait");
+    }
     value["id"] = id.into();
     value["question"] = body.into();
     value["closed"] = closed.into();
@@ -347,7 +351,7 @@ pub(crate) fn delivery(
         Delivery::Notified => ("uncertain", "notified"),
     };
     let mut statement = db.prepare(
-        "UPDATE question_details SET value=json_set(value,'$.decision.delivery',?1)
+        "UPDATE question_details SET value=json_set(json_remove(value,'$.decision.delivery_wait'),'$.decision.delivery',?1)
          WHERE question=?2 AND json_extract(value,'$.decision.revision')=?3
          AND json_extract(value,'$.decision.delivery')=?4",
     )?;

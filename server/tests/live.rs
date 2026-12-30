@@ -821,3 +821,14 @@ async fn chat_scopes_incremental_reads_to_the_verified_agent() -> Result<()> {
     ensure!(status.success());
     Ok(())
 }
+
+#[tokio::test]
+async fn inbox_queues_during_work_and_retries_after_a_draft() -> Result<()> {
+    let root = support::tempdir()?;
+    let status = isolated("python3", root.path())
+        .args(["tests/inbox_delivery.py", env!("CARGO_BIN_EXE_collie-server")])
+        .status()
+        .await?;
+    ensure!(status.success(), "Inbox delivery failed");
+    Ok(())
+}

@@ -76,7 +76,8 @@ failed. A handoff mentioning open questions does not publish them.
 
 ## Continue a decision
 
-On an inbox notice, run `collie-hq inspect 'URL'` with the exact reference.
+Inbox notices can arrive during a turn. Check the referenced updates before
+continuing work that depends on those answers. On an inbox notice, run `collie-hq inspect 'URL'` with the exact reference.
 For `inbox`, read the entire batch together. Each pending entry has the
 question, context, response, ID, state and revision. Skip `no_longer_pending`.
 After reading all `answered` entries, run `collie-hq ack-inbox 'URL'` once

@@ -1,6 +1,6 @@
 //! Restart an idle conversation in its old slot. Recheck turn state while
 //! holding the close lock. Reserve the replacement before waiting for exit.
-use super::{Agent, launch, release, reserve, wait};
+use super::{Agent, Inspection, launch, release, reserve, wait};
 use crate::{commands, host, provider, rex, terminal::hooks};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -13,6 +13,16 @@ use std::{
 };
 
 pub(super) fn idle(db: &Connection, id: &str) -> Result<Agent> {
+    let row = interactive(db, id)?;
+    ensure!(
+        !db.prepare("SELECT 1 FROM agent_activity WHERE agent=? AND phase='working'")?
+            .exists([id])?,
+        "This session is working. Restart it when its turn ends."
+    );
+    Ok(row)
+}
+
+pub(super) fn interactive(db: &Connection, id: &str) -> Result<Agent> {
     let row = Agent::get(db, id)?;
     ensure!(row.archived.is_none(), "This session isn't running.");
     ensure!(
@@ -20,11 +30,6 @@ pub(super) fn idle(db: &Connection, id: &str) -> Result<Agent> {
         "This terminal views a Claude background job. Restart the job in Claude."
     );
     hooks::require_idle(db, id)?;
-    ensure!(
-        !db.prepare("SELECT 1 FROM agent_activity WHERE agent=? AND phase='working'")?
-            .exists([id])?,
-        "This session is working. Restart it when its turn ends."
-    );
     let prefix = format!("{}:", row.provider);
     ensure!(!db.prepare("SELECT 1 FROM questions WHERE agent=?1 AND session=?2 AND block=?3 AND resolved IS NULL
         AND (kind='approval' OR substr(event_key,1,length(?4))=?4)")?
@@ -130,6 +135,7 @@ pub(super) fn check_interactive(
     jobs: &mut Vec<Value>,
     thread: &str,
     closing: &HashSet<i32>,
+    purpose: Inspection,
 ) -> Result<()> {
     let mut matches = jobs
         .iter()
@@ -151,7 +157,7 @@ pub(super) fn check_interactive(
         "Claude is running in another terminal or its process could not be verified."
     );
     ensure!(
-        job["status"] == "idle",
+        purpose == Inspection::Message || job["status"] == "idle",
         "Claude has active work. Wait for its agents and shells to finish before restarting."
     );
     jobs.remove(index);
@@ -201,7 +207,12 @@ pub(super) fn attempt(
     // would be unsafe. Launch and claim must still check for later changes.
     let config = super::config(&initial.provider)?;
     let pids = running(&initial, request.is_some())?;
-    match initial.inspect_for_restart(db, &config, None, Some(&pids), request.is_some())? {
+    let purpose = if request.is_some() {
+        Inspection::DeferredRestart
+    } else {
+        Inspection::Restart
+    };
+    match initial.inspect_for_restart(db, &config, None, Some(&pids), purpose)? {
         super::Evidence::Live(address) => ensure!(
             address == initial.address,
             "This conversation is running in another Rex terminal."
@@ -248,17 +259,53 @@ mod tests {
         let idle = json!({"sessionId":"s","kind":"interactive","pid":42,"status":"idle"});
         let different = json!({"sessionId":"other","kind":"interactive","pid":77,"status":"busy"});
         let mut rows = vec![idle.clone(), different.clone()];
-        check_interactive(&mut rows, "s", &closing).unwrap();
+        check_interactive(&mut rows, "s", &closing, Inspection::Restart).unwrap();
         assert_eq!(rows, vec![different]);
+        let mut active = idle.clone();
+        active["status"] = "busy".into();
+        assert!(
+            check_interactive(
+                &mut vec![active.clone()],
+                "s",
+                &closing,
+                Inspection::Message
+            )
+            .is_ok()
+        );
+        assert!(
+            check_interactive(
+                &mut vec![active],
+                "s",
+                &HashSet::from([7]),
+                Inspection::Message
+            )
+            .is_err()
+        );
         for status in ["busy", "shell", "unknown"] {
             let mut job = idle.clone();
             job["status"] = status.into();
-            assert!(check_interactive(&mut vec![job], "s", &closing).is_err());
+            assert!(check_interactive(&mut vec![job], "s", &closing, Inspection::Restart).is_err());
         }
-        assert!(check_interactive(&mut vec![idle.clone()], "s", &HashSet::from([7])).is_err());
-        assert!(check_interactive(&mut vec![idle.clone(), idle], "s", &closing).is_err());
+        assert!(
+            check_interactive(
+                &mut vec![idle.clone()],
+                "s",
+                &HashSet::from([7]),
+                Inspection::Restart
+            )
+            .is_err()
+        );
+        assert!(
+            check_interactive(
+                &mut vec![idle.clone(), idle],
+                "s",
+                &closing,
+                Inspection::Restart
+            )
+            .is_err()
+        );
         let mut jobs = vec![json!({"sessionId":"s","kind":"background"})];
-        check_interactive(&mut jobs, "s", &closing).unwrap();
+        check_interactive(&mut jobs, "s", &closing, Inspection::Restart).unwrap();
         assert_eq!(jobs.len(), 1);
     }
 

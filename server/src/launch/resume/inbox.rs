@@ -1,6 +1,6 @@
 //! The user message lives in SQLite. Rex receives a count and a host-qualified reference.
 //! Reserve the batch before I/O: after an ambiguous write, never submit twice.
-use super::{Agent, deferred, restart, wait};
+use super::{Agent, Inspection, deferred, restart, wait};
 use crate::{
     attention::Feed,
     database, rex,
@@ -10,7 +10,7 @@ use crate::{
     },
     workflows::handoffs,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params_from_iter};
 use serde_json::json;
 use std::{
@@ -61,12 +61,14 @@ const ELIGIBLE: &str = "SELECT a.id,p.revision,a.session,a.block,a.agent_id,q.id
         WHERE q.resolved IS NULL AND q.kind='question'
         AND json_extract(d.value,'$.decision.state') IN ('follow_up','answered')
         AND json_extract(d.value,'$.decision.delivery')='queued'";
-const IDLE: &str =
-    " AND p.phase IN ('idle','done') AND a.resume_ticket IS NULL AND a.background_viewer=0
+const LIVE: &str =
+    " AND a.archived_at IS NULL AND a.resume_ticket IS NULL AND a.background_viewer=0
         AND a.provider IN ('claude','codex')
-        AND NOT EXISTS (SELECT 1 FROM codex_subagents WHERE conversation=a.agent_id AND returned=0)
         AND NOT EXISTS (SELECT 1 FROM agent_sessions other WHERE other.archived_at IS NULL
             AND other.block=a.block AND other.id<>a.id)";
+const IDLE: &str =
+    " AND p.phase IN ('idle','done')
+        AND NOT EXISTS (SELECT 1 FROM codex_subagents WHERE conversation=a.agent_id AND returned=0)";
 
 fn pending(db: &Connection, agent: Option<&str>) -> Result<BTreeMap<String, Batch>> {
     let filter = if agent.is_some() {
@@ -74,7 +76,7 @@ fn pending(db: &Connection, agent: Option<&str>) -> Result<BTreeMap<String, Batc
     } else {
         ""
     };
-    let sql = format!("{ELIGIBLE} {IDLE} {filter} ORDER BY a.id,q.created,q.id");
+    let sql = format!("{ELIGIBLE} {LIVE} {filter} ORDER BY a.id,q.created,q.id");
     let mut stmt = db.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(agent))?;
     let mut batches = BTreeMap::new();
@@ -98,7 +100,7 @@ fn claim(db: &mut Connection, id: &str, batch: &Batch, host: &str) -> Result<(Ag
         pending(&tx, Some(id))?.get(id) == Some(batch),
         "Inbox changed"
     );
-    let row = restart::idle(&tx, id)?;
+    let row = restart::interactive(&tx, id)?;
     decisions::delivery(&tx, &batch.requests, Delivery::Reserve)?;
     let key = decisions::batch::reserve(&tx, id, &batch.requests)?;
     let answers = tx.query_row(
@@ -115,7 +117,7 @@ fn trail_batch(db: &Connection, notice: &handoffs::Notice) -> Result<Option<Batc
     use rusqlite::OptionalExtension;
     let sql = format!("SELECT p.revision,a.session,a.block,a.agent_id
         FROM agent_sessions a JOIN agent_activity p ON p.agent=a.id
-        WHERE a.id=? AND a.archived_at IS NULL {IDLE}
+        WHERE a.id=? {LIVE} {IDLE}
         AND NOT EXISTS (SELECT 1 FROM active_questions q WHERE q.agent=a.id AND q.resolved IS NULL)");
     Ok(db
         .query_row(&sql, [&notice.owner], |r| {
@@ -152,24 +154,40 @@ fn finish(root: &Path, db: &Connection, batch: &Batch, action: Delivery) -> Resu
 }
 
 fn deliver(root: &Path, db: &mut Connection, id: &str, batch: &Batch) -> Result<()> {
-    let row = restart::idle(db, id)?;
+    let message = batch.trail.is_none();
+    let row = if message {
+        restart::interactive(db, id).context(Hold::Input)?
+    } else {
+        restart::idle(db, id)?
+    };
     ensure!(
         row.address == [batch.session.clone(), batch.block.clone()]
             && row.thread == batch.conversation,
         "Owner changed"
     );
-    let pids = restart::running(&row, true)?;
-    match row.inspect_for_restart(db, &super::config(&row.provider)?, None, Some(&pids), true)? {
+    let pids = restart::running(&row, !message)?;
+    let purpose = if message {
+        Inspection::Message
+    } else {
+        Inspection::DeferredRestart
+    };
+    match row.inspect_for_restart(
+        db,
+        &super::config(&row.provider)?,
+        None,
+        Some(&pids),
+        purpose,
+    )? {
         super::Evidence::Resume => (),
         super::Evidence::Live(address) if address == row.address => (),
         _ => anyhow::bail!("Conversation moved"),
     }
-    deferred::prompt(&row)?;
+    deferred::check_prompt(&row, message).context(Hold::Prompt)?;
     let (row, text) = reserve(root, db, id, batch)?;
     // Check again after reserving, in case the user started typing.
-    if let Err(e) = deferred::prompt(&row) {
+    if let Err(e) = deferred::check_prompt(&row, message) {
         finish(root, db, batch, Delivery::CancelBeforeSend)?;
-        return Err(e);
+        return Err(e.context(Hold::Prompt));
     }
     wait(send_notice(&row.address, &text))?;
     finish(root, db, batch, Delivery::Notified)
@@ -194,15 +212,14 @@ async fn send_notice(address: &[String; 2], text: &str) -> Result<()> {
     Ok(())
 }
 
-fn tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Result<()> {
+fn trail_tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Result<()> {
     if !hooks::briefs::explicit_only() {
         previous.clear();
         return Ok(());
     }
     let mut db = database::open(root, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     database::check(&db)?;
-    let mut batches = pending(&db, None)?;
-    // Never let an unavailable workflow store block decision delivery.
+    let mut batches = BTreeMap::new();
     if let Ok(notices) = handoffs::queued(root) {
         for notice in notices {
             if !batches.contains_key(&notice.owner)
@@ -222,7 +239,117 @@ fn tick(root: &Path, previous: &mut BTreeMap<String, Batch>, feed: &Feed) -> Res
     Ok(())
 }
 
-pub(crate) fn start(root: Arc<PathBuf>, feed: Feed) {
+#[derive(Debug)]
+enum Hold {
+    Input,
+    Prompt,
+}
+
+impl std::fmt::Display for Hold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+// Publish a bounded reason, never provider diagnostics or screen contents.
+// The revision and delivery guards prevent late errors from overwriting a
+// newer response or making an ambiguous write eligible for replay.
+fn record_hold(db: &Connection, batch: &Batch, error: &anyhow::Error) -> Result<bool> {
+    let reason = match error.downcast_ref::<Hold>() {
+        Some(Hold::Input) => "input",
+        Some(Hold::Prompt) => "prompt",
+        None => "session",
+    };
+    let mut changed = false;
+    let mut stmt = db.prepare(
+        "UPDATE question_details SET value=json_set(value,'$.decision.delivery_wait',?1)
+        WHERE question=?2 AND json_extract(value,'$.decision.revision')=?3
+        AND json_extract(value,'$.decision.delivery')='queued'
+        AND json_extract(value,'$.decision.delivery_wait') IS NOT ?1",
+    )?;
+    for (id, rev) in &batch.requests {
+        changed |= stmt.execute(rusqlite::params![reason, id, rev])? > 0;
+    }
+    Ok(changed)
+}
+
+fn scan(root: &Path) -> Result<BTreeMap<String, Batch>> {
+    if !hooks::briefs::explicit_only() {
+        return Ok(BTreeMap::new());
+    }
+    let db = database::open(root, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    database::check(&db)?;
+    pending(&db, None)
+}
+
+fn dispatch(root: &Path, id: &str, batch: &Batch, feed: &Feed) -> Result<()> {
+    let mut db = database::open(root, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    database::check(&db)?;
+    match deliver(root, &mut db, id, batch) {
+        Ok(()) => feed.wake(),
+        Err(e) => {
+            if record_hold(&db, batch, &e)? {
+                feed.wake()
+            }
+        }
+    }
+    Ok(())
+}
+
+// Notify stores a permit even if a response commits during discovery. Scan on
+// startup and periodically too, so a restart or blocked prompt cannot lose work.
+async fn messages(root: Arc<PathBuf>, feed: Feed, wake: Arc<tokio::sync::Notify>) {
+    let mut retry = tokio::time::interval(Duration::from_secs(2));
+    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut jobs = tokio::task::JoinSet::new();
+    let mut active = BTreeMap::new();
+    loop {
+        tokio::select! {
+            _ = wake.notified() => {},
+            _ = retry.tick() => {},
+            Some(result) = jobs.join_next_with_id(), if !jobs.is_empty() => {
+                let key = match result {
+                    Ok((key, _)) => key,
+                    Err(e) => e.id(),
+                };
+                if active.remove(&key).is_some_and(|(_, _, again)| again) {
+                    wake.notify_one();
+                }
+                continue;
+            }
+        }
+        let path = root.clone();
+        let batches = match tokio::task::spawn_blocking(move || scan(&path)).await {
+            Ok(Ok(rows)) => rows,
+            Ok(Err(e)) => {
+                eprintln!("Could not check the inbox: {e:#}");
+                continue;
+            }
+            Err(_) => continue,
+        };
+        for (id, batch) in batches {
+            if let Some((_, prior, again)) = active.values_mut().find(|(owner, _, _)| *owner == id)
+            {
+                *again |= *prior != batch;
+                continue;
+            }
+            let path = root.clone();
+            let updates = feed.clone();
+            let owner = id.clone();
+            let prior = batch.clone();
+            let job = jobs.spawn_blocking(move || {
+                if let Err(e) = dispatch(&path, &owner, &batch, &updates) {
+                    eprintln!("Could not deliver inbox update: {e:#}");
+                }
+            });
+            active.insert(job.id(), (id, prior, false));
+        }
+    }
+}
+
+pub(crate) fn start(root: Arc<PathBuf>, feed: Feed, wake: Arc<tokio::sync::Notify>) {
+    tokio::spawn(messages(root.clone(), feed.clone(), wake));
+    // Trail notifications retain the idle grace period independently.
     tokio::spawn(async move {
         let mut previous = BTreeMap::new();
         loop {
@@ -230,7 +357,7 @@ pub(crate) fn start(root: Arc<PathBuf>, feed: Feed) {
             let root = root.clone();
             let feed = feed.clone();
             previous = tokio::task::spawn_blocking(move || {
-                if let Err(error) = tick(&root, &mut previous, &feed) {
+                if let Err(error) = trail_tick(&root, &mut previous, &feed) {
                     previous.clear();
                     eprintln!("Could not check the decision inbox: {error}");
                 }
@@ -341,8 +468,16 @@ mod tests {
             ('r','{\"decision\":{\"revision\":4,\"state\":\"follow_up\",\"delivery\":\"queued\"}}');")?;
         let batch = pending(&db, None)?.remove("a").unwrap();
         assert_eq!(batch.requests.len(), 2);
+        db.execute_batch("UPDATE agent_activity SET phase='working';
+            INSERT INTO codex_subagents(conversation,parent_turn,turn,child,returned) VALUES('thread','turn','sub','child',0);")?;
+        assert_eq!(pending(&db, Some("a"))?.get("a"), Some(&batch));
+        assert!(restart::idle(&db, "a").is_err());
+        assert!(restart::interactive(&db, "a").is_ok());
+        db.execute_batch("SAVEPOINT approval; INSERT INTO questions(id,session,block,event_key,body,created,agent,kind)
+            VALUES('native','s','b','permission','approve',1,'a','approval');")?;
+        assert!(claim(&mut db, "a", &batch, "a123").is_err());
+        db.execute_batch("ROLLBACK TO approval; RELEASE approval;")?;
         for sql in [
-            "UPDATE agent_activity SET phase='working'",
             "UPDATE agent_activity SET revision=3",
             "UPDATE agent_sessions SET block='other'",
             "UPDATE agent_sessions SET agent_id='new'",

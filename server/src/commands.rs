@@ -112,8 +112,9 @@ pub async fn handle(
         }
     };
     let root = service.root.clone();
+    let inbox = service.inbox.clone();
     tokio::task::spawn_blocking(move || {
-        let response = apply(&root, action, data)?;
+        let response = apply_and_notify(&root, action, data, &inbox)?;
         if response.status().is_success() {
             feed.wake();
         }
@@ -129,6 +130,24 @@ pub async fn handle(
 
 fn conflict(message: &str) -> Response {
     snapshot::error(StatusCode::CONFLICT, message)
+}
+
+fn apply_and_notify(
+    root: &Path,
+    action: Action,
+    data: Value,
+    inbox: &tokio::sync::Notify,
+) -> Result<Response> {
+    let submitted = matches!(action, Action::Decision(_))
+        && matches!(
+            data["action"].as_str(),
+            Some("ask" | "finish" | "now" | "send" | "notify")
+        );
+    let response = apply(root, action, data)?;
+    if submitted && response.status().is_success() {
+        inbox.notify_one();
+    }
+    Ok(response)
 }
 
 fn apply(root: &Path, action: Action, data: Value) -> Result<Response> {
@@ -351,6 +370,56 @@ pub(crate) fn rename(db: &Connection, id: &str, name: &str) -> Result<Option<&'s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_committed_submissions_leave_an_immediate_wake_permit() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut db = database::initialize(root.path())?;
+        crate::terminal::decisions::batch::initialize(&mut db)?;
+        let agent = "a".repeat(32);
+        let question = "b".repeat(32);
+        db.execute(
+            "INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title)
+                    VALUES(?,'codex','thread','s','b','/','test')",
+            [&agent],
+        )?;
+        db.execute(
+            "INSERT INTO questions(id,session,block,event_key,body,created,agent)
+                    VALUES(?,'s','b','key','Test?',1,?)",
+            [&question, &agent],
+        )?;
+        db.execute(
+            "INSERT INTO question_details VALUES(?,?)",
+            params![
+                question,
+                json!({"decision":{"state":"open","revision":1,"messages":[],"blocking":false}})
+                    .to_string()
+            ],
+        )?;
+        let inbox = tokio::sync::Notify::new();
+        for (action, revision, success, wake) in [
+            ("send", 9, false, false),
+            ("stage", 1, true, false),
+            ("finish", 1, true, true),
+        ] {
+            let token: Option<String> = db
+                .query_row(
+                    "SELECT token FROM decision_drafts WHERE question=?",
+                    [&question],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let response = apply_and_notify(
+                root.path(),
+                Action::Decision(question.clone()),
+                json!({"action":action,"agent":agent,"revision":revision,"text":"answer","roster":{(question.clone()):[1,token]}}),
+                &inbox,
+            )?;
+            assert_eq!(response.status().is_success(), success, "{action}");
+            assert_eq!(std::pin::pin!(inbox.notified()).enable(), wake, "{action}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn commands_never_create_or_change_incompatible_workspaces() -> Result<()> {

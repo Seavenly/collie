@@ -615,13 +615,23 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let thread = s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
         thread.state = "follow_up".into();
         thread.delivery = Some("queued".into());
+        thread.delivery_wait = Some("prompt".into());
         thread.messages.pop();
         thread.revision += 1;
     });
     step(rt);
     expect_element(rt, "decision-thread")?;
     visible_controls(rt, &["decision-close", "decision-jump"])?;
+    visible_controls(rt, &["decision-delivery"])?;
     screenshot(rt, &dir.join("decision-waiting.png"))?;
+    rt.update(|s, _| {
+        let thread = s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap();
+        thread.delivery = Some("notified".into());
+        thread.delivery_wait = None;
+    });
+    step(rt);
+    visible_controls(rt, &["decision-delivery", "decision-close"])?;
+    screenshot(rt, &dir.join("decision-delivered.png"))?;
     rt.update(|s, _| {
         s.attention.questions[0].details.as_mut().unwrap().decision.as_mut().unwrap().delivery = None;
     });

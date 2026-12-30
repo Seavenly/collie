@@ -70,6 +70,14 @@ struct Agent {
     stamp: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inspection {
+    Resume,
+    Restart,
+    DeferredRestart,
+    Message,
+}
+
 impl Agent {
     fn get(db: &Connection, id: &str) -> Result<Self> {
         let row = db.query_row(
@@ -111,7 +119,7 @@ impl Agent {
         config: &Path,
         expected: Option<Option<&str>>,
     ) -> Result<Evidence> {
-        self.inspect_for_restart(db, config, expected, None, false)
+        self.inspect_for_restart(db, config, expected, None, Inspection::Resume)
     }
 
     fn inspect_for_restart(
@@ -120,7 +128,7 @@ impl Agent {
         config: &Path,
         expected: Option<Option<&str>>,
         closing: Option<&std::collections::HashSet<i32>>,
-        deferred: bool,
+        purpose: Inspection,
     ) -> Result<Evidence> {
         let mut jobs = if self.provider == "claude" {
             let list = wait(runtime::background::list(config));
@@ -135,14 +143,16 @@ impl Agent {
             Vec::new()
         };
         if let Some(pids) = closing {
-            if deferred && self.provider == "claude" {
+            if matches!(purpose, Inspection::DeferredRestart | Inspection::Message)
+                && self.provider == "claude"
+            {
                 ensure!(
                     jobs.iter()
                         .any(|j| j["kind"] == "interactive" && j["sessionId"] == self.thread),
                     "Claude has not confirmed this conversation."
                 );
             }
-            restart::check_interactive(&mut jobs, &self.thread, pids)?;
+            restart::check_interactive(&mut jobs, &self.thread, pids, purpose)?;
         }
         let job = background(&jobs, &self.thread)?;
         if let Some(expected) = expected {

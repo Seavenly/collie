@@ -77,6 +77,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
         cleanups: std::sync::Arc::new(crate::cleanup::Runs::new().unwrap()),
         registry: Default::default(),
         review_terminals: Default::default(),
+        inbox: Default::default(),
         waits: Default::default(),
         today: Default::default(),
         push: Default::default(),

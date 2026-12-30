@@ -430,8 +430,9 @@ fn origin(s: &State, q: &Question, width: f32) -> El {
         None if q.kind == "approval" => "Approval in terminal",
         None => "In terminal",
         Some(v) if v.draft.is_some() => "Saved · not sent",
-        Some(v) if v.state == "answered" => "Answer saved · awaiting acknowledgement",
-        Some(v) if v.state == "follow_up" => "Follow-up saved · awaiting reply",
+        Some(v) if v.delivery.as_deref() == Some("queued") => "Queued for delivery",
+        Some(v) if v.state == "answered" => "Awaiting acknowledgement",
+        Some(v) if v.state == "follow_up" => "Awaiting reply",
         Some(v) if v.blocking => "Blocking",
         _ => "Open",
     };
@@ -966,12 +967,18 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                     "Notify agent",
                     |s, tx| send(s, tx, "notify"),
                 ));
-            } else if waiting(q) {
-                foot = foot.child(caption(match q.decision().and_then(|t| t.delivery.as_deref()) {
-                    Some("queued") => "Saved. Collie will notify the agent when its prompt is clear. You can close now.",
-                    Some("notified") => "Agent notified. You can close this while you wait.",
-                    _ => "Saved. Delivery unconfirmed. Open the session and ask the agent to check Collie.",
-                }))
+            } else if let Some(thread) = q.decision().filter(|_| waiting(q)) {
+                let status = match thread.delivery.as_deref() {
+                    Some("queued") => match thread.delivery_wait.as_deref() {
+                        Some("input") => "Waiting for the agent’s prompt or approval to clear. Collie will retry.",
+                        Some("prompt") => "Waiting for an empty terminal input. Collie will retry without changing your draft.",
+                        Some("session") => "Collie is checking the connection to this session and will retry.",
+                        _ => "Sending to the agent’s terminal…",
+                    },
+                    Some("notified") => "Delivered to the agent’s terminal. You can close this while you wait.",
+                    _ => "Delivery unconfirmed. Open the session and ask the agent to check Collie.",
+                };
+                foot = foot.child(caption(status).key("decision-delivery"))
             } else if terminal_for(s, &q.target).is_none() {
                 body = body.child(caption("Respond in the original terminal."))
             }

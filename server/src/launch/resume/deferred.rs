@@ -197,6 +197,10 @@ pub(crate) fn start(root: Arc<PathBuf>, feed: Feed) {
 // A provider may call itself idle while the user is typing. Read only the live
 // screen, never scrollback. An unfamiliar layout or a nonempty prompt waits.
 pub(super) fn prompt(row: &Agent) -> Result<()> {
+    check_prompt(row, false)
+}
+
+pub(super) fn check_prompt(row: &Agent, allow_work: bool) -> Result<()> {
     let response = super::wait(crate::rex::call(
         "com.superlogical.terminal.format",
         json!({
@@ -206,27 +210,29 @@ pub(super) fn prompt(row: &Agent) -> Result<()> {
     ))?;
     let content = response["content"].as_str().context("No live screen")?;
     ensure!(
-        empty_prompt(&row.provider, content),
+        clear_input(&row.provider, content, allow_work),
         "Waiting for a clear prompt."
     );
     Ok(())
 }
 
-fn empty_prompt(provider: &str, screen: &str) -> bool {
+fn clear_input(provider: &str, screen: &str, allow_work: bool) -> bool {
     use std::sync::LazyLock;
     static ANSI: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[a-zA-Z]").unwrap());
     let mark = if provider == "claude" { '❯' } else { '›' };
     let lines = screen.lines().rev().take(12).collect::<Vec<_>>();
-    if lines.iter().any(|line| {
-        let plain = ANSI.replace_all(line, "");
-        plain.contains("esc to interrupt") || plain.contains("background terminal")
-    }) {
+    if !allow_work
+        && lines.iter().any(|line| {
+            let plain = ANSI.replace_all(line, "");
+            plain.contains("esc to interrupt") || plain.contains("background terminal")
+        })
+    {
         return false;
     }
     for (i, line) in lines.iter().enumerate() {
         let plain = ANSI.replace_all(line, "");
-        if plain.contains("↓ to manage") {
+        if !allow_work && plain.contains("↓ to manage") {
             return false;
         }
         if !plain.trim_start().starts_with(mark) {
@@ -248,6 +254,27 @@ fn empty_prompt(provider: &str, screen: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn empty_prompt(provider: &str, screen: &str) -> bool {
+        clear_input(provider, screen, false)
+    }
+
+    #[test]
+    fn messages_can_queue_during_work_but_never_in_a_draft() {
+        for (provider, mark) in [("claude", "❯"), ("codex", "›")] {
+            for status in [
+                "esc to interrupt",
+                "background terminal",
+                "1 shell · ↓ to manage",
+            ] {
+                let screen = |input: &str| format!("{status}\n{mark} {input}\n─────\n{status}");
+                assert!(clear_input(provider, &screen(""), true));
+                assert!(!clear_input(provider, &screen("draft"), true));
+                assert!(!clear_input(provider, &screen("draft\nmore"), true));
+                assert!(!clear_input(provider, &screen(""), false));
+            }
+        }
+    }
+
     #[test]
     fn requires_clear_input_and_no_work_indicator() {
         assert!(empty_prompt(

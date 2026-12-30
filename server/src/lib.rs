@@ -65,6 +65,7 @@ struct Service {
     epics: Arc<tokio::sync::OnceCell<epics::Workspace>>,
     registry: Arc<review::inventory::Inventory>,
     review_terminals: Arc<tokio::sync::Mutex<()>>,
+    inbox: Arc<tokio::sync::Notify>,
     waits: Arc<tokio::sync::Notify>,
     today: Arc<tokio::sync::Mutex<()>>,
 }
@@ -100,13 +101,14 @@ pub fn router(root: PathBuf) -> Result<Router> {
         cleanups: std::sync::Arc::new(crate::cleanup::Runs::new()?),
         registry: Default::default(),
         review_terminals: Default::default(),
+        inbox: Default::default(),
         waits: Default::default(),
         today: Default::default(),
     };
     default_space::start(service.root.clone(), service.default_space.clone());
     let feed = attention::Feed::start(service.clone(), root.join("attention.sqlite3"));
     launch::resume::deferred::start(service.root.clone(),feed.clone());
-    launch::resume::inbox::start(service.root.clone(),feed.clone());
+    launch::resume::inbox::start(service.root.clone(), feed.clone(), service.inbox.clone());
     brief::start(service.root.clone());
     terminal::hooks::briefs::start(service.root.clone(), feed.clone());
     today::start(service.clone());

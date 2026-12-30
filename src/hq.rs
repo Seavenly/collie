@@ -444,6 +444,7 @@ pub struct Decision {
     pub batch: Option<String>,
     #[serde(default)]
     pub delivery: Option<String>,
+    pub delivery_wait: Option<String>,
     pub revision: u64,
     pub state: String,
     pub messages: Vec<DecisionMessage>,
