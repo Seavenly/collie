@@ -1140,3 +1140,72 @@ async fn chat_preview_traffic_including_return_to_terminal() -> Result<()> {
         Ok(())
     })).await?
 }
+
+async fn shown(backend: &mut Backend, target: &Target, text: &str) -> Result<bool> {
+    let frame = backend.capture(target).await?;
+    Ok(frame.parse().screen().contents().contains(text))
+}
+
+/// Waits until Rex reports a foreground process the check accepts. Until Rex
+/// has described a new terminal's process, Chat treats it as a shell.
+async fn wait_foreground(
+    backend: &mut Backend,
+    target: &Target,
+    check: impl Fn(&str) -> bool,
+) -> Result<()> {
+    loop {
+        let reply = backend.terminal_call(target, "process", json!({})).await?;
+        if reply["foreground"]["name"].as_str().is_some_and(&check) {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A Chat send through a connection that hasn't attached to the session yet,
+/// as the first send after the app starts can be. Returns what it reported.
+async fn chat_submit(rex: &Fixture, target: &Target, text: &str) -> Result<(bool, bool)> {
+    let mut fresh = Backend::connect(&rex.socket).await?;
+    let (reply, sent) = oneshot::channel();
+    let wake: Wake = Arc::new(|| {});
+    let input = TerminalInput::Submit(text.into(), reply);
+    let delivered = deliver_input(&mut fresh, target, input, &wake, true).await?;
+    Ok((delivered, sent.await?))
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn chat_sends_through_a_connection_not_yet_attached() -> Result<()> {
+    timeout(Duration::from_secs(8), async {
+        let (rex, mut viewer, target) = Fixture::start("READY").await?;
+        wait_foreground(&mut viewer, &target, |_| true).await?;
+        assert_eq!(
+            chat_submit(&rex, &target, "CHAT_ARRIVED").await?,
+            (true, true)
+        );
+        while !shown(&mut viewer, &target, "CHAT_ARRIVED").await? {
+            sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn chat_never_types_into_a_shell_through_a_new_connection() -> Result<()> {
+    timeout(Duration::from_secs(8), async {
+        let script = r#"PS1="$1 " exec /bin/sh -i"#;
+        let (rex, mut viewer, target) = Fixture::command("PROMPT", script).await?;
+        let shells = ["sh", "bash", "zsh", "dash"];
+        wait_foreground(&mut viewer, &target, |name| shells.contains(&name)).await?;
+        assert_eq!(
+            chat_submit(&rex, &target, "echo CHAT_RAN").await?,
+            (false, false)
+        );
+        sleep(Duration::from_millis(200)).await;
+        assert!(!shown(&mut viewer, &target, "CHAT_RAN").await?);
+        Ok(())
+    })
+    .await?
+}
