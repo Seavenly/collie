@@ -659,6 +659,7 @@ mod tests {
             json!({"sessionId":"abc","type":"user","message":{"content":"first"}}),
             queued("prompt", "human", "sent while working".into()),
             queued("prompt", "human", json!([{"type":"text","text":"with a picture"},{"type":"image"}])),
+            queued("prompt", "human", "<pasted_content id=\"a1\">\npasted capture\n</pasted_content id=\"a1\">\nlook".into()),
             queued("task-notification", "task-notification", "secret".into()),
             queued("prompt", "peer", "secret".into()),
             json!({"sessionId":"other","type":"attachment","attachment":{"type":"queued_command",
@@ -676,7 +677,12 @@ mod tests {
             .collect();
         assert_eq!(
             users,
-            ["first", "sent while working", "with a picture\n[Image attachment]"]
+            [
+                "first",
+                "sent while working",
+                "with a picture",
+                "pasted capture\nlook"
+            ]
         );
         assert_eq!(page.entries[1].time, "2026-12-30T16:18:49Z");
         Ok(())
