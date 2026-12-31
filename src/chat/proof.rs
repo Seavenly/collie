@@ -2245,7 +2245,8 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(body == literal.text && images.is_empty(), "A quoted path became an attachment");
     let sent = c.entries.iter().find(|e| c.ack == Some((e.offset, e.index))).unwrap();
     let (body, images) = attachments::display(c, sent);
-    ensure!(body.is_empty() && images.len() == 1);
+    ensure!(body.is_empty() && images.len() + usize::from(sent.images) == 1);
+    ensure!(sent.images == u8::from(provider == "codex"));
     let only = sent.offset;
     screenshot(rt, &dir.join("image-only.png"))?;
     if provider == "claude" {

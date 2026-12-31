@@ -63,7 +63,7 @@ pub(super) fn without_uploads<'a>(source: &'a str, images: &[Attachment]) -> &'a
 // Codex CLI puts metadata in text blocks on each side of the binary
 // part. Strip only a complete, numbered wrapper tied to an actual image.
 // Its temporary path is never a download source.
-fn codex_caption(mut source: &str, count: u8) -> Option<&str> {
+fn after_codex_images(mut source: &str, count: u8) -> Option<&str> {
     for index in 1..=count {
         let prefix = format!("<image name=[Image #{index}] path=\"");
         let header = source.strip_prefix(&prefix)?;
@@ -73,6 +73,18 @@ fn codex_caption(mut source: &str, count: u8) -> Option<&str> {
         }
         source = rest.trim_start();
     }
+    Some(source)
+}
+
+// A single path pasted on its own can become a Codex clipboard image.
+// Require the numbered placeholder as well as the embedded image. A blank
+// display caption alone is also possible for unrelated provider records.
+pub(super) fn codex_image_only(entry: &Entry) -> bool {
+    entry.images == 1 && after_codex_images(&entry.text, 1) == Some("[Image #1]")
+}
+
+fn codex_caption(source: &str, count: u8) -> Option<&str> {
+    let mut source = after_codex_images(source, count)?;
     for index in 1..=count {
         let label = format!("[Image #{index}]");
         let Some(rest) = source.strip_prefix(&label) else {

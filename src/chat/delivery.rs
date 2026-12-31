@@ -79,13 +79,25 @@ pub(crate) fn expire(s: &mut State) {
     }
 }
 
+impl Outgoing {
+    fn matches_prompt(&self, entry: &Entry) -> bool {
+        if entry.offset < self.offset {
+            return false;
+        }
+        if self.text.trim().replace("\r\n", "\n") == entry.text.trim() {
+            return true;
+        }
+        matches!(self.images.as_slice(), [image] if image.path.ends_with(".png"))
+            && attachments::without_uploads(&self.text, &self.images).is_empty()
+            && attachments::codex_image_only(entry)
+    }
+}
+
 impl Chat {
     pub(super) fn acknowledge(&mut self, page: &Page) {
         for e in &page.entries {
             if e.kind == Kind::User
-                && let Some(i) = self.outbox.iter().position(|m| {
-                    e.offset >= m.offset && m.text.trim().replace("\r\n", "\n") == e.text.trim()
-                })
+                && let Some(i) = self.outbox.iter().position(|m| m.matches_prompt(e))
             {
                 let sent = self.outbox.remove(i);
                 let _ = sent.confirmation.send(true);
@@ -155,4 +167,43 @@ fn older_identical_prompt_cannot_confirm_a_send_that_times_out() {
     expire(&mut state);
     assert!(state.chat.unwrap().outbox.is_empty());
     assert_eq!(pending.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+}
+
+#[test]
+fn codex_embedded_upload_confirms_the_image_only_draft() {
+    let mut chat = Chat::default();
+    let path = "/tmp/clipboard-images/collie-image-0123456789abcdef0123456789abcdef.png";
+    let (confirmation, mut pending) = oneshot::channel();
+    chat.outbox.push(Outgoing {
+        confirmation,
+        text: path.into(),
+        images: vec![Attachment { path: path.into(), pixels: None }],
+        offset: 0,
+        delivered: true,
+        sent_at: Instant::now(),
+        reply_to: None,
+    });
+    let mut page = super::tests::page(0, 1);
+    page.entries[0].images = 1;
+    page.entries[0].text = "<image name=[Image #1] path=\"/tmp/codex-clipboard-test.png\">\n[Image attachment]\n</image>\n[Image #1]".into();
+    let mut other = super::tests::page(0, 1);
+    other.entries[0].images = 1;
+    other.entries[0].text = format!("{} Different prompt", page.entries[0].text);
+    chat.acknowledge(&other);
+    other.entries[0].text = "[Image attachment]".into();
+    chat.acknowledge(&other);
+    other.entries[0].text = page.entries[0].text.clone();
+    other.entries[0].images = 0;
+    chat.acknowledge(&other);
+    assert_eq!(pending.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+
+    chat.outbox[0].text = format!("Check this {path}");
+    chat.acknowledge(&page);
+    assert_eq!(pending.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+
+    chat.outbox[0].text = path.into();
+    chat.merge(page);
+    assert_eq!(chat.entries.len() + chat.outbox.len(), 1);
+    assert_eq!(pending.try_recv(), Ok(true));
+    assert!(chat.attached.is_empty());
 }

@@ -368,8 +368,19 @@ while not Path(sys.argv[1]+".ready").exists():
     time.sleep(0.02)
 item["content"][0]["text"] = line
 with open(sys.argv[2], 'a') as stream:
+    if codex:
+        # Codex embeds a pasted image path when it is the whole prompt.
+        import base64, shlex
+        [path] = shlex.split(line)
+        encoded = base64.b64encode(Path(path).read_bytes()).decode()
+        item["content"] = [
+            {"type":"input_text","text":'<image name=[Image #1] path="/tmp/codex-clipboard-test.png">'},
+            {"type":"input_image","image_url":"data:image/png;base64," + encoded},
+            {"type":"input_text","text":"</image>"},
+            {"type":"input_text","text":"[Image #1]"},
+        ]
     stream.write(json.dumps(record)+'\\n')
-    item["content"][0]["text"] = "Literal reference: " + line
+    item["content"] = [{"type":"input_text" if codex else "text", "text":"Literal reference: " + line}]
     stream.write(json.dumps(record)+'\\n')
 import os,tty
 tty.setcbreak(sys.stdin.fileno())
