@@ -93,13 +93,14 @@ fn status_views(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
             rt.set_viewport((width, 820.), 1.);
             for _ in 0..8 { step(rt); }
             screenshot(rt, &dir.join(format!("chat-status-{name}-{width}.png")))?;
-            // Desktop Chat has a line under the draft. Touch layouts use the draft handle.
+            // Desktop Chat has a line above the draft. Touch layouts use the draft handle.
             let desk = rt.find("chat-status").is_some();
             ensure!(desk == (width == 1380. || width == 256.), "Status line at {width}");
             if desk {
                 let rect = |key: &str| rt.presented(key).map(|p| p.0).with_context(|| format!("Missing {key}"));
                 let bar = rect("chat-status")?;
                 let (model, context) = (rect("chat-status-model")?, rect("chat-status-context")?);
+                ensure!(bar[1] + bar[3] <= rect("compact-composer-controls")?[1] + 0.5, "Status below the draft at {width}");
                 ensure!(model[0] >= bar[0] && model[0] + model[2] <= context[0]
                     && context[0] + context[2] <= bar[0] + bar[2] + 0.5,
                     "Status overlaps at {width}: {bar:?} {model:?} {context:?}");

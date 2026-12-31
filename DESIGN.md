@@ -579,8 +579,9 @@ adjust it with native handles and act on it without another long press.
 Show selection controls only for an active selection. An empty Chat draft cannot submit a terminal Return.
 Back closes the current Chat panel before leaving Chat. Keep secondary
 actions, context usage and preferences out of the reading column. Model,
-effort and context use belong with the composer: one quiet line under it on
-desktop, and beside the draft handle on touch layouts. Use
+effort and context use belong with the composer: one quiet
+right-aligned line above it on desktop, and to the right of the centered draft
+handle on touch layouts. Use
 the same column for search, saved messages, activity and changes. Preserve
 the reader's place when dismissing a panel. Archived conversations omit
 the composer and all live task controls.

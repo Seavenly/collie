@@ -142,7 +142,7 @@ fn tone(used: u64, limit: u64) -> rune::Color {
 }
 
 /// Model and effort as a quiet button that opens the picker, then context
-/// use, under the desktop composer.
+/// use, above the desktop composer.
 pub(crate) fn desktop(s: &State) -> Option<El> {
     let c = s.chat.as_ref()?;
     let mut bar = row().key("chat-status").items_center().gap(10.).min_w(0.);
@@ -188,29 +188,29 @@ pub(crate) fn desktop(s: &State) -> Option<El> {
         bar = bar.child(text(format!("{} tokens", count(used))).font(type_scale::metadata())
             .color(color(theme::MUTED)).shrink_by(0.).key("chat-status-context"));
     }
-    // Line up with the draft's text and the send button.
-    shown.then(|| bar.w_full().h(24.).pl(10.).pr(11.).pb(4.).justify_between())
+    // End in line with the send button.
+    shown.then(|| bar.w_full().h(24.).pl(10.).pr(11.).pt(4.).justify_end())
 }
 
-/// The phone's draft handle, with the model on one side and context use on
-/// the other. The whole row still drags and expands the draft.
+/// The phone's draft handle stays in the center, with the model, effort and
+/// context use to its right. The whole row still drags and expands the draft.
 pub(crate) fn handle(s: &State, grip: El) -> El {
     let Some(c) = &s.chat else { return grip };
-    let quiet = |value: String| text(value).truncate().min_w(0.)
-        .font(type_scale::metadata()).color(color(theme::MUTED)).a11y_hidden();
-    let model = running(c).map(|(model, effort)| match effort {
-        Some(effort) => format!("{model} · {effort}"),
-        None => model,
-    });
+    let quiet = |value: String| text(value).font(type_scale::metadata())
+        .color(color(theme::MUTED)).a11y_hidden();
+    let (model, effort) = running(c).unzip();
     let context = match c.context() {
         Some((used, limit)) => Some((percent(used, limit), tone(used, limit))),
         None => c.usage.tokens.map(|n| (count(n), color(theme::MUTED))),
     };
-    row().w_full().items_center().gap(8.).px(8.)
-        .child(row().w(0.).grow(1.).min_w(0.).children(model.map(quiet)))
+    // A long model name gives way before its effort or the context use.
+    row().w_full().items_center().gap(8.)
+        .child(row().w(0.).grow(1.))
         .child(grip.shrink_by(0.))
-        .child(row().w(0.).grow(1.).min_w(0.).justify_end()
-            .children(context.map(|(value, ink)| quiet(value).color(ink))))
+        .child(row().w(0.).grow(1.).min_w(0.).justify_end().items_center().gap(5.)
+            .children(model.map(|m| quiet(m).truncate().shrink().min_w(0.)))
+            .children(effort.flatten().map(|e| quiet(e).shrink_by(0.)))
+            .children(context.map(|(value, ink)| quiet(value).color(ink).shrink_by(0.))))
 }
 
 #[cfg(test)]

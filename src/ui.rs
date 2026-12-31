@@ -3048,8 +3048,8 @@ pub(crate) fn compact_composer(
                     .w_full()
                     .max_w(crate::chat::COLUMN_WIDTH)
                     .children((has_images && !ready).then(|| crate::chat::image_strip(s, target, sending)))
-                    .child(deck.key("compact-composer-controls").w_full())
-                    .children(crate::chat::status(s)),
+                    .children(crate::chat::status(s))
+                    .child(deck.key("compact-composer-controls").w_full()),
             )
         } else {
             deck.key("compact-composer-controls").w_full()

@@ -1201,10 +1201,10 @@ unchanged.
   Chat remembers the message and scroll
   offset when you leave. A divider marks new messages since your last visit
   to the live end. A replaced transcript starts a fresh reading history.
-- The line under the desktop composer shows the model and effort of the
+- The line above the desktop composer shows the model and effort of the
   latest reply, with the share of the context limit in use. Select the model
   to change it. After you change it, the line shows your choice until the
-  next reply. On a phone the same details sit on either side of the draft
+  next reply. On a phone the same details sit to the right of the draft
   handle. Codex records its context limit. For Claude, Collie Server asks
   Claude Code for the model’s limit without sending a prompt. The Chat menu
   also shows the remaining tokens. When the limit is unknown, Collie shows

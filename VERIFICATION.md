@@ -148,7 +148,8 @@ python3 scripts/test-chat.py target/debug/collie-desktop server/target/debug/col
 ```
 
 Inspect the `demo/chat-status-*.png` captures. The model, effort and context
-use should stay on one line, aligned with the draft and Send, at every width.
+use should stay on one line above the draft, ending at Send, at every width.
+On touch layouts the draft handle stays centered.
 Context use turns amber from 90%, and an unknown limit shows only tokens.
 
 Inspect `demo/chat-retro-menu.png` at phone width. Both commands should
