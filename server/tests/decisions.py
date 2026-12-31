@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -123,6 +124,16 @@ with tempfile.TemporaryDirectory() as folder:
             def queued():
                 return attention().get("deferred_restart")
 
+            def with_trail_result():
+                # Live attention omits workflow details when its 20 ms read
+                # budget expires. Retry only a missing cue, never a wrong token.
+                deadline = time.monotonic() + 2
+                snapshot = attention()
+                while "trail_result" not in snapshot and time.monotonic() < deadline:
+                    time.sleep(0.025)
+                    snapshot = attention()
+                return snapshot
+
             # Opening the exact Trail clears its sidebar cue without consuming
             # the pending provider turn or an unrelated agent activity revision.
             result = str(uuid4())
@@ -132,7 +143,7 @@ with tempfile.TemporaryDirectory() as folder:
                     VALUES(?,?,?,'Feature · complete','',0,0,'queued')""",
                     (f"feature-{provider}", agent, result))
                 workflows.commit()
-                initial = attention()
+                initial = with_trail_result()
                 assert initial["trail_result"]["token"] == result
                 for seen in (str(uuid4()), result):
                     req = Request(f"http://{address}/v1/agents/{agent}/seen",
@@ -140,8 +151,14 @@ with tempfile.TemporaryDirectory() as folder:
                                   headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
                     with urlopen(req, timeout=5) as response:
                         assert response.status == 200
-                    updated = attention()
-                    assert ("trail_result" in updated) == (seen != result)
+                    if seen != result:
+                        updated = with_trail_result()
+                        assert updated["trail_result"]["token"] == result
+                    else:
+                        updated = attention()
+                        assert "trail_result" not in updated
+                    assert workflows.execute("SELECT seen FROM trail_handoffs WHERE token=?",
+                                             (result,)).fetchone() == (int(seen == result),)
                     assert updated.get("phase_revision") == initial.get("phase_revision")
                 assert workflows.execute("SELECT delivery FROM trail_handoffs WHERE token=?",
                                          (result,)).fetchone() == ("queued",)
