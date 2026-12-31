@@ -101,7 +101,7 @@ pub(super) fn codex_catalog() -> Result<V> {
 }
 
 /// Every route a run can use: roles plus numbered phase overrides.
-fn routes(profile: &V) -> Vec<V> {
+pub(super) fn routes(profile: &V) -> Vec<V> {
     let roles = profile["roles"].as_object().into_iter().flatten();
     let mut all: Vec<V> = roles.clone().map(|(_, r)| r.clone()).collect();
     for phase in profile["phases"].as_object().into_iter().flatten() {

@@ -229,19 +229,27 @@ pub(super) async fn prepare(run: &V) -> Result<V> {
         gaps.push("Binary or omitted patches")
     }
     let mut evidence = json!({"base":base,"head":head,"comparison":comparison,"title":pr["title"],"intent":pr["body"],"prior":prior,"ci":ci,"rules":rules,"patch":patch(files),"delta":delta.and_then(|v|v["files"].as_array().map(|a|patch(a)))});
+    let limit = budget::evidence(run);
+    evidence["gaps"] = json!(gaps);
     for field in ["prior", "ci"] {
-        if evidence.to_string().len() > 160000 {
+        if evidence.to_string().len() > limit {
             evidence[field] = V::Null;
-            gaps.push("Context exceeds evidence budget")
+            gaps.push("Context exceeds evidence budget");
+            evidence["gaps"] = json!(gaps);
         }
     }
-    ensure!(
-        evidence.to_string().len() <= 160000,
-        "Diff exceeds bounded review size. No partial verdict."
-    );
-    evidence["gaps"] = json!(gaps);
+    check_size(&evidence, limit)?;
     Ok(evidence)
 }
+fn check_size(evidence: &V, limit: usize) -> Result<()> {
+    let bytes = evidence.to_string().len();
+    ensure!(
+        bytes <= limit,
+        "Diff exceeds bounded review size ({bytes} bytes, limit {limit}). No partial verdict."
+    );
+    Ok(())
+}
+
 pub(super) async fn fresh(run: &V, evidence: &V) -> Result<bool> {
     if run["pin"]["replay"] == true {
         return Ok(true);

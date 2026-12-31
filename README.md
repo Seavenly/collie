@@ -3522,6 +3522,25 @@ Quick program uses two calls. The lightweight Full program
 uses eleven, including five parallel review lenses, a behavior ledger,
 critique, verification, audit and a checked explanation. Limits cap total calls, calls by provider,
 parallelism and time. Expand a step for reported input and output tokens. They do not guarantee a spending or token budget.
+Quick and Full share one evidence snapshot across reviewers. Collie
+reserves a third of the smallest routed prompt allowance for instructions
+and earlier results. For Codex, when preview resolves a model catalog
+with context sizes, the estimate uses three bytes per token and reserves
+a quarter of the window for provider overhead and output, up to a 768 KiB
+prompt. Claude Opus, Sonnet and Fable aliases use a 448 KiB host allowance.
+Other routes default to 384 KiB. These estimates cannot guarantee token fit.
+Larger snapshots can increase provider usage across multiple calls.
+
+Removal candidates share the evidence budget. Collie records omitted
+context and candidate truncation as coverage gaps and rejects a patch
+that cannot fit. Structured results allow 64 KiB for ordinary steps,
+128 KiB for ledger, walkthrough and page checks, and 192 KiB for corrections.
+The provider exchange is bounded at 1 MiB. Inspect a run with
+`collie workflow inspect '{"id":"RUN_ID"}'`. The snapshot records
+`evidence_bytes`, `evidence_limit`, `candidate_count` and `candidate_total`.
+Each new worker call records `bytes` with prompt, exchange and result
+sizes and limits alongside provider token `usage` when available.
+
 The providers receive PR evidence including comments and rules. Reports
 remain on the host. Custom programs cannot create or submit GitHub reviews.
 

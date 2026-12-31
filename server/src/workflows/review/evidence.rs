@@ -96,9 +96,10 @@ async fn checks(repo: &str, head: &str) -> (V, V, bool) {
     (V::Array(ci), V::Array(annotations), partial)
 }
 
-const CANDIDATE_LIMIT: usize = 48;
-
-fn removed(patches: &[V]) -> V {
+fn removed(patches: &[V], mut remaining: usize) -> V {
+    // Repeated paths can expand a small diff dramatically. Count every
+    // candidate but never materialize more than a whole snapshot could fit.
+    let mut count = 0usize;
     let mut rows = vec![];
     for file in patches {
         let Some(diff) = file["patch"].as_str() else {
@@ -165,11 +166,19 @@ fn removed(patches: &[V]) -> V {
             } else {
                 continue;
             };
-            rows.push(json!({"id":format!("r{}",rows.len()+1),"path":file.get("old_path").filter(|v|v.is_string()).unwrap_or(&file["path"]),"old_line":line,"kind":kind,"text":text.chars().take(300).collect::<String>()}));
+            count += 1;
+            if remaining == 0 {
+                continue;
+            }
+            let item = json!({"id":format!("r{count}"),"path":file.get("old_path").filter(|v|v.is_string()).unwrap_or(&file["path"]),"old_line":line,"kind":kind,"text":text.chars().take(300).collect::<String>()});
+            let bytes = item.to_string().len();
+            if bytes <= remaining {
+                rows.push(item);
+            }
+            remaining = remaining.saturating_sub(bytes);
         }
     }
-    let count = rows.len();
-    rows.truncate(CANDIDATE_LIMIT);
+
     json!({"total":count,"items":rows})
 }
 
@@ -199,6 +208,7 @@ async fn github_diff(
 }
 
 pub(super) async fn collect(run: &V) -> Result<V> {
+    let limit = budget::evidence(run);
     let (repo, n) = coordinate(run["target"].as_str().context("Missing PR")?)?;
     let pin = &run["pin"];
     let base = sha(&pin["base"])?;
@@ -244,12 +254,18 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         checkout
             .as_ref()
             .context("Replay requires a checkout of both approved revisions")?
-            .local_diff(true)
+            .local_diff(true, limit)
             .await?
     } else {
         match remote {
             Ok(files) => files,
-            Err(error) => checkout.as_ref().context(error)?.local_diff(false).await?,
+            Err(error) => {
+                checkout
+                    .as_ref()
+                    .context(error)?
+                    .local_diff(false, limit)
+                    .await?
+            }
         }
     };
     let paths = patch
@@ -375,15 +391,12 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         gaps.push("Base revision guidance unavailable");
     }
     let candidates = if run["input"]["review_plan"]["ledger"] == true {
-        removed(&patch)
+        removed(&patch, limit)
     } else {
         V::Null
     };
     if diff_base.is_none() {
         gaps.push("Comparison merge base unavailable. Old-side references cannot be verified");
-    }
-    if candidates["total"].as_u64().unwrap_or_default() > CANDIDATE_LIMIT as u64 {
-        gaps.push("Behavior ledger candidate list truncated");
     }
     let old_context = match (&checkout, &diff_base, candidates["items"].as_array()) {
         (Some(tree), Some(base), Some(rows)) => {
@@ -400,22 +413,28 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         }
         _ => V::Null,
     };
-    let mut evidence = json!({
+    let evidence = json!({
         "diff_base":diff_base,"old_file_context":old_context,
         "base":base,"head":head,"comparison":comparison,"replay":replay,"title":pr["title"],"intent":pr["body"],
         "prior":prior,"ci":ci,"ci_annotations":annotations,"rules":rules,"patch":patch,"delta":delta,
         "checkout":checkout.as_ref().map(|c|&c.head),"changed_file_context":context,"census":census,"removed_candidates":candidates
     });
+    fit(evidence, gaps, limit)
+}
+
+fn fit(mut evidence: V, mut gaps: Vec<&str>, limit: usize) -> Result<V> {
+    evidence["gaps"] = json!(gaps);
     // A few verbose check summaries can crowd out the entire discussion
     // and checkout. Keep check names, conclusions and annotations ahead
     // of free-form logs when evidence is near the worker limit.
-    if evidence.to_string().len() > 160000 {
+    if evidence.to_string().len() > limit {
         let mut omitted = false;
         for check in evidence["ci"].as_array_mut().into_iter().flatten() {
             omitted |= check["summary"].take().is_string();
         }
         if omitted {
             gaps.push("CI summaries omitted for size");
+            evidence["gaps"] = json!(gaps);
         }
     }
     for field in [
@@ -424,32 +443,46 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         "prior",
         "ci",
         "ci_annotations",
-        "removed_candidates",
     ] {
-        if evidence.to_string().len() <= 160000 {
+        if evidence.to_string().len() <= limit {
             break;
         }
         if !evidence[field].is_null() {
-            if field == "removed_candidates" {
-                evidence[field]["items"] = json!([]);
-            } else {
-                evidence[field] = V::Null;
-            }
+            evidence[field] = V::Null;
             gaps.push(match field {
                 "old_file_context" => "Old-side context omitted for size",
                 "changed_file_context" => "Context files omitted for size",
                 "prior" => "Prior discussion omitted for size",
                 "ci" => "CI details omitted for size",
                 "ci_annotations" => "CI annotations omitted for size",
-                _ => "Removed candidates omitted for size",
+                _ => unreachable!(),
             });
+            evidence["gaps"] = json!(gaps);
         }
     }
-    ensure!(
-        evidence.to_string().len() <= 160000,
-        "Diff exceeds bounded review size. No partial verdict."
-    );
-    evidence["gaps"] = json!(gaps);
+    let candidates = &evidence["removed_candidates"];
+    if let Some(items) = candidates["items"].as_array()
+        && (items.len() < candidates["total"].as_u64().unwrap_or_default() as usize
+            || evidence.to_string().len() > limit)
+    {
+        let items = evidence["removed_candidates"]["items"].take();
+        evidence["removed_candidates"]["items"] = json!([]);
+        gaps.push("Behavior ledger candidate list truncated");
+        evidence["gaps"] = json!(gaps);
+        let mut remaining = limit.saturating_sub(evidence.to_string().len());
+        let kept = evidence["removed_candidates"]["items"]
+            .as_array_mut()
+            .unwrap();
+        for item in items.as_array().unwrap() {
+            let cost = item.to_string().len() + usize::from(!kept.is_empty());
+            if cost > remaining {
+                break;
+            }
+            remaining -= cost;
+            kept.push(item.clone());
+        }
+    }
+    check_size(&evidence, limit)?;
     Ok(evidence)
 }
 
@@ -463,13 +496,35 @@ fn trim_body(item: &mut V) {
 mod tests {
     use super::*;
     #[test]
-    fn candidate_limit_keeps_original_total_and_unique_ids() {
-        let result = removed(&[
-            json!({"path":"a","patch":format!("@@ -1,53 +0,0 @@\n{}", "-// invariant\n".repeat(53))}),
-        ]);
+    fn large_candidate_list_keeps_unique_ids() {
+        let result = removed(
+            &[
+                json!({"path":"a","patch":format!("@@ -1,53 +0,0 @@\n{}", "-// invariant\n".repeat(53))}),
+            ],
+            256 * 1024,
+        );
         assert_eq!(result["total"], 53);
         let items = result["items"].as_array().unwrap();
-        assert_eq!(items.len(), CANDIDATE_LIMIT);
+        assert_eq!(items.len(), 53);
+        let evidence = json!({"patch":"x".repeat(165000),"removed_candidates":result});
+        let full = fit(evidence.clone(), vec![], 256 * 1024).unwrap();
+        assert_eq!(full["removed_candidates"], result);
+        let small = fit(evidence.clone(), vec![], 167000).unwrap();
+        assert_eq!(small["removed_candidates"]["total"], 53);
+        assert!(
+            (1..53).contains(
+                &small["removed_candidates"]["items"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+            )
+        );
+        assert_eq!(
+            small["gaps"],
+            json!(["Behavior ledger candidate list truncated"])
+        );
+        assert!(small.to_string().len() <= 167000);
+        assert!(fit(evidence, vec![], 160000).is_err());
         assert_eq!(
             items
                 .iter()
@@ -482,7 +537,7 @@ mod tests {
     #[test]
     fn removal_candidates_use_old_side_and_ignore_readded_guards() {
         let patch = json!({"path":"src/lib.rs","old_path":"lib.rs","patch":"@@ -10,4 +10,2 @@\n unchanged\n-if allowed() {\n-// signed in only\n-assert!(denied);\n+if allowed() {"});
-        let result = removed(&[patch]);
+        let result = removed(&[patch], 256 * 1024);
         assert_eq!(result["total"], 2);
         assert_eq!(result["items"][0]["path"], "lib.rs");
         assert_eq!(result["items"][0]["old_line"], 12);

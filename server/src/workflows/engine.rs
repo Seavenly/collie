@@ -201,8 +201,15 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
             )?;
         }
         active(root, id, |v| {
-            v["snapshot"] = json!({"diff_base":evidence["diff_base"],"candidate_total":evidence["removed_candidates"]["total"],"base":evidence["base"],"head":evidence["head"],"digest":hash(&evidence),"gaps":evidence["gaps"],"census":evidence["census"],"ci_annotations":evidence["ci_annotations"],"title":evidence["title"]});
-
+            v["snapshot"] = json!({
+                "evidence_bytes":evidence.to_string().len(),
+                "evidence_limit":budget::evidence(&run),
+                "candidate_count":evidence["removed_candidates"]["items"].as_array().map(Vec::len),
+                "candidate_total":evidence["removed_candidates"]["total"],
+                "diff_base":evidence["diff_base"],"base":evidence["base"],"head":evidence["head"],
+                "digest":hash(&evidence),"gaps":evidence["gaps"],"census":evidence["census"],
+                "ci_annotations":evidence["ci_annotations"],"title":evidence["title"]
+            });
             Ok(())
         })?;
         let mut report = vm(root, id, &run, &evidence, slots).await?;
@@ -758,15 +765,19 @@ async fn attempt(
         Ok(())
     })?;
     let mut usage = V::Null;
+    let mut sizes = V::Null;
     let result = match cache {
         Some(value) => Ok(value),
-        None => worker::call(root, run, job, evidence, route, &mut usage).await,
+        None => worker::call(root, run, job, evidence, route, &mut usage, &mut sizes).await,
     };
     let mut value = V::Null;
     active(root, id, |v| {
         let s = &mut v["steps"][index];
         s["finished"] = json!(now());
         s["usage"] = usage;
+        if !sizes.is_null() {
+            s["bytes"] = sizes;
+        }
         match result {
             Ok(output) => {
                 s["state"] = json!("complete");
