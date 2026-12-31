@@ -295,7 +295,7 @@ mod tests {
     fn only_a_trusted_collie_record_for_the_same_conversation_is_ready() {
         let record = |rule: &str, id: &str| {
             json!({"records":[{"chosen":true,"trusted":true,"rule":rule,
-                "command":["/home/.local/bin/collie","restore",id]}]})
+                "command":["/home/.local/lib/collie/server/current/collie-server","restore",id]}]})
         };
         assert!(judge(&record("collie", "a"), "a").0);
         assert!(!judge(&record("collie", "b"), "a").0);

@@ -1,8 +1,8 @@
 //! Keep this terminal's Program Resume record naming the conversation it
 //! runs, so Rex starts the conversation again after Rex or the computer
 //! restarts. Rex reruns a record by itself only when a trust rule in
-//! init.lua names its command, so the command is the stable
-//! ~/.local/bin/collie link, which survives upgrades and pruning.
+//! init.lua names its command, so the command goes through the installer's
+//! `current` link, which survives upgrades and pruning.
 //!
 //! The process running a conversation also holds a lock on it. macOS has
 //! no procfs to prove a provider is live, so a second restore, resume or
@@ -46,21 +46,20 @@ fn clear(pid: u32, time: i64, token: &str) -> String {
     seal(format!("pid={pid}:time={time}:clear=1"), token)
 }
 
-/// The command the trust rule names. It must lead to this executable, so a
-/// development build or a second installation never reports.
+/// The command the trust rule names. Rex trusts a record only while the
+/// process that wrote it is the program the command starts, so this names the
+/// server executable. The public ~/.local/bin/collie is a shell launcher and
+/// never matches.
+fn stable(home: &Path) -> PathBuf {
+    home.join(".local/lib/collie/server/current/collie-server")
+}
+
+/// It must lead to this executable, so a development build or a second
+/// installation never reports.
 pub(crate) fn command() -> Result<PathBuf> {
-    let link = host::home()?.join(".local/bin/collie");
+    let link = stable(&host::home()?);
     ensure!(
-        link.canonicalize().is_ok_and(|launcher| {
-            host::current_exe().is_ok_and(|exe| {
-                launcher == exe
-                    || (launcher.file_name().is_some_and(|n| n == "collie")
-                        && launcher.with_file_name("collie-server") == exe
-                        && std::fs::read(launcher).is_ok_and(|bytes| {
-                            bytes == include_bytes!("../../../../scripts/collie-command")
-                        }))
-            })
-        }),
+        link.canonicalize().ok() == Some(host::current_exe()?),
         "{} does not start this Collie Server.",
         link.display()
     );
@@ -400,9 +399,12 @@ mod tests {
 
     #[test]
     fn reports_follow_the_program_resume_format() {
-        let argv = ["/home/me/.local/bin/collie", "restore", "abc"];
+        let command = stable(Path::new("/home/me"));
+        // Rex compares this name with the reporting process. The launcher script never matches.
+        assert_eq!(command.file_name().unwrap(), env!("CARGO_PKG_NAME"));
+        let argv = [command.to_str().unwrap(), "restore", "abc"];
         let sequence = report(42, 1_800_000_000, &argv, Some("/work/repo"), "secret");
-        let body = "pid=42:time=1800000000:argv=L2hvbWUvbWUvLmxvY2FsL2Jpbi9jb2xsaWU=,cmVzdG9yZQ==,YWJj:cwd=L3dvcmsvcmVwbw==";
+        let body = "pid=42:time=1800000000:argv=L2hvbWUvbWUvLmxvY2FsL2xpYi9jb2xsaWUvc2VydmVyL2N1cnJlbnQvY29sbGllLXNlcnZlcg==,cmVzdG9yZQ==,YWJj:cwd=L3dvcmsvcmVwbw==";
         let mac = format!("{:x}", Sha256::digest(format!("{body}:secret")));
         assert_eq!(sequence, format!("\x1b]7577;{body}:mac={mac}\x1b\\"));
         let cleared = clear(42, 7, "secret");
