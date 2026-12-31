@@ -7,6 +7,8 @@ Use a Claude-only profile to exclude Codex. The old `--no-codex` switch
 is rejected. Skipping an audit or overview check changes review coverage
 and does not exclude a provider. Full Review can verify and audit while
 the walkthrough runs. Its overview check waits for both branches.
+The same verifier checks a dark screenshot of the figures when a local
+Chrome or Chromium is available. A missed preview is a coverage note.
 
 Use `collie workflow list` to check the execution profile and project
 policy. Resolve a bare PR number against the repository identified by

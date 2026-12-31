@@ -240,6 +240,10 @@ unverified guarantees, open or missing overview checks, stale audits
 and draft blockers. Keep page observations local. A pending review
 always requires the user to confirm it in Collie.
 
+When enabled, the overview verifier receives a dark preview of the report
+figures if Chrome or Chromium is available. Check coverage notes for a
+skipped preview. The report still supports both display themes.
+
 For review size failures, compare snapshot evidence bytes and the step's
 prompt and result bytes with their limits in workflow inspection. Check
 coverage gaps separately. A fresh review can collect missing evidence.

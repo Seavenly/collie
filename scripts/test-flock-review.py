@@ -101,6 +101,10 @@ def fake_provider(tool, home, pins):
         sys.exit(1)
     prompt = json.load(sys.stdin)
     evidence, job = prompt["evidence"], prompt["job"]
+    if "--image" in sys.argv:
+        assert job["lens"] in ("overview", "recheck")
+        assert "invisible connectors" in prompt["instructions"]
+        assert Path(sys.argv[sys.argv.index("--image")+1]).read_bytes().startswith(b"\x89PNG")
     control = (home / "controls").exists()
     if not control:
         assert evidence["head"] == pins[1]
@@ -466,6 +470,17 @@ def exercise(home, server, artifacts):
         shutil.copyfile(__file__, fixture)
         fixture.chmod(0o700)
 
+    # Stand in for Chrome. Exercise attachment and browser failure without a desktop.
+    browser = home / "google-chrome"
+    browser.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+page = Path('preview.html').read_text()
+assert 'data-theme="dark"' in page and 'script nonce=' in page
+assert 'check stroke' in page and 'check clipping' in page
+Path("figures.png").write_bytes(bytes.fromhex("89504e470d0a1a0a0000000049454e44ae426082"))
+""")
+    browser.chmod(0o700)
+
     def start():
         nonlocal url
         process = subprocess.Popen([server, "serve", "--port", "0"], cwd=home, env=env,
@@ -582,6 +597,7 @@ def exercise(home, server, artifacts):
         assert sizes["prompt"] <= sizes["prompt_limit"] and correction["usage"]["output"] == 12
         assert calls.read_text().splitlines() == ["walkthrough", "overview", "correction", "recheck"]
         calls.unlink()
+        assert next(s for s in resumed["steps"] if s["lens"] == "overview")["bytes"]["figure_png"] > 0
         print("PASS independent review branch, real join, phase overrides and selective reuse after restart")
         hook = dict(hook_event_name="SessionStart", source="startup", cwd=str(home), session_id=str(uuid.uuid4()))
         subprocess.run([server, "codex-hook"], env=env, input=json.dumps(hook), text=True, check=True,
@@ -801,10 +817,12 @@ def exercise(home, server, artifacts):
         reverted = op("edit", rewritten, finding="access", body=delta_payload["comments"][0]["body"].split("\n\n")[1])
         assert reverted["audit_status"] == "applied" and "payload" in op("preview_draft", reverted)
         (home / "delta").unlink()
+        browser.write_text("#!/bin/sh\nexit 1\n")
         (home / "recover").touch()
         recovered = launch(preview("full"))
         assert recovered["state"] == "complete" and recovered["report"]["corrected"]
         assert any("inapplicable correction" in n for n in op("report",recovered)["coverage_notes"])
+        assert "Dark figure preview unavailable. Checked report source only." in op("report",recovered)["coverage_notes"]
         (home / "recover").unlink()
         print("PASS missing text patches recovered and extraneous correction replies isolated")
         (home / "verbose-ci").write_text("3")

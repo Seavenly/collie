@@ -6,6 +6,7 @@ mod options;
 mod page;
 pub(super) mod regenerate;
 mod render;
+pub(super) mod visual;
 mod report;
 pub(super) mod structure;
 
