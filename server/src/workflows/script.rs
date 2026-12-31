@@ -178,6 +178,7 @@ pub(crate) fn child() -> Result<()> {
         )?;
         ctx.globals().set("exchange", call)?;
         ctx.globals().set("input", input["input"].to_string())?;
+        ctx.globals().set("overlapEnabled", input["overlap"] == true)?;
         ctx.eval::<String, _>(
             r#"
             "use strict";
@@ -187,6 +188,11 @@ pub(crate) fn child() -> Result<()> {
               decision: decision => send({decision}),
               artifact: (name,value) => send({artifact:name,value}),
               parallel: jobs => send({jobs}),
+              // Native Full Review only. Rust checks both endpoints.
+              ...(overlapEnabled ? {
+                overlap: (primary, side) => send({overlap:[primary,side]}),
+                join: () => send({join:true})
+              } : {}),
               phase: name => send({phase:name}),
               agent(role,task,data) {
                 const [out]=send({jobs:[{role,task,data}]});

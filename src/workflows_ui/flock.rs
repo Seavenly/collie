@@ -182,6 +182,7 @@ impl Panel {
                     | "epic_pr"
                     | "epic_integrate"
                     | "epic_refresh"
+                    | "epic_amend"
                     | "epic_cleanup"
                     | "review_preview_draft"
             )
@@ -229,7 +230,26 @@ impl Panel {
         if v["unchanged"] == true {
             return;
         }
+        // Approving an allowance changes only limits. Keep the operator's
+        // unsubmitted goals, selection and grouping for this exact wave.
+        if v["operation"] == "epic_allowance"
+            && v["id"] == self.data["id"]
+            && v["stage"] == "wave"
+            && v["wave"] == self.data["wave"]
+            && v["revision"]
+                .as_u64()
+                .is_some_and(|n| self.data["revision"].as_u64() == n.checked_sub(1))
+        {
+            self.confirmation = None;
+            self.data = v;
+            return;
+        }
         let reading = value(&v["operation"]).ends_with("_inspect") && self.data["id"] == v["id"];
+        if reading
+            && matches!(&self.confirmation, Some(decision::Confirmation::Allowance(approved)) if *approved!=v["waveBudget"]["grant"])
+        {
+            self.confirmation = None;
+        }
         if !reading {
             if self.active()
                 && (v["id"] != self.data["id"]
@@ -239,6 +259,7 @@ impl Panel {
                             | "epic_integrate"
                             | "epic_refresh"
                             | "epic_pr"
+                            | "epic_amend"
                             | "epic_cleanup"
                     ) && v["receipt"].is_string())
             {
@@ -304,6 +325,7 @@ impl Panel {
 
     pub(super) fn completion_title(&self) -> Option<&'static str> {
         match self.confirmation {
+            Some(decision::Confirmation::Allowance(_)) => Some("Call limits"),
             Some(decision::Confirmation::Finish) => Some("Finish epic"),
             Some(decision::Confirmation::Done(_)) => Some("Mark done"),
             _ => None,

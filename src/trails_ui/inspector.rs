@@ -100,7 +100,12 @@ fn links(mut body: El, s: &State, host: &str, r: &Run, touch: bool) -> El {
         } else {
             r.epic_source.clone()
         };
-        let story = (!r.story.is_empty()).then(|| r.story.clone());
+        let story = s
+            .trails
+            .focus()
+            .filter(|n| r.kind == "epic" && n.kind == "story" && !n.story.is_empty())
+            .map(|n| n.story.clone())
+            .or_else(|| (!r.story.is_empty()).then(|| r.story.clone()));
         let exact = r.junction;
         let primary = s.epic.worker.as_ref().map(|w| w.server());
         if primary == Some(host) {
@@ -218,6 +223,12 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     }
     let node = t.focus();
     if let Some(n) = node {
+        let (state, status) =
+            if n.state == "running" && labels::phase(&n.child_state) == labels::Phase::Finished {
+                ("waiting", "Awaiting Epic reconciliation")
+            } else {
+                (n.state.as_str(), labels::name(&n.state))
+            };
         body = body
             .child(
                 text(labels::step_title(n))
@@ -228,8 +239,8 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             )
             .child(
                 labels::status_label(
-                    &n.state,
-                    &labels::pair(labels::name(&n.kind), labels::name(&n.state)),
+                    state,
+                    &labels::pair(labels::name(&n.kind), status),
                     labels::Emphasis::Normal,
                 )
                 .wrap(),
@@ -313,6 +324,28 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     body = body.child(label(&attempt.error).wrap_anywhere().selectable(true));
                 }
             }
+        }
+        if !n.child_state.is_empty() && (n.state != n.child_state || !n.child_stage.is_empty()) {
+            let child = labels::status(&n.child_state, &n.child_stage);
+            body = field(body, "Child Trail", &labels::pair(&child, &n.outcome));
+        }
+        if let Some(inputs) = &n.dependencies {
+            body = field(
+                body,
+                "Inputs",
+                &inputs
+                    .iter()
+                    .map(|key| {
+                        trace
+                            .nodes
+                            .iter()
+                            .find(|n| &n.key == key)
+                            .map(labels::step_title)
+                            .unwrap_or_else(|| key.clone())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
         }
         body = field(body, "Result", &n.summary);
         body = field(body, "Blocked by", &n.blocked_by.join(", "));
@@ -406,6 +439,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         body = body.child(label("Replay · Draft delivery disabled").wrap());
     }
     body = field(body, "Review", &r.findings);
+    body = field(body, "Outcome", &r.outcomes.join("\n"));
     body = field(body, "Disabled stages", &r.disabled.join(", "));
     if r.planned.len() != 1 || r.planned[0] != r.title {
         body = field(body, "Planned slices", &r.planned.join("\n"));

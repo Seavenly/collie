@@ -29,6 +29,7 @@ def populate(db):
     node(parent, "start", "stage", "Delivery", "running")
     titles = ["Restore offline drafts", "Index attachments", "Verify shared links",
               "Confirm archive policy"]
+    active = {}
     for i in range(36):
         item = "feature-scale-" + str(i)
         key = f"APP-{i+1}"
@@ -40,7 +41,8 @@ def populate(db):
                  child="feature-prior", parent="start")
         if i < 28:
             run(item, "feature", title, status, parent, story=key)
-        node(parent, key, "story", key + " " + title, status, batch=1+i//3,
+        active[key] = {"key": key}
+        node(parent, key, "story", key + " " + title, status, story=key, batch=1+i//3,
              child=item if i < 28 else None, parent="start")
         if 24 <= i < 27:
             review = f"assessment-scale-{i}"
@@ -52,6 +54,16 @@ def populate(db):
         if i == 27:
             node(item, "gate", "decision", "Approve archive policy", "waiting")
     run(parent, "epic", "Offline workspace migration", "running")
+    db.execute("UPDATE trail_runs SET active=? WHERE id=?", (json.dumps({"stories": active}), parent))
+    # Returning to another family must target the exact changed attempt.
+    run("epic-return", "epic", "Review the next rollout", "waiting")
+    run("feature-return", "feature", "Verify the rollout", "complete",
+        "epic-return", story="APP-72", outcome={"gaps": 1})
+    node("epic-return", "slot", "story", "APP-72 Verify the rollout", "running",
+         story="APP-72", child="feature-return", attempt=2)
+    node("feature-return", "report", "step", "Report", "complete", evidence=True)
+    db.execute("UPDATE trail_runs SET active=? WHERE id=?",
+               (json.dumps({"stories": {"APP-72": {"key": "slot"}}}), "epic-return"))
     for i in range(80):
         entry = dict(kind="checkpoint", title=f"Dispatch wave {i}", state="running",
                      started=now-(80-i)*1800, revision=i)

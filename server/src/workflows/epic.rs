@@ -1,5 +1,6 @@
 //! An Epic owns scheduling and recovery. Feature owns each writable worktree.
 //! The read-only Epic workspace consumes a projection, never an execution plan.
+mod allowance;
 mod children;
 mod delivery;
 mod git;
@@ -45,7 +46,7 @@ fn service<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T>
         .block_on(future)
 }
 
-fn check(root: &Path, run: &V) -> Result<()> {
+fn check_context(root: &Path, run: &V) -> Result<()> {
     ensure!(
         !root.join("workflows.disabled").exists(),
         "Trails is disabled"
@@ -53,11 +54,16 @@ fn check(root: &Path, run: &V) -> Result<()> {
     if let Some(owner) = run["owner"].as_str() {
         owner_live(root, owner)?;
     }
+    git::check_repo(run)
+}
+
+fn check(root: &Path, run: &V) -> Result<()> {
+    check_context(root, run)?;
     ensure!(
         flock::profile(root, run)? == run["execution"],
         "Execution profile changed. Review the epic again."
     );
-    git::check_repo(run)
+    Ok(())
 }
 
 pub(super) fn recover(root: &Path) -> Result<()> {
@@ -77,6 +83,22 @@ pub(super) fn recover(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// A waiting controller's revision only advances on a decision, but
+// sibling consumption, account readings and project policy remain live.
+fn inspect_budget(root: &Path, run: &mut V) -> Result<bool> {
+    let expired = run["owner"]
+        .as_str()
+        .map(|owner| owner_current(root, owner))
+        .transpose()?
+        == Some(false);
+    run["ownerExpired"] = expired.into();
+    if !expired && run["state"] != "complete" && run["state"] != "running" {
+        allowance::inspect(root, run)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
@@ -100,6 +122,7 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
                 if dry {
                     return planning::snapshot(root, run, q);
                 }
+                inspect_budget(root, &mut run)?;
                 return Ok(run);
             }
             let preview = planning::preview(root, q)?;
@@ -110,7 +133,8 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         }
         "epic_start" => {
             let receipt = text(q, "receipt")?;
-            if let Some(previous) = store::started(root, receipt)? {
+            if let Some(mut previous) = store::started(root, receipt)? {
+                inspect_budget(root, &mut previous)?;
                 return Ok(previous);
             }
             let mut run = store::plan(root, receipt, "epic_preview")?;
@@ -139,13 +163,10 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
                 "Epic belongs to another repository"
             );
         }
-        let expired = run["owner"]
-            .as_str()
-            .map(|owner| owner_current(root, owner))
-            .transpose()?
-            == Some(false);
-        run["ownerExpired"] = expired.into();
-        if !expired && run["revision"] == q["since"] {
+        if !inspect_budget(root, &mut run)?
+            && run["ownerExpired"] != true
+            && run["revision"] == q["since"]
+        {
             return Ok(json!({"id":run["id"],"unchanged":true}));
         }
         return Ok(run);
@@ -163,6 +184,45 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         );
     }
     ensure!(run["state"] != "complete", "Epic is closed");
+    if action == "epic_allowance" {
+        return allowance::approve(root, run, q);
+    }
+    if action == "epic_resume" {
+        let targeted = !q["story"].is_null();
+        let delivery = q["retry_delivery"] == true || q["abandon_delivery"] == true;
+        ensure!(
+            run["delivery"].is_object() == delivery,
+            "Resolve the outstanding delivery explicitly before resuming"
+        );
+        ensure!(
+            !(targeted && delivery || q["retry_delivery"] == true && q["abandon_delivery"] == true)
+                && (!(targeted || delivery) || q["unattended"].is_null()),
+            "Choose one action. Resolve the outstanding delivery separately."
+        );
+        if targeted || delivery {
+            ensure!(
+                q["revision"] == run["revision"],
+                "Reopen the epic before retrying"
+            );
+        }
+        if targeted {
+            let key = text(q, "story")?;
+            ensure!(
+                run["outbox"].as_array().is_none_or(Vec::is_empty),
+                "Jira updates are queued. Resolve them with Resume Epic before retrying a story."
+            );
+            ensure!(
+                scheduler::retryable(&run["stories"][key]),
+                "Only a blocked build can be reopened"
+            );
+            ensure!(
+                !scheduler::has_children(&run)
+                    && strings(&run["admitted"]).next().is_none()
+                    && strings(&run["wave"]).next().is_none(),
+                "Resolve the active wave before retrying a story"
+            );
+        }
+    }
     if q["reauthorize"] == true {
         ensure!(
             action == "epic_resume" && q["revision"] == run["revision"],
@@ -189,7 +249,12 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         }
         store::decision(&mut run, json!({"reauthorized":true}));
     }
-    check(root, &run)?;
+    // No provider or external write is permitted by either close-out.
+    if action == "epic_finish" || q["abandon_delivery"] == true {
+        check_context(root, &run)?;
+    } else {
+        check(root, &run)?;
+    }
     if q["abandon_delivery"] == true {
         ensure!(
             action == "epic_resume" && q["revision"] == run["revision"],
@@ -204,13 +269,14 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         "Resolve the outstanding delivery first"
     );
     match action {
-        "epic_decide" => scheduler::decide(&mut run, q)?,
+        "epic_decide" => scheduler::decide(root, &mut run, q)?,
         "epic_resume" => {
             if let Some(flag) = q["unattended"].as_bool() {
                 run["unattended"] = flag.into()
             }
             scheduler::resume(root, &mut run, q)?;
         }
+        "epic_amend" => return tracker::amend(root, run, q),
         "epic_done" => {
             let key = text(q, "story")?;
             let story = &run["stories"][key];

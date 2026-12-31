@@ -101,7 +101,12 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
     let minus = rt.presented("wf-calls--1").unwrap().0;
     let plus = rt.presented("wf-calls-1").unwrap().0;
     ensure!(minus[1] == plus[1] && minus[2] >= 44. && plus[2] >= 44.);
-    for (key, expected) in [("wf-calls-1", 13), ("wf-calls--1", 12)] {
+    let dialog = rt.state.workflows.as_ref().unwrap();
+    let standard = dialog.catalog["reviewEstimates"]["full"]["calls"]
+        .as_u64()
+        .context("Missing Full Review estimate")?;
+    ensure!(dialog.editor.as_ref().unwrap().data["profile"]["calls"] == standard);
+    for (key, expected) in [("wf-calls-1", standard + 1), ("wf-calls--1", standard)] {
         tap(rt, key)?;
         ensure!(
             rt.state

@@ -462,6 +462,40 @@ pub(crate) fn flock_proof(
         response(rt, "approval")?;
         approve_preview(rt)?;
         response(rt, "waiting")?;
+        // Exercise a tight two-provider wave in the disposable UI only.
+        // The live Epic fixture separately verifies approval and billing.
+        let original = rt.state.workflows.as_ref().unwrap().native.data.clone();
+        let mut sample = original.clone();
+        sample["operation"] = json!("epic_inspect");
+        sample["revision"] = json!(original["revision"].as_u64().unwrap() + 1);
+        sample["concurrency"] = json!(2);
+        sample["wave"] = json!(["DEMO-11", "DEMO-18"]);
+        sample["stories"]["DEMO-18"] = original["stories"]["DEMO-11"].clone();
+        sample["stories"]["DEMO-18"]["summary"] = json!("Restore the selection after refresh");
+        sample["stories"]["DEMO-18"]["brief"]["goal"] = json!("Keep the selected answer");
+        sample["waveBudget"] = json!({"version":1,"fit":1,"stories":2,
+            "perStory":{"codex":5,"claude":1},"available":{"codex":28,"claude":1,"total":28},
+            "limits":{"total":30},"spentCalls":2,"heldCalls":0,
+            "warning":"Claude needs 2 calls with 1 available.",
+            "grant":{"id":sample["id"],"revision":sample["revision"],"summary":"Claude 1 → 2"}});
+        rt.update(move |s, _| s.workflows.as_mut().unwrap().native.receive(sample));
+        capture(rt, "wave-shortfall")?;
+        rt.set_viewport((256., 360.), 1.);
+        tap(rt, "flock-wave-start")?;
+        ensure!(ready(&rt.state), "An over-budget wave was submitted");
+        tap(rt, "flock-allowance")?;
+        crate::proof::visible_controls(rt, &["flock-allowance-confirm", "flock-allowance-keep"])?;
+        screenshot(rt, &dir.join("wave-grant-small.png"))?;
+        tap(rt, "flock-allowance-keep")?;
+        tap(rt, "flock-wave-DEMO-18")?;
+        tap(rt, "flock-defer")?;
+        tap(rt, "flock-group")?;
+        ensure!(
+            rt.find("flock-goal-DEMO-18").is_none() && ready(&rt.state),
+            "Narrow wave controls are unreachable"
+        );
+        screenshot(rt, &dir.join("wave-options-small.png"))?;
+        rt.update(move |s, _| s.workflows.as_mut().unwrap().native.receive(original));
         capture(rt, "wave-approval")?;
         rt.set_viewport((256., 360.), 1.);
         for _ in 0..8 {

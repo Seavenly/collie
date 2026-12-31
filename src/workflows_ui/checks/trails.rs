@@ -603,6 +603,7 @@ pub(super) fn large(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result
         trace.run.completed_children == 24 && trace.run.waiting_children == ["feature-scale-27"]
     );
     ensure!(trace.nodes.iter().filter(|n| !n.child.is_empty()).count() == 5);
+    ensure!(trace.live.len() == 4 && trace.live.iter().any(|n| n.child_state == "waiting"));
     for width in [1480, 1100, 949, 740, 390, 256] {
         rt.set_viewport((width as f32, 820.), 1.);
         for _ in 0..16 {
@@ -611,13 +612,24 @@ pub(super) fn large(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result
         if width < 740 {
             tap(rt, "trail-execution")?;
         }
-        visible_controls(rt, &["trail-completed-children"])?;
+        visible_controls(rt, &["trail-completed-children", "trail-now"])?;
         screenshot(rt, &dir.join(format!("junction-large-{width}.png")))?;
     }
     rt.set_viewport((1480., 920.), 1.);
     for _ in 0..12 {
         step(rt);
     }
+    tap(rt, "trail-now-APP-28")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == "feature-scale-27")
+    })?;
+    tap(rt, "trail-up")?;
+    wait(rt, |s| {
+        s.trails.trace.as_ref().is_some_and(|t| t.run.id == id)
+    })?;
     tap(rt, "trail-completed-children")?;
     wait(rt, |s| {
         s.trails.trace.as_ref().is_some_and(|t| t.nodes.len() >= 29)
@@ -673,6 +685,60 @@ pub(super) fn large(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result
                     .last()
                     .is_some_and(|n| n.key == "history-checkpoint-15-state")
             })
+    })?;
+    // Seed a genuine earlier reading position on this device, then enter
+    // via the normal run selection path and follow the exact child outcome.
+    let stream = rt
+        .state
+        .trails
+        .history_stream("")
+        .context("Missing history identity")?
+        .to_owned();
+    rt.update(|s, tx| {
+        crate::command_ui::CommandView::remember_trail(
+            s,
+            String::new(),
+            stream.clone(),
+            "epic-return".into(),
+            [1, 0],
+        );
+        crate::trails_ui::open(s, tx, "", Some("epic-return"));
+    });
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == "epic-return" && t.changes.len() == 1)
+    })?;
+    ensure!(
+        rt.state
+            .command
+            .trail_position("", "other", "epic-return")
+            .is_none()
+    );
+    ensure!(
+        rt.state
+            .command
+            .trail_position("other", &stream, "epic-return")
+            .is_none()
+    );
+    tap(rt, "trail-changes")?;
+    screenshot(rt, &dir.join("junction-return.png"))?;
+    tap(rt, "trail-change-slot")?;
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == "feature-return")
+    })?;
+    tap(rt, "trail-outcome")?;
+    ensure!(crate::trails_ui::resume(&rt.state)["location"]["node"] == "report");
+    rt.update(|s, tx| crate::trails_ui::open(s, tx, "", Some("epic-return")));
+    wait(rt, |s| {
+        s.trails
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.run.id == "epic-return" && t.changes.is_empty())
     })?;
     Ok(())
 }

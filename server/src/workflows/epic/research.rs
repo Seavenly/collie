@@ -162,34 +162,106 @@ pub(super) fn overlap(a: &V, b: &V) -> bool {
     })
 }
 
+pub(super) fn candidates(run: &V) -> Vec<String> {
+    strings(&run["ready"])
+        .filter(|k| {
+            run["retryTarget"]
+                .as_str()
+                .is_none_or(|target| *k == target)
+                && !strings(&run["deferredPass"]).any(|other| other == *k)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(super) fn wave(root: &Path, run: &mut V, slots: usize) -> Result<Vec<String>> {
     let mut occupied = names(&run["stories"])
         .into_iter()
         .filter(|k| run["stories"][k]["state"] == "running")
         .collect::<Vec<_>>();
     let mut selected = vec![];
-    let pending = strings(&run["ready"])
-        .map(str::to_string)
-        .collect::<Vec<_>>();
+    let pending = candidates(run);
+    // Research at most one extra batch for conflicts. Pinned results are free.
+    let mut remaining = slots * 2;
+    run["researchHeld"] = false.into();
+    run["researchLimited"] = false.into();
     for batch in pending.chunks(slots.max(1)) {
-        if selected.len() == slots {
+        if selected.len() == slots || crate::workflows::shutdown::draining() {
             break;
         }
-        let snapshot = &*run;
-        let results = std::thread::scope(|scope| {
-            let workers = batch
+        let mut jobs: Vec<String> = vec![];
+        let mut cached = std::collections::BTreeMap::new();
+        for key in batch {
+            // Explicit paths can rule out a candidate without a provider call.
+            // Only use a prior inferred area after its input pin has matched.
+            let areas = &run["stories"][key]["areas"];
+            if let Some(other) = occupied
                 .iter()
-                .map(|key| scope.spawn(move || research(root, snapshot, key)))
-                .collect::<Vec<_>>();
-            workers
-                .into_iter()
-                .map(|w| {
-                    w.join()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Researcher interrupted")))
+                .find(|k| overlap(areas, &run["stories"][*k]["brief"]["areas"]))
+                .or_else(|| {
+                    jobs.iter()
+                        .find(|k| overlap(areas, &run["stories"][*k]["areas"]))
                 })
-                .collect::<Vec<_>>()
-        });
-        for (key, result) in batch.iter().zip(results) {
+            {
+                run["stories"][key]["deferred"] = format!("Overlaps {other}").into();
+                continue;
+            }
+            let brief = &run["stories"][key]["brief"];
+            if brief.is_object() && bases(run, key).is_ok_and(|h| brief["pin"] == pin(run, key, &h))
+            {
+                cached.insert(key.clone(), Ok(brief.clone()));
+            } else {
+                jobs.push(key.clone());
+            }
+        }
+        let wanted = jobs.len().min(remaining);
+        let allowed = if wanted == 0 {
+            0
+        } else {
+            allowance::research_slots(root, run, selected.len(), wanted)?
+        };
+        if allowed < wanted {
+            run["researchHeld"] = true.into();
+        }
+        if wanted < jobs.len() {
+            run["researchLimited"] = true.into();
+        }
+        jobs.truncate(allowed);
+        remaining -= jobs.len();
+
+        // Persist each completed brief as it arrives, but choose in priority order.
+        // A slow sibling must not cause a completed call to be lost on restart.
+        if !jobs.is_empty() {
+            let snapshot = run.clone();
+            std::thread::scope(|scope| -> Result<()> {
+                let (send, receive) = std::sync::mpsc::channel();
+                for key in &jobs {
+                    let send = send.clone();
+                    let view = &snapshot;
+                    scope.spawn(move || {
+                        let result = std::panic::catch_unwind(|| research(root, view, key))
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("Researcher interrupted")));
+                        let _ = send.send((key.clone(), result));
+                    });
+                }
+                drop(send);
+                for (key, result) in receive {
+                    if let Ok(brief) = &result {
+                        run["stories"][&key]["brief"] = brief.clone();
+                        store::save(root, run)?;
+                    }
+                    cached.insert(key, result);
+                }
+                Ok(())
+            })?;
+        }
+        if crate::workflows::shutdown::draining() {
+            break;
+        }
+        for key in batch {
+            let Some(result) = cached.remove(key) else {
+                continue;
+            };
             let brief = match result {
                 Ok(brief) => brief,
                 Err(err) => {

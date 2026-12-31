@@ -486,7 +486,9 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
             .gap(8.);
         match e.section {
             Section::Routes => body = routes(body, e, d, h),
-            Section::Limits => body = limits(body, p, h, d.native.enabled),
+            Section::Limits => {
+                body = limits(body, p, h, d.native.enabled, &d.catalog["reviewEstimates"])
+            }
             Section::Rules => body = execution_rules(body, e, d, h),
             Section::Defaults => body = defaults(body, e, cfg, h),
         }
@@ -909,10 +911,63 @@ fn defaults(mut body: El, e: &Editor, cfg: &V, h: f32) -> El {
     body
 }
 
-fn limits(mut body: El, p: &V, h: f32, native: bool) -> El {
-    body=body.child(heading("Per-run limits")).child(label(if native {
-        "Checked reviews reserve up to 6 calls for Quick and 12 for Full at standard urgency. A Feature needs at least 6 calls. Epic shares its cap across research and children. Time limits apply per worker in Feature and Epic."
-    }else{"Quick review needs 2 calls. Full review needs 11. Provider limits also apply to fallback routes."}).wrap());
+// The host supplies role counts. Only show the primary provider split when
+// this draft has a concrete route for every role used by the estimate.
+fn review_caps(p: &V, estimate: &V) -> Option<String> {
+    let mut totals = std::collections::BTreeMap::new();
+    for (role, amount) in estimate["roles"].as_object()? {
+        let provider = p["roles"][role]["provider"].as_str()?;
+        *totals.entry(provider).or_insert(0u64) += amount.as_u64()?;
+    }
+    let warnings = totals
+        .into_iter()
+        .filter_map(|(provider, calls)| {
+            let cap = p["provider_calls"][provider].as_u64()?;
+            (cap < calls).then(|| {
+                format!(
+                    "{} needs {calls} calls with a cap of {cap}",
+                    provider_name(provider)
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    (!warnings.is_empty()).then(|| warnings.join(". "))
+}
+
+fn limits(mut body: El, p: &V, h: f32, native: bool, estimates: &V) -> El {
+    body = body.child(heading("Per-run limits"));
+    if native {
+        if let (Some(quick), Some(full)) = (
+            estimates["quick"]["calls"].as_u64(),
+            estimates["full"]["calls"].as_u64(),
+        ) {
+            body = body.child(label(format!("Standard checked reviews reserve up to {quick} calls for Quick and {full} for Full. Provider limits also apply.")).wrap());
+            for (key, title) in [("quick", "Quick"), ("full", "Full")] {
+                if let Some(shortfall) = review_caps(p, &estimates[key]) {
+                    body = body
+                        .child(heading(format!("{title} primary routes · {shortfall}.")).wrap());
+                }
+            }
+            if let Some(limit) = p["calls"].as_u64().filter(|n| *n < full) {
+                let depth = if limit < quick {
+                    "Quick or Full"
+                } else {
+                    "Full"
+                };
+                body = body.child(heading(format!("{limit} calls cannot cover standard {depth}. Reduce scope or increase the limit.")).wrap());
+            }
+        } else {
+            body = body.child(
+                label(
+                    "Preview the review to check required calls and provider limits on this host.",
+                )
+                .wrap(),
+            );
+        }
+        body = body.child(label("A Feature needs at least 6 calls. Epic shares its cap across research and children. Time limits apply per worker in Feature and Epic.").wrap());
+    } else {
+        body = body.child(label("Quick review needs 2 calls. Full review needs 11. Provider limits also apply to fallback routes.").wrap());
+    }
     let total = ["calls", "feature_calls", "epic_calls"]
         .iter()
         .filter_map(|k| p[*k].as_i64())

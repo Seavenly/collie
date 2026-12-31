@@ -242,6 +242,8 @@ fn epic_wave_links_children_and_counts_each_reservation_once() -> Result<()> {
     let events = array(&current["events"]);
     let story = events.iter().find(|n| n["key"] == proposed["key"]).unwrap();
     assert_eq!(story["child"], "feature-child");
+    assert_eq!(story["parent"], proposed["parent"]);
+    assert_eq!(story["batch"], proposed["batch"]);
     assert!(events.iter().all(|n| n["kind"] != "call"));
     assert!(
         events
@@ -678,5 +680,98 @@ fn junction_cursor_tracks_late_epic_admission() -> Result<()> {
     )?;
     let admitted = query(&mut c, &q)?;
     assert_eq!(admitted["run"]["epicSource"], "epic-late");
+    Ok(())
+}
+
+#[test]
+fn live_slots_follow_child_versions_across_pages_without_mutating_approval() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut parent = json!({"id":"epic-long","revision":1,"stage":"dispatch","state":"running",
+        "stories":{"DEV-1":{"child":"feature-a","state":"running","runs":["feature-a"]},
+            "DEV-2":{"state":"ready"},"DEV-3":{"state":"running","child":"feature-foreign"}}});
+    let mut child = json!({"id":"feature-a","story":"DEV-1","parent":"epic-long","state":"running","stage":"build"});
+    persist(&mut c, &mut child, Change::Start)?;
+    record(
+        &c,
+        &json!({"id":"feature-foreign","parent":"epic-other","state":"complete","story":"DEV-3"}),
+        Change::Start,
+    )?;
+    record(&c, &parent, Change::Start)?;
+    parent["wave"] = json!(["DEV-2"]);
+    parent["state"] = json!("waiting");
+    parent["stage"] = json!("wave");
+    parent["revision"] = json!(2);
+    record(&c, &parent, Change::Save)?;
+    for n in 0..80 {
+        c.execute(
+            "INSERT INTO trail_nodes(run,key,body) VALUES('epic-long',?,?)",
+            params![
+                format!("call-{n}"),
+                json!({"kind":"call","state":"complete"}).to_string()
+            ],
+        )?;
+    }
+    let mut q = json!({"action":"trails_inspect","id":"epic-long","junction":true});
+    let first = query(&mut c, &q)?;
+    assert!(array(&first["events"]).iter().all(|n| n["kind"] == "call"));
+    let live = array(&first["run"]["live"]);
+    assert_eq!(live.len(), 3);
+    assert_eq!(live[0]["state"], "proposed");
+    assert!(
+        live.iter()
+            .any(|n| n["story"] == "DEV-3" && n["child"].is_null())
+    );
+    let slot = live.iter().find(|n| n["story"] == "DEV-1").unwrap();
+    assert_eq!(slot["childState"], "running");
+    q["since"] = first["cursor"].clone();
+    assert_eq!(query(&mut c, &q)?["unchanged"], true);
+    child["state"] = json!("complete");
+    persist(&mut c, &mut child, Change::Save)?;
+    let updated = query(&mut c, &q)?;
+    assert_ne!(updated["cursor"], first["cursor"]);
+    assert_eq!(updated["run"]["revision"], 2);
+    assert_eq!(updated["run"]["state"], "waiting");
+    assert!(
+        array(&updated["run"]["live"])
+            .iter()
+            .any(|n| n["key"] == slot["key"]
+                && n["state"] == "running"
+                && n["childState"] == "complete")
+    );
+    q["visited"] = first["run"]["position"].clone();
+    q["step"] = slot["key"].clone();
+    let anchor = query(&mut c, &q)?;
+    let event = array(&anchor["events"]).last().unwrap();
+    assert_eq!(event["childState"], "complete");
+    assert_eq!(event["state"], "running");
+    assert_eq!(anchor["run"]["changes"][0]["child"], "feature-a");
+    q["visited"] = anchor["run"]["position"].clone();
+    assert_eq!(query(&mut c, &q)?["run"]["changes"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn outcomes_survive_reading_and_change_on_resolution() -> Result<()> {
+    let (_dir, mut c) = fixture()?;
+    let mut review = json!({"id":"review-dispute","program":"full","revision":1,"state":"complete",
+        "report":{"audited":{"contested":[{"id":"one"}]},"page_check":{"findings":[{}]}}});
+    record(&c, &review, Change::Start)?;
+    let q = json!({"action":"trails_inspect","id":"review-dispute","junction":true});
+    let before = query(&mut c, &q)?;
+    assert_eq!(before["run"]["outcome"]["disputes"], 1);
+    assert_eq!(before["run"]["outcome"]["observations"], 1);
+    assert_eq!(
+        query(&mut c, &q)?["run"]["outcome"],
+        before["run"]["outcome"]
+    );
+    review["revision"] = json!(2);
+    review["report"]["audited"]["contested"][0]["resolution"] = json!("strike");
+    record(&c, &review, Change::Save)?;
+    let resolved = query(&mut c, &json!({"action":"trails_list","junction":true}))?;
+    assert_eq!(resolved["runs"][0]["outcome"]["disputes"], 0);
+    let feature = json!({"id":"feature-gap","revision":1,"state":"complete","outcome":{"uncoveredAcceptance":[{}],"deferredProof":[{},{}]}});
+    let r = summary(&feature);
+    assert_eq!(r["outcome"]["gaps"], 1);
+    assert_eq!(r["outcome"]["deferred"], 2);
     Ok(())
 }

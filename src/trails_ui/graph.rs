@@ -1,4 +1,5 @@
 mod map;
+pub(super) mod now;
 pub(super) mod stages;
 use super::*;
 use labels::{Emphasis, status_label, step_title};
@@ -175,7 +176,7 @@ fn preview(t: &Trails, n: &Node, touch: bool) -> El {
 fn tile(n: &Node, selected: bool, linear: bool) -> El {
     let key = n.key.clone();
     let title = step_title(n);
-    let mut detail = labels::name(&n.state).to_owned();
+    let (state, mut detail) = labels::activity(n);
     if n.kind == "checkpoint"
         && let Some(when) = n
             .started
@@ -198,9 +199,10 @@ fn tile(n: &Node, selected: bool, linear: bool) -> El {
     if n.reused {
         detail = labels::pair(&detail, "Reused");
     }
-    if let Some(secs) = n
-        .elapsed(crate::ui::unix_time() as i64)
-        .filter(|&secs| secs > 0)
+    if state == n.state
+        && let Some(secs) = n
+            .elapsed(crate::ui::unix_time() as i64)
+            .filter(|&secs| secs > 0)
     {
         detail = labels::pair(&detail, &elapsed(secs));
     }
@@ -233,7 +235,7 @@ fn tile(n: &Node, selected: bool, linear: bool) -> El {
         .gap(2.)
         .w_full()
         .child(name)
-        .child(status_label(&n.state, &detail, emphasis).truncate());
+        .child(status_label(state, &detail, emphasis).truncate());
     let body = if !linear && n.kind == "stage" {
         row()
             .w_full()
@@ -637,6 +639,7 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
         {
             pane = pane.child(stages).child(divider().key("trail-stages-rule"));
         }
+        pane = now::view(t, trace, pane, width, height, touch);
         if trace.run.completed_children > 0 {
             let expanded = t.location.completed;
             pane = pane.child(controls::settings_disclosure(
@@ -649,7 +652,13 @@ pub(super) fn view(s: &State, width: f32, height: f32, touch: bool) -> El {
                     t.location.completed = !expanded;
                     t.location.preview = None;
                     t.location.pages.clear();
+                    // Keep the selected attempt even if its siblings fold.
+                    let selected = t.location.node.clone();
                     page(t, false, tx);
+                    if let Some(key) = selected {
+                        t.reset_node(Some(key));
+                        t.paused = true;
+                    }
                 },
             ));
         }

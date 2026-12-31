@@ -183,10 +183,20 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
             }
         }
     }
+    let progress = if junction && !history {
+        live::inspect(c, id, q, &mut run)?
+    } else {
+        String::new()
+    };
     let source = &run["epicSource"];
     let waiting = &run["waitingChildren"];
+    let selected = if junction && !history {
+        q["selected"].as_str().filter(|s| s.len() <= 512)
+    } else {
+        None
+    };
     let cursor = format!(
-        "{stream}:{id}:{before}:{version}:{job_seq}:{grouped}:{junction}:{history}:{expanded}:{preview:?}:{waiting}:{source}"
+        "{stream}:{id}:{before}:{version}:{job_seq}:{grouped}:{junction}:{history}:{expanded}:{preview:?}:{waiting}:{source}:{progress}:{selected:?}"
     );
     if q["since"] == cursor {
         return Ok(json!({"id":id,"cursor":cursor,"unchanged":true}));
@@ -229,7 +239,7 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
     let completed = if junction {
         c.query_row("SELECT count(*) FROM trail_nodes n JOIN trail_runs child
             ON child.id=json_extract(n.body,'$.child') AND json_extract(child.body,'$.parent')=n.run
-            WHERE n.run=? AND child.state='complete' AND json_extract(n.body,'$.state') IN ('built','complete','done','landed','reviewed')",[id],|r|r.get::<_,i64>(0))?
+            WHERE n.run=? AND child.state='complete' AND json_extract(child.body,'$.needsReview') IS NOT 1 AND json_extract(n.body,'$.state') IN ('built','complete','done','landed','reviewed')",[id],|r|r.get::<_,i64>(0))?
     } else {
         0
     };
@@ -245,20 +255,22 @@ fn inspect(c: &Connection, q: &V, id: &str, stream: &str) -> Result<V> {
         WHERE n.run=? AND n.seq<? AND (NOT ? OR n.key=? OR json_extract(n.body,'$.kind')!='story'
         OR json_extract(n.body,'$.child') IS NOT NULL
         OR json_extract(n.body,'$.state') IN ('proposed','approved','running','waiting','needs-human','failed'))
-        AND (NOT ? OR NOT EXISTS(SELECT 1 FROM trail_runs child
+        AND (NOT ? OR n.key=? OR NOT EXISTS(SELECT 1 FROM trail_runs child
           WHERE child.id=json_extract(n.body,'$.child') AND json_extract(child.body,'$.parent')=n.run
-          AND child.state='complete' AND json_extract(n.body,'$.state') IN ('built','complete','done','landed','reviewed')))
+          AND child.state='complete' AND json_extract(child.body,'$.needsReview') IS NOT 1 AND json_extract(n.body,'$.state') IN ('built','complete','done','landed','reviewed')))
         ORDER BY n.seq DESC LIMIT ?")?;
     let mut rows = statement.query(params![
         id,
         before,
         junction,
-        q["step"].as_str(),
+        q["step"].as_str().or(selected),
         collapse,
+        selected,
         PAGE + 1
     ])?;
     let (mut events, next) = page(&mut rows, true)?;
     events.reverse();
+    live::decorate(&run, &mut events);
     if let Some((child, _)) = preview
         && let Some(node) = events
             .iter_mut()

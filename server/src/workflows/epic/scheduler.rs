@@ -81,9 +81,26 @@ pub(super) fn has_children(run: &V) -> bool {
         .any(|k| run["stories"][k]["state"] == "running")
 }
 
+pub(super) fn retryable(row: &V) -> bool {
+    row["state"] == "needs-human"
+        && matches!(row["label"].as_str(), Some("agent-auto" | "human-gate"))
+        && row["jiraDone"] != true
+        && row["landed"] != true
+        && row["humanDone"] != true
+        && row["failureKind"] != "uncertain-assessment"
+}
+
 pub(super) fn resume(root: &Path, run: &mut V, q: &V) -> Result<()> {
     ensure!(run["state"] != "running", "Epic is already running");
-    flock::resume(root, text(run, "id")?)?;
+    // A story retry owns exactly one admission, even across a wave approval.
+    run["retryTarget"] = q["story"].clone();
+    run["deferredPass"] = json!([]);
+    run["researchHeld"] = false.into();
+    run["researchLimited"] = false.into();
+    if let Some(key) = q["story"].as_str() {
+        run["unattended"] = false.into();
+        store::decision(run, json!({"retryStory":key}));
+    }
     // Retain all effects and reservations. Interrupted child actions are
     // reconciled by launch key and revision inside the controller lease.
     run["recovering"] = true.into();
@@ -92,16 +109,22 @@ pub(super) fn resume(root: &Path, run: &mut V, q: &V) -> Result<()> {
             run["unattended"] != true,
             "Resolve the pending delivery before unattended work"
         );
-        return Ok(());
+        return flock::resume(root, text(run, "id")?);
     }
     for key in names(&run["stories"]) {
+        if q["story"].is_string() && q["story"] != key {
+            continue;
+        }
         let row = &mut run["stories"][&key];
+        if !retryable(row) {
+            continue;
+        }
         if row["platformFailure"] == true && row["child"].is_string() {
             row["state"] = "running".into();
             row["platformFailure"] = false.into();
             row["retryPlatform"] = true.into();
             if q["story"] == key {
-                return Ok(());
+                return flock::resume(root, text(run, "id")?);
             }
         }
         if row["retryResearch"] == true {
@@ -109,16 +132,13 @@ pub(super) fn resume(root: &Path, run: &mut V, q: &V) -> Result<()> {
             row["state"] = "ready".into();
             row["needsHuman"] = V::Null;
             if q["story"] == key {
-                return Ok(());
+                return flock::resume(root, text(run, "id")?);
             }
         }
     }
     if let Some(key) = q["story"].as_str() {
         let row = run["stories"].get_mut(key).context("Unknown story")?;
-        ensure!(
-            row["state"] == "needs-human" && row["label"] != "human-only",
-            "Only a blocked build can be reopened"
-        );
+        ensure!(retryable(row), "Only a blocked build can be reopened");
         if row["child"].is_string() {
             let child =
                 feature::handle(root, &json!({"action":"feature_inspect","id":row["child"]}))?;
@@ -132,6 +152,20 @@ pub(super) fn resume(root: &Path, run: &mut V, q: &V) -> Result<()> {
         }
         for k in [
             "brief",
+            "approvedHead",
+            "ownerApproved",
+            "agentApproved",
+            "childRevision",
+            "childState",
+            "childStage",
+            "pendingRetry",
+            "platformFailure",
+            "retryPlatform",
+            "failureKind",
+            "flockProgress",
+            "stageStatus",
+            "audit",
+            "stackBase",
             "stackedOn",
             "child",
             "reservation",
@@ -150,7 +184,7 @@ pub(super) fn resume(root: &Path, run: &mut V, q: &V) -> Result<()> {
         store::decision(run, json!({"rebuild":key}));
     }
     run["stage"] = "reconcile".into();
-    Ok(())
+    flock::resume(root, text(run, "id")?)
 }
 
 fn approve(run: &mut V, q: &V) -> Result<()> {
@@ -172,14 +206,24 @@ fn approve(run: &mut V, q: &V) -> Result<()> {
                 row["brief"]["goal"] = goal.into();
             }
             approved.push(key);
+        } else if decision == "approve" && q["defer_unselected"] == true {
+            row["deferred"] = "Deferred until Resume Epic".into();
+            if !run["deferredPass"].is_array() {
+                run["deferredPass"] = json!([]);
+            }
+            run["deferredPass"].as_array_mut().unwrap().push(json!(key));
         } else {
             row["state"] = "needs-human".into();
             row["needsHuman"] = "Dropped from approved wave".into();
         }
     }
+    if let Some(group) = q["group_approvals"].as_bool() {
+        run["groupApprovals"] = group.into();
+    }
     store::decision(
         run,
-        json!({"wave":run["wave"],"approved":approved,"unattended":run["unattended"]}),
+        json!({"wave":run["wave"],"approved":approved,"unattended":run["unattended"],
+            "deferUnselected":q["defer_unselected"],"groupApprovals":run["groupApprovals"]}),
     );
     run["wave"] = json!([]);
     run["admitted"] = json!(approved);
@@ -187,11 +231,14 @@ fn approve(run: &mut V, q: &V) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn decide(run: &mut V, q: &V) -> Result<()> {
+pub(super) fn decide(root: &Path, run: &mut V, q: &V) -> Result<()> {
     ensure!(
         run["stage"] == "wave" && run["state"] == "waiting",
         "No pending wave"
     );
+    if q["decision"] == "approve" {
+        allowance::admit(root, run, planning::select(run, q)?.len())?;
+    }
     approve(run, q)?;
     // A rolling wave can outlive a service restart. Reconcile siblings
     // before spending the newly approved slots.
@@ -212,6 +259,15 @@ fn dispatch(root: &Path, run: &mut V) -> Result<()> {
     // A wave can sit with an operator for hours. A reassigned story or
     // label change must withdraw its earlier authorization before launch.
     tracker::refresh(root, run)?;
+    if run["jiraReadWarning"].is_string() {
+        store::decision(
+            run,
+            json!({"withdrawn":keys,"reason":"tracker unavailable"}),
+        );
+        run["admitted"] = json!([]);
+        return store::save(root, run);
+    }
+    allowance::admit(root, run, keys.len())?;
     children::invalidate(run);
     planning::graph(run)?;
     let (_, free) = capacity(run);
@@ -258,7 +314,7 @@ fn dispatch(root: &Path, run: &mut V) -> Result<()> {
     tracker::flush(root, run)
 }
 
-fn report(run: &V) -> String {
+pub(super) fn report(run: &V) -> String {
     let key = run["epic"].as_str().unwrap_or_default();
     let title = run["title"].as_str().unwrap_or_default().trim();
     let mut lines = vec![if title.is_empty() || title == key {
@@ -295,7 +351,9 @@ fn wait(root: &Path, run: &mut V, stage: &str, summary: String) -> Result<()> {
     run["stage"] = stage.into();
     run["summary"] = summary.into();
     run["report"] = report(run).into();
-    tracker::report_epic(run);
+    if run["retryTarget"].is_null() {
+        tracker::report_epic(run);
+    }
     tracker::flush(root, run)?;
     run["state"] = "waiting".into();
     store::save(root, run)
@@ -328,11 +386,32 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
     }
     let recovering = run["recovering"] == true;
     if recovering {
-        children::poll(root, run, true)?;
-        run["recovering"] = false.into();
-        if !has_children(run) && strings(&run["admitted"]).next().is_none() {
+        if run["jiraReadWarning"].is_string() {
             tracker::refresh(root, run)?;
-            delivery::reconcile(run)?;
+            if run["jiraReadWarning"].is_string() {
+                return wait(
+                    root,
+                    run,
+                    "tracker",
+                    "Jira unavailable. Resume to recheck before launching work.".into(),
+                );
+            }
+        }
+        children::poll(root, run, true)?;
+        if run["jiraReadWarning"].is_string() {
+            return wait(
+                root,
+                run,
+                "tracker",
+                "Jira unavailable. Resume to recheck before launching work.".into(),
+            );
+        }
+        run["recovering"] = false.into();
+        if strings(&run["admitted"]).next().is_none() {
+            tracker::refresh(root, run)?;
+            if !has_children(run) && run["retryTarget"].is_null() {
+                delivery::reconcile(run)?;
+            }
         }
         run["wave"] = json!([]);
         store::save(root, run)?;
@@ -353,6 +432,7 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
     }
     dispatch(root, run)?;
     let mut idle = 0u32;
+    let mut grouping = None;
     loop {
         active(root, run)?;
         if crate::workflows::shutdown::draining() {
@@ -361,13 +441,36 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
         let changed = children::poll(root, run, false)?;
         children::invalidate(run);
         let (running, slots) = capacity(run);
-        if !changed && running > 0 && idle > 0 {
+        if run["jiraReadWarning"].is_string() {
+            return wait(
+                root,
+                run,
+                "tracker",
+                "Jira unavailable. Resume to recheck before launching work.".into(),
+            );
+        }
+        if !changed && running > 0 && idle > 0 && grouping.is_none() {
             thread::sleep(Duration::from_millis(400));
             continue;
         }
         idle += 1;
         planning::graph(run)?;
-        if slots > 0 && strings(&run["ready"]).next().is_some() {
+        let candidates = research::candidates(run);
+        if slots > 0 && !candidates.is_empty() {
+            if slots == 1
+                && running > 0
+                && candidates.len() > 1
+                && run["groupApprovals"] == true
+                && run["unattended"] != true
+                && grouping
+                    .get_or_insert_with(std::time::Instant::now)
+                    .elapsed()
+                    < Duration::from_secs(5)
+            {
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            grouping = None;
             check(root, run)?;
             run["stage"] = "research".into();
             run["summary"] = if slots == 1 {
@@ -377,9 +480,19 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
             };
             store::save(root, run)?;
             let wave = research::wave(root, run, slots)?;
+            if crate::workflows::shutdown::draining() {
+                return Ok(());
+            }
+            if wave.is_empty() && run["researchHeld"] == true {
+                allowance::refresh(root, run)?;
+                return wait(root,run,"allowance","Research paused to preserve the build allowance. Review limits before resuming.".into());
+            }
             if !wave.is_empty() {
                 run["wave"] = json!(wave);
-                if run["unattended"] != true {
+                allowance::refresh(root, run)?;
+                if run["unattended"] != true
+                    || run["waveBudget"]["fit"].as_u64().unwrap_or(0) < wave.len() as u64
+                {
                     let mut summary = if wave.len() == 1 {
                         "Review one story brief before launching".to_owned()
                     } else {
@@ -390,6 +503,7 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
                     }
                     return wait(root, run, "wave", summary);
                 }
+                allowance::admit(root, run, wave.len())?;
                 approve(run, &json!({"decision":"approve"}))?;
                 dispatch(root, run)?;
                 idle = 0;
@@ -406,8 +520,15 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
                 .iter()
                 .filter(|k| run["stories"][*k]["state"] == "needs-human")
                 .count();
+            let next = if strings(&run["deferredPass"]).next().is_some() {
+                "Resume to reconsider deferred stories."
+            } else if run["researchLimited"] == true || run["retryTarget"].is_string() {
+                "Resume to consider remaining eligible stories."
+            } else {
+                "Resume after external reviews or merges."
+            };
             let summary = format!(
-                "No active builds · {built} built · {pending} awaiting human input. Resume after external reviews or merges."
+                "No active builds · {built} built · {pending} awaiting human input. {next}"
             );
             return wait(root, run, "review", summary);
         }

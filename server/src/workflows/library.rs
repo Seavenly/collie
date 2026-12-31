@@ -48,6 +48,7 @@ pub(super) fn recent(c: &Connection) -> Result<V> {
         "dynamic":cfg!(all(target_os="linux",any(target_arch="x86_64",target_arch="aarch64")))
     });
     if native {
+        catalog["reviewEstimates"] = review::estimates()?;
         catalog["features"] = feature::list(c, &V::Null)?["runs"].take();
         catalog["epics"] = V::Array(epic::store::list(c, false)?);
     }

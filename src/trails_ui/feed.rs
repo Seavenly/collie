@@ -218,6 +218,7 @@ impl Trails {
         });
         ordered.retain(|(order, h, r)| {
             r.state != "complete"
+                || r.needs_review
                 || order.len() == 1
                 || selected
                     .as_ref()
@@ -560,6 +561,7 @@ impl Trails {
         let modern = w.supports_trails(&a.host);
         if self.trace.is_some()
             && !self.location.pages.is_empty()
+            && self.location.checkpoints
             && self.detail.next.is_some()
             && self.detail.error.is_none()
         {
@@ -582,6 +584,8 @@ impl Trails {
                     "action":"trails_inspect","groupReports":true,"junction":true,"completed":self.location.completed,"history":self.location.checkpoints,"expand":self.location.preview,
                     "id":a.id,
                     "before":self.location.pages.last(),
+                    "visited":self.location.visited.flatten(),
+                    "selected":self.location.node,
                     "step":if self.location.locate_step {self.location.node.as_deref()} else {None},
                     "since":self.trace.as_ref().and_then(|t|t.cursor.as_ref())
                 })
@@ -631,7 +635,24 @@ impl Trails {
         if let Some(anchor) = v["anchor"].as_i64() {
             self.location.pages.push(anchor);
         }
-        let reveal = self.trace.is_none() && self.location.node.is_some();
+        // A refresh can push the inspected step past the end of the page.
+        // Resolve by key once, preserving the actual attempt and its evidence.
+        if modern
+            && !self.location.checkpoints
+            && v["anchor"].is_null()
+            && let Some(key) = &self.location.node
+            && self
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.nodes.iter().any(|n| &n.key == key))
+            && !trace.nodes.iter().any(|n| &n.key == key)
+        {
+            self.location.locate_step = true;
+            self.detail = Default::default();
+            return true;
+        }
+        let reveal =
+            (self.trace.is_none() || v["anchor"].is_number()) && self.location.node.is_some();
         self.replace_trace(trace);
         if reveal {
             self.reveal(tx);
@@ -677,6 +698,10 @@ impl Trails {
 }
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.trails.open {
+        if s.trails.location.visited.take().is_some() {
+            s.trails.location.changes_open = false;
+            s.trails.detail = Default::default();
+        }
         return false;
     }
     let w = s.hq_worker.as_ref();
@@ -712,18 +737,41 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         t.waiting = 0;
     }
+    let mut position = None;
     if let Some(a) = t.location.address.clone()
         && let Some(w) = w.filter(|_| t.feeds.get(&a.host).is_some_and(|f| !f.changed))
     {
+        // Freeze the baseline during a visit, even as the view refreshes.
+        // New or replaced databases must establish their own stream first.
+        if t.location.visited.is_none()
+            && let Some(stream) = t.history_stream(&a.host)
+        {
+            t.location.visited = Some(s.command.trail_position(&a.host, stream, &a.id));
+            if t.location.visited.flatten().is_some() {
+                t.detail = Default::default();
+            }
+        }
         changed |= t.inspect(w, &a, tx);
+        let stream = t.history_stream(&a.host).map(str::to_owned);
         changed |= t.receive_evidence(&a);
         if (t.visible(Pane::Execution) || t.visible(Pane::Details))
             && let Some(trace) = &mut t.trace
         {
+            if t.location.visited.is_some()
+                && !t.location.checkpoints
+                && t.location.pages.is_empty()
+                && t.detail.error.is_none()
+                && let (Some(stream), Some(cursor)) = (stream, trace.position)
+            {
+                position = Some((a.host.clone(), stream, a.id.clone(), cursor));
+            }
             if let Some(token) = trace.result_token.as_deref()
                 && let Some(agent) = s.attention.agents.iter().find(|agent| {
                     collie::server_id::server_of(&agent.id) == a.host
-                        && agent.trail_result.as_ref().is_some_and(|r| r.token == token && r.id == a.id)
+                        && agent
+                            .trail_result
+                            .as_ref()
+                            .is_some_and(|r| r.token == token && r.id == a.id)
                 })
                 && w.agent_seen(&agent.id, 0, Some(token)).is_ok()
             {
@@ -745,9 +793,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         || t.detail.pending.is_some()
         || t.evidence.pending.is_some()
         || t.feeds.values().any(|f| f.read.pending.is_some());
+    let searching = t.search_at.is_some();
+    if let Some((host, stream, id, cursor)) = position {
+        crate::command_ui::CommandView::remember_trail(s, host, stream, id, cursor);
+    }
     tx.wake_after(Duration::from_millis(if busy {
         80
-    } else if t.search_at.is_some() {
+    } else if searching {
         160
     } else {
         500

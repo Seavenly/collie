@@ -145,6 +145,12 @@ pub(super) fn view(d: &Dialog, size: f32, touch: bool) -> (El, Option<Preview>) 
 }
 pub(super) fn new_profile(s: &mut State, tx: &mut Tx) {
     let route = json!({"provider":"codex","model":"","effort":"high"});
+    let calls = s
+        .workflows
+        .as_ref()
+        .and_then(|d| d.catalog["reviewEstimates"]["full"]["calls"].as_u64())
+        .filter(|n| (1..=32).contains(n))
+        .unwrap_or(12);
     let origin = if s
         .workflows
         .as_ref()
@@ -161,7 +167,7 @@ pub(super) fn new_profile(s: &mut State, tx: &mut Tx) {
         json!({
             "action":"configure","name":"","default":false,
             "profile":{"allowed":["codex"],"roles":{"reviewer":route,"auditor":route,"critic":route,"verifier":route,"explainer":route},
-            "calls":12,"parallel":3,"seconds":1200}
+            "calls":calls,"parallel":3,"seconds":1200}
         }),
     )
 }

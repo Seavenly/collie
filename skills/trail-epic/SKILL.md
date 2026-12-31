@@ -25,6 +25,12 @@ completion. Keep explicit human confirmation for integration, refresh
 and human gates. Leave final PRs to the owner. Never infer consent to
 push or delete work from an unattended run.
 
+Check `waveBudget` on the preview and again on the waiting Epic. Summarize
+how many stories fit, the provider shortfall and the calls held for active
+work. The estimate covers one slice per story. Leave selecting, deferring,
+changing caps and resuming to the user in Collie. An account reset does
+not replenish this Epic's call allowance.
+
 Keep the proposed `run` ID with the proposal ID. After approval, use
 that exact run ID for inspection. Until the host has admitted the run,
 the ID is reserved and does not indicate that work started.

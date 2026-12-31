@@ -22,6 +22,10 @@ pub(super) fn budget(value: &V) -> Result<u64> {
 
 fn resolved(q: &V) -> Result<V> {
     let o = &q["input"]["review"];
+    ensure!(
+        o["no_codex"] != true || q["regenerate"].is_string(),
+        "--no-codex never excluded Codex. Select a Claude-only profile to exclude Codex or use no_audit and no_page_check to skip checks."
+    );
     let full = q["program"] == "full";
     for (key, v) in o.as_object().context("Missing review options")? {
         let ok = match key.as_str() {
@@ -115,6 +119,18 @@ fn counts(plan: &V) -> BTreeMap<&'static str, u64> {
     jobs
 }
 
+/// Publish the checked default estimates from the exact admission plan. Older
+/// clients may still display static defaults, but cannot bypass admission.
+pub(in crate::workflows) fn estimates() -> Result<V> {
+    let mut estimates = json!({"version":1});
+    for depth in ["quick", "full"] {
+        let plan = resolved(&json!({"program":depth,"input":{"review":{}}}))?;
+        let jobs = counts(&plan);
+        estimates[depth] = json!({"calls":jobs.values().sum::<u64>(),"roles":jobs});
+    }
+    Ok(estimates)
+}
+
 pub(in crate::workflows) fn roles(q: &V) -> Result<V> {
     Ok(json!(counts(&resolved(q)?).into_keys().collect::<Vec<_>>()))
 }
@@ -177,7 +193,11 @@ mod tests {
                 json!({"lenses":["tests","design"],"no_audit":true,"page":"legacy"}),
                 6,
             ),
-            ("quick", json!({"no_codex":true,"no_ledger":true}), 3),
+            (
+                "quick",
+                json!({"no_page_check":true,"no_audit":true,"no_ledger":true}),
+                3,
+            ),
         ] {
             let plan = resolved(&json!({"program":depth,"input":{"review":options}})).unwrap();
             assert_eq!(counts(&plan).values().sum::<u64>(), calls);
@@ -236,6 +256,7 @@ mod tests {
         for options in [
             json!({"lenses":["design","design"]}),
             json!({"urgent":true}),
+            json!({"no_codex":true}),
             json!({"at_base":"a".repeat(40)}),
             json!({"max_comments":0}),
             json!({"at_base":"a".repeat(40),"at_head":"b".repeat(40),"prepare_draft":true}),

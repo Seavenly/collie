@@ -485,6 +485,27 @@ pub(super) fn comparison(c: &V, h: f32) -> El {
                 .h(h),
             )
             .child(label(usage_text(r)).wrap());
+        let quality = &r["assessment"];
+        if quality.is_object() {
+            let blockers = quality["draft_blockers"].as_array().map_or(0, Vec::len);
+            body = body.child(
+                label(format!(
+                    "Audit {} · {} open disputes · {} unverified · {blockers} draft blockers",
+                    quality["audit"].as_str().unwrap_or("unknown"),
+                    quality["disputes_open"].as_u64().unwrap_or_default(),
+                    quality["unverified"].as_u64().unwrap_or_default()
+                ))
+                .wrap(),
+            );
+            for reason in quality["draft_blockers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(V::as_str)
+            {
+                body = body.child(label(reason.to_owned()).wrap());
+            }
+        }
         if r["stale"] == true {
             body = body.child(heading("PR changed or freshness unknown"))
         }

@@ -147,11 +147,23 @@ pub(super) fn insert(root: &Path, receipt: &str, run: &mut V) -> Result<()> {
 }
 
 pub(super) fn save(root: &Path, run: &mut V) -> Result<()> {
+    save_at_usage(root, run, None)
+}
+
+pub(super) fn save_at_usage(root: &Path, run: &mut V, spent: Option<u64>) -> Result<()> {
     let rev = run["revision"].as_u64().context("Missing revision")?;
     run["revision"] = (rev + 1).into();
     run["updated"] = now().into();
     let mut c = db(root)?;
-    let tx = c.transaction()?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(spent) = spent {
+        let count: u64 = tx.query_row(
+            "SELECT count(*) FROM flock_calls WHERE run=?1 OR parent=?1",
+            [text(run, "id")?],
+            |r| r.get(0),
+        )?;
+        ensure!(count == spent, "Usage changed. Recheck the allowance.");
+    }
     let changed=tx.execute("UPDATE flock_epics SET state=?,updated=?,revision=revision+1,body=? WHERE id=? AND revision=?",
         params![run["state"].as_str(),now(),run.to_string(),run["id"].as_str(),rev])?;
     ensure!(changed == 1, "Epic revision changed");

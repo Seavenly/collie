@@ -822,6 +822,44 @@ impl CommandView {
         });
     }
 
+    pub(crate) fn trail_position(&self, host: &str, stream: &str, id: &str) -> Option<[i64; 2]> {
+        self.navigation()
+            .trail_positions
+            .iter()
+            .find(|(h, db, run, _)| h == host && db == stream && run == id)
+            .map(|entry| entry.3)
+    }
+
+    pub(crate) fn remember_trail(
+        s: &mut State,
+        host: String,
+        stream: String,
+        id: String,
+        position: [i64; 2],
+    ) {
+        if s.command
+            .trail_position(&host, &stream, &id)
+            .is_some_and(|saved| saved >= position)
+        {
+            return;
+        }
+        Self::change_navigation(s, move |prefs| {
+            let entries = &mut prefs.trail_positions;
+            if let Some(i) = entries
+                .iter()
+                .position(|(h, db, run, _)| h == &host && db == &stream && run == &id)
+            {
+                // A second window may already have observed a newer revision.
+                if entries[i].3 >= position {
+                    return;
+                }
+                entries.remove(i);
+            }
+            entries.insert(0, (host.clone(), stream.clone(), id.clone(), position));
+            entries.truncate(128);
+        });
+    }
+
     fn navigation(&self) -> &preferences::Navigation {
         self.preferences
             .navigation(self.connection_scope.as_deref())

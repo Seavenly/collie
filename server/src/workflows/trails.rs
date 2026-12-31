@@ -3,6 +3,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 mod children;
+mod live;
 mod nodes;
 mod read;
 pub(super) use read::query;
@@ -213,6 +214,12 @@ fn summary(run: &V) -> V {
                 .filter(|f| f["resolution"].is_null())
                 .count();
             let count = array(&audit["findings"]).len();
+            out["outcome"] = json!({"disputes":unresolved,
+                "observations":array(&report["page_check"]["findings"]).len()});
+            if review::native(run) && run["input"]["review"]["prepare_draft"] == true {
+                out["outcome"]["draftBlockers"] =
+                    json!(array(&review::project(run)["draft_blockers"]).len());
+            }
             out["findings"] = json!(format!(
                 "{count} {} · {} disputed · {} unresolved",
                 if count == 1 { "finding" } else { "findings" },
@@ -223,6 +230,23 @@ fn summary(run: &V) -> V {
                 out["summary"] = json!(short(label(&audit["summary"]), 480));
             }
         }
+    }
+    if kind == "feature"
+        && run["outcome"].is_object()
+        && !matches!(state, "queued" | "running" | "waiting" | "cancelling")
+    {
+        let outcome = &run["outcome"];
+        out["outcome"] = json!({
+            "gaps":array(&outcome["uncoveredAcceptance"]).len(),
+            "findings":array(&outcome["openFindings"]).len(),
+            "deferred":array(&outcome["deferredProof"]).len(),
+            "stuck":array(&outcome["stuck"]).len()});
+    }
+    if ["disputes", "gaps", "findings", "stuck", "draftBlockers"]
+        .iter()
+        .any(|&key| out["outcome"][key].as_u64().is_some_and(|n| n > 0))
+    {
+        out["needsReview"] = json!(true);
     }
     if kind == "feature" && matches!(state, "running" | "waiting" | "queued") {
         let slices = if run["plannedSlices"].is_array() {
@@ -280,6 +304,8 @@ struct Open {
     #[serde(default)]
     stories: std::collections::BTreeMap<String, Story>,
     batch: u64,
+    #[serde(default)]
+    walkthrough_stage: String,
     state: String,
 }
 

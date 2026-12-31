@@ -88,6 +88,12 @@ def fake_tool(home, tool, args):
         story = json.loads(task.rsplit("Feature brief: ", 1)[1])["story"]
     with (home / "calls").open("a") as log:
         print(story, tool, role, file=log)
+    if role == "planner" and story=="J-4" and (home / "fail-planner").exists():
+        sys.exit(1)
+    if role == "researcher" and story.startswith("P-") and (home / "slow-research").exists():
+        time.sleep(1.5)
+    if role == "researcher" and story.startswith("Q-") and (home / "fail-research").exists():
+        sys.exit(1)
     if role == "researcher" and (home / "hold-research").exists():
         time.sleep(60)
     if role == "reviewer" and (home / "hold-review").exists():
@@ -220,7 +226,9 @@ def run(server, home):
         route = dict(provider="codex", model="fixture", effort="high")
         profile = dict(roles=dict(reviewer=route, auditor=dict(route, provider="claude")),
                        allowed=["codex", "claude"], calls=12, feature_calls=24, epic_calls=120, parallel=3, seconds=45)
-        assert "config" in api("configure", name="Work", profile=profile)
+        configured = api("configure", name="Work", profile=profile)
+        assert configured["reviewEstimates"]["quick"]["calls"] == 10
+        assert configured["reviewEstimates"]["full"]["calls"] == 16
         demo = [story("A-2"), story("A-3", "A-2"), story("A-4", "A-2"), story("A-5", "A-3", "A-4"),
                 story("A-6", label="human-only"), story("A-7", "A-6", label="human-gate")]
         common = dict(repo=str(repo), epic="A-1", dry_run=True)
@@ -236,6 +244,7 @@ def run(server, home):
                                  story("H-3", "H-2")])
         waiting = wait(external)
         assert not waiting["ready"] and waiting["stories"]["H-2"]["jiraDone"]
+        api("epic_resume", id=external, story="H-2", revision=waiting["revision"], error="blocked build")
         api("epic_done", id=external, story="H-2", revision=waiting["revision"])
         assert wait(external)["wave"] == ["H-3"]
         api("epic_finish", id=external)
@@ -411,6 +420,9 @@ def run(server, home):
         assert rejected["delivery"]["attempted"] and rejected["delivery"]["verified"]
         api("epic_resume", id=key, abandon_delivery=True, revision=0, error="changed")
         api("epic_done", id=key, story="C-2", error="outstanding delivery")
+        for extra in [{}, {"story":"C-4"}, {"story":"C-4", "retry_delivery":True}]:
+            api("epic_resume", id=key, revision=rejected["revision"], error="outstanding delivery", **extra)
+        assert git("ls-remote", "--heads", "origin", "epic/demo").split()[0] == concurrent
         stopped = api("epic_resume", id=key, abandon_delivery=True, revision=rejected["revision"])
         assert not stopped["delivery"] and stopped["decisions"][-1]["abandonedDelivery"] == rejected["delivery"]
         assert git("ls-remote", "--heads", "origin", "epic/demo").split()[0] == concurrent
@@ -442,7 +454,7 @@ exit 1
         start()
         interrupted = wait(key, "interrupted")
         claimed = interrupted["delivery"]["verified"]
-        api("epic_resume", id=key)
+        api("epic_resume", id=key, retry_delivery=True, revision=interrupted["revision"])
         run = wait(key)
         assert run["tip"] == claimed
         assert len((home / "pushed").read_text().splitlines()) == 1
@@ -580,6 +592,74 @@ exit 1
         run = wait(key)
         assert not run["stories"]["J-3"]["runs"] and run["stories"]["J-3"]["state"] == "needs-human"
         print("Changed Jira epic constraints and story labels invalidated the pending wave")
+
+        # New Jira work remains separate until the selected additions have
+        # been checked twice, including all labels and blocker edges.
+        issues["J-4"] = issue("J-4", ["agent-auto"])
+        issues["J-5"] = issue("J-5", ["agent-auto"])
+        (home / "jira.json").write_text(json.dumps(issues))
+        amend = dict(id=key, revision=run["revision"])
+        plan = api("epic_amend", **amend)
+        assert {v["story"] for v in plan["items"]} == {"J-4", "J-5"}
+        issues["J-4"]["fields"]["summary"] = "Changed scope"
+        (home / "jira.json").write_text(json.dumps(issues))
+        api("epic_amend", **amend, receipt=plan["receipt"], keys=["J-4"], error="scope changed")
+        receipt = api("epic_amend", **amend)["receipt"]
+        changed = api("epic_amend", **amend, receipt=receipt, keys=["J-4"])
+        assert changed["newStories"] == ["J-5"] and changed["state"] == "waiting"
+        assert changed["stories"]["J-4"]["runs"] == [] and changed["usage"] == run["usage"]
+        api("epic_amend", **amend, receipt=receipt, keys=["J-5"], error="changed")
+        api("epic_resume", id=key, revision=changed["revision"])
+        current = wait(key)
+        assert current["wave"] == ["J-4"]
+        (home / "offline").touch()
+        api("epic_decide", id=key, revision=current["revision"], decision="approve")
+        held = wait(key)
+        assert held["stage"] == "tracker" and held["jiraReadWarning"]
+        assert not held["stories"]["J-4"]["runs"] and not held["admitted"]
+        (home / "offline").unlink()
+        api("epic_resume", id=key, revision=held["revision"])
+        ready_again = wait(key)
+        assert ready_again["wave"] == ["J-4"]
+        (home / "fail-planner").touch()
+        api("epic_decide", id=key, revision=ready_again["revision"], decision="approve")
+        broken = wait(key)
+        assert broken["stories"]["J-4"]["platformFailure"]
+        (home / "fail-planner").unlink()
+        issues["J-4"]["fields"]["labels"] = ["human-only"]
+        (home / "jira.json").write_text(json.dumps(issues))
+        api("epic_resume", id=key, revision=broken["revision"], story="J-4")
+        withdrawn = wait(key)
+        assert withdrawn["stories"]["J-4"]["state"]=="needs-human"
+        assert withdrawn["usage"]["calls"] == broken["usage"]["calls"]
+        print("Explicit scope, stale receipt, offline hold and fresh approval passed")
+
+        (home / "fail-research").touch()
+        scoped = begin("Q-1", [story("Q-2"), story("Q-3"), story("Q-4")], concurrency=3)
+        prior = wait(scoped)
+        assert all(r["retryResearch"] for r in prior["stories"].values())
+        (home / "fail-research").unlink()
+        calls = (home / "calls").read_text()
+        api("epic_resume", id=scoped, story="Q-4", revision=prior["revision"])
+        one = wait(scoped)
+        assert one["wave"] == ["Q-4"] and one["stories"]["Q-2"]["retryResearch"]
+        assert (home / "calls").read_text()[len(calls):].splitlines() == ["Q-4 codex researcher"]
+        api("epic_resume", id=scoped, story="Q-4", revision=prior["revision"], error="changed")
+        api("epic_decide", id=scoped, revision=one["revision"], decision="approve")
+        built = wait(scoped)
+        assert built["stories"]["Q-4"]["state"] == "built"
+        assert built["stories"]["Q-3"]["retryResearch"]
+        api("epic_resume", id=scoped, revision=built["revision"])
+        pair = wait(scoped)
+        assert pair["wave"] == ["Q-2", "Q-3"]
+        api("epic_decide", id=scoped, revision=pair["revision"], decision="approve",
+            keys=["Q-2"], defer_unselected=True, group_approvals=True)
+        deferred = wait(scoped)
+        assert deferred["groupApprovals"] and deferred["stage"] == "review"
+        assert deferred["stories"]["Q-3"]["state"] == "ready" and deferred["deferredPass"] == ["Q-3"]
+        api("epic_resume", id=scoped, revision=deferred["revision"])
+        assert wait(scoped)["wave"] == ["Q-3"]
+        print("Scoped retry, duplicate rejection, deferred choice and later resumption passed")
         api("epic_preview", repo=str(repo), epic="T-1", stories=[story("T-2")],
             profile="Work", codex=True, dry_run=True, error="Codex final reviewer")
 
@@ -654,6 +734,77 @@ exit 1
         assert path in api("epic_finish", id=key)["report"]
         assert (Path(path) / "M-2.txt").read_text() == "Human repair"
         print("Integration conflict retained for local repair through resume and close-out")
+
+        # With one worker, only the in-flight call should finish during
+        # graceful shutdown. Its validated brief must survive Resume.
+        narrow = api("configure", name="Work", profile=dict(profile, parallel=1),
+                     revision=configured["config"]["revision"])
+        (home / "slow-research").touch()
+        paused_id = begin("P-1", [story("P-2"), story("P-3"), story("P-4")], concurrency=3)
+        def research_calls():
+            return [s for s in (home / "calls").read_text().splitlines() if s.startswith("P-")]
+        for _ in range(300):
+            if research_calls():
+                break
+            time.sleep(.02)
+        assert len(research_calls()) == 1
+        process.terminate()
+        process.wait(timeout=12)
+        assert len(research_calls()) == 1
+        (home / "slow-research").unlink()
+        start()
+        parked = wait(paused_id, "interrupted")
+        assert sum(bool(v.get("brief")) for v in parked["stories"].values()) == 1
+        api("epic_resume", id=paused_id, revision=parked["revision"])
+        restored = wait(paused_id)
+        assert restored["wave"] == ["P-2", "P-3", "P-4"]
+        assert len(set(research_calls())) == len(research_calls()) == 3
+        api("epic_finish", id=paused_id)
+        print("Shutdown stopped queued calls and resumed only missing research")
+
+        limited = dict(profile, epic_calls=30, provider_calls={"claude": 2, "codex": 30})
+        updated = api("configure", name="Work", profile=limited, revision=narrow["config"]["revision"])
+        rows = [story("L-2"), story("L-3"), story("L-4")]
+        preview = api("epic_preview", epic="L-1", repo=str(repo), profile="Work", stories=rows,
+                      concurrency=3, verify=["test -f README"])
+        assert preview["estimatedCalls"] == 21 and "claude" in preview["budgetWarning"]
+        assert preview["waveBudget"]["fit"] == 2
+        run_id = api("epic_start", receipt=preview["receipt"])["id"]
+        run = wait(run_id)
+        budget = run["waveBudget"]
+        assert budget["fit"] == 2 and budget["spent"] == {"codex": 3}
+        assert budget["minimum"] == {"codex": 15, "claude": 3, "total": 18}
+        api("epic_decide", id=run_id, decision="approve", revision=run["revision"], error="Only 2")
+        grant = budget["grant"]
+        assert grant["limits"] == {"claude": 3}
+        api("epic_allowance", id=run_id, revision=run["revision"],
+            grant=dict(grant, limits={"claude": 4}), error="changed")
+        assert wait(run_id)["usage"]["calls"] == 3
+        approved = api("epic_allowance", id=run_id, revision=run["revision"], grant=grant)
+        api("epic_allowance", id=run_id, revision=run["revision"], grant=grant, error="changed")
+        assert approved["state"] == "waiting" and approved["waveBudget"]["fit"] == 3
+        assert approved["execution"]["provider_calls"]["claude"] == 2
+        assert approved["allowance"] == {"claude": 3} and approved["usage"]["calls"] == 3
+        api("epic_decide", id=run_id, decision="approve", revision=approved["revision"])
+        result = wait(run_id)
+        assert result["usage"]["calls"] == 21 and all(s["state"] == "built" for s in result["stories"].values())
+        assert not result["waveBudget"].get("grant") and not result.get("budgetWarning")
+        api("epic_finish", id=run_id)
+
+        another = begin("L-1", rows, concurrency=3, unattended=True)
+        paused = wait(another)
+        assert paused["stage"] == "wave" and paused["waveBudget"]["fit"] == 2
+        assert paused["usage"]["calls"] == 3
+        limited["provider_calls"]["claude"] = 4
+        api("configure", name="Work", profile=limited, revision=updated["config"]["revision"])
+        raised = wait(another)
+        assert raised["waveBudget"]["grant"]["profile"]
+        api("epic_allowance", id=another, revision=raised["revision"], grant=raised["waveBudget"]["grant"])
+        restored = wait(another)
+        assert restored["usage"]["calls"] == 3 and restored["execution"]["provider_calls"]["claude"] == 4
+        api("epic_finish", id=another)
+        print("Wave admission, explicit scoped grants, unattended pause and profile reapproval passed")
+
     finally:
         if process and process.poll() is None:
             process.terminate()

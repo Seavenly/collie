@@ -1,5 +1,5 @@
 use super::*;
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::process::Stdio;
 use tokio::sync::Semaphore;
 
@@ -398,7 +398,20 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
     } else {
         V::Null
     };
-    let mut reusable = prior.is_object();
+    // Only the bundled, read-only program can leave one branch outstanding.
+    // Pending attempts belong to this VM, so cancellation/deadline drops both
+    // branches and their process guards together. Never detach a worker.
+    let overlap = review::native(run)
+        && run["program"] == "full"
+        && run["regenerate"].is_null()
+        && run["input"]["review_plan"]["ledger"] == true;
+    answer["overlap"] = overlap.into();
+    let limit = Semaphore::new(run["parallel"].as_u64().unwrap() as usize);
+    let permits = &limit;
+    let mut pending = FuturesUnordered::new();
+    let mut walkthrough: Option<usize> = None;
+    let mut saved = None;
+    let mut frontier = Vec::<usize>::new();
     let mut batch = 0;
     let mut decided = false;
     for _ in 0..80 {
@@ -442,6 +455,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             )
         }
         if let Some(v) = message.get("done") {
+            ensure!(walkthrough.is_none(), "Missing walkthrough join");
             drop(input);
             ensure!(child.wait().await?.success(), "VM failed");
             return Ok(v.clone());
@@ -507,7 +521,40 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             answer = V::Null;
             continue;
         }
-        let jobs = message["jobs"].as_array().context("Expected jobs")?;
+        if message["join"] == true {
+            let index = walkthrough.take().context("No walkthrough in progress")?;
+            frontier.push(index);
+            answer = if let Some(output) = saved.take() {
+                output
+            } else {
+                active(root, id, |v| {
+                    v["phase"] = "Waiting for walkthrough".into();
+                    Ok(())
+                })?;
+                let (completed, result) = pending.next().await.context("Missing walkthrough")?;
+                ensure!(completed == index, "Unexpected unfinished job");
+                result?
+            };
+            continue;
+        }
+        let split = fields.contains_key("overlap");
+        let jobs = if split {
+            let pair = message["overlap"]
+                .as_array()
+                .context("Expected a job pair")?;
+            ensure!(
+                overlap
+                    && batch == 1
+                    && pair.len() == 2
+                    && pair[0]["role"] == "critic"
+                    && pair[1]["role"] == "explainer"
+                    && pair[1]["lens"] == "walkthrough",
+                "Overlap requires the approved Full Review plan"
+            );
+            pair
+        } else {
+            message["jobs"].as_array().context("Expected jobs")?
+        };
         for job in jobs {
             ensure!(
                 job["role"] != "verifier" || run["decisions"] != true || answer_is_yes(root, id)?,
@@ -551,52 +598,94 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
                 "{provider} call allowance exceeded"
             );
         }
-        let mut results = vec![V::Null; jobs.len()];
         batch += 1;
         let start = current["steps"].as_array().unwrap().len();
         let mut cached = vec![];
+        let mut queued = vec![];
         for (i, job) in jobs.iter().enumerate() {
             let step = &prior["steps"][start + i];
             // A newer FAMILY-latest release is a different worker.
             let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap())?;
-            cached.push(
-                (reusable
-                    && step["state"] == "complete"
-                    && step["input"] == hash(job)
-                    && step["route"] == route
-                    && step["output"]["gaps"].as_array().is_some_and(Vec::is_empty))
-                .then(|| step["output"].clone()),
+            let parents = frontier
+                .iter()
+                .copied()
+                .filter(|&k| {
+                    // Keep the first batch barrier, but only the ledger feeds the
+                    // walkthrough. A changed walkthrough cannot taint verification.
+                    !split || (current["steps"][k]["lens"] == "ledger") == (i == 1)
+                })
+                .collect::<Vec<_>>();
+            let depends = json!(
+                parents
+                    .iter()
+                    .map(|k| format!("step-{k}"))
+                    .collect::<Vec<_>>()
             );
+            let digest = hash(job);
+            let reuse = step["state"] == "complete"
+                && step["input"] == digest
+                && step["route"] == route
+                && step["batch"] == batch
+                && (step["dependsOn"].is_null() || step["dependsOn"] == depends)
+                && parents
+                    .iter()
+                    .all(|&k| current["steps"][k]["reused"] == true)
+                && step["output"]["gaps"].as_array().is_some_and(Vec::is_empty);
+            cached.push(reuse.then(|| step["output"].clone()));
+            let data = &job["data"];
+            let input = if data.to_string().len() <= 4096 {
+                data.clone()
+            } else {
+                json!({"digest":hash(data),"omitted":true})
+            };
+            let mut record = json!({"batch":batch,"route":route,"role":job["role"],"lens":job["lens"],"task":job["task"],"data":input,
+                "input":digest,"state":"queued","reused":reuse,"dependsOn":depends});
+            if split && i == 1 {
+                walkthrough = Some(start + i);
+                record["branch"] = "walkthrough".into();
+            }
+            queued.push(record);
         }
-        // Once a branch needs a new result, invalidate all subsequent batches.
-        reusable &= cached.iter().all(Option::is_some);
         active(root, id, |r| {
             let steps = r["steps"].as_array_mut().context("Missing steps")?;
-            for (job, previous) in jobs.iter().zip(&cached) {
-                let data = &job["data"];
-                let input = if data.to_string().len() <= 4096 {
-                    data.clone()
-                } else {
-                    json!({"digest":hash(data),"omitted":true})
-                };
-                let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap())?;
-                steps.push(json!({"batch":batch,"route":route,"role":job["role"],"lens":job["lens"],"task":job["task"],"data":input,
-                    "input":hash(job),"state":"queued","reused":previous.is_some()}));
-            }
+            ensure!(steps.len() == start, "Concurrent step admission");
+            steps.extend(queued);
             Ok(())
         })?;
-        let mut tasks = stream::iter(jobs.clone().into_iter().zip(cached).enumerate())
-            .map(|(i, (j, cache))| async move {
+        for (i, (job, cache)) in jobs.iter().cloned().zip(cached).enumerate() {
+            let index = start + i;
+            pending.push(async move {
+                let _permit = permits
+                    .acquire()
+                    .await
+                    .expect("run semaphore is never closed");
                 (
-                    i,
-                    attempt(root, id, run, &j, evidence, start + i, cache, slots).await,
+                    index,
+                    attempt(root, id, run, &job, evidence, index, cache, slots).await,
                 )
-            })
-            .buffer_unordered(run["parallel"].as_u64().unwrap() as usize);
-        while let Some((i, res)) = tasks.next().await {
-            results[i] = res?
+            });
         }
-        answer = V::Array(results);
+        // Keep polling the independent job alongside each subsequent request.
+        // Its completed result can arrive before or after any foreground batch.
+        let mut remaining = jobs.len() - usize::from(split);
+        if remaining > 0 {
+            frontier = (start..start + remaining).collect();
+        }
+        let mut results = vec![V::Null; remaining];
+        while remaining > 0 {
+            let (index, result) = pending.next().await.context("Missing workflow job")?;
+            if Some(index) == walkthrough {
+                saved = Some(result?);
+            } else {
+                results[index - start] = result?;
+                remaining -= 1;
+            }
+        }
+        answer = if split {
+            results.remove(0)
+        } else {
+            V::Array(results)
+        };
     }
     bail!("Program exceeded phase limit")
 }

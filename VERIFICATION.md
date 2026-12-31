@@ -908,6 +908,15 @@ open the exact Feature attempt and return. Verify that a standalone
 script has no Epic shortcut. Test a stale link with a later controller
 for the same ticket and a secondary host with the same key.
 
+Inspect `junction-return.png` and the narrow and wide `junction-large`
+captures. Now must retain pending work when the selected card is on a
+different history page. Compare `wave-shortfall-390.png`,
+`wave-grant-small.png` and `wave-options-small.png`. Confirm an unaffordable
+selection stays blocked, an allowance can be declined and the decision
+remains accessible. The Epic fixture exercises a rejected push followed
+by an unrelated retry, stale Jira scope and provider recovery, deferred
+work, queued research at shutdown and revision-bound grants.
+
 The proposal fixture exercises Rex block-only session lookup for both
 feature and epic previews and checks that approval stays in Collie.
 
@@ -987,7 +996,9 @@ The Review fixture uses disposable Git commits and fake providers. It
 checks diverged history, literal replays, invalid and reverted
 corrections, overview rechecks, dispute alignment, finding placement,
 edited Quick findings, failed task publication and comparison on
-retained evidence.
+retained evidence. It holds a Full walkthrough through finding placement,
+then stops the disposable server before the page check. Check for 12 reused
+steps, four new calls on retry and an identical report to a fresh Full run.
 The defect, repaired and clean controls check the output of deterministic
 workers. To compare verdicts and counts with the Claude renderer too, set
 `FLOCK_REVIEW_REFERENCE` to the absolute path of a trusted local

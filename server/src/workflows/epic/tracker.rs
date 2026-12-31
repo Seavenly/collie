@@ -102,10 +102,15 @@ pub(super) fn refresh(root: &Path, run: &mut V) -> Result<()> {
     let data = match source(root, text(run, "epic")?) {
         Ok(data) => data,
         Err(e) => {
-            run["jiraReadWarning"] = format!("Using the last approved Jira evidence. {e}").into();
+            run["jiraReadWarning"] =
+                format!("New launches paused until Jira can confirm eligibility. {e}").into();
             return Ok(());
         }
     };
+    apply(run, &data)
+}
+
+fn apply(run: &mut V, data: &V) -> Result<()> {
     run["jiraReadWarning"] = V::Null;
     ensure!(data["origin"] == run["jiraOrigin"], "Jira site changed");
     // The epic description is part of every researched brief. A changed
@@ -177,6 +182,124 @@ pub(super) fn refresh(root: &Path, run: &mut V) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// A new Feature attempt must recheck its own eligibility even if its
+// predecessor is still recorded as running. Do not mutate other live slots.
+pub(super) fn retry_allowed(root: &Path, run: &mut V, key: &str) -> Result<bool> {
+    if run["jiraOrigin"].is_null() {
+        return Ok(true);
+    }
+    let mut view = run.clone();
+    view["stories"][key]["state"] = "ready".into();
+    view["stories"][key]["needsHuman"] = V::Null;
+    view["stories"][key]["reviewSlug"] = V::Null;
+    refresh(root, &mut view)?;
+    run["jiraReadWarning"] = view["jiraReadWarning"].clone();
+    if run["jiraReadWarning"].is_string() {
+        return Ok(false);
+    }
+    planning::graph(&mut view)?;
+    let allowed = strings(&view["ready"]).any(|k| k == key)
+        && view["stories"][key]["jiraDone"] != true
+        && research::bases(&view, key).is_ok_and(|heads| {
+            run["stories"][key]["brief"]["pin"] == research::pin(&view, key, &heads)
+        });
+    if !allowed {
+        let row = &mut run["stories"][key];
+        row["state"] = "needs-human".into();
+        row["platformFailure"] = false.into();
+        row["retryPlatform"] = false.into();
+        row["pendingRetry"] = V::Null;
+        row["agentApproved"] = false.into();
+        row["needsHuman"] = "Jira eligibility changed. Review the story before rebuilding.".into();
+        store::decision(
+            run,
+            json!({"withdrawnRetry":key,"reason":"Jira eligibility changed"}),
+        );
+    }
+    Ok(allowed)
+}
+
+// A scope change has its own receipt. Confirming it never starts work.
+pub(super) fn amend(root: &Path, mut run: V, q: &V) -> Result<V> {
+    ensure!(
+        q["revision"] == run["revision"]
+            && run["jiraOrigin"].is_string()
+            && run["state"] == "waiting"
+            && !scheduler::has_children(&run)
+            && strings(&run["wave"]).next().is_none()
+            && strings(&run["admitted"]).next().is_none(),
+        "Reopen an idle Jira Epic before reviewing additions"
+    );
+    let data = source(root, text(&run, "epic")?)?;
+    apply(&mut run, &data)?;
+    let rows = planning::normalize_stories(&data["stories"], text(&run, "branch")?)?;
+    let extra: Vec<_> = strings(&run["newStories"]).map(str::to_owned).collect();
+    ensure!(!extra.is_empty(), "No new stories in Jira");
+    let items:Vec<_>=extra.iter().map(|k| {
+        let row=&rows[k];
+        json!({"story":k,"summary":row["summary"],"label":row["label"],"blockedBy":row["blockedBy"],"state":row["state"]})
+    }).collect();
+    let plan = json!({"kind":"scope","id":run["id"],"revision":run["revision"],"epic":run["epic"],
+        "items":items,"evidence":hash(&data)});
+    let Some(receipt) = q["receipt"].as_str() else {
+        let mut preview = plan;
+        let count = extra
+            .iter()
+            .filter(|k| rows[*k]["state"] == "ready")
+            .count();
+        let estimate = allowance::additional(root, &run, count as u64)?;
+        preview["minimum"] = estimate["perStory"].clone();
+        preview["available"] = estimate["available"].clone();
+        preview["budgetWarning"] = estimate["warning"].clone();
+        return store::seal(root, "epic_amend", preview);
+    };
+    let prior = store::plan(root, receipt, "epic_amend")?;
+    ensure!(
+        prior["evidence"] == plan["evidence"]
+            && prior["revision"] == run["revision"]
+            && prior["id"] == run["id"],
+        "Epic scope changed. Review additions again."
+    );
+    let selected = planning::keys(&q["keys"])?;
+    ensure!(
+        !selected.is_empty() && selected.iter().all(|k| extra.contains(k)),
+        "Select new stories from the preview"
+    );
+    ensure!(
+        names(&run["stories"]).len() + selected.len() <= 500,
+        "Epic scope exceeds 500 stories"
+    );
+    for key in &selected {
+        run["stories"][key] = rows[key].clone();
+        if let Some(only) = run["only"].as_array_mut().filter(|a| !a.is_empty()) {
+            only.push(json!(key));
+        }
+    }
+    run["newStories"] = json!(
+        extra
+            .iter()
+            .filter(|k| !selected.contains(k))
+            .collect::<Vec<_>>()
+    );
+    run["unattended"] = false.into();
+    run["retryTarget"] = V::Null;
+    planning::graph(&mut run)?;
+    allowance::refresh(root, &mut run)?;
+    store::decision(
+        &mut run,
+        json!({"added":selected,"evidence":prior["evidence"]}),
+    );
+    run["summary"] = format!(
+        "Added {} stories. Resume with approvals to research eligible work.",
+        selected.len()
+    )
+    .into();
+    run["stage"] = "review".into();
+    run["report"] = scheduler::report(&run).into();
+    store::save(root, &mut run)?;
+    Ok(run)
 }
 
 fn enqueue(run: &mut V, key: &str, status: Option<&str>, body: Option<&str>) {

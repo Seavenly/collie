@@ -368,6 +368,43 @@ pub(super) fn margin(viewport: f32) -> f32 {
     (stride - card) / 2.
 }
 
+// The ordinary route represents a barrier. Rolling Epic admissions never
+// form one. Review inputs can be a strict subset of the preceding batch.
+fn barrier(from: &Column<'_>, to: &Column<'_>) -> bool {
+    if from
+        .workers
+        .iter()
+        .chain(&to.workers)
+        .any(|n| n.kind == "story")
+    {
+        return false;
+    }
+    to.workers.iter().all(|n| {
+        n.dependencies.as_ref().is_none_or(|parents| {
+            !from.workers.is_empty() && from.workers.iter().all(|n| parents.contains(&n.key))
+        })
+    })
+}
+
+fn count_label(workers: &[&Node]) -> Option<String> {
+    let phases: Vec<_> = workers
+        .iter()
+        .map(|n| labels::phase(labels::activity(n).0))
+        .collect();
+    if phases.contains(&labels::Phase::Unknown) {
+        return None;
+    }
+    let count = workers.len();
+    if phases.iter().all(|p| *p == labels::Phase::Proposed) {
+        return Some(format!("{count} proposed"));
+    }
+    let done = phases
+        .iter()
+        .filter(|p| **p == labels::Phase::Finished)
+        .count();
+    Some(format!("{done} of {count} finished"))
+}
+
 pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
     let cols = visible_columns(trace, &t.location);
     let parents: BTreeSet<_> = trace.nodes.iter().map(|n| n.parent.as_str()).collect();
@@ -392,9 +429,13 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
             top + band.bounds.above
         };
         let mut previous = None;
+        let mut adjacent: Vec<(&str, [f32; 2])> = vec![];
         for (slot, heading) in band.headings.iter().enumerate() {
             let i = band.start + slot;
             let c = &cols[i];
+            let incoming = i > 0 && barrier(&cols[i - 1], c);
+            let outgoing = i + 1 < cols.len() && barrier(c, &cols[i + 1]);
+            let mut outputs = vec![];
             let last = slot + 1 == band.headings.len();
             let x = origin + slot as f32 * stride + gap * 0.5;
             let left = [x - gap * 0.5 + if slot == 0 { 18. } else { 0. }, center];
@@ -407,7 +448,7 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
             {
                 shape = turn(shape, end, left, top - ROW_GAP / 2.);
             }
-            if last {
+            if last && outgoing {
                 tail = Some(right);
             }
             if let Some((stage, span, local)) = *heading {
@@ -449,20 +490,15 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
                     });
                 }
             }
-            if c.workers.len() > 1 {
-                let done = c
-                    .workers
-                    .iter()
-                    .filter(|n| {
-                        !matches!(
-                            n.state.as_str(),
-                            "queued" | "running" | "waiting" | "planned"
-                        )
-                    })
-                    .count();
+            if c.workers.len() > 1
+                && trace.older.is_none()
+                && t.location.pages.is_empty()
+                && trace.run.completed_children == 0
+                && let Some(count) = count_label(&c.workers)
+            {
                 let count_y = center - Bounds::stack(c.workers.len(), false).above + 7.;
                 cards.push(
-                    label(format!("{done} of {} finished", c.workers.len()))
+                    label(count)
                         .key(format!("trail-count-{}", c.workers[0].key))
                         .absolute(x + 8., count_y),
                 );
@@ -475,13 +511,16 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
                 &c.workers[..]
             };
             let parallel = group.len() > 1;
+            // One admission can fan out without forming a completion barrier.
+            let admission =
+                parallel && group.iter().all(|n| n.kind == "story" && n.batch.is_some());
             for (j, n) in group.iter().enumerate() {
                 let y = center + (j as f32 - (group.len() - 1) as f32 * 0.5) * PITCH;
                 let selected = focus == Some(&n.key);
                 let tone = color(if selected {
                     theme::ACCENT
                 } else {
-                    ink(&n.state)
+                    ink(labels::activity(n).0)
                 })
                 .alpha(if selected { 1. } else { 0.72 });
                 let start = if parallel {
@@ -489,13 +528,21 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
                 } else {
                     previous.unwrap_or(left)
                 };
-                shape = curve(shape, start, [x, y], tone);
-                let pending = matches!(
-                    n.state.as_str(),
-                    "running" | "waiting" | "queued" | "planned"
-                );
+                if incoming || admission {
+                    shape = curve(shape, start, [x, y], tone);
+                } else if let Some(parents) = &n.dependencies {
+                    // Across a wrap or a fold use the named inputs in Details.
+                    // Never route a line through unrelated intervening cards.
+                    for (key, source) in &adjacent {
+                        if parents.iter().any(|p| p == key) {
+                            shape = curve(shape, *source, [x, y], tone);
+                        }
+                    }
+                }
+                let pending = labels::phase(labels::activity(n).0) != labels::Phase::Finished;
                 let end = [x + card_width, y];
-                if parallel || last || cols[i + 1].workers.len() > 1 {
+                outputs.push((n.key.as_str(), end));
+                if outgoing && (parallel || last || cols[i + 1].workers.len() > 1) {
                     shape = curve(
                         shape,
                         end,
@@ -522,14 +569,15 @@ pub(super) fn draw(t: &Trails, trace: &Trace, touch: bool) -> El {
                     .absolute(x, y - CARD_HEIGHT / 2.),
                 );
             }
-            if i == 0 || parallel {
+            adjacent = outputs;
+            if (incoming || admission) && parallel {
                 shape = shape.rounded_rect(
                     [left[0] - 4., center - 4., 8., 8.],
                     4.,
                     color(theme::MUTED),
                 );
             }
-            if i + 1 == cols.len() || parallel {
+            if outgoing && parallel {
                 shape = shape.rounded_rect(
                     [right[0] - 4., center - 4., 8., 8.],
                     4.,
@@ -612,6 +660,41 @@ mod tests {
             kind: if parent.is_empty() { "stage" } else { "step" }.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn partial_inputs_and_rolling_slots_are_not_barriers() {
+        let mut workers = vec![
+            step("critic", "review", Some(1)),
+            step("walkthrough", "review", Some(1)),
+            step("verifier", "review", Some(2)),
+        ];
+        workers[2].dependencies = Some(vec!["critic".into()]);
+        let joins = |nodes: &[Node]| {
+            let cols = columns(nodes, &BTreeSet::new());
+            barrier(&cols[0], &cols[1])
+        };
+        assert!(!joins(&workers));
+        workers[2]
+            .dependencies
+            .as_mut()
+            .unwrap()
+            .push("walkthrough".into());
+        assert!(joins(&workers));
+        workers[0].kind = "story".into();
+        assert!(!joins(&workers));
+        for worker in &mut workers {
+            worker.state = "proposed".into();
+        }
+        let count = |nodes: &[Node]| count_label(&nodes.iter().collect::<Vec<_>>());
+        assert_eq!(count(&workers).as_deref(), Some("3 proposed"));
+        workers[0].state = "approved".into();
+        assert_eq!(count(&workers).as_deref(), Some("0 of 3 finished"));
+        workers[0].state = "running".into();
+        workers[0].child_state = "complete".into();
+        assert_eq!(count(&workers).as_deref(), Some("1 of 3 finished"));
+        workers[1].state = "custom".into();
+        assert_eq!(count(&workers), None);
     }
 
     #[test]

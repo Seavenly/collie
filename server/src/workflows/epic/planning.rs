@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-fn keys(items: &V) -> Result<Vec<String>> {
+pub(super) fn keys(items: &V) -> Result<Vec<String>> {
     if items.is_null() {
         return Ok(vec![]);
     }
@@ -275,40 +275,9 @@ pub(super) fn preview(root: &Path, q: &V) -> Result<V> {
                     && !strings(&run["skip"]).any(|s| s == key.as_str())
             })
             .count() as u64;
-        if count > 0 {
-            let mut by_provider = json!({});
-            for role in [
-                "researcher",
-                "planner",
-                "builder",
-                "critic",
-                "reviewer",
-                "auditor",
-                "explainer",
-            ] {
-                let provider = text(&execution["roles"][role], "provider")?;
-                let n = by_provider[provider].as_u64().unwrap_or_default() + 1;
-                by_provider[provider] = n.into();
-                if !dry && let Some(limit) = execution["provider_calls"][provider].as_u64() {
-                    ensure!(
-                        limit >= n,
-                        "The {provider} call limit cannot cover research and one Feature"
-                    );
-                }
-            }
-            let calls = execution["epic_calls"].as_u64().unwrap_or_default();
-            ensure!(
-                dry || (calls >= 7 && execution["feature_calls"].as_u64().unwrap_or_default() >= 6),
-                "Allow at least seven Epic calls and six Feature calls for one researched story"
-            );
-            run["minimumByProvider"] = by_provider;
-            run["estimatedCalls"] = (count * 7).into();
-            if calls < count * 7 {
-                run["budgetWarning"]=format!("The cap of {calls} calls cannot cover all {count} stories. Narrow the selection or raise the profile limits before starting.").into();
-            }
-        }
         run["profile"] = execution["name"].clone();
         run["execution"] = execution;
+        allowance::preview(root, &mut run, count)?;
     }
     if !dry || q["gate"].is_object() || !q["verify"].is_null() {
         run["gate"] = feature::gate_config(q)?;
@@ -403,6 +372,9 @@ pub(super) fn snapshot(root: &Path, mut run: V, q: &V) -> Result<V> {
     tracker::refresh(root, &mut run)?;
     graph(&mut run)?;
     run["dry_run"] = true.into();
+    run["waveBudget"] = allowance::additional(root, &run, strings(&run["ready"]).count() as u64)?;
+    run["estimatedCalls"] = run["waveBudget"]["minimum"]["total"].clone();
+    run["budgetWarning"] = run["waveBudget"]["warning"].clone();
     run["state"] = "dry-run".into();
     run["stage"] = "preview".into();
     run["summary"] = format!(

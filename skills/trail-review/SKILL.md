@@ -3,6 +3,11 @@ name: trail-review
 description: Propose a Collie Trails pull request review on the current task host.
 ---
 
+Use a Claude-only profile to exclude Codex. The old `--no-codex` switch
+is rejected. Skipping an audit or overview check changes review coverage
+and does not exclude a provider. Full Review can verify and audit while
+the walkthrough runs. Its overview check waits for both branches.
+
 Use `collie-hq workflow list` to check the execution profile and project
 policy. Resolve a bare PR number against the repository identified by
 the user. Ask for missing scope. Preserve focus, urgency, depth and

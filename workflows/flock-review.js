@@ -73,13 +73,17 @@ let audited = null;
 let verified = false;
 if (plan.full) {
   ctx.phase("Critique and independent explanation");
-  const [critic, independent] = ctx.parallel([{
+  const critique = {
     role: "critic",
     task: "Adjudicate reports against independent obligations. Deduplicate by root cause, check consequence and tier, distinguish changed behavior from defects, preserve dissent and explain exclusions. Record unresolved scope decisions in summary. Use unique IDs." + scope,
     data: {reviews}
-  }, ...(plan.ledger ? [overviewJob(ledger)] : [])]);
+  };
+  // Only the page check consumes both branches. Keep the same phase routes
+  // for critique, verification and audit even if the walkthrough finishes late.
+  const critic = plan.ledger
+    ? ctx.overlap(critique, overviewJob(ledger))
+    : ctx.parallel([critique])[0];
   if (!critic) throw Error("Critique failed. Inspect the individual lens results.");
-  if (plan.ledger) overview = independent;
   ctx.phase("Adversarial verification");
   const [checked] = ctx.parallel([{
     role: "verifier",
@@ -166,6 +170,7 @@ if (placeable.length) {
     if (p) Object.assign(f, {path: p.path, line: p.line});
   }
 }
+if (plan.full && plan.ledger) overview = ctx.join();
 const details = {...explain(overview, ledger, audited), verified};
 return plan.full ? {audited, ...details} : {...audited, ...details};
 

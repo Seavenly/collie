@@ -1519,10 +1519,24 @@ fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: boo
                         .help("Open this run in Trails"),
                     )
                 }))
-                .children(
-                    (model.new_stories > 0)
-                        .then(|| label(format!("{} outside scope", model.new_stories))),
-                )
+                .children((model.new_stories > 0).then(|| {
+                    let title = format!("{} outside scope", model.new_stories);
+                    let Some((id, host)) = model
+                        .flock
+                        .clone()
+                        .zip(s.epic.worker.as_ref().map(|w| w.server().to_owned()))
+                    else {
+                        return label(title);
+                    };
+                    crate::ui::chrome_button("epic-scope", &title, false, move |s, tx| {
+                        if s.epic.worker.as_ref().is_some_and(|w| w.server() == host) {
+                            s.open_epic_execution(&host, &id, tx);
+                            crate::workflows_ui::run_actions(s, tx, &host, &id);
+                        }
+                    })
+                    .h(target_size(touch, 36.))
+                    .help("Open Run actions to review new stories")
+                }))
                 .children(graph_feedback(s, model, compact))
                 .children(graph_driver(s, model, compact, touch)),
         )

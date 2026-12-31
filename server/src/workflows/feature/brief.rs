@@ -246,18 +246,10 @@ pub(super) fn preview(root: &Path, q: &V) -> Result<V> {
         "profile":execution["name"],"gated":q["gated"]==true,"grill":q["grill"]==true,"questions":questions,
         "maxRetries":retries,"maxFixRounds":rounds,"jira":source.is_object() && q["jira"]==true,"jiraOrigin":source["origin"]});
     let mut planned = json!({});
-    for role in [
-        "planner",
-        "builder",
-        "critic",
-        "reviewer",
-        "auditor",
-        "explainer",
-        "researcher",
-    ] {
-        if role == "researcher" && q["grill"] != true {
-            continue;
-        }
+    for role in flock::FEATURE_ROLES
+        .into_iter()
+        .chain((q["grill"] == true).then_some("researcher"))
+    {
         let provider = text(&execution["roles"][role], "provider")?;
         increment(&mut planned[provider]);
         if let Some(limit) = execution["provider_calls"][provider].as_u64() {

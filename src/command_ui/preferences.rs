@@ -314,6 +314,8 @@ pub(super) struct Navigation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<WorkspaceResume>,
     pub last_epic: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trail_positions: Vec<(String, String, String, [i64; 2])>,
     pub epic_stories: BTreeMap<String, String>,
     pub last_review: Option<crate::review_ui::Bookmark>,
     #[serde(skip_serializing_if = "crate::review_ui::ReviewPositions::is_empty")]

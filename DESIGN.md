@@ -606,6 +606,12 @@ return. A person icon beside a parent opens a waiting child independently
 of list pagination. In Details, show the other pending destinations.
 Copying a History entry preserves its checkpoint identity.
 
+Keep current work in Now independent of paged execution history. Show
+the latest child state during parent approvals. Since last visit links
+to exact attempts or checkpoints. Keep unread status independent of open
+outcomes. Count proposed work separately from finished work. A connector
+must respect recorded dependencies when they are available.
+
 Group runs by attention, then by recency within each group. Show the host
 on every row. Keep the decision action above the selected execution so an
 older attempt never hides a current request. The dialog owns confirmation

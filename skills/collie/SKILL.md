@@ -170,6 +170,11 @@ A nested assessment runs under the owning Feature's permissions and
 budget. Inspect the child for progress and use the Feature for actions.
 Follow recorded host and run IDs when moving between Epic and Trails.
 Opening a historical run never approves, resumes or expands its scope.
+Report unresolved outcomes even on a completed run. Distinguish retrying
+one blocked story, resuming an Epic and retrying an approved delivery.
+A delivery retry can write to a remote. Leave those choices, scope changes
+and allowance increases to the user. If Jira cannot confirm eligibility,
+report the hold and wait for a fresh check.
 Inspect shared history checkpoints using the complete step link. If an
 assessment was interrupted and its outcome is uncertain, inspect the
 owning Feature and leave the fresh review decision to the user.

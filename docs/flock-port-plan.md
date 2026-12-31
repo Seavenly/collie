@@ -82,7 +82,7 @@ restores. Set dedicated Feature and Epic limits for larger plans.
 | Review number and `--repo` | Use `owner/repo#42`, or a number with the repository. A bare number uses the task checkout's origin. |
 | `--depth`, `--focus`, `--urgency`, `--max-comments`, `--lenses` | Controls the pinned review, findings and draft. Quick and Full use the host's selected roles. |
 | `--prepare-draft`, `--page`, `--no-ledger`, `--no-page-check` | Prepare a private report and optional local draft. GitHub creation requires confirmation. |
-| `--no-codex` | Compatibility switch for skipping the audit and page check. It does not change the profile's provider. To avoid Codex use a Claude-only profile. |
+| `--no-codex` | Rejected. Use a Claude-only profile to exclude Codex. Use `--no-audit --no-page-check` to skip those checks. |
 | `--since-last-review`, `--at-base`, `--at-head` | Require a verifiable comparison. Missing delta history stops preview. Frozen replays cannot post. |
 | Feature goal, `--story`, `--repo`, `--base`, `--context`, `--verify` | Edit the brief and review executable checks. Ticket commands are suggestions. Use `--jira` to opt in to story updates. |
 | `--gated`, `--grill`, `--max-retries`, `--max-fix-rounds` | Plan approval, interview and bounded recovery. Resume an unfinished Feature from its run. |

@@ -69,6 +69,12 @@ struct Location {
     #[serde(skip)]
     locate_step: bool,
     #[serde(skip)]
+    visited: Option<Option<[i64; 2]>>,
+    #[serde(skip)]
+    now_folded: Option<bool>,
+    #[serde(skip)]
+    changes_open: bool,
+    #[serde(skip)]
     from_chat: bool,
     pane: Pane,
     pages: Vec<i64>,
@@ -619,11 +625,9 @@ fn heading(title: &str) -> El {
 fn ink(state: &str) -> theme::Role {
     match state {
         "failed" | "incomplete" | "error" | "blocked" | "interrupted" => theme::ERROR_TEXT,
-        "built" | "done" | "complete" | "completed" | "passed" | "approved" | "ok" | "success" => {
-            theme::GREEN
-        }
-        "waiting" | "held" | "needs-human" => theme::WORKING,
-        "running" | "queued" => theme::LINK,
+        "built" | "done" | "complete" | "completed" | "passed" | "ok" | "success" => theme::GREEN,
+        "waiting" | "held" | "needs-human" | "proposed" => theme::WORKING,
+        "running" | "queued" | "approved" | "admitted" => theme::LINK,
         _ => theme::MUTED,
     }
 }

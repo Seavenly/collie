@@ -92,7 +92,8 @@ fn dispatch(
         ("roles", &live["roles"]),
         ("allowed", &live["allowed"]),
         ("fallback", &live["fallback"]),
-        ("provider_calls", &live["provider_calls"]),
+        // Numeric limits are checked by profile() immediately before
+        // reserving a worker. Higher saved limits leave existing caps pinned.
     ] {
         if field == "roles" {
             let approved = p["switched"][role]["profile"]
@@ -203,6 +204,9 @@ fn dispatch(
             !root.join("workflows.disabled").exists(),
             "Trails is disabled"
         );
+        if crate::workflows::shutdown::draining() {
+            return Err(crate::workflows::shutdown::Paused.into());
+        }
         if let Ok(permit) = engine::WORKERS.try_acquire() {
             if let Some(owner) = q["owner"].as_str() {
                 owner_live(root, owner)?;

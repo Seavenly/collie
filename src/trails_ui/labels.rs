@@ -24,6 +24,8 @@ pub(super) fn name(value: &str) -> &str {
         "done" => "Done",
         "finished" => "Finished",
         "approved" => "Approved",
+        "proposed" => "Proposed",
+        "admitted" => "Admitted",
         "error" => "Error",
         "incomplete" => "Incomplete",
         "failed" => "Failed",
@@ -70,6 +72,42 @@ pub(super) fn name(value: &str) -> &str {
         "ok" => "OK",
         "success" => "Success",
         other => other,
+    }
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub(super) enum Phase {
+    Proposed,
+    Active,
+    Waiting,
+    Finished,
+    Unknown,
+}
+
+pub(super) fn phase(state: &str) -> Phase {
+    match state {
+        "planned" | "proposed" | "ready" => Phase::Proposed,
+        "approved" | "admitted" | "queued" | "running" | "active" | "cancelling" => Phase::Active,
+        "waiting" | "held" | "pending" | "blocked" | "needs-human" => Phase::Waiting,
+        "built" | "done" | "landed" | "reviewed" | "complete" | "completed" | "finished"
+        | "passed" | "ok" | "success" | "failed" | "skipped" | "incomplete" | "cancelled"
+        | "interrupted" | "error" => Phase::Finished,
+        _ => Phase::Unknown,
+    }
+}
+
+// A child can settle while its controller is parked on a different approval.
+pub(super) fn activity(n: &Node) -> (&str, String) {
+    if n.state == "running" && !n.child_state.is_empty() {
+        let state = &n.child_state;
+        let detail = if phase(state) == Phase::Finished {
+            pair(name(state), "Awaiting Epic reconciliation")
+        } else {
+            status(state, &n.child_stage)
+        };
+        (state, pair(&detail, &n.outcome))
+    } else {
+        (&n.state, pair(name(&n.state), &n.outcome))
     }
 }
 
@@ -189,8 +227,12 @@ pub(super) fn step_title(n: &Node) -> String {
     } else {
         n.title.clone()
     };
-    if let Some(number) = n.attempt {
-        title.push_str(&format!(" · {number}"));
+    if let Some(number) = n.attempt.filter(|i| n.kind != "story" || *i > 1) {
+        if n.kind == "story" {
+            title.push_str(&format!(" · Attempt {number}"));
+        } else {
+            title.push_str(&format!(" · {number}"));
+        }
     }
     title
 }

@@ -59,6 +59,8 @@ pub struct Run {
     pub summary: String,
     pub calls: Option<u64>,
     pub findings: String,
+    pub outcomes: Vec<String>,
+    pub needs_review: bool,
     pub disabled: Vec<String>,
     pub planned: Vec<String>,
     pub replay: bool,
@@ -84,6 +86,38 @@ fn first(v: &V, fields: &[&str]) -> String {
         .unwrap_or_default()
         .to_owned()
 }
+fn outcomes(v: &V) -> Vec<String> {
+    let counts = &v["outcome"];
+    let mut result = vec![];
+    for (key, one, many) in [
+        ("disputes", "unresolved dispute", "unresolved disputes"),
+        ("gaps", "acceptance gap", "acceptance gaps"),
+        ("stuck", "stuck slice", "stuck slices"),
+        ("findings", "open finding", "open findings"),
+        ("deferred", "deferred check", "deferred checks"),
+        ("draftBlockers", "draft blocker", "draft blockers"),
+        ("observations", "page observation", "page observations"),
+    ] {
+        if let Some(n) = counts[key].as_u64().filter(|n| *n > 0) {
+            result.push(format!("{n} {}", if n == 1 { one } else { many }));
+        }
+    }
+    // Older native summaries included a count without a structured outcome.
+    if counts.is_null()
+        && let Some(n) = v["findings"]
+            .as_str()
+            .and_then(|s| s.strip_suffix(" unresolved"))
+            .and_then(|s| s.split_whitespace().last()?.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+    {
+        result.push(format!(
+            "{n} unresolved dispute{}",
+            if n == 1 { "" } else { "s" }
+        ));
+    }
+    result
+}
+
 impl Run {
     pub fn read(v: &V) -> Option<Self> {
         let id = v["id"].as_str()?.to_string();
@@ -144,6 +178,8 @@ impl Run {
             revision: v["revision"].as_u64(),
             calls: v["usage"]["calls"].as_u64().or(v["callsUsed"].as_u64()),
             findings: string(v, "findings"),
+            outcomes: outcomes(v),
+            needs_review: v["needsReview"] == true,
             disabled: strings(&v["disabled"]),
             planned: strings(&v["planned"]),
             replay: v["replay"] == true,
@@ -171,6 +207,11 @@ pub struct Node {
     pub stage: String,
     pub parent: String,
     pub child: String,
+    pub child_state: String,
+    pub child_stage: String,
+    pub outcome: String,
+    pub story: String,
+    pub dependencies: Option<Vec<String>>,
     pub attempt: Option<u64>,
     pub batch: Option<u64>,
     pub started: Option<i64>,
@@ -212,6 +253,11 @@ impl Node {
             stage: string(v, "stage"),
             parent: string(v, "parent"),
             child: string(v, "child"),
+            child_state: string(v, "childState"),
+            child_stage: string(v, "childStage"),
+            outcome: outcomes(v).join(" · "),
+            story: string(v, "story"),
+            dependencies: v["dependsOn"].as_array().map(|_| strings(&v["dependsOn"])),
             attempt: v["attempt"].as_u64(),
             batch: v["batch"].as_u64(),
             started: v["started"].as_i64(),
@@ -242,6 +288,11 @@ pub struct Trace {
     pub result_token: Option<String>,
     pub run: Run,
     pub nodes: Vec<Node>,
+    pub live: Vec<Node>,
+    pub changes: Vec<Node>,
+    pub live_more: bool,
+    pub changes_more: bool,
+    pub position: Option<[i64; 2]>,
     pub cursor: Option<String>,
     pub older: Option<i64>,
     pub legacy: bool,
@@ -258,6 +309,21 @@ impl Trace {
         Some(Self {
             run,
             nodes,
+            live: v["run"]["live"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Node::read)
+                .collect(),
+            changes: v["run"]["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Node::read)
+                .collect(),
+            live_more: v["run"]["liveMore"] == true,
+            changes_more: v["run"]["changesMore"] == true,
+            position: serde_json::from_value(v["run"]["position"].clone()).ok(),
             result_token: v["resultToken"].as_str().map(str::to_owned),
             cursor: v["cursor"].as_str().map(str::to_owned),
             older: v["next"].as_i64(),

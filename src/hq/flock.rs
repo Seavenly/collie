@@ -131,6 +131,9 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
                 );
                 q["program"] = json!(v);
             }
+            ("review", "no-codex") => bail!(
+                "--no-codex never excluded Codex. Choose a Claude-only profile to exclude Codex or use --no-audit and --no-page-check to skip checks."
+            ),
             ("review", "focus") => q[key] = json!(take()?),
             ("review", "since-last-review") => q["delta"] = checked()?,
             ("review", "urgency" | "page" | "at-base" | "at-head") => {
@@ -139,8 +142,7 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
             ("review", "max-comments") => q["review"][key] = json!(take()?.parse::<u32>()?),
             (
                 "review",
-                "prepare-draft" | "no-ledger" | "no-page-check" | "no-audit" | "no-codex"
-                | "allow-closed",
+                "prepare-draft" | "no-ledger" | "no-page-check" | "no-audit" | "allow-closed",
             ) => q["review"][key] = checked()?,
             ("review", "lenses") => {
                 q["review"][key] = json!(take()?.split(',').collect::<Vec<_>>())
@@ -346,6 +348,7 @@ mod tests {
             "/trail-epic DEV-1 --integrate --dry-run",
             "/trail-feature --story",
             "/trail-review 1 --typo",
+            "/trail-review 1 --no-codex",
             "/trail-feature 'broken",
             "/trail-epic DEV-8 --stack=false",
         ] {

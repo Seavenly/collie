@@ -228,7 +228,16 @@ fn tile(s: &State, host: &str, r: &Run, compact: bool, fits: &mut impl FnMut(&st
         crate::ui::relative_age(r.updated.max(0) as u64, now)
     }
     .unwrap_or_default();
-    let detail = status(&r.state, if r.stage == r.title { "" } else { &r.stage });
+    let detail = status(
+        &r.state,
+        if let Some(outcome) = r.outcomes.first() {
+            outcome
+        } else if r.stage == r.title {
+            ""
+        } else {
+            &r.stage
+        },
+    );
     let button = chrome_button(&run_key(host, &r.id), "", selected, move |s, tx| {
         s.hide_report();
         if s.trails.location.address.as_ref() != Some(&a) {
@@ -547,6 +556,25 @@ pub(super) fn view(s: &State, touch: bool, editing: bool, width: f32) -> El {
             item = item.child(el().w(2.).h(42.).mx(7.).fill(color(theme::BORDER)));
         }
         item = item.child(tile(s, host, r, compact, &mut fits).w(0.).grow(1.));
+        if !r.outcomes.is_empty() {
+            let address = Address {
+                host: host.to_string(),
+                id: r.id.clone(),
+            };
+            item = item.child(controls::icon_button(
+                &format!("trail-outcome-{host}-{}", r.id),
+                &format!("Inspect outcome · {}", r.outcomes.join(" · ")),
+                ActionIcon::Document,
+                touch,
+                move |s, tx| {
+                    s.hide_report();
+                    if s.trails.location.address.as_ref() != Some(&address) {
+                        s.trails.select(address.clone(), false);
+                    }
+                    graph::now::open_step(&mut s.trails, "report", tx);
+                },
+            ));
+        }
         if let Some(first) = r.waiting_children.first() {
             let target = Address {
                 host: host.to_string(),
@@ -565,7 +593,9 @@ pub(super) fn view(s: &State, touch: bool, editing: bool, width: f32) -> El {
         }
         let completed = siblings
             .iter()
-            .filter(|child| child.parent == r.id && child.state == "complete")
+            .filter(|child| {
+                child.parent == r.id && child.state == "complete" && !child.needs_review
+            })
             .count();
         if completed > 0 && !t.flat() {
             let key = (host.to_string(), r.id.clone());

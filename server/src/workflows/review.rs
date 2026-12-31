@@ -9,8 +9,8 @@ mod render;
 mod report;
 pub(super) mod structure;
 
-pub(super) use options::{configure, roles};
-pub(super) use report::{display_html, handle, publish, rendered};
+pub(super) use options::{configure, estimates, roles};
+pub(super) use report::{display_html, handle, project, publish, rendered};
 
 /// A native Flock Review, as opposed to an ordinary Quick or Full program.
 pub(super) fn native(run: &V) -> bool {

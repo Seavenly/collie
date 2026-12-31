@@ -50,7 +50,14 @@ fn route_details(mut body: El, plan: &V) -> El {
             {
                 "Worker routes".to_owned()
             } else {
-                format!("{} · up to {} calls", value(&p["name"]), p["calls"])
+                format!(
+                    "{} · up to {} calls",
+                    value(&p["name"]),
+                    plan["allowance"]["total"]
+                        .as_u64()
+                        .or_else(|| p["calls"].as_u64())
+                        .unwrap_or_default()
+                )
             },
         ))
         .child(
@@ -70,7 +77,12 @@ fn route_details(mut body: El, plan: &V) -> El {
         body = body.child(label(text).wrap());
     }
     body = section(body, p, "switched", "Fallback routes");
-    section(body, p, "provider_calls", "Provider limits")
+    if plan["allowance"].is_object() {
+        body = section(body, p, "provider_calls", "Profile provider limits");
+        section(body, plan, "allowance", "Approved Epic overrides")
+    } else {
+        section(body, p, "provider_calls", "Provider limits")
+    }
 }
 fn projected_wave(mut body: El, run: &V) -> El {
     let ready = run["ready"].as_array().map_or(&[][..], Vec::as_slice);
@@ -162,6 +174,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         body =
             body.child(label("Review this action and the exact changes before confirming.").wrap());
         body = body.child(heading(match value(&v["kind"]) {
+            "scope" => "Add stories to this Epic",
             "integrate" => "Integrate selected stories",
             "create" => "Create remote integration branch",
             "cleanup" => "Remove landed worktrees",
@@ -170,6 +183,14 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             "land-refresh" => "Land the reviewed refresh",
             _ => "Review delivery",
         }));
+        if v["kind"] == "scope" {
+            body=body.child(label("Adding stories launches no work. Resume with approvals to research eligible stories. Existing calls still count.").wrap())
+                .child(heading("Minimum per researched story")).child(code(&show(&v["minimum"])))
+                .child(heading("Remaining calls")).child(code(&show(&v["available"])));
+        }
+        if let Some(warning) = v["budgetWarning"].as_str() {
+            body = body.child(label(format!("All eligible additions · {warning}")).wrap());
+        }
         if !v["supersededRefresh"].is_null() {
             body = body
                 .child(heading("Replace stale refresh review"))
@@ -184,7 +205,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             let story = value(&item["story"]).to_owned();
             let selected = p.delivery["skip"][&story] != true;
             body = body.child(divider());
-            if v["kind"] == "integrate" {
+            if v["kind"] == "integrate" || v["kind"] == "scope" {
                 let key = story.clone();
                 body = body.child(
                     buttons().child(
@@ -203,7 +224,19 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     continue;
                 }
             }
-            body = body.child(code(&show(item)));
+            if v["kind"] == "scope" {
+                body = body.child(label(value(&item["summary"])).wrap()).child(
+                    label(format!(
+                        "{} · {}",
+                        value(&item["label"]),
+                        value(&item["state"])
+                    ))
+                    .wrap(),
+                );
+                body = section(body, item, "blockedBy", "Blocked by");
+            } else {
+                body = body.child(code(&show(item)));
+            }
             for obligation in item["obligations"]
                 .as_array()
                 .into_iter()
@@ -303,7 +336,9 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     .wrap(),
                 );
             }
-            if let Some(warning) = v["budgetWarning"].as_str() {
+            if v["waveBudget"]["version"] == 1 {
+                body = decision::allowance(body, p, h);
+            } else if let Some(warning) = v["budgetWarning"].as_str() {
                 body = body.child(heading(warning.to_owned()));
             }
         }
@@ -364,6 +399,22 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             ));
         }
         body = body.child(status);
+        if feature && matches!(state, "interrupted" | "cancelled" | "failed" | "complete") {
+            let completed = v["completed"].as_object().map_or(0, serde_json::Map::len);
+            if v["reviewUncertain"] == true {
+                body=body.child(heading("Assessment interrupted"))
+                    .child(label("A worker may have run without returning a result. Inspect the saved evidence before choosing Review again. A fresh review consumes provider calls.").wrap());
+            }
+            if completed > 0 && state != "complete" {
+                body=body.child(label(format!("{completed} saved slices. Resume checks the worktree, keeps matching commits and can run more checks and provider calls.")).wrap());
+            }
+            if v["pendingCommit"].is_object() {
+                body=body.child(label("Commit pending. Resume checks the saved changes against the worktree before continuing.").wrap());
+            }
+        }
+        if !feature && v["researchLimited"] == true {
+            body=body.child(label("Research stopped after an extra batch to preserve calls. Remaining candidates can be reconsidered on the next pass.").wrap());
+        }
         let baseline = feature && state == "failed" && v["baselineFailure"].is_string();
         if baseline {
             let sha: String = value(&v["baseSha"]).chars().take(9).collect();
@@ -372,15 +423,24 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             let mut controls = buttons();
             if v["ownerExpired"] != true || p.delivery["reauthorize"] == true {
                 controls = controls.child(action(
-                    "retry-baseline", "Retry baseline", h,
+                    "retry-baseline",
+                    "Retry baseline",
+                    h,
                     json!({"action":"feature_resume","id":id,"revision":revision}),
                 ));
             }
             let expanded = p.delivery["showFailure"] == true;
-            body = body.child(controls.child(controls::secondary_button(
-                "flock-failure-log", if expanded { "Hide log" } else { "Show log" }, touch,
-                move |s, _| current(s).delivery["showFailure"] = json!(!expanded),
-            ).h(h)));
+            body = body.child(
+                controls.child(
+                    controls::secondary_button(
+                        "flock-failure-log",
+                        if expanded { "Hide log" } else { "Show log" },
+                        touch,
+                        move |s, _| current(s).delivery["showFailure"] = json!(!expanded),
+                    )
+                    .h(h),
+                ),
+            );
             if expanded {
                 body = body.child(code(value(&v["error"])).key("flock-baseline-output"));
             }
@@ -452,11 +512,23 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 return body;
             }
         }
+        if !feature
+            && !deciding
+            && (state == "dry-run"
+                || v["stage"] == "allowance"
+                || v["waveBudget"]["grant"]["id"].is_string()
+                || v["waveBudget"]["policyWarning"].is_string())
+        {
+            body = decision::allowance(body, p, h);
+        }
         body = decision::body(body, p, h);
         let mut actions = buttons();
-        if !feature && v["delivery"].is_object() && matches!(state, "failed" | "interrupted") {
+        if !feature
+            && v["delivery"].is_object()
+            && matches!(state, "failed" | "interrupted" | "cancelled")
+        {
             body=body.child(heading("Delivery could not be confirmed"))
-                .child(label("Check the remote before continuing. Stopping retries keeps existing remote and local changes and records the outstanding delivery. Resume to reconcile.").wrap());
+                .child(label("Check the remote before continuing. Stopping retries keeps existing remote and local changes and records the outstanding delivery. Retry delivery to reconcile and complete the approved operation.").wrap());
             actions = actions.child(action(
                 "abandon",
                 "Stop retrying delivery",
@@ -464,8 +536,16 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 json!({"action":"epic_resume","id":id,"revision":revision,"abandon_delivery":true}),
             ));
         }
-        if matches!(state, "failed" | "interrupted" | "cancelled")
-            && !baseline && (!feature || v["question"].is_null())
+        if !feature && v["delivery"].is_object() && state != "running" {
+            actions = actions.child(action(
+                "retry-delivery",
+                "Retry delivery",
+                h,
+                json!({"action":"epic_resume","id":id,"revision":revision,"retry_delivery":true}),
+            ));
+        } else if matches!(state, "failed" | "interrupted" | "cancelled")
+            && !baseline
+            && (!feature || v["question"].is_null())
             || !feature && state == "waiting" && (v["stage"] != "wave" || v["ownerExpired"] == true)
             || feature
                 && state == "complete"
@@ -475,7 +555,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             actions=actions.child(action("resume","Resume",h,json!({"action":format!("{}_resume",value(&v["flock"])),"id":id,"revision":revision})));
         }
         if !feature && matches!(state, "waiting" | "interrupted" | "failed") {
-            if v["unattended"] == true {
+            if v["unattended"] == true && v["delivery"].is_null() {
                 actions = actions.child(action(
                     "attended",
                     "Resume with approvals",
@@ -487,6 +567,19 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 .as_object()
                 .is_some_and(|stories| stories.values().any(|s| s["state"] == "running"));
             let delivery = v["delivery"].is_object();
+            if !children
+                && !delivery
+                && v["jiraOrigin"].is_string()
+                && state == "waiting"
+                && v["stage"] != "wave"
+            {
+                actions = actions.child(action(
+                    "scope",
+                    "Review new stories",
+                    h,
+                    json!({"action":"epic_amend","id":id,"revision":revision}),
+                ));
+            }
             if !children && !delivery && v["branch"] != v["target"] {
                 for (op, title) in [
                     ("integrate", "Preview integration"),
@@ -586,6 +679,14 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         }
     }
     for (key, story) in v["stories"].as_object().into_iter().flatten() {
+        // The approval already contains these briefs. Keep routine progress in
+        // Junction and the backlog in Epic. Keep recovery and delivery reachable.
+        if !p.approval()
+            && !p.details
+            && (deciding || !matches!(value(&story["state"]), "built" | "needs-human"))
+        {
+            continue;
+        }
         let status = if story["state"] == "ready" {
             story["status"].as_str().unwrap_or_else(|| {
                 if v["ready"]
@@ -602,14 +703,41 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         };
         body = body
             .child(divider())
-            .child(heading(format!("{} · {}", key, status)))
-            .child(label(value(&story["summary"])).wrap());
+            .child(heading(format!("{} · {}", key, status)));
+        if p.approval() || p.details {
+            body = body.child(label(value(&story["summary"])).wrap());
+        }
         for key in ["label", "why", "needsHuman"] {
+            if key != "needsHuman" && !p.approval() && !p.details {
+                continue;
+            }
             if let Some(reason) = story[key].as_str().filter(|s| !s.is_empty()) {
                 body = body.child(label(reason).wrap());
             }
         }
         let mut controls = buttons();
+        if !p.approval() && value(id).starts_with("epic-") {
+            let host = d.host.clone();
+            let controller = value(id).to_owned();
+            let epic = value(&v["epic"]).to_owned();
+            let story_key = key.clone();
+            controls = controls.child(
+                chrome_button(
+                    &format!("flock-epic-{key}"),
+                    "Open Epic",
+                    false,
+                    move |s, tx| {
+                        if s.epic.worker.as_ref().is_some_and(|w| w.server() == host) {
+                            close(s, tx);
+                            s.show_epic_source(&epic, &controller, Some(story_key.clone()), tx);
+                        } else if let Some(d) = s.workflows.as_mut() {
+                            d.error = Some("Connect Epic to the host that owns this run.".into());
+                        }
+                    },
+                )
+                .h(h),
+            );
+        }
         if story["child"].is_string() {
             controls = controls.child(action(
                 &format!("child-{key}"),
@@ -636,7 +764,20 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                     .h(h),
                 );
             }
-            if story["state"] == "needs-human" && story["label"] != "human-only" {
+            if story["state"] == "needs-human"
+                && matches!(story["label"].as_str(), Some("agent-auto" | "human-gate"))
+                && story["jiraDone"] != true
+                && story["landed"] != true
+                && story["humanDone"] != true
+                && story["failureKind"] != "uncertain-assessment"
+                && v["delivery"].is_null()
+                && v["stage"] != "wave"
+                && v["outbox"].as_array().is_none_or(Vec::is_empty)
+                && v["admitted"].as_array().is_none_or(Vec::is_empty)
+                && !v["stories"]
+                    .as_object()
+                    .is_some_and(|rows| rows.values().any(|s| s["state"] == "running"))
+            {
                 controls = controls.child(action(
                     &format!("rebuild-{key}"),
                     "Retry story",
@@ -738,6 +879,7 @@ pub(in crate::workflows_ui) fn footer(
                 "Integrate approved work"
             },
         ),
+        "epic_amend" => ("epic_amend", "Add selected stories"),
         "epic_refresh" => ("epic_refresh", "Create refresh review"),
         "epic_cleanup" => ("epic_cleanup", "Clean up selected work"),
         "epic_pr" => ("epic_pr", "Create pull request"),

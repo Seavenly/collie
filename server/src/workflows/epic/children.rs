@@ -182,6 +182,9 @@ fn retry(run: &V, key: &str, child: &V) -> Option<&'static str> {
 fn retry_child(root: &Path, run: &mut V, key: &str, child: &V, action: &str) -> Result<()> {
     run["stories"][key]["pendingRetry"] = json!({"action":action,"revision":child["revision"]});
     store::save(root, run)?;
+    if crate::workflows::shutdown::draining() || !tracker::retry_allowed(root, run, key)? {
+        return store::save(root, run);
+    }
     scheduler::active(root, run)?;
     feature::handle(
         root,
@@ -209,6 +212,12 @@ pub(super) fn current(root: &Path, story: &V) -> Result<()> {
 pub(super) fn poll(root: &Path, run: &mut V, recovering: bool) -> Result<bool> {
     let mut changed = false;
     for key in names(&run["stories"]) {
+        if run["jiraReadWarning"].is_string() {
+            break;
+        }
+        if run["retryTarget"].is_string() && run["retryTarget"] != key {
+            continue;
+        }
         let row = &run["stories"][&key];
         if row["state"] != "running" {
             // A user can explicitly re-review an uncertain assessment in

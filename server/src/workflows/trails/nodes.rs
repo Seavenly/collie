@@ -154,7 +154,19 @@ impl Writer<'_> {
                 "partial" => "incomplete",
                 _ => "complete",
             };
-            self.close(&mut o.stage, status)?;
+            // Verification can start while the walkthrough is still in the
+            // critique stage. Keep that stage open until both workers settle.
+            if o.walkthrough_stage.is_empty()
+                && steps.iter().any(|s| {
+                    s["branch"] == "walkthrough"
+                        && s["batch"] == o.batch
+                        && !terminal(label(&s["state"]))
+                })
+            {
+                o.walkthrough_stage = std::mem::take(&mut o.stage);
+            } else {
+                self.close(&mut o.stage, status)?;
+            }
             o.name = name;
         }
         if !o.name.is_empty() && !(terminal(&o.state) && terminal(state) && !new_stage) {
@@ -325,7 +337,21 @@ impl Writer<'_> {
                     ..Story::default()
                 };
             }
-            if story.child.is_empty() && (wave || state == "approved" || state == "running") {
+            // Remember unadmitted keys for scope changes, but only insert
+            // the display row when it enters execution. Existing snapshots
+            // retain their original sequence and link identity.
+            if story.fingerprint.is_empty()
+                && child.is_empty()
+                && (matches!(state, "ready" | "blocked" | "pending" | "done")
+                    || state == "needs-human"
+                        && s["label"] == "human-only"
+                        && s["retryResearch"] != true)
+            {
+                continue;
+            }
+            // The admitted child inherits the proposal's stage and batch.
+            // A later dispatch stage must not become an earlier slot's parent.
+            if story.fingerprint.is_empty() {
                 story.parent = o.stage.clone();
                 story.stage = o.name.clone();
             }
@@ -340,6 +366,7 @@ impl Writer<'_> {
                 story.finished = self.at;
             }
             let body = json!({"kind":"story","story":key,
+                "attempt":(!child.is_empty()).then(|| array(&s["runs"]).len().max(1)),
                 "title":short(&format!("{key} {}",first(&[&s["title"],&s["summary"]])),256),
                 "stage":story.stage,"batch":story.batch,"parent":story.parent,"state":state,"child":s["child"],
                 "started":story.started,"finished":story.finished,
@@ -372,15 +399,20 @@ impl Writer<'_> {
     fn steps(&self, o: &mut Open, steps: &[V]) -> Result<()> {
         for (i, s) in steps.iter().enumerate() {
             let batch = s["batch"].as_u64().unwrap_or_default();
-            if batch < o.batch {
+            if s["branch"] == "walkthrough" {
+                let state = label(&s["state"]);
+                if terminal(state) {
+                    self.close(&mut o.walkthrough_stage, state)?;
+                }
+            } else if batch < o.batch {
                 continue;
             }
-            o.batch = batch;
+            o.batch = o.batch.max(batch);
             let route = &s["route"];
             let role = label(&s["role"]);
             let evidence = s["error"].is_string() || !s["output"].is_null();
             let body = json!({"kind":"step","title":short(first(&[&s["lens"],&s["role"]]),256),
-                "batch":batch,"parent":o.stage,"stage":o.name,"state":s["state"],"role":role,
+                "batch":batch,"parent":o.stage,"stage":o.name,"state":s["state"],"role":role,"dependsOn":s["dependsOn"],
                 "started":s["started"],"finished":s["finished"],"reused":s["reused"],"evidence":evidence,"index":i,
                 "summary":short(first(&[&s["output"]["summary"],&s["output"]["posture"]]),384),
                 "model":route["model"],"provider":route["provider"],"effort":route["effort"],

@@ -215,7 +215,7 @@ fn content(f: &V) -> String {
     ]))
 }
 
-pub(super) fn project(v: &V) -> V {
+pub(in crate::workflows) fn project(v: &V) -> V {
     let plan = v.get("report_plan").unwrap_or(&v["input"]["review_plan"]);
     let report = &v["report"];
     let audit = report.get("audited").unwrap_or(report);

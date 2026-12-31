@@ -122,6 +122,18 @@ def fake_provider(tool, home, pins):
         if evidence["removed_candidates"] is not None:
             assert any(x["kind"] == "comment" for x in evidence["removed_candidates"]["items"])
     role = job["role"]
+    if (home / "hold-walkthrough").exists() and job.get("lens") == "walkthrough":
+        # The parent kills the disposable server after placement completes.
+        # Waiting for a marker rather than a delay makes overlap deterministic.
+        (home / "walkthrough-started").touch()
+        for _ in range(1200):
+            if not (home / "hold-walkthrough").exists():
+                sys.exit(0)
+            time.sleep(.025)
+        raise AssertionError("Timed out waiting for the audit branch")
+    if (home / "record-calls").exists():
+        with (home / "record-calls").open("a") as log:
+            print(job.get("lens") or role, file=log)
     assert tool == ("claude" if role == "auditor" else "codex")
     shape = (json.loads(Path("schema.json").read_text()) if tool == "codex"
              else json.loads(sys.argv[sys.argv.index("--json-schema") + 1]))
@@ -471,6 +483,57 @@ def exercise(home, server, artifacts):
         assert preview("quick", urgency="hotfix")["expected_calls"] == 5
         assert preview("full", page="legacy")["expected_calls"] == 12
         print("PASS review scopes, replay restrictions and provider budgets")
+        # A held walkthrough cannot delay critique, verification, audit,
+        # alignment or placement. Its stage stays live until the real join.
+        routed = dict(profile, parallel=2, phases={
+            "2": {"explainer": {"model": "walkthrough-fixture"}},
+            "3": {"verifier": {"model": "verification-fixture"}},
+        })
+        configured = api("configure", name="Branches", profile=routed, revision=result["config"]["revision"])
+        assert "config" in configured, configured
+        args = dict(program="full", target="demo/engine#7", profile="Branches", input=dict(review={}))
+        hold = home / "hold-walkthrough"
+        hold.touch()
+        started = api("start", **dict(api("preview", **args), key=str(uuid.uuid4())))
+        for _ in range(240):
+            live = api("trails_inspect", id=started["id"])
+            events = {e["key"]: e for e in live["events"]}
+            if (events.get("step-12", {}).get("state") == "complete"
+                    and live["run"]["stage"] == "Waiting for walkthrough"
+                    and (home / "walkthrough-started").exists()):
+                break
+            time.sleep(.05)
+        assert events.get("step-12", {}).get("title") == "placement", events
+        assert live["run"]["stage"] == "Waiting for walkthrough" and (home / "walkthrough-started").exists()
+        assert events["step-12"]["state"] == "complete" and "step-13" not in events
+        assert events["step-7"]["state"] == events[events["step-7"]["parent"]]["state"] == "running"
+        assert events["step-7"]["dependsOn"] == ["step-5"]
+        assert events["step-8"]["dependsOn"] == ["step-6"]
+        assert events["step-7"]["model"] == "walkthrough-fixture"
+        assert events["step-8"]["model"] == "verification-fixture"
+        process.kill()
+        process.wait(timeout=10)
+        hold.unlink()
+        calls = home / "record-calls"
+        calls.touch()
+        process = start()
+        for _ in range(200):
+            prior = api("inspect", id=started["id"])
+            if prior["state"] == "interrupted":
+                break
+            time.sleep(.025)
+        assert prior["state"] == "interrupted" and prior["steps"][7]["state"] == "interrupted"
+        trace = api("trails_inspect", id=started["id"])
+        events = {e["key"]: e for e in trace["events"]}
+        assert events["step-7"]["state"] == events[events["step-7"]["parent"]]["state"] == "interrupted"
+        assert not calls.read_text()
+        resumed = launch(api("preview", **args, retry_of=started["id"], reuse=True))
+        assert resumed["state"] == "complete" and len(resumed["steps"]) == 16
+        assert sorted(resumed["steps"][13]["dependsOn"]) == ["step-12", "step-7"]
+        assert sum(s["reused"] for s in resumed["steps"]) == 12
+        assert calls.read_text().splitlines() == ["walkthrough", "overview", "correction", "recheck"]
+        calls.unlink()
+        print("PASS independent review branch, real join, phase overrides and selective reuse after restart")
         hook = dict(hook_event_name="SessionStart", source="startup", cwd=str(home), session_id=str(uuid.uuid4()))
         subprocess.run([server, "codex-hook"], env=env, input=json.dumps(hook), text=True, check=True,
                        stdout=subprocess.PIPE)
@@ -480,6 +543,7 @@ def exercise(home, server, artifacts):
                    input=dict(review=dict(prepare_draft=True)))
         full = launch(plan)
         assert len(full["steps"]) == 16 and full["report"]["corrected"]
+        assert full["report"] == resumed["report"]
         assert not full["snapshot"]["gaps"] and full["state"] == "complete", full["snapshot"]
         doc = op("report", full)
         assert doc["draft_blockers"] and doc["draft_total"] == 1
@@ -551,6 +615,10 @@ def exercise(home, server, artifacts):
         assert replay_doc["diff_base"] == base
         assert "#collie-review" not in replay_doc["html"] and replay_doc["escalate"]
         assert "error" in op("preview_draft", replay) and page.read_bytes() == start_page
+        # Starting the comparison also sweeps old runs. Its source must
+        # survive that sweep long enough for the queued worker to read it.
+        with sqlite3.connect(state / "workflows.sqlite3") as db:
+            db.execute("UPDATE runs SET updated=updated-31*86400 WHERE id=?", (replay["id"],))
         repeated = launch(api("preview", program="quick", owner=owner, target="demo/engine#7", profile="Work",
                               evaluate=replay["id"], input=dict(review=dict(at_base=base, at_head=head))))
         compared = api("compare", id=replay["id"], other=repeated["id"])
@@ -764,10 +832,10 @@ def exercise(home, server, artifacts):
         assert recovered["delivery"]["state"] == "recorded", str(recovered)[:550]
         assert len((home / "deliveries").read_text().splitlines()) == 2
         print("PASS interrupted delivery reconciled after restart without posting again")
-        expired = state / "flock-reviews" / replay["id"]
+        expired = state / "flock-reviews" / repeated["id"]
         (expired / "keep.txt").write_text("Other file")
         with sqlite3.connect(state / "workflows.sqlite3") as db:
-            db.execute("UPDATE runs SET updated=0 WHERE id=?", [replay["id"]])
+            db.execute("UPDATE runs SET updated=0 WHERE id=?", [repeated["id"]])
         launch(preview("quick", urgency="hotfix"))
         assert not (expired / "review.md").exists() and not (expired / "overview.html").exists()
         assert (expired / "keep.txt").read_text() == "Other file" and (folder / "overview.html").is_file()

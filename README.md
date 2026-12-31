@@ -3228,6 +3228,12 @@ Use the layers icon on a running workflow to jump to that exact execution.
 when you are inspecting a previous attempt. Select an Epic story, then
 choose **Focus child Trail** in Details. Back returns to the story.
 
+**Now** shows proposed, active and blocked work separately from the
+event pages. A child can finish while a parent awaits approval. Revisit a
+run to see **Since last visit** and follow changes to their exact attempts.
+Visits belong to this device, host and history. Reading a result leaves
+decisions and unresolved findings open.
+
 To share a run with an agent, highlight it in the run list and press **Y**.
 The [reference](#share-a-collie-reference) identifies that exact run on its
 host and leaves the open run and step in place. To share a specific step,
@@ -3336,6 +3342,16 @@ disputes leave the audit intact. In a comparison, page observations stay
 local. The workflow compare response includes an assessment on each side
 with correction counts, ledger coverage and draft blockers.
 
+Full Review can verify and audit the critique while the walkthrough is
+still running. The page check waits for both. The same phase numbers,
+profile limits and worker routes apply. A comparison keeps its source
+available while queued or running. Compare shows audit status, unresolved
+disputes, unverified entries and draft blockers alongside usage.
+
+Choose a Claude-only profile to exclude Codex. The misleading
+`--no-codex` shortcut is rejected. Use `--no-audit` and `--no-page-check`
+only to skip those checks.
+
 To update a finished review, choose **Run actions → Regenerate report** in
 Trails. Preview the providers and approve up to five calls for a new
 overview, one validation retry, a check and any correction and recheck. This uses the
@@ -3426,6 +3442,35 @@ even with `--unattended`. Check branch tips and obligations again before
 confirming a delivery. Reopen an active run after a disconnect to check
 the latest state before deciding whether to resume it.
 
+**Retry story** reopens one blocked story. Resolve any active wave or
+outstanding delivery first. **Retry delivery** can complete an approved
+remote operation. Inspect the remote before retrying. **Stop retrying
+delivery** retains the receipt and existing changes. **Resume** reconsiders
+eligible work across the Epic. If Jira is unavailable, new launches wait
+for a successful recheck. During shutdown queued research stops and
+completed briefs can be reused when the pinned inputs still match.
+
+Choose **Review new stories** in Run actions to preview additions from
+Jira, select the stories and check blockers and remaining calls. Adding
+stories keeps the same Trail and requires approvals when you resume.
+Research checks up to two batches of fresh candidates per pass so path
+conflicts cannot consume the entire allowance searching for a second slot.
+
+Check the wave's provider breakdown. It includes calls already reserved
+and holds room for each active child's remaining minimum stages. Extra
+slices, repairs and retries can still exhaust the allowance. An unattended
+wave pauses when the minimum exceeds a cap. **Defer unselected** keeps
+omitted stories eligible for the next Resume. **Group approvals** waits up
+to five seconds for a second opening while other Features are active.
+
+If a wave exceeds the remaining allowance, select fewer stories or open
+**Check allowance**. Confirming **Raise caps** on an unchanged profile
+adds only the displayed calls to this Epic. The individual Feature limits
+and provider assignments stay pinned. After raising only the saved profile's
+Epic or provider limits, a paused Epic with no active children can adopt
+those increases by explicit approval. Both paths preserve prior usage and
+leave the run paused. Account exhaustion is separate. Recheck after reset.
+
 The original Claude commands remain available. Managed sessions can read
 the built-in
 [Review](skills/trail-review/SKILL.md), [Feature](skills/trail-feature/SKILL.md)
@@ -3511,8 +3556,10 @@ requires a prior head in the current history and pins it before launch.
 
 In **Run**, select **Pull request** and enter `owner/repo#42` with GitHub CLI access on that host. Review the
 resolved routes and limits before starting. With checked overview and
-draft controls enabled, standard Quick reserves six calls and Full
-reserves twelve, including a possible correction. The lightweight
+draft controls enabled, standard Quick reserves up to 10 calls and Full
+reserves up to 16, including conditional alignment, placement, correction
+and recheck. New profiles use the host's standard Full estimate. Existing
+profiles keep their saved limits. The lightweight
 Quick program uses two calls. The lightweight Full program
 uses eleven, including five parallel review lenses, a behavior ledger,
 critique, verification, audit and a checked explanation. Limits cap total calls, calls by provider,

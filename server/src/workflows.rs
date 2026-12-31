@@ -929,10 +929,15 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                     params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
                 )?;
                 trails::record(&tx, &run, trails::Change::Start)?;
-                // A retained source can cross the expiry threshold during regeneration.
+                // Keep evidence and successful worker results until all their consumers settle.
                 tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')
                     AND id NOT IN (SELECT coalesce(json_extract(body,'$.regenerate'),'')
-                        FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body))
+                        FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body)
+                        UNION ALL SELECT coalesce(json_extract(body,'$.evaluate'),'')
+                        FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body)
+                        UNION ALL SELECT coalesce(json_extract(body,'$.retry_of'),'')
+                        FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body)
+                          AND json_extract(body,'$.reuse')=1)
                     AND CASE WHEN json_valid(body) THEN coalesce(json_extract(body,'$.review_delivery.state'),'') NOT IN ('sending','unknown') ELSE 1 END",[now()-30*86400])?;
                 tx.execute("DELETE FROM workflow_proposals WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=workflow_proposals.run)",[])?;
                 tx.execute("DELETE FROM workflow_events WHERE id LIKE 'native:%' AND json_extract(body,'$.created')<?",[now()-30*86400])?;

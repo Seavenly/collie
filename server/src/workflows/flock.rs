@@ -4,8 +4,17 @@ use super::*;
 pub(super) mod activity;
 mod budget;
 mod provider;
-pub(super) use budget::{UncertainAssessment,cancel, recover, resume};
+pub(super) use budget::{UncertainAssessment, cancel, recover, resume};
 pub(super) use provider::{Slot, agent, assessment};
+
+pub(super) const FEATURE_ROLES: [&str; 6] = [
+    "planner",
+    "builder",
+    "critic",
+    "reviewer",
+    "auditor",
+    "explainer",
+];
 
 pub(super) const SKILLS: [(&str, &str); 3] = [
     (
@@ -52,7 +61,64 @@ pub(super) fn repository(path: &str) -> Result<String> {
     Ok(name.trim_end_matches(".git").to_lowercase())
 }
 
+// Allow an explicit reapproval after raising only numeric ceilings on the
+// saved profile. No migration to a different role, provider or model.
+pub(super) fn cap_increase(approved: &V, live: &V, child: bool) -> Option<String> {
+    let mut old = approved.clone();
+    let mut changes = vec![];
+    for name in ["epic_calls", "codex", "claude"] {
+        let all = name == "epic_calls";
+        let a = if all {
+            &old[name]
+        } else {
+            &old["provider_calls"][name]
+        };
+        let b = if all {
+            &live[name]
+        } else {
+            &live["provider_calls"][name]
+        };
+        if a == b {
+            continue;
+        }
+        let (before, after) = (a.as_u64()?, b.as_u64()?);
+        if after <= before {
+            return None;
+        }
+        changes.push(format!(
+            "{} {before} → {after}",
+            if all { "Epic" } else { name }
+        ));
+        if all {
+            if !child {
+                old["calls"] = b.clone();
+            }
+            old["epic_calls"] = b.clone();
+        } else {
+            old["provider_calls"][name] = b.clone();
+        }
+    }
+    (old == *live && !changes.is_empty()).then(|| changes.join(" · "))
+}
+
 pub(super) fn profile(root: &Path, q: &V) -> Result<V> {
+    let live = live_profile(root, q)?;
+    let child = q["parent"].is_string();
+    // A higher saved cap must not change or interrupt an approved run.
+    // Normalize the parent's call field for a newly previewed child.
+    if q["execution"].is_object() && (child || q["epic"].is_string() && q["created"].is_number()) {
+        let mut approved = q["execution"].clone();
+        if child {
+            approved["calls"] = approved["feature_calls"].clone();
+        }
+        if cap_increase(&approved, &live, child).is_some() {
+            return Ok(approved);
+        }
+    }
+    Ok(live)
+}
+
+pub(super) fn live_profile(root: &Path, q: &V) -> Result<V> {
     let c = db(root)?;
     let mut cfg = settings(&c)?;
     let pinned =
@@ -305,9 +371,11 @@ pub(super) fn propose(root: &Path, q: &V, mut response: V) -> Result<V> {
         params![id, owner, expires, response.to_string()],
     )?;
     tx.commit()?;
-    Ok(
-        json!({"proposal":id,"run":response["id"],"expires":expires,"state":"awaiting approval","profile":response["profile"],"execution":response["execution"]}),
-    )
+    let mut proposal = json!({"proposal":id,"run":response["id"],"expires":expires,"state":"awaiting approval","profile":response["profile"],"execution":response["execution"]});
+    if response["waveBudget"].is_object() {
+        proposal["waveBudget"] = response["waveBudget"].take();
+    }
+    Ok(proposal)
 }
 
 pub(super) fn plans(c: &Connection) -> Result<Vec<V>> {
@@ -327,6 +395,47 @@ pub(super) fn admitted(c: &Connection, receipt: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn higher_limits_keep_active_children_at_their_approved_caps() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        initialize(root)?;
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(root)
+            .status()?;
+        ensure!(git.success());
+        let mut cfg = json!({"profiles":{"Work":{"allowed":["codex"],"calls":16,"parallel":2,
+            "feature_calls":20,"epic_calls":30,"provider_calls":{"codex":14},"seconds":60,
+            "roles":{"reviewer":{"provider":"codex","model":"fixture","effort":"high"}}}},
+            "default":"Work","projects":{}});
+        let save = |cfg: &V| {
+            db(root)?
+                .execute(
+                    "INSERT OR REPLACE INTO settings VALUES('config',?)",
+                    [cfg.to_string()],
+                )
+                .map_err(anyhow::Error::from)
+        };
+        save(&cfg)?;
+        let mut epic = json!({"repo":root,"epic":"T-1","dry_run":true,"created":1});
+        epic["execution"] = profile(root, &epic)?;
+        let child =
+            json!({"repo":root,"parent":"epic-1","dry_run":true,"execution":epic["execution"]});
+        let approved = profile(root, &child)?;
+        cfg["profiles"]["Work"]["epic_calls"] = 48.into();
+        cfg["profiles"]["Work"]["provider_calls"]["codex"] = 20.into();
+        save(&cfg)?;
+        assert_eq!(profile(root, &epic)?, epic["execution"]);
+        assert_eq!(profile(root, &child)?, approved);
+        assert_eq!(live_profile(root, &child)?["epic_calls"], 48);
+        cfg["profiles"]["Work"]["provider_calls"]["codex"] = 10.into();
+        save(&cfg)?;
+        assert_ne!(profile(root, &epic)?, epic["execution"]);
+        assert_ne!(profile(root, &child)?, approved);
+        Ok(())
+    }
 
     #[test]
     fn pinned_runs_replay_their_approved_models() -> Result<()> {

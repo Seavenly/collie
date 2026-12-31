@@ -89,13 +89,34 @@ pub(super) fn reserve(
     }
     for key in [Some(id), q["parent"].as_str()].into_iter().flatten() {
         let parent = key != id || q["epic"].is_string() && !q["parent"].is_string();
-        let limit = p[if parent {
-            "epic_calls"
+        // A resumed child still carries its original profile. Resolve shared
+        // limits from the parent's current approval in this writer transaction,
+        // including an adopted profile after an override has been retired.
+        let shared: Option<(u64, Option<u64>)> = if parent
+            && tx.table_exists(None, "flock_epics")?
+        {
+            tx.query_row(
+                "SELECT coalesce(json_extract(body,'$.allowance.total'),json_extract(body,'$.execution.epic_calls')),
+                        coalesce(json_extract(body,?2),json_extract(body,?3))
+                 FROM flock_epics WHERE id=?1",
+                params![key,format!("$.allowance.{provider}"),format!("$.execution.provider_calls.{provider}")],
+                |row| Ok((row.get(0)?,row.get(1)?)),
+            ).optional()?
         } else {
-            "feature_calls"
-        }]
-        .as_u64()
-        .context("Missing call budget")?;
+            None
+        };
+        let (limit, provider_cap) = if let Some(limits) = shared {
+            limits
+        } else {
+            let limit = p[if parent {
+                "epic_calls"
+            } else {
+                "feature_calls"
+            }]
+            .as_u64()
+            .context("Missing call budget")?;
+            (limit, p["provider_calls"][provider].as_u64())
+        };
         let (count,running,used):(u64,u64,u64)=tx.query_row("SELECT count(*),count(*) FILTER (WHERE finished IS NULL),count(*) FILTER (WHERE provider=?2) FROM flock_calls WHERE run=?1 OR parent=?1",params![key,provider],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         ensure!(
             count < limit,
@@ -103,7 +124,7 @@ pub(super) fn reserve(
             if parent { "Epic" } else { "Feature" }
         );
         ensure!(
-            used < p["provider_calls"][provider].as_u64().unwrap_or(limit),
+            used < provider_cap.unwrap_or(limit),
             "{provider} call limit reached"
         );
         if running >= p["parallel"].as_u64().context("Missing worker limit")? {
@@ -126,6 +147,61 @@ pub(super) fn reserve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn existing_child_uses_adopted_epic_caps_without_changing_its_own() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        initialize(root)?;
+        epic::recover(root)?;
+        let c = db(root)?;
+        let child = json!({"id":"feature-a","parent":"epic-1","execution":{
+            "feature_calls":2,"epic_calls":7,"parallel":1,"provider_calls":{"codex":7}}});
+        let route = json!({"provider":"codex","model":"fixture","effort":"high"});
+        let mut parent = json!({"execution":{"epic_calls":7,"provider_calls":{"codex":7}}});
+        c.execute(
+            "INSERT INTO flock_epics VALUES('epic-1','E-1','waiting',0,'receipt',1,?)",
+            [parent.to_string()],
+        )?;
+        for i in 0..7 {
+            c.execute("INSERT INTO flock_calls(run,parent,role,provider,model,effort,started,finished,state)
+                VALUES(?,'epic-1','builder','codex','fixture','high',0,1,'complete')",
+                [if i==0 {"feature-a"} else {"feature-b"}])?;
+        }
+        assert!(
+            reserve(root, &child, "reviewer", &route, None)
+                .unwrap_err()
+                .to_string()
+                .contains("Epic call limit")
+        );
+        parent["execution"]["epic_calls"] = 14.into();
+        c.execute(
+            "UPDATE flock_epics SET body=? WHERE id='epic-1'",
+            [parent.to_string()],
+        )?;
+        assert!(
+            reserve(root, &child, "reviewer", &route, None)
+                .unwrap_err()
+                .to_string()
+                .contains("codex call limit")
+        );
+        parent["execution"]["provider_calls"]["codex"] = 14.into();
+        c.execute(
+            "UPDATE flock_epics SET body=? WHERE id='epic-1'",
+            [parent.to_string()],
+        )?;
+        assert!(reserve(root, &child, "reviewer", &route, None)?.is_some());
+        recover(&c)?;
+        assert!(
+            reserve(root, &child, "auditor", &route, None)
+                .unwrap_err()
+                .to_string()
+                .contains("Feature call limit")
+        );
+        assert_eq!(usage(root, "epic-1")?["calls"], 8);
+        assert_eq!(usage(root, "feature-a")?["calls"], 2);
+        Ok(())
+    }
+
     #[test]
     fn siblings_share_parallelism_and_provider_budget_across_restarts() -> Result<()> {
         let tmp = tempfile::tempdir()?;
