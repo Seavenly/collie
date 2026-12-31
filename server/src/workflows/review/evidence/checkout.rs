@@ -99,7 +99,11 @@ impl Checkout {
 
     /// Replay compares the literal pair of revisions. A live review always
     /// compares the PR's merge base to the head, including when gh is down.
-    pub(super) async fn local_diff(&self, replay: bool) -> Result<(Vec<V>, Option<String>)> {
+    pub(super) async fn local_diff(
+        &self,
+        replay: bool,
+        limit: usize,
+    ) -> Result<(Vec<V>, Option<String>)> {
         let here = self.dir.path();
         let from = if replay {
             self.base.clone()
@@ -154,12 +158,15 @@ impl Checkout {
             if old != path {
                 args.push(old);
             }
-            let raw = git(here, &args, 200000).await?;
+            let raw = git(here, &args, (limit + 4096) as u64).await?;
             let data = std::str::from_utf8(&raw)
                 .ok()
                 .and_then(|s| s.find("\n@@ ").map(|i| &s[i + 1..]));
             size += data.map_or(0, str::len);
-            ensure!(size <= 160000, "Comparison exceeds the review size limit");
+            ensure!(
+                size <= limit,
+                "Comparison exceeds the review size limit ({size} bytes, limit {limit})"
+            );
             patch.push(json!({"path":path,"old_path":old,"status":status,"patch":data}));
         }
         ensure!(!patch.is_empty(), "Nothing changed between these revisions");

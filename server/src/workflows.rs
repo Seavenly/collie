@@ -1,5 +1,6 @@
 //! Host-owned workflow runs. Admission and cancellation are serialized
 //! by SQLite across the server and local CLI. A client never owns a worker.
+mod budget;
 mod catalog;
 mod engine;
 mod epic;
@@ -8,6 +9,7 @@ mod flock;
 mod routing;
 pub(crate) use routing::record_quota;
 mod evaluation;
+pub(crate) mod handoffs;
 mod library;
 mod models;
 mod proposals;
@@ -15,7 +17,6 @@ mod review;
 mod script;
 pub(crate) mod shutdown;
 mod trails;
-pub(crate) mod handoffs;
 mod worker;
 use crate::{Service, host, snapshot};
 use anyhow::{Context, Result, bail, ensure};
@@ -335,16 +336,32 @@ fn plan(config: &V, q: &V) -> Result<V> {
         "parallel":p["parallel"],"seconds":p["seconds"],"diverse":distinct,"delta":q["delta"]==true,"version":1});
     run["switched"] = switched;
     run["phases"] = p["phases"].clone();
-    let resolved = models::table(
-        &json!({"roles":run["routes"],"phases":run["phases"]}),
-        || {
-            // Tests supply a catalog. Hosts read the installed Codex CLI.
-            match &config["codex_models"] {
-                V::Null => models::codex_catalog(),
-                v => Ok(v.clone()),
+    let profile = json!({"roles":run["routes"],"phases":run["phases"]});
+    let mut catalog = config["codex_models"].clone();
+    let resolved = models::table(&profile, || {
+        if catalog.is_null() {
+            catalog = models::codex_catalog()?;
+        }
+        Ok(catalog.clone())
+    })?;
+    // Reuse the approval lookup. Fixed IDs must still work offline.
+    if matches!(name, "quick" | "full")
+        && let Some(list) = catalog["models"].as_array()
+    {
+        for route in models::routes(&profile) {
+            let route = models::concrete(&resolved, &route)?;
+            if route["provider"] == "codex"
+                && let Some(model) = route["model"].as_str()
+                && let Some(tokens) = list
+                    .iter()
+                    .find(|m| m["slug"] == model)
+                    .and_then(|m| m["context_window"].as_u64())
+                    .filter(|n| *n > 0)
+            {
+                run["context_windows"][model] = json!(tokens);
             }
-        },
-    )?;
+        }
+    }
     // Omit an empty table so profiles with fixed model IDs keep their receipts.
     if resolved.as_object().is_some_and(|t| !t.is_empty()) {
         run["models"] = resolved;
@@ -1324,7 +1341,7 @@ mod tests {
         let route = |provider, model| json!({"provider":provider,"model":model,"effort":"high"});
         let p = json!({"allowed":["claude","codex"],"calls":2,"parallel":1,"seconds":60,
             "roles":{"reviewer":route("claude","opus-latest"),"auditor":route("codex","astra-latest")}});
-        let listed = |slug: &str| json!({"slug":slug,"visibility":"list"});
+        let listed = |slug: &str| json!({"slug":slug,"visibility":"list","context_window":200000});
         let mut cfg = json!({"profiles":{"Default":p},"default":"Default",
             "codex_models":{"models":[listed("gpt-6.2-astra"),listed("gpt-6.3-astra")]}});
         let q = json!({"program":"quick","target":"acme/widget#1"});
@@ -1333,6 +1350,8 @@ mod tests {
             run["models"],
             json!({"claude/opus-latest/high":"opus","codex/astra-latest/high":"gpt-6.3-astra"})
         );
+        assert_eq!(run["context_windows"], json!({"gpt-6.3-astra":200000}));
+        assert_eq!(budget::evidence(&run), 300000);
         assert_eq!(run["routes"]["auditor"]["model"], "astra-latest");
         let step = routing::effective(&run, &json!(1), "auditor")?;
         assert_eq!(

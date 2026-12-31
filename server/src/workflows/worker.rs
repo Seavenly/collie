@@ -1,7 +1,7 @@
 use super::*;
 use crate::provider;
 use tokio::process::Command;
-const LIMIT: u64 = 48 * 1024;
+const EXCHANGE_LIMIT: u64 = 1024 * 1024;
 fn schema() -> V {
     let text = json!({"type":"string"});
     let item = json!({"type":"object","additionalProperties":false,"required":["id","path","line","tier","body","evidence"],"properties":{"id":text,"path":text,"line":{"type":"integer"},"tier":{"type":"string","enum":["critical","important","recommended","nit"]},"body":text,"evidence":text}});
@@ -171,6 +171,7 @@ pub(super) async fn call(
     evidence: &V,
     route: &V,
     usage: &mut V,
+    sizes: &mut V,
 ) -> Result<V> {
     let provider = route["provider"].as_str().unwrap();
     let model = route["model"].as_str().unwrap();
@@ -194,8 +195,8 @@ pub(super) async fn call(
         }
     }
     let format = run["input"]["review_plan"]["format"].as_u64();
-    let structured = matches!(run["program"].as_str(), Some("quick" | "full"))
-        && matches!(format, Some(3..=5));
+    let structured =
+        matches!(run["program"].as_str(), Some("quick" | "full")) && matches!(format, Some(3..=5));
     let mut shape = schema();
     if structured {
         review::structure::schema(&mut shape, job, format.unwrap());
@@ -269,12 +270,21 @@ pub(super) async fn call(
         instructions.push_str("\n\nThis is a fixed pr-v2 page. The host owns rendering and lint. Use only the supplied evidence and return the structured result. Checkout and file instructions above refer to available evidence only. Never claim to have run a command. Omit unsupported absence claims. Use quoted attributes, balanced tags and unique figure IDs.");
     }
     let prompt=json!({"instructions":instructions,"program":run["program"],"focus":run["focus"],"job":job,"evidence":evidence}).to_string();
-    ensure!(prompt.len() <= 384 * 1024, "Evidence budget exceeded");
-    let bytes = provider::exchange(cmd, Some(prompt.as_bytes()), 512 * 1024, 600, |c| {
+    let prompt_limit = budget::prompt(run, route);
+    let result_limit = budget::result(run, job);
+    *sizes = json!({"prompt":prompt.len(),"prompt_limit":prompt_limit,
+        "result_limit":result_limit,"exchange_limit":EXCHANGE_LIMIT});
+    ensure!(
+        prompt.len() <= prompt_limit,
+        "Prompt exceeds budget ({} bytes, limit {prompt_limit})",
+        prompt.len()
+    );
+    let bytes = provider::exchange(cmd, Some(prompt.as_bytes()), EXCHANGE_LIMIT, 600, |c| {
         c == Some(0)
     })
     .await?;
 
+    sizes["exchange"] = json!(bytes.len());
     let data = if demo {
         bytes
     } else if provider == "codex" {
@@ -286,10 +296,17 @@ pub(super) async fn call(
             }
         }
         let file = dir.join("result.json");
-        ensure!(file.symlink_metadata()?.is_file(), "Missing result");
+        let meta = file.symlink_metadata()?;
+        ensure!(meta.is_file(), "Missing result");
+        sizes["result"] = json!(meta.len());
+        ensure!(
+            meta.len() <= result_limit as u64,
+            "Result too large ({} bytes, limit {result_limit})",
+            meta.len()
+        );
         let mut buf = vec![];
         fs::File::open(file)?
-            .take(LIMIT + 1)
+            .take(result_limit as u64 + 1)
             .read_to_end(&mut buf)?;
         buf
     } else {
@@ -308,7 +325,12 @@ pub(super) async fn call(
             serde_json::to_vec(&resp["structured_output"])?
         }
     };
-    ensure!(data.len() <= LIMIT as usize, "Result too large");
+    sizes["result"] = json!(data.len());
+    ensure!(
+        data.len() <= result_limit,
+        "Result too large ({} bytes, limit {result_limit})",
+        data.len()
+    );
     let mut out = normalize(serde_json::from_slice(&data)?, job, &run["program"], &shape)?;
     if structured {
         review::structure::validate(&mut out, job, evidence)?;

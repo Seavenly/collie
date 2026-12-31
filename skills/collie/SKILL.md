@@ -237,6 +237,11 @@ unverified guarantees, open or missing overview checks, stale audits
 and draft blockers. Keep page observations local. A pending review
 always requires the user to confirm it in Collie.
 
+For review size failures, compare snapshot evidence bytes and the step's
+prompt and result bytes with their limits in workflow inspection. Check
+coverage gaps separately. A fresh review can collect missing evidence.
+Regeneration uses the saved snapshot.
+
 To refresh a finished Trails Review, direct the user to **Run actions →
 Regenerate report**. It uses retained evidence, keeps findings and audit
 intact and requires approval in Collie. Check **Report history** on the

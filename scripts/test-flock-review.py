@@ -80,8 +80,9 @@ def fake_github(home, pins, args):
             sys.exit(1)
         checks = [dict(name="unit", conclusion="failure", id=12, output=dict(annotations_count=1))]
         if (home / "verbose-ci").exists():
+            count = int((home / "verbose-ci").read_text())
             checks.extend(dict(name=f"log-{i}", conclusion="success",
-                               output=dict(annotations_count=0, summary="s" * 60000)) for i in range(3))
+                               output=dict(annotations_count=0, summary="s" * 60000)) for i in range(count))
         return dict(total_count=len(checks), check_runs=checks)
     if key == "repos/demo/engine/pulls/7":
         return dict(state="closed" if (home / "closed").exists() else "open", changed_files=2,
@@ -113,8 +114,9 @@ def fake_provider(tool, home, pins):
         if not (home / "offline").exists():
             assert evidence["ci_annotations"][0]["line"] == 1
         if (home / "verbose-ci").exists():
-            assert len(evidence["ci"]) == 4 and evidence["ci"][0]["conclusion"] == "failure"
-            assert not any(c["summary"] for c in evidence["ci"])
+            count = int((home / "verbose-ci").read_text())
+            assert len(evidence["ci"]) == 1 + count and evidence["ci"][0]["conclusion"] == "failure"
+            assert any(c["summary"] for c in evidence["ci"]) == (count == 3)
         if evidence["replay"]:
             assert evidence["prior"] is None
         else:
@@ -296,7 +298,12 @@ def fake_provider(tool, home, pins):
     assert set(result) == set(shape["required"])
     usage = dict(input_tokens=32, output_tokens=12)
     if tool == "codex":
-        Path("result.json").write_text(json.dumps(result))
+        # Exercise the file boundary without changing the validated claims.
+        payload = json.dumps(result)
+        if job.get("lens") == "correction":
+            size = 193 if (home / "oversize").exists() else 80
+            payload = payload.ljust(size * 1024)
+        Path("result.json").write_text(payload)
         print(json.dumps({"type": "turn.completed", "usage": usage}))
     else:
         print(json.dumps(dict(usage=usage, structured_output=result)))
@@ -465,8 +472,11 @@ def exercise(home, server, artifacts):
     process = start()
     try:
         for _ in range(200):
+            # The file exists before startup finishes creating the Trail tables.
             if (state / "workflows.sqlite3").exists():
-                break
+                with sqlite3.connect(state / "workflows.sqlite3") as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trail_runs'").fetchone():
+                        break
             time.sleep(.025)
         roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
                  for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
@@ -531,6 +541,12 @@ def exercise(home, server, artifacts):
         assert resumed["state"] == "complete" and len(resumed["steps"]) == 16
         assert sorted(resumed["steps"][13]["dependsOn"]) == ["step-12", "step-7"]
         assert sum(s["reused"] for s in resumed["steps"]) == 12
+        coverage = resumed["snapshot"]
+        assert 0 < coverage["evidence_bytes"] <= coverage["evidence_limit"]
+        correction = next(s for s in resumed["steps"] if s.get("lens") == "correction")
+        sizes = correction["bytes"]
+        assert sizes["result"] == 80 * 1024 < sizes["result_limit"]
+        assert sizes["prompt"] <= sizes["prompt_limit"] and correction["usage"]["output"] == 12
         assert calls.read_text().splitlines() == ["walkthrough", "overview", "correction", "recheck"]
         calls.unlink()
         print("PASS independent review branch, real join, phase overrides and selective reuse after restart")
@@ -680,7 +696,7 @@ def exercise(home, server, artifacts):
         assert api("inspect", id=source)["revision"] == after["revision"]
         (home / "gh-disabled").rename(home / "gh")
         print("PASS regenerate legacy review on saved evidence, preserve audit and reject stale approval")
-        (home / "bad-correction").touch()
+        (home / "oversize").touch()
         failed = api("start", **dict(api("preview", regenerate=source), key=str(uuid.uuid4())))
         for _ in range(300):
             failed = api("inspect", id=failed["id"])
@@ -688,6 +704,11 @@ def exercise(home, server, artifacts):
                 break
             time.sleep(.1)
         assert failed["state"] == "failed" and "Report step failed" in failed["error"], failed
+        rejected = next(s for s in failed["steps"] if s.get("lens") == "correction")
+        assert "Result too large" in rejected["error"]
+        assert rejected["bytes"]["result"] == 193 * 1024 > rejected["bytes"]["result_limit"]
+        (home / "oversize").unlink()
+        (home / "bad-correction").touch()
         assert api("inspect", id=source)["revision"] == after["revision"]
         assert api("trails_report", id=source)["html"] == current["html"]
         history = api("trails_inspect", id=source, groupReports=True, since=trace["cursor"])
@@ -745,7 +766,10 @@ def exercise(home, server, artifacts):
         reverted = op("edit", rewritten, finding="access", body=delta_payload["comments"][0]["body"].split("\n\n")[1])
         assert reverted["audit_status"] == "applied" and "payload" in op("preview_draft", reverted)
         (home / "delta").unlink()
-        (home / "verbose-ci").touch()
+        (home / "verbose-ci").write_text("3")
+        expanded = launch(preview("quick", urgency="hotfix"))
+        assert expanded["state"] == "complete" and expanded["snapshot"]["evidence_bytes"] > 180000
+        (home / "verbose-ci").write_text("5")
         verbose = launch(preview("quick", urgency="hotfix"))
         assert verbose["snapshot"]["gaps"] == ["CI summaries omitted for size"], verbose["snapshot"]
         (home / "verbose-ci").unlink()
