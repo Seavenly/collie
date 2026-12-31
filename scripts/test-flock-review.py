@@ -67,6 +67,10 @@ def fake_github(home, pins, args):
                 dict(filename="merged-from-main.rs", status="added", patch="@@ -0,0 +1 @@\n+unrelated")
             ])
         assert key.endswith(base + "..." + head)
+        if (home / "recover").exists():
+            return dict(status="diverged", merge_base_commit=dict(sha=(home / "ancestor").read_text()),
+                        files=[dict(filename="src/auth.rs",status="modified"),
+                               dict(filename="AGENTS.md",status="modified")])
         return dict(status="diverged", merge_base_commit=dict(sha=(home / "ancestor").read_text()), files=[
             dict(filename="src/auth.rs", status="modified",
                  patch="@@ -1,2 +1 @@\n-// Never allow anonymous access\n-pub fn allowed(valid: bool) -> bool { valid }\n+pub fn allowed(valid: bool) -> bool { !valid }"),
@@ -225,6 +229,8 @@ def fake_provider(tool, home, pins):
                 entry.pop("old_line")
                 entry.update(status="unverified", next_check="Check the upstream caller.")
             result["responses"] = [dict(id="absence.flag", reason="The only branch uses valid directly.")]
+            if (home / "recover").exists():
+                result["responses"].append(dict(id="item.sessions", reason="Already corrected"))
         elif job.get("lens") == "walkthrough":
             if "audited" in (job.get("data") or {}):
                 assert job["data"]["audited"]["audit_status"] == "applied"
@@ -415,6 +421,33 @@ def paired_controls(home, env, launch, preview, op, api):
             assert (block["verdict"]["posture"] == "do_not_merge") == bool(expected)
         print(f"PASS {name} {base[:8]}..{head[:8]} · {expected} critical · {run['snapshot']['digest'][:10]}")
     assert "error" in api("compare", id=cases["defect"], other=cases["repaired"])
+
+    # A generated snapshot can exceed the whole prompt. A binary without a
+    # reviewable patch must still make the next run incomplete.
+    meta = project / "db/meta"
+    meta.mkdir(parents=True)
+    schema = dict(id="a", dialect="pg", tables={"users": {"comment": "x" * 300000}})
+    (meta / "0001_snapshot.json").write_text(json.dumps(schema))
+    git("add", ".")
+    git("commit", "-qm", "Prior schema")
+    base = git("rev-parse", "HEAD")
+    schema.update(id="b", prevId="a")
+    schema["tables"]["users"]["enabled"] = True
+    (meta / "0002_snapshot.json").write_text(json.dumps(schema))
+    (project / "access.rs").write_text("fn allowed() -> bool { false }\n")
+    git("add", ".")
+    git("commit", "-qm", "New schema")
+    def replay_schema():
+        return launch(preview("quick", at_base=base, at_head=git("rev-parse","HEAD"), urgency="hotfix"))
+    linked = replay_schema()
+    assert linked["state"] == "complete" and linked["snapshot"]["census"]["structured_snapshots"] == ["db/meta/0002_snapshot.json"]
+    assert "Compared with its preceding schema snapshot" in op("report",linked)["markdown"]
+    (project / "asset.bin").write_bytes(b"\0binary")
+    git("add", ".")
+    git("commit", "-qm", "Unreviewable binary")
+    binary = replay_schema()
+    assert binary["state"] == "incomplete" and binary["snapshot"]["census"]["unreviewable"] == ["asset.bin"]
+    print("PASS linked schema comparison and genuine binary gap")
 
 
 def control_finding():
@@ -766,6 +799,12 @@ def exercise(home, server, artifacts):
         reverted = op("edit", rewritten, finding="access", body=delta_payload["comments"][0]["body"].split("\n\n")[1])
         assert reverted["audit_status"] == "applied" and "payload" in op("preview_draft", reverted)
         (home / "delta").unlink()
+        (home / "recover").touch()
+        recovered = launch(preview("full"))
+        assert recovered["state"] == "complete" and recovered["report"]["corrected"]
+        assert any("inapplicable correction" in n for n in op("report",recovered)["coverage_notes"])
+        (home / "recover").unlink()
+        print("PASS missing text patches recovered and extraneous correction replies isolated")
         (home / "verbose-ci").write_text("3")
         expanded = launch(preview("quick", urgency="hotfix"))
         assert expanded["state"] == "complete" and expanded["snapshot"]["evidence_bytes"] > 180000

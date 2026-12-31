@@ -1166,6 +1166,15 @@ On the cover screen, use the speech bubble or **Terminal actions → Open chat**
 The command palette also offers **Open chat**. Choose **Terminal** to return
 to the same Rex block. Switching views keeps your draft and the terminal size.
 
+A solid amber dot on **Terminal** means to check that session. Hover for
+the reason. It appears for a native question or approval that needs Terminal.
+Collie also checks for a delayed provider start or a submitted inbox message
+still queued after 15 seconds. A fresh Codex chat can wait for its first
+message without warning. Saved decisions, background questions and ordinary
+inactivity do not trigger the dot. The indicator uses lifecycle and delivery
+events and never reads terminal text. A delay alone cannot identify a specific
+prompt or tell you whether to trust a hook.
+
 Collie remembers the view and reading position per task on this device.
 Choose **Start new tasks in Chat** in the palette or Chat menu to change
 the default. Opening a completion notification takes you to the latest
@@ -3535,6 +3544,19 @@ a quarter of the window for provider overhead and output, up to a 768 KiB
 prompt. Claude Opus, Sonnet and Fable aliases use a 448 KiB host allowance.
 Other routes default to 384 KiB. These estimates cannot guarantee token fit.
 Larger snapshots can increase provider usage across multiple calls.
+
+For native reviews Collie tries to recover omitted text patches from
+the pinned Git objects. A newly added Drizzle snapshot can be reviewed
+against its linked predecessor using every changed JSON field. File
+coverage identifies these comparisons. They provide no inline anchors.
+Collie budgets the previous files needed for removal checks before
+supplementary current files. Missing required files and unreviewable
+patches still make the review incomplete.
+
+An extra, empty or duplicate defense of an overview claim cannot discard
+other corrections. The report notes ignored replies. Only a unique reason
+can defend an unchanged disputed claim, and the verifier still rechecks
+revisions and defenses.
 
 Removal candidates share the evidence budget. Collie records omitted
 context and candidate truncation as coverage gaps and rejects a patch

@@ -317,6 +317,9 @@ impl Ticket {
             "UPDATE agent_sessions SET launch_stamp=? WHERE id=?",
             params![stamp, id],
         )?;
+        if stamp.is_some() {
+            super::attention::started(&tx, &id)?;
+        }
         tx.commit()?;
         command.env("COLLIE_SERVER_TITLE", title);
         // The import holds no lock yet. The watch takes it on its first look.

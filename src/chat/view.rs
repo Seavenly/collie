@@ -9,6 +9,44 @@ use collie_protocol::chat::Kind;
 use rune::{El, col, row, text};
 use std::collections::HashMap;
 
+fn terminal_hint(s: &State) -> Option<&'static str> {
+    let c = s.chat.as_ref()?;
+    if !active(s) || s.hq_error.is_some() {
+        return None;
+    }
+    if c.launching {
+        return c.startup_delayed.then_some("Codex hasn’t confirmed startup. Check Terminal for a prompt.");
+    }
+    let a = agent(s)?;
+    if guarded(s) && let Some(q) = blocking(s) {
+        if q.kind == "approval" {
+            if c.bridge.prompt.as_ref().is_none_or(|p| p.question != q.id) {
+                return Some("Open Terminal to review the pending approval.");
+            }
+        } else {
+            return Some("Open Terminal to answer the agent’s question.");
+        }
+    }
+    match a.terminal_attention.as_deref() {
+        Some("startup") => Some("Startup is taking longer than usual. Check Terminal for a prompt."),
+        Some("inbox") => Some("An inbox message is still queued. Check Terminal for a prompt or draft."),
+        _ => None,
+    }
+}
+
+pub(super) fn mark_terminal(s: &State, button: El, inset: f32, key: &str) -> El {
+    let Some(hint) = terminal_hint(s) else { return button };
+    button.help(hint).label(format!("Terminal. {hint}")).child(
+        rune::el()
+            .key(key)
+            .pin(None, Some(3. + inset), Some(inset), None)
+            .size(7., 7.)
+            .radius(3.5)
+            .fill(color(theme::WORKING))
+            .a11y_hidden()
+    )
+}
+
 pub(crate) fn button(s: &State, folded: bool) -> El {
     let open = active(s);
     let label = if open { "Terminal" } else { "Chat" };
@@ -32,7 +70,11 @@ pub(crate) fn button(s: &State, folded: bool) -> El {
         };
         b = b.child(glyph);
     }
-    b
+    if open {
+        mark_terminal(s, b, if folded { 5. } else { 0. }, "terminal-attention")
+    } else {
+        b
+    }
 }
 
 fn chat_glyph() -> El {

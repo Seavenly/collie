@@ -43,6 +43,9 @@ Keep required provider prompts and approvals native.
 Collie Chat can answer a live provider permission request once when the
 user opts in. Leave approval to the user in Chat or Terminal. Never turn a
 permission request into a decision or send approval keys on the user's behalf.
+An amber dot on Terminal in Chat signals a native request or a delay in
+startup or inbox delivery. Check the reason before diagnosing a specific
+prompt. Leave hook trust decisions to the user in Terminal.
 Codex background questions can remain visible while the user sends other
 messages. Treat only a clear answer as a response to an open question.
 
@@ -240,7 +243,10 @@ always requires the user to confirm it in Collie.
 For review size failures, compare snapshot evidence bytes and the step's
 prompt and result bytes with their limits in workflow inspection. Check
 coverage gaps separately. A fresh review can collect missing evidence.
-Regeneration uses the saved snapshot.
+Regeneration uses the saved snapshot. A structured schema comparison
+covers JSON changes against the linked predecessor. It cannot supply line
+anchors. Ignored correction replies are diagnostic notes. Check individual
+claims for unresolved disputes or missing rechecks.
 
 To refresh a finished Trails Review, direct the user to **Run actions →
 Regenerate report**. It uses retained evidence, keeps findings and audit

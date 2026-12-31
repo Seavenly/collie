@@ -63,6 +63,9 @@ pub(crate) fn receipt(s: &mut State, target: &Target, text: &str, ok: bool) {
     {
         if ok {
             c.outbox[i].delivered = true;
+            if c.launching {
+                c.first_delivery.get_or_insert_with(Instant::now);
+            }
         } else {
             c.outbox.remove(i);
         }
