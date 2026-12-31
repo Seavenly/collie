@@ -43,6 +43,9 @@ Keep required provider prompts and approvals native.
 Collie Chat can answer a live provider permission request once when the
 user opts in. Leave approval to the user in Chat or Terminal. Never turn a
 permission request into a decision or send approval keys on the user's behalf.
+An amber dot on Terminal in Chat signals a native request or a delay in
+startup or inbox delivery. Check the reason before diagnosing a specific
+prompt. Leave hook trust decisions to the user in Terminal.
 Codex background questions can remain visible while the user sends other
 messages. Treat only a clear answer as a response to an open question.
 

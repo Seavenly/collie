@@ -223,6 +223,20 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     screenshot(&mut rt, &dir.join("chat-phone.png"))?;
+    ensure!(rt.find("terminal-attention").is_none());
+    for reason in ["startup", "inbox"] {
+        rt.update(move |s, _| {
+            let a = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
+            a.terminal_attention = Some(reason.into());
+        });
+        for _ in 0..4 { step(&mut rt); }
+        ensure!(rt.find("terminal-attention").is_some(), "No dot for {reason}");
+    }
+    rt.update(|s, _| {
+        s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().terminal_attention = None;
+    });
+    for _ in 0..4 { step(&mut rt); }
+    ensure!(rt.find("terminal-attention").is_none(), "Stale Terminal dot");
     tap(&mut rt, "compact-terminal-input")?;
     rt.update(|s, _| s.compact_drafts.get_mut(&target).unwrap().clear());
     rt.ime(rune::Ime::Commit("/collie-ret".into()));
@@ -1308,6 +1322,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         rt.set_viewport((width, 760.), 1.);
         rt.pointer_move(0., 0.);
         for _ in 0..6 { step(&mut rt); }
+        ensure!(rt.find("terminal-attention").is_none(), "Private decision flagged Terminal");
         let tree = rt.elements();
         let rect = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key))
             .map(|e| e.rect).context("Decision bar");
@@ -1389,6 +1404,8 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     background.asynchronous = true;
     rt.update(move |s, _| s.attention.questions.push(background));
     ensure!(!guarded(&rt.state));
+    for _ in 0..4 { step(&mut rt); }
+    ensure!(rt.find("terminal-attention").is_none());
     rt.update(move |s, _| s.attention.questions.push(question));
     ensure!(guarded(&rt.state) && blocking(&rt.state).unwrap().id == "sync-question");
     let approval = serde_json::from_value(serde_json::json!({
@@ -1398,7 +1415,12 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.update(move |s, _| s.attention.questions.push(approval));
     step(&mut rt);
     ensure!(guarded(&rt.state));
-    rt.set_viewport((390., 760.), 1.);
+    for width in [1380., 390.] {
+        rt.set_viewport((width, 760.), 1.);
+        for _ in 0..8 { step(&mut rt); }
+        ensure!(rt.find("terminal-attention").is_some(), "Missing Terminal dot at {width}");
+        screenshot(&mut rt, &dir.join(format!("terminal-attention-{width}.png")))?;
+    }
     rt.update(|s, _| {
         s.chat.as_mut().unwrap().bridge.prompt = Some(hq::chat::Permission {
             question: "test-permission".into(),
@@ -1409,6 +1431,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     for _ in 0..5 {
         step(&mut rt);
     }
+    ensure!(rt.find("terminal-attention").is_none(), "Chat can already answer this approval");
     tap(&mut rt, "chat-request")?;
     ensure!(rt.find("chat-permission-allow").is_some());
     screenshot(&mut rt, &dir.join("chat-permission.png"))?;

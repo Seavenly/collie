@@ -13,6 +13,7 @@ impl Hook<'_> {
         let Some(agent) = &self.agent else {
             return Ok(());
         };
+        crate::launch::resume::attention::confirmed(self.db, agent)?;
         self.follow_title(agent)?;
         let now = jiff::Timestamp::now().as_second();
         let revision:Option<i64>=self.db.query_row("INSERT INTO agent_activity(agent,phase,turn,revision,changed_at)

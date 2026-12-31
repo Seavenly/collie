@@ -115,7 +115,8 @@ pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
                 }));
             }
             if !c.archive {
-                items = items.child(line("chat-show-terminal", "Show terminal", h, toggle));
+                let button = line("chat-show-terminal", "Show terminal", h, toggle);
+                items = items.child(view::mark_terminal(s, button, 8., "menu-terminal-attention"));
             }
             for (key, title, p) in [
                 ("changes", "Changes", Panel::Changes),

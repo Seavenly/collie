@@ -90,6 +90,9 @@ pub(crate) struct Chat {
     saved_at: Option<Instant>,
     owner: String,
     launching: bool,
+    // A fresh Codex session can legitimately wait indefinitely for its first input.
+    first_delivery: Option<Instant>,
+    startup_delayed: bool,
     target: Option<Target>,
     history: bool,
     queue_older: bool,
@@ -582,6 +585,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if routed {
         tx.wake_after(Duration::ZERO);
         return true;
+    }
+    if chat.launching {
+        if let Some(sent) = chat.first_delivery.filter(|_| !chat.startup_delayed) {
+            let grace = Duration::from_secs(15);
+            if sent.elapsed() >= grace {
+                s.chat.as_mut().unwrap().startup_delayed = true;
+                return true;
+            }
+            tx.wake_after(grace.saturating_sub(sent.elapsed()));
+        }
+        return false;
     }
     let Some(a) = reader(s) else { return false };
     #[cfg(all(target_os = "android", collie_webview))]

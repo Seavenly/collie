@@ -83,6 +83,7 @@ impl Ticket {
                 "UPDATE agent_sessions SET launch_stamp=? WHERE id=?",
                 [&stamp, &current.id],
             )?;
+            super::attention::started(&tx, &current.id)?;
         }
         tx.commit()?;
         command.env("COLLIE_SERVER_TITLE", &current.title);

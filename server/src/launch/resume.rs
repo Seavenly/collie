@@ -1,6 +1,7 @@
 //! Reserve a conversation before checking external evidence. The provider
 //! terminal repeats the checks and consumes the exact claim under the same
 //! write lock used by SessionStart and cleanup.
+pub(crate) mod attention;
 pub(crate) mod conversation;
 pub(crate) mod deferred;
 pub(crate) mod inbox;

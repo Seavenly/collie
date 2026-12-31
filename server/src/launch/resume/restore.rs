@@ -192,6 +192,9 @@ fn commit(
         "UPDATE agent_sessions SET launch_stamp=coalesce(?1,launch_stamp),background_viewer=?2 WHERE id=?3",
         params![stamp, stamp.is_none(), row.id],
     )?;
+    if stamp.is_some() {
+        super::attention::started(&tx, &row.id)?;
+    }
     tx.commit()?;
     Ok(row.title)
 }

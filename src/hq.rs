@@ -259,6 +259,7 @@ pub struct Agent {
     pub trail_result: Option<TrailResult>,
     #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
+    pub terminal_attention: Option<String>,
     pub starting: bool,
     #[serde(default)]
     pub phase: AgentPhase,
