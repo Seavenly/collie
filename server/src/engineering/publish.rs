@@ -40,6 +40,45 @@ fn key(raw: &str, separator: &str) -> String {
         .join(separator)
 }
 
+fn timestamp(seconds: u64) -> String {
+    if seconds < 3600 {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    } else {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    }
+}
+
+fn editorial_fields(raw: &Value, data: &mut Value) -> Option<()> {
+    let lesson = key(raw["lesson"].as_str()?, "-");
+    if lesson.is_empty()
+        || lesson.chars().count() > 120
+        || !matches!(raw["kind"].as_str(), Some("news" | "discovery"))
+    {
+        return None;
+    }
+    data["lesson"] = lesson.into();
+    let start = raw["start_seconds"].as_u64()?;
+    let end = raw["end_seconds"].as_u64()?;
+    if data["medium"] == "Read" {
+        return (start == 0 && end == 0).then_some(());
+    }
+    if end <= start || end - start > 300 || end > 86400 {
+        return None;
+    }
+    let range = format!("{}-{} · ", timestamp(start), timestamp(end));
+    let summary = data["summary"].as_str()?;
+    if range.chars().count() + summary.chars().count() > 450 {
+        return None;
+    }
+    data["summary"] = format!("{range}{summary}").into();
+    Some(())
+}
+
 fn verify(
     raw: &Value,
     modern: bool,
@@ -69,6 +108,9 @@ fn verify(
         || !TOPICS.contains(&data["topic"].as_str()?)
     {
         return None;
+    }
+    if modern || raw.get("lesson").is_some() {
+        editorial_fields(raw, &mut data)?;
     }
     let event = key(data["event"].as_str()?, "-");
     let url = links::storage(url, &event);
@@ -166,6 +208,7 @@ pub(super) fn save(db: &Connection, edition: Edition, now: i64) -> Result<bool> 
         result,
         links,
         since,
+        discovery,
     } = edition;
     let (Some(theme), Some(intro), Some(stories)) = (
         clean(&result["theme"], 100),
@@ -189,6 +232,15 @@ pub(super) fn save(db: &Connection, edition: Edition, now: i64) -> Result<bool> 
         }
     }
     let today = Zoned::now().date();
+    let mut lessons = db
+        .prepare(
+            "SELECT json_extract(data,'$.lesson') FROM engineering_stories
+         WHERE edition IN (SELECT id FROM engineering_editions ORDER BY id DESC LIMIT 2)
+         AND json_extract(data,'$.lesson') IS NOT NULL",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    let mut used_older = false;
     let mut items = Vec::new();
     let mut verified = false;
     let mut events = HashSet::new();
@@ -199,7 +251,17 @@ pub(super) fn save(db: &Connection, edition: Edition, now: i64) -> Result<bool> 
         };
         verified = true;
         let coverage = links::coverage(&story.url);
-        if date < since
+        let older = date < since;
+        let lesson = story.data["lesson"].as_str();
+        if date < discovery
+            || (older
+                && (used_older
+                    || raw["kind"] != "discovery"
+                    || lesson.is_none()
+                    || story.data["topic"] == "AI news"
+                    || story.event.starts_with("rex-")
+                    || story.event.starts_with("rune-")))
+            || lesson.is_some_and(|slug| lessons.contains(slug))
             || story.headline.is_empty()
             || story.event.is_empty()
             || media.contains(&coverage)
@@ -217,6 +279,10 @@ pub(super) fn save(db: &Connection, edition: Edition, now: i64) -> Result<bool> 
             |r| r.get(0),
         )?;
         if !exists {
+            used_older |= older;
+            if let Some(slug) = lesson {
+                lessons.insert(slug.to_owned());
+            }
             items.push(story);
         }
         if items.len() == 6 {

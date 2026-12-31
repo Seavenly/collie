@@ -2821,8 +2821,11 @@ when you return.
 
 Each edition offers up to six stories and a short theme. It covers AI model
 releases and general AI news, coding tools, product design, engineering practice
-and career development. **Read**, **Watch** and **Listen** open the original
-source. Media stays on the source site. Tap **Save** on a story to keep it
+and career development. Each summary leads with a finding or technique.
+For **Watch** and **Listen**, the summary starts with a suggested excerpt
+of up to five minutes. The duration is the full runtime when known. Use the
+range to seek on the source site. **Read**, **Watch** and **Listen** open
+the original link. Tap **Save** on a story to keep it
 in **Saved**. Open **Details** to see the source domain, copy the original
 link, adjust a topic’s priority with **More like this** or **Less like this**,
 or choose **Discuss** to prepare a conversation about the story.
@@ -2845,7 +2848,9 @@ The provider runs in an empty temporary directory with read-only access,
 shell tools disabled, user configuration ignored and a 15-minute time limit.
 The prompt includes public interests, topic scores and up to 180 recent
 story titles, topics and event identifiers, plus ideas from the last 30 stories.
-It does not include the checkout path, terminal output,
+It also includes summaries and available lesson identifiers from the two
+most recent editions so the editor can skip familiar takeaways even across
+different topics. It does not include the checkout path, terminal output,
 private notes or repository files. Keep optional interests and sources public.
 
 To customize the defaults, create
@@ -2872,10 +2877,21 @@ maps ideas to existing controls. Include a change only when it offers a concrete
 compatibility concern. Rolling changelog links can recur for distinct release
 or revision identifiers. See [Rex opportunities](docs/rex-opportunities.md).
 
+Alongside the release checks, each edition rotates through two focused
+searches from four areas: agent decisions, production incidents and recovery,
+interaction design, and career development. Sources include METR, Grab
+Engineering, KDE Blogs and QCon transcripts. The editor also looks for
+short passages in interviews and talks. No category has a minimum count.
+
 The first search covers the past week. Later requests look back to the
-last edition, up to 30 days. HQ stores editions, saves and feedback in
+last edition, up to 30 days. Research and field reports always get at least
+seven calendar dates including today. At most one previously unseen discovery
+can come from before the news cutoff. The original publication date stays
+visible. HQ stores editions, saves and feedback in
 its SQLite database and rejects repeated source URLs, headlines and event
-identifiers. It checks publication dates against the search window and
+identifiers. It also rejects matching lesson identifiers within an edition
+and across the previous two editions. Paraphrases may slip through when the
+editor assigns different identifiers. It checks publication dates and
 recognizes alternate links for YouTube videos, Spotify and Apple Podcasts
 episodes, and abstract, PDF and HTML views of the same arXiv paper revision.
 This also covers previously saved stories. Different coverage of the same news can still slip through

@@ -11,6 +11,13 @@ use std::{
 };
 use tokio::{process::Command, task::spawn_blocking};
 
+const SEARCHES: [&str; 4] = [
+    "Agent decisions and human judgment: arXiv cs.SE, METR, Drew Breunig. Seek trace evidence of what agents assumed or did after interruption.",
+    "Production and recovery: Grab Engineering, Surfing Complexity, ZOZO Tech Blog, Firefox Performance. Find an incident, failed migration or measured mobile tradeoff.",
+    "Design and discovery: KDE Blogs, Ink & Switch, Smashing Magazine, UK Government Digital Service. Look for a surprising interaction or a real user trial.",
+    "Career and leadership: InfoQ QCon transcripts, The Engineering Manager, Cate Huston, LeadDev. Find a hard decision and an exercise the reader can try.",
+];
+
 const SETTINGS: &str = "Check engineering.json settings.";
 const SEARCH: &str = "No verifiable search results. Check web search on Collie Server.";
 const FAILED: &str =
@@ -33,6 +40,7 @@ pub(super) struct Edition {
     pub result: Value,
     pub links: HashSet<String>,
     pub since: Date,
+    pub discovery: Date,
 }
 
 fn settings() -> Result<Value> {
@@ -80,6 +88,11 @@ fn output() -> Value {
     }
     fields["topic"] = json!({"type":"string","enum":TOPICS});
     fields["medium"] = json!({"type":"string","enum":MEDIA});
+    fields["kind"] = json!({"type":"string","enum":["news","discovery"]});
+    fields["lesson"] = string.clone();
+    for offset in ["start_seconds", "end_seconds"] {
+        fields[offset] = json!({"type":"integer"});
+    }
     let suggestion = schema(
         json!({"area":{"type":"string","enum":["Collie","Workflow"]},"action":string,"benefit":string,"check":string,"events":{"type":"array","items":string}}),
     );
@@ -91,6 +104,7 @@ fn output() -> Value {
 struct Input {
     prompt: String,
     since: Date,
+    discovery: Date,
     model: String,
 }
 
@@ -113,16 +127,32 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
         preferences[topic] = 0.into();
     }
     let mut query =
-        db.prepare("SELECT event,data FROM engineering_stories ORDER BY id DESC LIMIT 180")?;
-    for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-        let (event, data) = row?;
+        db.prepare("SELECT event,data,edition IN (SELECT id FROM engineering_editions ORDER BY id DESC LIMIT 2)
+        FROM engineering_stories ORDER BY id DESC LIMIT 180")?;
+    for row in query.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
+    })? {
+        let (event, data, recent) = row?;
         let story: Value = serde_json::from_str(&data)?;
         let idea = if history.len() < 30 {
             story["idea"].as_str().unwrap_or_default()
         } else {
             ""
         };
-        history.push(json!([event, story["title"], story["topic"], idea]));
+        let mut entry = vec![
+            json!(event),
+            story["title"].clone(),
+            story["topic"].clone(),
+            json!(idea),
+        ];
+        if recent {
+            entry.extend([story["lesson"].clone(), story["summary"].clone()]);
+        }
+        history.push(Value::Array(entry));
     }
     let mut votes=db.prepare("SELECT json_extract(data,'$.topic'),sum(rating) FROM engineering_stories WHERE rating!=0 GROUP BY 1")?;
     for row in votes.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
@@ -131,10 +161,11 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
             preferences[topic] = value.into();
         }
     }
-    let previous: Option<i64> =
-        db.query_row("SELECT max(created) FROM engineering_editions", [], |r| {
-            r.get(0)
-        })?;
+    let (previous, rotation): (Option<i64>, usize) = db.query_row(
+        "SELECT max(created),coalesce(max(id),0) FROM engineering_editions",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let today = Zoned::now().date();
     let since = match previous {
         Some(created) => Timestamp::from_second(created)?
@@ -143,6 +174,12 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
             .max(today.checked_sub(jiff::Span::new().days(30))?),
         None => today.checked_sub(jiff::Span::new().days(7))?,
     };
+    let discovery = since.min(today.checked_sub(jiff::Span::new().days(6))?);
+    let focus = format!(
+        "{}\n{}",
+        SEARCHES[rotation % SEARCHES.len()],
+        SEARCHES[(rotation + 1) % SEARCHES.len()]
+    );
     let history = Value::Array(history);
     let story_limits = LIMITS
         .into_iter()
@@ -153,6 +190,8 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
         include_str!("prompt.txt"),
         today = today,
         since = since,
+        discovery = discovery,
+        focus = focus,
         version = version,
         pin = pin,
         sources = sources,
@@ -164,6 +203,7 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
     Ok(Input {
         prompt,
         since,
+        discovery,
         model,
     })
 }
@@ -198,6 +238,7 @@ pub(super) async fn generate(root: Arc<PathBuf>) -> Result<Edition> {
     let Input {
         prompt,
         since,
+        discovery,
         model,
     } = spawn_blocking(move || prepare(&root, &version)).await??;
     let folder = tempfile::tempdir()?;
@@ -250,6 +291,7 @@ pub(super) async fn generate(root: Arc<PathBuf>) -> Result<Edition> {
             result,
             links,
             since,
+            discovery,
         })
     })
     .await?

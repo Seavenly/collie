@@ -38,9 +38,12 @@ def edition(*items):
 def featured():
     result, links = edition(article(), dict(article(2), topic="Career", title="What good delegation looks like",
         author="Engineering Conversations", medium="Listen", duration="28 min",
-        summary="A staff engineer explains when to delegate a decision and how to set checkpoints without interrupting the work."))
+        summary="Agree on when to escalate before delegating a decision. A fixed checkpoint lets the team work uninterrupted."))
     for story in result["stories"]:
         del story["idea"]
+        story.update(lesson="review-in-stages" if story["medium"] == "Read" else "agree-on-checkpoints",
+                     kind="discovery", start_seconds=0, end_seconds=0)
+    result["stories"][1].update(start_seconds=754, end_seconds=904)
     result.update(pick_event="model-1", pick_reason="See which review failures a cheaper model catches.",
                   recommendations=[dict(area="Workflow", action="Compare two review strategies on ten patches.",
                     benefit="Check whether a quick first pass saves time without missing defects.",
@@ -101,6 +104,48 @@ def verify_dependencies(root):
     print("PASS new Rex and Rune releases on rolling changelogs without repeated editions")
 
 
+def editorial_cases():
+    def story(n, days=0, **fields):
+        item = dict(article(n), published=str(date.today() - timedelta(days=days)),
+                    kind="discovery", lesson=f"technique-{n}", start_seconds=0, end_seconds=0)
+        item.update(fields)
+        return item
+
+    # Only accepted discoveries spend the one older slot. Changed headlines and
+    # products do not reset the two-edition lesson window.
+    yield [story(70, days=7), story(71, days=1, kind="news"), story(72, days=1, topic="AI news"),
+           story(73, days=6), story(74, days=2), story(75, lesson="TECHNIQUE 73")], [73]
+    yield [story(76, lesson="technique-73", days=2), story(77, days=2),
+           story(78, medium="Watch", start_seconds=60, end_seconds=59),
+           story(79, medium="Listen", start_seconds=1, end_seconds=302),
+           story(80, medium="Watch", start_seconds=3599, end_seconds=3700, duration="70 min")], [77, 80]
+    yield [story(81, lesson="technique-73"), story(82, kind="news")], [82]
+    yield [story(83, lesson="technique-73"), story(84, lesson="technique-77")], [83]
+    yield [story(85, days=2, event="rex-mac-1.0.2"), story(86, days=2, event="rune-pr-123"),
+           story(87, medium="Listen", start_seconds=-1, end_seconds=30),
+           story(88, lesson="---"), story(89, medium="Listen", end_seconds=300)], [89]
+
+
+def verify_editorial(root):
+    with host["open_db"](root) as db:
+        for items, expected in editorial_cases():
+            now = int(time.time())
+            assert not eng.publish(db, *edition(*items), now, since=date.today())
+            stories = eng.page(db, {}, now)["stories"]
+            assert [s["event"] for s in stories] == [f"model-{n}" for n in expected], stories
+            assert all("lesson" not in s for s in stories)
+            if 80 in expected:
+                assert stories[-1]["summary"].startswith("59:59-1:01:40 · ")
+                assert stories[-1]["duration"] == "70 min"
+        # A long gap must retain the full news window, including its lower boundary.
+        older = str(date.today() - timedelta(days=14))
+        previous = date.today() - timedelta(days=21)
+        assert not eng.publish(db, *edition(dict(article(90), published=older),
+                                           dict(article(91), published=str(previous))), now, since=previous)
+        assert len(eng.page(db, {}, now)["stories"]) == 2
+    print("PASS discovery window, lesson rotation and bounded excerpts")
+
+
 def verify_provider(root):
     """Exercise the CLI contract with captured-style events and a fake model."""
     def execute(command, *, input, cwd, **options):
@@ -112,11 +157,23 @@ def verify_provider(root):
             assert required in input, required
         assert "Host Rex Server 1.0.1" in input and "b" * 40 in input
         assert str(root) not in input
+        # The standalone HQ module ships without the Rust source tree.
+        # Catch drift in the two providers' editorial instructions here.
+        template = Path(__file__).resolve().parents[1] / "server/src/engineering/prompt.txt"
+        assert input == template.read_text().strip().format(
+            today=date.today(), since=date.today(), discovery=date.today() - timedelta(days=6),
+            version="1.0.1", pin="b"*40, sources="example.org", interests="compiler tools",
+            preferences={}, history=json.dumps(["previous-event"]), focus="\n".join(eng.SEARCHES[:2]),
+            story_limits={k: v for k, v in eng.LIMITS.items() if k != "idea"})
+        assert eng.SEARCHES[0] in input and eng.SEARCHES[1] in input
+        assert eng.SEARCHES[2] not in input and "The Peterman Post" in input
+        assert str(date.today() - timedelta(days=6)) in input and "Lead the summary" in input
         assert "model" in input and "AI news" in input and "previous-event" in input
         assert "compiler tools" in input and "example.org" in input
         assert command[command.index("--model") + 1] == "fixture"
         schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
         assert schema["properties"]["stories"]["items"]["additionalProperties"] is False
+        assert {"lesson", "kind", "start_seconds", "end_seconds"} <= set(schema["properties"]["stories"]["items"]["required"])
         assert "idea" not in schema["properties"]["stories"]["items"]["required"]
         assert {"recommendations", "pick_event", "pick_reason"} <= set(schema["required"])
         answer = Path(command[command.index("--output-last-message") + 1])
@@ -166,7 +223,7 @@ def verify(root):
     calls = []
     release = threading.Event()
 
-    def generate(history, votes, since):
+    def generate(history, votes, since, rotation):
         calls.append((history, votes))
         release.wait(3)
         return edition(article(), dict(article(2), event="MODEL 1"), dict(article(4), title=article()["title"]),
@@ -380,6 +437,7 @@ def renderer(root, binary, directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         verify_provider(Path(tmp))
+        verify_editorial(Path(tmp) / "editorial")
         verify_recommendations(Path(tmp))
         verify_dependencies(Path(tmp) / "dependencies")
         verify_upgrade(Path(tmp) / "upgrade")

@@ -52,6 +52,7 @@ assert args[args.index("--disable")+1] == "shell_tool"
 assert {"--search","--ephemeral","--ignore-user-config","--ignore-rules"} <= set(args)
 schema = json.loads(Path(args[args.index("--output-schema")+1]).read_text())
 assert schema["properties"]["stories"]["items"]["additionalProperties"] is False
+assert {"lesson", "kind", "start_seconds", "end_seconds"} <= set(schema["properties"]["stories"]["items"]["required"])
 assert "idea" not in schema["properties"]["stories"]["items"]["required"]
 assert {"recommendations","pick_event","pick_reason"} <= set(schema["required"])
 with (home/"calls").open("a") as f:
@@ -164,6 +165,11 @@ try:
     assert not page["message"] and page["collie_checkout"] == str(root), page
     assert [s["event"] for s in page["stories"]] == ["model-1","model-2"]
     first, second = page["stories"]
+    first_prompt = (root / "prompt").read_text()
+    assert eng.SEARCHES[0] in first_prompt and eng.SEARCHES[1] in first_prompt
+    assert str(date.today() - timedelta(days=6)) in first_prompt
+    assert "Lead the summary" in first_prompt and "The Peterman Post" in first_prompt
+    assert second["summary"].startswith("12:34-15:04 · ") and second["duration"] == "28 min"
     assert first["related_url"] == second["url"] and first["pick"] == result["pick_reason"]
     request("idea_saved", value=1, story=second["id"], status=409)
     assert request("idea_saved", value=1, story=first["id"], view="ideas")["stories"][0]["idea_saved"]
@@ -171,6 +177,8 @@ try:
     assert request("generate", run="")["run"] == run and (root / "calls").read_text().count("research")==1
     assert "No new" in generate()["message"]
     prompt = (root / "prompt").read_text()
+    assert eng.SEARCHES[0] not in prompt and eng.SEARCHES[2] in prompt
+    assert "agree-on-checkpoints" in prompt and second["summary"] in prompt
     assert "model-1" in prompt and '"AI models":7' in prompt
     paper = dict(article(10), url="https://arxiv.org/abs/2611.12345v1")
     pdf = dict(article(11), url="https://arxiv.org/pdf/2611.12345v1.pdf")
@@ -188,6 +196,13 @@ try:
     propose(edition(*items)[0])
     large = generate()
     assert len(large["stories"]) == 6 and large == request(encoding="gzip") == request(encoding="gzip;q=0")
+    for candidates, expected in fixture["editorial_cases"]():
+        propose(edition(*candidates)[0])
+        stories = generate()["stories"]
+        assert [s["event"] for s in stories] == [f"model-{n}" for n in expected], stories
+        assert all("lesson" not in s for s in stories)
+        if 80 in expected:
+            assert stories[-1]["summary"].startswith("59:59-1:01:40 · ")
     print("PASS native Engineering Brief generation, evidence, edition history, preferences and compression")
 finally:
     child.terminate()

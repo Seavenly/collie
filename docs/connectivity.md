@@ -985,6 +985,12 @@ edition history, topic preferences, configured public interests and sources,
 and validated Rex and Rune version identifiers. The checkout path stays on
 the host. Each proposed URL must match a completed search result before
 the server groups alternate links to the same paper, video or podcast.
+The provider supplies a lesson identifier, news or discovery classification,
+and integer excerpt offsets. The server checks the date window and excerpt
+bounds before resolving recommendations. It prefixes media summaries with
+the excerpt range, keeping the original URL and full duration. The lesson
+identifier stays in the stored story JSON for two-edition comparisons.
+Existing rows without it contribute their summaries to the comparison.
 Publication and its notification commit together. A failed search leaves
 the previous edition available.
 

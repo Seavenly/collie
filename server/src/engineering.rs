@@ -158,7 +158,10 @@ fn page(db: &Connection, data: &Value, now: i64) -> Result<Value> {
     for row in &mut stories {
         let mut story: Value =
             serde_json::from_str(row["data"].as_str().context("Invalid story.")?)?;
-        ensure!(story.is_object(), "Invalid story.");
+        story
+            .as_object_mut()
+            .context("Invalid story.")?
+            .remove("lesson");
         for key in ["id", "rating"] {
             story[key] = row[key].clone();
         }
