@@ -264,6 +264,8 @@ the macOS login keychain, or `~/.claude/.credentials.json` on Linux. The
 first read on a Mac can ask to let `security` use the keychain item.
 If the access token expires or the API rejects it, Collie Server runs
 `claude auth status --json` on that host so Claude Code can renew it.
+If Claude Code reports a login but the token remains expired, the server
+starts Claude Code once in safe mode with no prompt or saved session.
 Only Claude Code updates the login. Usage keeps the last reading during
 temporary failures and asks you to sign in if Claude Code confirms
 you're signed out.

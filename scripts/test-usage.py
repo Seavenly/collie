@@ -170,17 +170,21 @@ for line in sys.stdin:
 import json, os, sys
 from pathlib import Path
 root = Path(__file__).parent
-assert sys.argv[1:] == ["auth", "status", "--json"]
+status = sys.argv[1:] == ["auth", "status", "--json"]
+if not status:
+    assert sys.argv[1:] == ["--safe-mode", "-p", "--no-session-persistence",
+                            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    assert os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
 assert not sys.stdin.read()
 with (root / "checks").open("a") as out:
-    print("status", file=out)
+    print("status" if status else "startup", file=out)
 mode = (root / "mode").read_text()
 login = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
-if mode == "renew":
+if mode == "renew" or (mode == "initialized" and not status):
     login.write_text((root / "renewed").read_text())
 elif mode == "logout":
     login.unlink()
-elif mode == "timeout":
+elif mode == "timeout" or (mode == "slow-startup" and not status):
     import time
     time.sleep(30)
 elif mode == "error":
@@ -334,17 +338,28 @@ sys.exit(1 if mode == "logout" else 0)
             login.write_text(rejected)
             assert refresh("offline")["message"] == "Could not refresh Claude usage from this host."
             assert calls.count("/api/oauth/usage") == 6, "A rejected token was reused"
+            assert checks.read_text().splitlines() == ["status"] * 3
             login.write_text(expired_login)
-            for mode in ("offline", "error", "timeout"):
+            for mode in ("offline", "error", "timeout", "slow-startup"):
+                checks.write_text("")
                 stale = refresh(mode)
+                expected = ["status", "startup"] if mode in ("offline", "slow-startup") else ["status"]
+                assert checks.read_text().splitlines() == expected
                 assert stale["accounts"][1]["windows"][0]["used"] == 63
                 assert stale["message"] == "Could not refresh Claude usage from this host.", stale
+            # A fully initialized profile can report loggedIn without renewing.
+            checks.write_text("")
+            recovered = refresh("initialized")
+            assert recovered["message"] is None and login.read_text() == fresh, recovered["message"]
+            assert checks.read_text().splitlines() == ["status", "startup"]
+            checks.write_text("")
+            login.write_text(expired_login)
             signed_out = refresh("logout")
             assert [a["provider"] for a in signed_out["accounts"]] == ["codex"]
             assert "Sign in" in signed_out["message"]
             assert refresh("logout")["message"] == signed_out["message"]
-            assert len(checks.read_text().splitlines()) == 7
-            assert calls.count("/api/oauth/usage") == 6
+            assert checks.read_text().splitlines() == ["status"]
+            assert calls.count("/api/oauth/usage") == 7
             login.write_text(fresh)
             print("PASS Claude Code renews expired or rejected tokens, keeps stale readings offline and confirms sign-out")
             (root / "used").write_text("41")

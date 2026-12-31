@@ -186,10 +186,22 @@ pub(super) enum Reading {
     Limited,
 }
 
-/// Status can renew a saved login without starting a model turn. Success
-/// alone does not establish that renewal worked (for example, offline).
-async fn logged_in() -> Result<bool> {
+fn claude_command(path: &std::path::Path) -> Result<tokio::process::Command> {
     use std::process::Stdio;
+
+    let mut command = tokio::process::Command::new(path);
+    command
+        .current_dir(host::home()?)
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    Ok(command)
+}
+
+async fn logged_in(path: &std::path::Path) -> Result<bool> {
     use tokio::io::AsyncReadExt;
 
     #[derive(serde::Deserialize)]
@@ -198,37 +210,61 @@ async fn logged_in() -> Result<bool> {
         logged_in: bool,
     }
 
-    let mut child = tokio::process::Command::new(
-        host::executable("claude").context("Claude Code unavailable")?,
-    )
-    .args(["auth", "status", "--json"])
-    .current_dir(host::home()?)
-    .env("DISABLE_AUTOUPDATER", "1")
-    .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .kill_on_drop(true)
-    .spawn()?;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let mut bytes = Zeroizing::new(Vec::new());
-        child
-            .stdout
-            .take()
-            .context("Missing Claude Code status")?
-            .take(MAX + 1)
-            .read_to_end(&mut bytes)
-            .await?;
-        ensure!(bytes.len() as u64 <= MAX, "Oversized Claude Code status");
-        let exit = child.wait().await?;
-        match (exit.code(), serde_json::from_slice::<Status>(&bytes).ok()) {
-            (Some(0), Some(Status { logged_in: true })) => Ok(true),
-            (Some(1), Some(Status { logged_in: false })) => Ok(false),
-            _ => bail!("Could not verify Claude Code status"),
-        }
-    })
-    .await
-    .context("Claude Code status timed out")?
+    let mut child = claude_command(path)?
+        .args(["auth", "status", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    child
+        .stdout
+        .take()
+        .context("Missing Claude Code status")?
+        .take(MAX + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    ensure!(bytes.len() as u64 <= MAX, "Oversized Claude Code status");
+    let exit = child.wait().await?;
+    match (exit.code(), serde_json::from_slice::<Status>(&bytes).ok()) {
+        (Some(0), Some(Status { logged_in: true })) => Ok(true),
+        (Some(1), Some(Status { logged_in: false })) => Ok(false),
+        _ => bail!("Could not verify Claude Code status"),
+    }
+}
+
+async fn saved_token() -> Result<Option<Zeroizing<String>>> {
+    let raw = credentials().await?.context("Claude Code login unavailable")?;
+    Ok(token(&raw, jiff::Timestamp::now().as_second())?.ok())
+}
+
+/// Only an explicit signed-out status returns None. A successful command
+/// can leave an expired token on disk, including when the host is offline.
+async fn renew() -> Result<Option<Zeroizing<String>>> {
+    let path = host::executable("claude").context("Claude Code unavailable")?;
+    if !logged_in(&path).await? {
+        return Ok(None);
+    }
+    if let Some(access) = saved_token().await? {
+        return Ok(Some(access));
+    }
+
+    // Initialized profiles can skip renewal during auth status. Let the
+    // same CLI run startup with an empty input stream and no saved session.
+    let exit = claude_command(&path)?
+        .args([
+            "--safe-mode",
+            "-p",
+            "--no-session-persistence",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ])
+        .status()
+        .await?;
+    ensure!(exit.success(), "Claude Code startup failed");
+    let access = saved_token().await?.context("Claude Code login still expired")?;
+    Ok(Some(access))
 }
 
 pub(super) async fn read() -> Result<Reading> {
@@ -243,15 +279,12 @@ pub(super) async fn read() -> Result<Reading> {
         return Ok(reading);
     }
 
-    if !logged_in().await? {
+    let Some(renewed) = tokio::time::timeout(Duration::from_secs(5), renew())
+        .await
+        .context("Claude Code renewal timed out")??
+    else {
         return Ok(Reading::SignedOut);
-    }
-    let raw = credentials()
-        .await?
-        .context("Claude Code login unavailable")?;
-    let renewed = token(&raw, jiff::Timestamp::now().as_second())?
-        .ok()
-        .context("Claude Code login still expired")?;
+    };
     ensure!(
         previous.as_ref() != Some(&renewed),
         "Claude Code login unchanged"

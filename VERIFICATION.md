@@ -491,9 +491,12 @@ from Tasks to Commands and two notification searches.
   and that switching to the local thread counter counts each increase once.
   The proof checks monthly spend in dollars and credits, price reuse
   and exclusion of tokens and request IDs from the response. A fake
-  Claude CLI checks renewal before sending an expired token, a single
-  retry with a new token after HTTP 401, retention of the last reading
-  offline and a sign-in warning after confirmed sign-out. The fixture serves a stale 99%
+  Claude CLI checks that expired tokens stay off the wire. When status
+  reports a login but leaves the token expired, the fixture requires a
+  single safe-mode startup with empty input and session persistence off.
+  It checks one retry with a new token after HTTP 401, retention of the
+  last reading offline and a sign-in warning after confirmed sign-out.
+  The fixture serves a stale 99%
   quota, active five-hour windows and a weekly limit. The dialog hides the expired percentage and shows
   remaining capacity and reset times. A separate timed run let an active
   limit expire with the dialog open. It disappeared on the local tick.

@@ -934,7 +934,9 @@ limits come from the Codex app server on that host. Claude limits come
 from the account usage API that Claude Code's `/usage` reads, using
 Claude Code's own sign-in on the host. If the access token expires or
 the API rejects it, Collie Server runs `claude auth status --json` on that host
-to let Claude Code renew it. This sends no model prompt. Usage keeps
+to let Claude Code renew it. If Claude Code reports a login but the token
+is still expired, the server starts Claude Code once in safe mode with
+empty input. It sends no model prompt and saves no session. Usage keeps
 the last reading during temporary failures and asks you to sign in if
 Claude Code confirms you're signed out.
 
