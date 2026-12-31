@@ -22,6 +22,8 @@ mkdir "$tmp/source" "$tmp/$name"
 # untracked helper modules, credentials or workspace files into the archive.
 workflow_skills=(workflow trail-review trail-feature trail-epic)
 git archive "$commit" -- server workflows skills/collie "${workflow_skills[@]/#/skills/}" \
+  skills/collie-retro/SKILL.md skills/collie-retro-consume/SKILL.md \
+  scripts/collie_state.py scripts/journal-summary.py scripts/retro-notes.py \
   scripts/install-server.py scripts/collie_service.py scripts/collie_rex.py \
   scripts/collie-hq.service scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
   scripts/test-install-server.py scripts/test-collie-rex.py | tar -xf - -C "$tmp/source"
@@ -43,6 +45,8 @@ PYTHON
 install -m 700 "$binary" "$tmp/$name/collie-server"
 mv "$tmp/source/scripts" "$tmp/source/skills" "$tmp/$name/"
 "$tmp/$name/collie-server" skill | cmp - "$tmp/$name/skills/collie/SKILL.md"
+"$tmp/$name/collie-server" retro skill | cmp - "$tmp/$name/skills/collie-retro/SKILL.md"
+"$tmp/$name/collie-server" retro skill --consume | cmp - "$tmp/$name/skills/collie-retro-consume/SKILL.md"
 for skill in "${workflow_skills[@]}"; do
   command=$skill
   if [[ $skill == workflow ]]; then command=skill; fi
