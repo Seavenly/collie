@@ -262,8 +262,11 @@ Claude limits come from the account usage API that Claude Code's `/usage`
 reads. Collie Server signs in with Claude Code's own login on the host:
 the macOS login keychain, or `~/.claude/.credentials.json` on Linux. The
 first read on a Mac can ask to let `security` use the keychain item.
-Collie only reads the login and never refreshes it, so if Claude Code
-hasn't run for a while, Usage asks you to use Claude Code to renew it.
+If the access token expires or the API rejects it, Collie Server runs
+`claude auth status --json` on that host so Claude Code can renew it.
+Only Claude Code updates the login. Usage keeps the last reading during
+temporary failures and asks you to sign in if Claude Code confirms
+you're signed out.
 No status line is needed. `collie-hq setup-claude-usage` removes the
 status line earlier releases installed and leaves any other one alone.
 

@@ -920,7 +920,13 @@ Opening the dialog can reuse the last reading for 45 seconds. With
 the matching HQ installed, **Refresh** requests a fresh reading. Codex
 limits come from the Codex app server on that host. Claude limits come
 from the account usage API that Claude Code's `/usage` reads, using
-Claude Code's own sign-in on the host. Plans with a monthly allowance
+Claude Code's own sign-in on the host. If the access token expires or
+the API rejects it, HQ runs `claude auth status --json` on that host
+to let Claude Code renew it. This sends no model prompt. Usage keeps
+the last reading during temporary failures and asks you to sign in if
+Claude Code confirms you're signed out.
+
+Plans with a monthly allowance
 show **Monthly spend**: the amount spent of the amount allowed, in dollars
 and, for Codex, credits, and where the month ends at its current pace.
 Plans without one show their rolling **Limits** instead. See

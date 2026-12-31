@@ -43,6 +43,17 @@ struct Host {
     error: Option<String>,
 }
 
+impl Host {
+    fn warning(&self, name: Option<&str>) -> Option<String> {
+        // A connection failure supersedes any warning from the cached snapshot.
+        let error = self.error.as_ref().or_else(|| self.snapshot.as_ref()?.message.as_ref())?;
+        Some(match name {
+            Some(name) => format!("{name}: {error}"),
+            None => error.clone(),
+        })
+    }
+}
+
 pub(super) struct Dialog {
     return_focus: Option<String>,
     scope: Scope,
@@ -1757,15 +1768,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .hosts
         .iter()
         .filter_map(|host| {
-            let error = host.error.as_ref()?;
-            Some(if all {
-                format!("{}: {error}", servers::name(s, &host.id).unwrap_or(&host.id))
-            } else {
-                error.clone()
-            })
+            host.warning(all.then(|| servers::name(s, &host.id).unwrap_or(&host.id)))
         })
         .chain(dialog.message.clone())
-        .chain(dialog.snapshots().filter_map(|(_, snap)| snap.message.clone()))
         .collect();
     for (index, message) in errors.iter().enumerate() {
         let feedback = if loaded { Feedback::Warning } else { Feedback::Empty };
@@ -2017,6 +2022,18 @@ mod tests {
         assert_eq!(o.tasks[0].sessions, 2);
         // Another month's history isn't mixed in.
         assert!(!gather(&[("studio".into(), &studio)], Provider::Codex, "2031-02").history);
+    }
+
+    #[test]
+    fn provider_warnings_identify_the_host_in_all_hosts() {
+        let mut host = Host {
+            snapshot: Some(Snapshot { message: Some("Sign in".into()), ..Snapshot::default() }),
+            ..Host::default()
+        };
+        assert_eq!(host.warning(Some("studio")).as_deref(), Some("studio: Sign in"));
+        assert_eq!(host.warning(None).as_deref(), Some("Sign in"));
+        host.error = Some("Offline".into());
+        assert_eq!(host.warning(Some("studio")).as_deref(), Some("studio: Offline"));
     }
 
     #[test]

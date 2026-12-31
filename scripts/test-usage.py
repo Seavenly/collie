@@ -165,7 +165,31 @@ for line in sys.stdin:
         }}}})
 """)
     codex.chmod(0o700)
-    config = root / "claude"
+    claude = root / "claude"
+    claude.write_text(f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+root = Path(__file__).parent
+assert sys.argv[1:] == ["auth", "status", "--json"]
+assert not sys.stdin.read()
+with (root / "checks").open("a") as out:
+    print("status", file=out)
+mode = (root / "mode").read_text()
+login = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
+if mode == "renew":
+    login.write_text((root / "renewed").read_text())
+elif mode == "logout":
+    login.unlink()
+elif mode == "timeout":
+    import time
+    time.sleep(30)
+elif mode == "error":
+    sys.exit("private-cli-error")
+print(json.dumps({{"loggedIn": mode != "logout", "email": "private-cli-email"}}))
+sys.exit(1 if mode == "logout" else 0)
+""")
+    claude.chmod(0o700)
+    config = root / "claude-home"
     config.mkdir()
     login = config / ".credentials.json"
     login.write_text(json.dumps({"claudeAiOauth": {
@@ -283,16 +307,46 @@ for line in sys.stdin:
             # The credit price is read once and reused, not on every refresh.
             assert calls.count("/backend-api/wham/usage/thread_usage/query") == 1, calls
             assert calls.count("/api/oauth/usage") == 2, calls
-            # An expired Claude login is never used; Claude Code must renew it.
+            # Claude Code owns renewal. Status may report loggedIn even offline.
+            checks = root / "checks"
+            assert not checks.exists(), "A valid credential started Claude Code"
             fresh = login.read_text()
-            login.write_text(json.dumps({"claudeAiOauth": {
-                "accessToken": CLAUDE_TOKEN, "expiresAt": (int(time.time()) - 60) * 1000}}))
-            with urlopen(request, timeout=10) as response:
-                stale = json.load(response)
-            assert [account["provider"] for account in stale["accounts"]] == ["codex"], stale
-            assert "Claude Code's sign-in on this host has expired" in stale["message"], stale
-            assert calls.count("/api/oauth/usage") == 2, "An expired login reached the API"
+            (root / "renewed").write_text(fresh)
+            expired_login = json.dumps({"claudeAiOauth": {
+                "accessToken": "expired", "expiresAt": (int(time.time()) - 60) * 1000}})
+            rejected = json.dumps({"claudeAiOauth": {"accessToken": "rejected", "expiresAt": reset * 1000}})
+
+            def refresh(mode):
+                (root / "mode").write_text(mode)
+                with urlopen(request, timeout=10) as response:
+                    result = json.load(response)
+                assert "private-cli-" not in json.dumps(result)
+                return result
+
+            login.write_text(expired_login)
+            renewed = refresh("renew")
+            assert renewed["message"] is None and renewed["accounts"][1]["provider"] == "claude", renewed
+            assert calls.count("/api/oauth/usage") == 3, "An expired token reached the API"
+            assert checks.read_text().splitlines() == ["status"]
+            login.write_text(rejected)
+            assert refresh("renew")["message"] is None
+            assert calls.count("/api/oauth/usage") == 5, "Expected one retry after 401"
+            login.write_text(rejected)
+            assert refresh("offline")["message"] == "Could not refresh Claude usage from this host."
+            assert calls.count("/api/oauth/usage") == 6, "A rejected token was reused"
+            login.write_text(expired_login)
+            for mode in ("offline", "error", "timeout"):
+                stale = refresh(mode)
+                assert stale["accounts"][1]["windows"][0]["used"] == 63
+                assert stale["message"] == "Could not refresh Claude usage from this host.", stale
+            signed_out = refresh("logout")
+            assert [a["provider"] for a in signed_out["accounts"]] == ["codex"]
+            assert "Sign in" in signed_out["message"]
+            assert refresh("logout")["message"] == signed_out["message"]
+            assert len(checks.read_text().splitlines()) == 7
+            assert calls.count("/api/oauth/usage") == 6
             login.write_text(fresh)
+            print("PASS Claude Code renews expired or rejected tokens, keeps stale readings offline and confirms sign-out")
             (root / "used").write_text("41")
             with urlopen(request, timeout=10) as response:
                 data = json.load(response)

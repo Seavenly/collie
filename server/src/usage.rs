@@ -85,6 +85,7 @@ struct Codex {
 
 #[derive(Default)]
 struct Claude {
+    signed_out: bool,
     account: Option<Value>,
     /// After the account API asks Collie to slow down, keep the last reading
     /// and leave the API alone until this time, even on a manual refresh.
@@ -184,14 +185,15 @@ impl Claude {
                     .await
                     .unwrap_or_default();
                 account["account"] = json!(key);
+                self.signed_out = false;
                 self.account = Some(account);
             }
-            Ok(claude::Reading::Missing) => self.account = None,
-            Ok(claude::Reading::Expired) => {
+            // Claude Code can remove the expired login on sign-out.
+            Ok(claude::Reading::Missing) if !self.signed_out => self.account = None,
+            Ok(claude::Reading::SignedOut | claude::Reading::Missing) => {
+                self.signed_out = true;
                 self.account = None;
-                return Some(
-                    "Claude Code's sign-in on this host has expired. Use Claude Code to renew it.",
-                );
+                return Some("Sign in to Claude Code on this host to see usage.");
             }
             Ok(claude::Reading::Limited) => {
                 eprintln!("Claude usage: the account API limited Collie; pausing checks");

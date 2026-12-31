@@ -1,7 +1,6 @@
 //! Claude limits from the account usage API that Claude Code's `/usage` reads,
-//! signed in with Claude Code's own login on this host. Collie only reads that
-//! login: refreshing it would replace the refresh token Claude Code relies on,
-//! so an expired login waits for Claude Code to renew it.
+//! signed in with Claude Code's own login on this host.
+//! Claude Code owns renewal and all writes to its login.
 use super::{MAX, account, http, monthly, spend, window};
 use crate::host;
 use anyhow::{Context, Result, bail, ensure};
@@ -182,25 +181,94 @@ pub(super) fn windows(data: &Value, now: i64, zone: &jiff::tz::TimeZone) -> Vec<
 pub(super) enum Reading {
     Account(Value),
     Missing,
-    Expired,
+    SignedOut,
     /// The account API asked Collie to slow down.
     Limited,
+}
+
+/// Status can renew a saved login without starting a model turn. Success
+/// alone does not establish that renewal worked (for example, offline).
+async fn logged_in() -> Result<bool> {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+
+    #[derive(serde::Deserialize)]
+    struct Status {
+        #[serde(rename = "loggedIn")]
+        logged_in: bool,
+    }
+
+    let mut child = tokio::process::Command::new(
+        host::executable("claude").context("Claude Code unavailable")?,
+    )
+    .args(["auth", "status", "--json"])
+    .current_dir(host::home()?)
+    .env("DISABLE_AUTOUPDATER", "1")
+    .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .kill_on_drop(true)
+    .spawn()?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut bytes = Zeroizing::new(Vec::new());
+        child
+            .stdout
+            .take()
+            .context("Missing Claude Code status")?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        ensure!(bytes.len() as u64 <= MAX, "Oversized Claude Code status");
+        let exit = child.wait().await?;
+        match (exit.code(), serde_json::from_slice::<Status>(&bytes).ok()) {
+            (Some(0), Some(Status { logged_in: true })) => Ok(true),
+            (Some(1), Some(Status { logged_in: false })) => Ok(false),
+            _ => bail!("Could not verify Claude Code status"),
+        }
+    })
+    .await
+    .context("Claude Code status timed out")?
 }
 
 pub(super) async fn read() -> Result<Reading> {
     let Some(raw) = credentials().await? else {
         return Ok(Reading::Missing);
     };
+    let previous = token(&raw, jiff::Timestamp::now().as_second())?.ok();
+    drop(raw);
+    if let Some(access) = &previous
+        && let Some(reading) = fetch(access).await?
+    {
+        return Ok(reading);
+    }
+
+    if !logged_in().await? {
+        return Ok(Reading::SignedOut);
+    }
+    let raw = credentials()
+        .await?
+        .context("Claude Code login unavailable")?;
+    let renewed = token(&raw, jiff::Timestamp::now().as_second())?
+        .ok()
+        .context("Claude Code login still expired")?;
+    ensure!(
+        previous.as_ref() != Some(&renewed),
+        "Claude Code login unchanged"
+    );
+    fetch(&renewed)
+        .await?
+        .context("Claude Code login rejected after renewal")
+}
+
+/// Only a 401 requests renewal. Other failures use the normal cache policy.
+async fn fetch(access: &str) -> Result<Option<Reading>> {
     let now = jiff::Timestamp::now().as_second();
-    let token = match token(&raw, now)? {
-        Ok(token) => token,
-        Err(Expired) => return Ok(Reading::Expired),
-    };
     let origin = http::origin("COLLIE_CLAUDE_API_ORIGIN", "https://api.anthropic.com")?;
     let data = http::json(http::Call {
         method: Method::GET,
         url: format!("{origin}/api/oauth/usage"),
-        token: &token,
+        token: access,
         headers: &[("anthropic-beta", "oauth-2025-04-20")],
         body: None,
     })
@@ -212,19 +280,21 @@ pub(super) async fn read() -> Result<Reading> {
                 .downcast_ref::<http::Status>()
                 .is_some_and(|s| s.0 == 401) =>
         {
-            return Ok(Reading::Expired);
+            return Ok(None);
         }
         Err(error)
             if error
                 .downcast_ref::<http::Status>()
                 .is_some_and(|s| s.0 == 429) =>
         {
-            return Ok(Reading::Limited);
+            return Ok(Some(Reading::Limited));
         }
         Err(error) => bail!(error),
     };
     let meters = windows(&data, now, &jiff::tz::TimeZone::system());
-    Ok(account("claude", meters, Some(now)).map_or(Reading::Missing, Reading::Account))
+    Ok(Some(
+        account("claude", meters, Some(now)).map_or(Reading::Missing, Reading::Account),
+    ))
 }
 
 /// Collie used to read Claude's limits from a status-line hook. The account

@@ -484,10 +484,11 @@ from Tasks to Commands and two notification searches.
   Codex fixture shows the account chart with no session estimates in
   `personal-agent-usage.png`. It checks that Refresh updates today's total
   and that switching to the local thread counter counts each increase once.
-  The proof checks
-  monthly spend in dollars and credits, a price read once and reused, an
-  expired Claude login that never reaches the API, and that tokens and
-  request IDs stay out of the response. The fixture serves a stale 99%
+  The proof checks monthly spend in dollars and credits, price reuse
+  and exclusion of tokens and request IDs from the response. A fake
+  Claude CLI checks renewal before sending an expired token, a single
+  retry with a new token after HTTP 401, retention of the last reading
+  offline and a sign-in warning after confirmed sign-out. The fixture serves a stale 99%
   quota, active five-hour windows and a weekly limit. The dialog hides the expired percentage and shows
   remaining capacity and reset times. A separate timed run let an active
   limit expire with the dialog open. It disappeared on the local tick.
