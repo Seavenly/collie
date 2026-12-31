@@ -634,7 +634,9 @@ the connection indicator. Repeated failures show **Collie Server recovering**.
    request), the panel it's in, then the prefix's own keys.
    They stay up until you press a shortcut, or **Esc** to close them.
    Away from a terminal, **Ctrl-A** then **Left** or **Right** moves between
-   the view's panes.
+   the view's panes. In Trails, press **Ctrl-A** then **Left** from the graph
+   to focus the selected run, then **Y** to copy its reference. Use **Ctrl-A**
+   then **Right** to return to the graph or move on to step details.
    Press **Ctrl-A** then **S** for Finder, **F** for Repos, or **?** for help.
    Press **Ctrl-A** then **I** for the decision inbox, **Shift-I** for notifications,
    or **U** to catch up in Flock.

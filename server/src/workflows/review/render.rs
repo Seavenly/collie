@@ -270,7 +270,7 @@ fn route(v: &V) -> String {
     )
 }
 
-pub(super) const VERSION: &str = r#"<meta name="collie-review" content="3">"#;
+pub(super) const VERSION: &str = r#"<meta name="collie-review" content="4">"#;
 
 pub(super) fn report(v: &V) -> Result<(String, String)> {
     let target = text(&v["target"]);

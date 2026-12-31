@@ -248,6 +248,10 @@ covers JSON changes against the linked predecessor. It cannot supply line
 anchors. Ignored correction replies are diagnostic notes. Check individual
 claims for unresolved disputes or missing rechecks.
 
+Opening a saved Trails Review in Collie applies the current report styling
+when the underlying run is available. A styling fix alone does not require
+a new review or report generation.
+
 To refresh a finished Trails Review, direct the user to **Run actions →
 Regenerate report**. It uses retained evidence, keeps findings and audit
 intact and requires approval in Collie. Check **Report history** on the

@@ -57,6 +57,41 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
     for _ in 0..16 {
         step(rt);
     }
+    tap(rt, "show-shortcuts")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
+    tap(rt, "close-shortcuts")?;
+    tap(rt, "trail-run-history-139")?;
+    step(rt);
+    ensure!(
+        focused(rt, "trail-graph"),
+        "Run selection should focus the graph"
+    );
+    rt.key(crate::proof::terminal_prefix_chord());
+    rt.key(rune::Key::Left.into());
+    step(rt);
+    ensure!(
+        focused(rt, "trail-run-history-139"),
+        "Prefix Left should focus the selected run"
+    );
+    screenshot(rt, &dir.join("trails-prefix-left.png"))?;
+    rt.key(rune::Key::Text("y".into()).into());
+    step(rt);
+    ensure!(
+        clipboard.text().context("Missing reference")?.as_str()
+            == format!("collie://{host}/trail/history-139"),
+        "Y should copy the selected run"
+    );
+    for (key, pane) in [
+        (rune::Key::Right, "trail-graph"),
+        (rune::Key::Text("l".into()), "trail-inspector"),
+        (rune::Key::Text("h".into()), "trail-graph"),
+        (rune::Key::Left, "trail-run-history-139"),
+    ] {
+        rt.key(crate::proof::terminal_prefix_chord());
+        rt.key(key.into());
+        step(rt);
+        ensure!(focused(rt, pane), "Directional focus missed {pane}");
+    }
     let anchor = "trail-run-history-106";
     rt.update(|_, tx| tx.scroll_center_in_instant("trail-list", anchor));
     step(rt);

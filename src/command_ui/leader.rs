@@ -241,6 +241,14 @@ fn control_action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Termin
     true
 }
 
+fn horizontal_focus(s: &mut State, right: bool, tx: &mut Tx) {
+    if s.trails.open {
+        crate::trails_ui::move_focus(s, right, tx);
+    } else {
+        navigation::cycle_workspace_focus(s, tx);
+    }
+}
+
 fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> bool {
     let panel = s
         .command
@@ -275,7 +283,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
         && !event.mods.shift
         && matches!(event.key, Key::Left | Key::Right)
     {
-        navigation::cycle_workspace_focus(s, tx);
+        horizontal_focus(s, event.key == Key::Right, tx);
         return true;
     }
     let Some(key) = text_key(event) else {
@@ -347,7 +355,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             if next { "next_agent" } else { "previous_agent" }
         }
         b'h' | b'l' if terminal == Terminal::Anywhere => {
-            navigation::cycle_workspace_focus(s, tx);
+            horizontal_focus(s, key == b'l', tx);
             "focus_pane"
         }
         b'h' | b'j' | b'k' | b'l' if terminal == Terminal::Main => {

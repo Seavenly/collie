@@ -87,7 +87,7 @@ Use inline SVG with a `viewBox`, and colour it through these shell classes so li
 | `n` (g holding a rect and text) | a box; `text.s` is the subtitle |
 | `n new` / `n key` / `n up` / `n old` | new box / the central box / the upstream system / a removed box |
 | `n bad` / `n warn` | a box that marks harm / a box that marks a caution |
-| `e new` / `e gone` (path) | a new edge / a removed edge, dashed |
+| `e` / `e new` / `e gone` (path) | an unchanged edge / a new edge / a removed edge, dashed |
 | `ar loose` / `ar tight`, with `ah loose` / `ah tight` | an arrow and its head for a loosened (red) or tightened (amber) check |
 | `tl`, `tl warn`, `grp`, `grpt` | a label on an edge, and a dashed group box with its label |
 | `hd`, `fl`, `ef`, `sm` | column header, row label, effect text, small muted text |

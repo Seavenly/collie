@@ -642,9 +642,11 @@ def exercise(home, server, artifacts):
         assert api("trails_inspect", id=full["id"])["hasReport"]
         # Opening an older report upgrades only the displayed copy.
         export = folder / "overview.html"
-        export.write_text("<html>Earlier renderer</html>")
+        earlier = refreshed["html"].replace('name="collie-review" content="4"', 'name="collie-review" content="3"').replace("stroke: currentColor;", "")
+        assert earlier != refreshed["html"] and ".e { fill: none; stroke: currentColor;" in refreshed["html"]
+        export.write_text(earlier)
         assert api("trails_report", id=full["id"])["html"] == refreshed["html"]
-        assert export.read_text() == "<html>Earlier renderer</html>"
+        assert export.read_text() == earlier
         export.write_text(refreshed["html"])
         with sqlite3.connect(state / "attention.sqlite3") as db:
             assert db.execute("SELECT count(*) FROM review_links WHERE agent=?", [owner]).fetchone()[0] == 1

@@ -534,6 +534,46 @@ pub(crate) fn focus_after_report(s: &mut State, tx: &mut Tx) {
     s.trails.pane(pane, tx);
 }
 
+// Directional shortcuts stop at the edges. Keep forward cycling separate
+// so Ctrl-A O can still reach search and wrap from Details to Runs.
+pub(crate) fn move_focus(s: &mut State, right: bool, tx: &mut Tx) {
+    let t = &mut s.trails;
+    #[cfg(collie_webview)]
+    if s.html.in_trails() {
+        if !right && t.layout.get() == Layout::Wide {
+            focus_run(t, tx);
+        } else if right {
+            tx.focus_when_shown("show-terminal", true);
+        }
+        return;
+    }
+    // Clicking a graph node can display its details without moving focus.
+    let pane = match tx.focused() {
+        Some("trail-graph") => Pane::Execution,
+        Some(key) if key.starts_with("trail-node-") => Pane::Execution,
+        _ => t.location.pane,
+    };
+    match (pane, right) {
+        (Pane::Execution, false) => focus_run(t, tx),
+        (Pane::Execution, true) => t.pane(Pane::Details, tx),
+        (Pane::Runs, true) | (Pane::Details, false) => t.pane(Pane::Execution, tx),
+        _ => {}
+    }
+}
+
+fn focus_run(t: &mut Trails, tx: &mut Tx) {
+    t.pane(Pane::Runs, tx);
+    // Only focus a row present on this page. If a filter hides the selected
+    // run, leave focus on search rather than copying an unrelated result.
+    if let Some(a) = &t.location.address
+        && t.sorted().iter().any(|(host,r)| *host == a.host && r.id == a.id)
+    {
+        let key = runs::run_key(&a.host, &a.id);
+        tx.focus_when_shown(&key, true);
+        tx.scroll_into_view_in("trail-list", key);
+    }
+}
+
 pub(crate) fn cycle_focus(s: &mut State, tx: &mut Tx) {
     #[cfg(collie_webview)]
     if s.html.in_trails() {
