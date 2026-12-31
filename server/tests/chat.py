@@ -256,7 +256,7 @@ for provider in ("claude", "codex"):
                     "output": "Agent returned",
                 },
             },
-            {"type": "turn_context", "payload": {"model": "example-model"}},
+            {"type": "turn_context", "payload": {"model": "example-model", "effort": "high"}},
             {
                 "type": "event_msg",
                 "payload": {
@@ -273,6 +273,7 @@ for provider in ("claude", "codex"):
             {
                 "sessionId": session,
                 "type": "assistant",
+                "effort": "high",
                 "message": {
                     "model": "example-model",
                     "usage": {"input_tokens": 120, "cache_read_input_tokens": 5},
@@ -380,6 +381,7 @@ for provider in ("claude", "codex"):
     read(task, f"?generation={page['generation']}&detail={first['entries'][-1]['offset']}", status=404)
     usage = read(task)["usage"]
     assert usage["model"] == "example-model" and usage["tokens"] in (125, 127), usage
+    assert usage["effort"] == "high", usage
     approvals(task, session, provider, rex, block)
     db.execute("UPDATE agent_sessions SET archived_at=unixepoch() WHERE id=?", (task,))
     db.commit()

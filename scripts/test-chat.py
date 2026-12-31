@@ -109,7 +109,15 @@ if Path(sys.argv[0]).name == "codex":
 else:
     assert json.loads(sys.argv[sys.argv.index("--settings")+1])["disableAllHooks"] is True
     assert "--strict-mcp-config" in sys.argv and "--no-session-persistence" in sys.argv
-    assert first["request"]["subtype"] == "initialize" and not sys.stdin.read()
+    assert first["request"]["subtype"] == "initialize"
+    rest = [json.loads(line) for line in sys.stdin if line.strip()]
+    if "--model" in sys.argv:
+        [usage] = rest
+        assert usage["request"]["subtype"] == "get_context_usage"
+        print(json.dumps({"type": "control_response", "response": {"request_id": usage["request_id"],
+              "response": {"model": sys.argv[sys.argv.index("--model")+1], "rawMaxTokens": 640000}}}))
+        sys.exit()
+    assert not rest
     levels = ["low", "medium", "high", "xhigh", "max"]
     models = [{"value": "default", "displayName": "Default (recommended)",
                "description": "Use the default model (currently Opus 5.6)",
@@ -466,6 +474,18 @@ time.sleep(40)
         catalog = json.load(response)
         assert [item["name"] for item in catalog if item["name"].startswith("fixture-")] == ["fixture-review"]
         assert all(set(item) == {"name", "description"} for item in catalog)
+    window = f"{url}/v1/agents/{task}/context-window?model=claude-fixture"
+    if provider == "claude" and not managed:
+        with urlopen(Request(window, headers=auth), timeout=8) as response:
+            assert json.load(response) == {"window": 640000}
+    else:
+        # Codex records its own limit, and a managed policy rules out asking.
+        try:
+            urlopen(Request(window, headers=auth), timeout=8)
+        except HTTPError as error:
+            assert error.code == (404 if provider == "codex" else 503)
+        else:
+            raise AssertionError("Unexpected context limit")
     assert (captures / provider / "original.png").read_bytes() == base64.b64decode(image)
     choices = hq / "model-choices" / f"{task}.json"
     if managed:

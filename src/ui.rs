@@ -2842,8 +2842,11 @@ pub(crate) fn compact_composer(
         .press_on_return()
         .min_w(44.0)
         .h(44.0)
-        .child(in_chat.then(|| crate::chat::context_handle(s)).flatten()
-            .unwrap_or_else(|| el().size(34., 4.).radius(2.).fill(ink).a11y_hidden()))
+        .child({
+            let grip = in_chat.then(|| crate::chat::context_handle(s)).flatten()
+                .unwrap_or_else(|| el().size(34., 4.).radius(2.).fill(ink).a11y_hidden());
+            if in_chat { crate::chat::status_handle(s, grip) } else { grip }
+        })
     });
     let key_toggle = button("compact-terminal-keys", "", move |s, tx| {
         s.sheet_key_edit = sheet_keys::Editing::Off;
@@ -3045,7 +3048,8 @@ pub(crate) fn compact_composer(
                     .w_full()
                     .max_w(crate::chat::COLUMN_WIDTH)
                     .children((has_images && !ready).then(|| crate::chat::image_strip(s, target, sending)))
-                    .child(deck.key("compact-composer-controls").w_full()),
+                    .child(deck.key("compact-composer-controls").w_full())
+                    .children(crate::chat::status(s)),
             )
         } else {
             deck.key("compact-composer-controls").w_full()

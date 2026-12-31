@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use collie_protocol::chat::{Completion, ModelOption, completion_name};
+use collie_protocol::chat::{Completion, ContextWindow, ModelOption, completion_name, model_value};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -53,20 +53,29 @@ pub(crate) async fn get(
     Ok(Json(probe(service, agent).await?.items).into_response())
 }
 
+async fn located(service: &Service, agent: &str) -> Result<(bool, String), StatusCode> {
+    let agent = agent.to_owned();
+    database::with_connection(&service.root, move |db| {
+        let super::chat::Verified { codex, cwd, .. } = super::chat::verified(db, &agent, true)?;
+        ensure!(Path::new(&cwd).is_absolute(), "Invalid working directory");
+        Ok((codex, cwd))
+    })
+    .await
+    .map_err(|_| StatusCode::NOT_FOUND)
+}
+
+fn probing(codex: bool) -> bool {
+    host::setting("COLLIE_SERVER_COMPLETION_PROBES").as_deref() != Some("0")
+        && (codex || !managed())
+}
+
 /// Callers must authorize the request first.
 pub(super) async fn probe(service: &Service, agent: &str) -> Result<Probe, StatusCode> {
     static READS: Semaphore = Semaphore::const_new(4);
     let _permit = READS
         .try_acquire()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let agent = agent.to_owned();
-    let (codex, cwd) = database::with_connection(&service.root, move |db| {
-        let super::chat::Verified { codex, cwd, .. } = super::chat::verified(db, &agent, true)?;
-        ensure!(Path::new(&cwd).is_absolute(), "Invalid working directory");
-        Ok((codex, cwd))
-    })
-    .await
-    .map_err(|_| StatusCode::NOT_FOUND)?;
+    let (codex, cwd) = located(service, agent).await?;
     let mut cache = tokio::time::timeout(Duration::from_secs(2), CACHE.lock())
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -78,9 +87,7 @@ pub(super) async fn probe(service: &Service, agent: &str) -> Result<Probe, Statu
         });
     }
     let dir = Path::new(&cwd);
-    let active = host::setting("COLLIE_SERVER_COMPLETION_PROBES").as_deref() != Some("0")
-        && (codex || !managed());
-    let result = if active {
+    let result = if probing(codex) {
         discover(codex, dir).await.ok()
     } else {
         None
@@ -210,38 +217,131 @@ async fn discover(codex: bool, cwd: &Path) -> Result<(Vec<Completion>, Option<Ve
             models.and_then(|m| super::models::codex(&m)),
         ));
     } else {
-        cmd.args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--no-session-persistence",
-            "--strict-mcp-config",
-            "--settings",
-            r#"{"disableAllHooks":true}"#,
-        ])
-        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
-        let input = json!({"type":"control_request","request_id":"catalog","request":{"subtype":"initialize"}});
-        let bytes = provider::exchange(
-            cmd,
-            Some(format!("{input}\n").as_bytes()),
-            LIMIT,
-            5,
-            |code| code == Some(0),
-        )
-        .await?;
-        bytes
-            .split(|b| *b == b'\n')
-            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-            .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == "catalog")
-            .context("No initialization response")?
+        control(cmd, &["initialize"]).await?
     };
     Ok((
         parse(&response, codex, cwd)?,
         super::models::claude(&response["response"]["response"]["models"]),
     ))
+}
+
+// Ask Claude Code for startup facts and return its last reply. Sends no
+// prompt, keeps no session and runs no hooks or MCP servers.
+async fn control(mut cmd: Command, requests: &[&str]) -> Result<Value> {
+    cmd.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ])
+    .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    let input: String = requests
+        .iter()
+        .map(|name| {
+            let request = json!({"type":"control_request","request_id":name,"request":{"subtype":name}});
+            format!("{request}\n")
+        })
+        .collect();
+    let bytes = provider::exchange(cmd, Some(input.as_bytes()), LIMIT, 5, |code| {
+        code == Some(0)
+    })
+    .await?;
+    let last = *requests.last().context("No request")?;
+    bytes
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == last)
+        .context("No control response")
+}
+
+/// Claude transcripts record tokens but never the limit they count towards.
+struct Limit {
+    cwd: String,
+    model: String,
+    expires: Instant,
+    window: Option<u64>,
+}
+
+static LIMITS: Mutex<VecDeque<Limit>> = Mutex::const_new(VecDeque::new());
+
+/// The limit Claude Code itself reports for a conversation's model. Codex
+/// writes its limit in the transcript, so it never needs this.
+pub(crate) async fn window(
+    service: &Service,
+    headers: &HeaderMap,
+    agent: &str,
+    query: &str,
+) -> Result<Response, StatusCode> {
+    if !snapshot::authorized(headers, &service.authorization) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mut model = query
+        .strip_prefix("model=")
+        .filter(|m| model_value(m) && m.starts_with("claude-"))
+        .ok_or(StatusCode::BAD_REQUEST)?
+        .to_owned();
+    let (codex, cwd) = located(service, agent).await?;
+    if codex {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    // Transcripts drop the suffix that selects the larger window.
+    let choice = crate::launch::model_choice::load(&service.root, agent);
+    if !model.ends_with("[1m]") && choice.model.is_some_and(|m| m.ends_with("[1m]")) {
+        model.push_str("[1m]");
+    }
+    let mut cache = tokio::time::timeout(Duration::from_secs(8), LIMITS.lock())
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    cache.retain(|c| c.expires > Instant::now());
+    let known = cache.iter().find(|c| c.cwd == cwd && c.model == model);
+    let window = if let Some(known) = known {
+        known.window
+    } else {
+        let window = if probing(false) {
+            limit(Path::new(&cwd), &model).await.ok()
+        } else {
+            None
+        };
+        if cache.len() >= 32 {
+            cache.pop_front();
+        }
+        let ttl = if window.is_some() { 3600 } else { 60 };
+        cache.push_back(Limit {
+            cwd,
+            model,
+            expires: Instant::now() + Duration::from_secs(ttl),
+            window,
+        });
+        window
+    };
+    let window = window.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(ContextWindow { window }).into_response())
+}
+
+async fn limit(cwd: &Path, model: &str) -> Result<u64> {
+    let mut cmd = Command::new(host::executable("claude").context("Missing provider")?);
+    cmd.current_dir(cwd).args(["--model", model]);
+    let reply = control(cmd, &["initialize", "get_context_usage"]).await?;
+    reported(&reply["response"]["response"], model)
+}
+
+// Claude can substitute another model. Never label its limit as this one's.
+fn reported(usage: &Value, model: &str) -> Result<u64> {
+    let base = |m: &str| m.trim_end_matches("[1m]").to_owned();
+    ensure!(
+        usage["model"].as_str().map(base) == Some(base(model)),
+        "Another model answered"
+    );
+    usage["rawMaxTokens"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .context("No context limit")
 }
 
 // Codex cancels pending requests on stdin EOF. Hold the pipe open until
@@ -448,5 +548,15 @@ mod tests {
         ]}]}});
         assert_eq!(parse(&input, true, cwd).unwrap().len(), 1);
         assert!(parse(&input, true, Path::new("/elsewhere")).is_err());
+    }
+    #[test]
+    fn a_context_limit_only_counts_for_the_model_that_was_asked() {
+        let usage = json!({"model":"claude-opus-5-6","rawMaxTokens":1_000_000});
+        assert_eq!(reported(&usage, "claude-opus-5-6").unwrap(), 1_000_000);
+        assert_eq!(reported(&usage, "claude-opus-5-6[1m]").unwrap(), 1_000_000);
+        assert!(reported(&usage, "claude-haiku-5-5").is_err());
+        assert!(reported(&json!({"rawMaxTokens":1}), "claude-opus-5-6").is_err());
+        let empty = json!({"model":"claude-opus-5-6","rawMaxTokens":0});
+        assert!(reported(&empty, "claude-opus-5-6").is_err());
     }
 }

@@ -212,6 +212,14 @@ impl Worker {
         exchange(client, url, None, Duration::from_secs(10), Ok)
     }
 
+    /// The context limit Claude reports for the model a conversation runs.
+    pub fn context_window(&self, agent: &str, model: &str)
+        -> Result<Pending<collie_protocol::chat::ContextWindow>> {
+        ensure!(collie_protocol::chat::model_value(model), "Invalid model");
+        let (client, url) = self.agent_endpoint(agent, "context-window")?;
+        exchange(client, format!("{url}?model={model}"), None, Duration::from_secs(15), Ok)
+    }
+
     /// Save the choice and restart the conversation with it. Returns the
     /// replacement terminal.
     pub fn choose_model(&self, agent: &str, choice: &collie_protocol::chat::ModelChoice)

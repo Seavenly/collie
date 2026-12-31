@@ -1201,9 +1201,14 @@ unchanged.
   Chat remembers the message and scroll
   offset when you leave. A divider marks new messages since your last visit
   to the live end. A replaced transcript starts a fresh reading history.
-- When the provider supplies both current usage and a context limit, the
-  Chat menu shows the percentage and remaining tokens. Collie leaves the
-  gauge out when the limit is unknown. A **Context compacted** divider
+- The line under the desktop composer shows the model and effort of the
+  latest reply, with the share of the context limit in use. Select the model
+  to change it. After you change it, the line shows your choice until the
+  next reply. On a phone the same details sit on either side of the draft
+  handle. Codex records its context limit. For Claude, Collie Server asks
+  Claude Code for the model’s limit without sending a prompt. The Chat menu
+  also shows the remaining tokens. When the limit is unknown, Collie shows
+  the token count alone. A **Context compacted** divider
   marks where the provider condensed earlier context.
 - On Android, share text, links or up to eight files totaling 16 MiB into
   Collie. Choose a connected task to append to its draft. Files upload to
@@ -1262,8 +1267,8 @@ unchanged.
   A ring at the end of the conversation shows work in progress. With an
   empty draft, Send becomes **Stop**. Tap it to interrupt the working agent
   with Escape. This leaves the sent message in the conversation. Typing or
-  attaching an image restores Send. The phone draft handle shows context
-  usage when reported and turns amber at 90%. Open the Chat menu for counts.
+  attaching an image restores Send. The context meter turns amber at 90%.
+  Open the Chat menu for counts.
 - Tap a Collie decision above the composer to open the decision editor.
   Choose an option or write an answer, then review it before sending. Prompts without a reliable reply channel
   still open in Terminal. **Answer approvals
@@ -1296,7 +1301,7 @@ For hosts where policy may be delivered remotely, set
 provider from being started for suggestions or models. This fallback lists
 conventional project and user commands and skills and may differ from the CLI
 menu. Without the probe, **Model and effort** says that the provider didn’t
-list its models.
+list its models, and Claude context use shows without its limit.
 
 Conversation text, tool output and images can contain private information.
 The server accepts a tracked agent ID and checks the provider session and

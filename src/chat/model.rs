@@ -29,6 +29,7 @@ pub(super) struct Picker {
     replacing: Option<(crate::backend::Target, Option<rune::TextEdit>)>,
     /// The restarted terminal, until Collie lists it and the draft can move.
     landing: Option<(crate::backend::Target, Instant)>,
+    chosen: Option<status::Chosen>,
     error: Option<String>,
 }
 
@@ -178,6 +179,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             carry_draft(s, &old, new, draft);
         }
+        let c = s.chat.as_mut().unwrap();
+        c.chosen = c.picker.chosen.take();
         dismiss(s, tx);
         return true;
     }
@@ -273,10 +276,17 @@ fn apply(s: &mut State, tx: &mut Tx) {
             None => Err("Model choices need a connection to Collie Server.".to_owned()),
         }
     };
-    let p = &mut s.chat.as_mut().unwrap().picker;
+    let c = s.chat.as_mut().unwrap();
+    let chosen = c.picker.option().map(|o| status::Chosen {
+        model: o.name.clone(),
+        effort: choice.effort.clone(),
+        before: c.usage.clone(),
+    });
+    let p = &mut c.picker;
     match started {
         Ok(pending) => {
             p.applying = Some(pending);
+            p.chosen = chosen;
             p.replacing = replacing;
             p.error = None;
             tx.wake_after(Duration::ZERO);

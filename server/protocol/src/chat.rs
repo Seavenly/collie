@@ -52,11 +52,20 @@ pub struct Page {
 }
 
 /// Context is the provider's latest observed input, never a cumulative bill.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Usage {
     pub model: Option<String>,
     pub tokens: Option<u64>,
     pub window: Option<u64>,
+    /// The effort the latest reply ran at, when the provider records it.
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// The context limit the provider reports for one model.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContextWindow {
+    pub window: u64,
 }
 
 // Terminal paste places the reference before the caption. Chat appends it.

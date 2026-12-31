@@ -17,6 +17,8 @@ mod panels;
 mod model;
 pub(crate) use model::{dialog as model_dialog, open as open_model, picking};
 mod permission;
+mod status;
+pub(crate) use status::{desktop as status, handle as status_handle};
 pub(crate) mod transfer;
 mod visits;
 pub(crate) use delivery::{expire, receipt, sent};
@@ -81,6 +83,8 @@ pub(crate) struct Chat {
     index: index::Index,
     jumps: jumps::Jumps,
     usage: collie_protocol::chat::Usage,
+    limit: status::Limit,
+    chosen: Option<status::Chosen>,
     unread: usize,
     clock: u64,
     saved_at: Option<Instant>,
@@ -382,7 +386,7 @@ fn retry_page(s: &mut State, tx: &mut Tx) {
 impl Chat {
     fn context(&self) -> Option<(u64, u64)> {
         let used = self.usage.tokens?;
-        let limit = self.usage.window?;
+        let limit = self.usage.window.or_else(|| self.limit.of(self.usage.model.as_deref()))?;
         (limit > 0 && used <= limit).then_some((used, limit))
     }
 
@@ -398,11 +402,7 @@ impl Chat {
             self.away = self.restore.is_some();
             restored = true;
         }
-        let previous = (
-            self.usage.model.clone(),
-            self.usage.tokens,
-            self.usage.window,
-        );
+        let previous = self.usage.clone();
         self.validated = true;
         self.source_end = page.source_end.max(page.end);
         let replaced = self.generation != page.generation;
@@ -442,6 +442,7 @@ impl Chat {
             }
             if page.usage.model.is_some() {
                 self.usage.model = page.usage.model.take();
+                self.usage.effort = page.usage.effort.take();
             }
             if page.usage.tokens.is_some() {
                 self.usage.tokens = page.usage.tokens;
@@ -501,12 +502,7 @@ impl Chat {
             self.trim_window(!reset && (self.request == ReadPage::Earlier || reading));
         }
         changed
-            || previous
-                != (
-                    self.usage.model.clone(),
-                    self.usage.tokens,
-                    self.usage.window,
-                )
+            || previous != self.usage
     }
 
     // Keep whole JSONL records together. When reading far back, page forward
@@ -594,7 +590,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let working = !chat.archive && a.phase == AgentPhase::Working;
     let revision = a.phase_revision;
-    if model::poll(s, tx) || jumps::poll(s, tx) || permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
+    if model::poll(s, tx) || status::poll(s, tx) || jumps::poll(s, tx) || permission::poll(s, tx) || index::poll(s, tx) || report::poll(s, tx) {
         tx.wake_after(Duration::ZERO);
         return true;
     }

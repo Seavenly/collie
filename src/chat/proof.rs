@@ -78,6 +78,38 @@ fn feature_invitation(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Model, effort and context use at desktop, split and phone widths.
+fn status_views(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
+    let before = rt.state.chat.as_ref().unwrap().usage.clone();
+    for (name, model, effort, tokens, window) in [
+        ("claude", "claude-opus-5-6", Some("medium"), Some(126_431), Some(1_000_000)),
+        ("full", "gpt-6.3-astra", Some("xhigh"), Some(251_000), Some(272_000)),
+        ("unknown", "claude-haiku-5-5", None, Some(48_200), None),
+    ] {
+        rt.update(|s, _| s.chat.as_mut().unwrap().usage = collie_protocol::chat::Usage {
+            model: Some(model.into()), effort: effort.map(Into::into), tokens, window,
+        });
+        for width in [1380., 760., 412., 256.] {
+            rt.set_viewport((width, 820.), 1.);
+            for _ in 0..8 { step(rt); }
+            screenshot(rt, &dir.join(format!("chat-status-{name}-{width}.png")))?;
+            // Desktop Chat has a line under the draft. Touch layouts use the draft handle.
+            let desk = rt.find("chat-status").is_some();
+            ensure!(desk == (width == 1380. || width == 256.), "Status line at {width}");
+            if desk {
+                let rect = |key: &str| rt.presented(key).map(|p| p.0).with_context(|| format!("Missing {key}"));
+                let bar = rect("chat-status")?;
+                let (model, context) = (rect("chat-status-model")?, rect("chat-status-context")?);
+                ensure!(model[0] >= bar[0] && model[0] + model[2] <= context[0]
+                    && context[0] + context[2] <= bar[0] + bar[2] + 0.5,
+                    "Status overlaps at {width}: {bar:?} {model:?} {context:?}");
+            }
+        }
+    }
+    rt.update(|s, _| s.chat.as_mut().unwrap().usage = before);
+    Ok(())
+}
+
 pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
     let target = state.snapshot.selected.clone().context("Demo terminal")?;
@@ -473,6 +505,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         screenshot(&mut rt, &dir.join(format!("chat-table-{width}.png")))?;
         ensure!(rt.find("chat-context").is_some() == rt.find("expand-terminal-draft").is_some());
     }
+    status_views(&mut rt, dir)?;
     // A desktop draft grows with its text up to a cap, inside the reading column.
     let rect = |rt: &rune::Runtime<State>, key: &str| {
         rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect)

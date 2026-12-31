@@ -356,12 +356,14 @@ pub(super) fn usage(
     forward: bool,
 ) {
     let mut model = None;
+    let mut effort = None;
     let mut tokens = None;
     let mut window = None;
     if codex {
         let p = &r["payload"];
         if r["type"] == "turn_context" {
             model = p["model"].as_str();
+            effort = p["effort"].as_str();
         } else if r["type"] == "event_msg" && p["type"] == "token_count" {
             let info = &p["info"];
             tokens = info["last_token_usage"]["total_tokens"].as_u64();
@@ -374,6 +376,7 @@ pub(super) fn usage(
     {
         let message = &r["message"];
         model = message["model"].as_str();
+        effort = r["effort"].as_str();
         let usage = &message["usage"];
         tokens = usage["input_tokens"].as_u64().map(|input| {
             input
@@ -386,6 +389,10 @@ pub(super) fn usage(
         && (forward || stats.model.is_none())
     {
         stats.model = Some(bounded(m, 96));
+        // The effort belongs to the same reply as its model.
+        stats.effort = effort
+            .filter(|e| collie_protocol::chat::model_value(e))
+            .map(str::to_owned);
     }
     if tokens.is_some() && (forward || stats.tokens.is_none()) {
         // Keep the reported window paired with its own token sample.
