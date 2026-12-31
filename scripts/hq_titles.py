@@ -3,7 +3,7 @@
 Two kinds, treated differently:
 
 - A name someone chose: /rename in Claude (`custom-title` in its transcript), or a rename
-  in Collie or with `collie-hq rename`. The latest choice wins; a choice made in Claude
+  in Collie or with `collie rename`. The latest choice wins; a choice made in Claude
   before HQ saw it doesn't undo one made in Collie since.
 - A suggested name: Claude's `ai-title`, which it refines as the conversation goes, and
   Codex's `thread_name` in its session index, which holds both /rename and Codex's own

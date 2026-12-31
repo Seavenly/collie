@@ -113,3 +113,43 @@ fn route(s: &mut State, reference: Reference, url: &str, tx: &mut Tx) -> Result<
     }
     Ok(())
 }
+
+#[cfg(feature = "desktop")]
+pub(crate) fn queue_link(s: &mut State, address: &str) -> bool {
+    if Reference::parse(address).is_none() && !address.starts_with("collie://open-host/name/") {
+        return false;
+    }
+    s.pending_link = Some((
+        address.to_owned(),
+        std::time::Instant::now() + std::time::Duration::from_secs(15),
+    ));
+    true
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn poll_link(s: &mut State, tx: &mut Tx) -> bool {
+    let Some((address, deadline)) = s.pending_link.take() else {
+        return false;
+    };
+    if let Some(name) = address.strip_prefix("collie://open-host/name/") {
+        crate::connection_ui::named_server(s, name, tx);
+        return true;
+    }
+    // Launch Services can deliver a URL before the first authenticated catalog.
+    let ready = if crate::servers::multiple(s) {
+        crate::servers::portable_links_ready(s)
+    } else {
+        s.attention_loaded && s.snapshot.catalog_loaded
+    };
+    if ready {
+        return open(s, &address, tx);
+    }
+    let now = std::time::Instant::now();
+    if now < deadline {
+        tx.wake_after(deadline - now);
+        s.pending_link = Some((address, deadline));
+        return false;
+    }
+    navigation::set_feedback(s, "Reconnect the server and open the link again.".into(), tx);
+    true
+}

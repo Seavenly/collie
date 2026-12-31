@@ -37,7 +37,7 @@ class Terminal:
         self.provider, self.shell = provider, shell
         self.conversation = str(uuid4())
         self.env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), XDG_STATE_HOME=str(root),
-                        COLLIE_HQ_STATE=str(root), REX_SESSION=f"session:{uuid4()}",
+                        COLLIE_SERVER_STATE=str(root), REX_SESSION=f"session:{uuid4()}",
                         REX_BLOCK=f"block:{uuid4()}")
         self.cwd = root
         root.mkdir(parents=True, exist_ok=True)

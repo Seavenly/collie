@@ -50,7 +50,7 @@ the line as `[[inbox#^k3f9a2]]`.
 IDs are unique across the whole file and stay on the line when it moves to
 `## Done`. Never reuse or copy an ID onto another line. A line without an ID
 still works: Collie falls back to a hash of its text, which changes whenever
-the text does. `collie-server inbox validate` reports such lines as errors and
+the text does. `collie inbox validate` reports such lines as errors and
 `--fix` gives them IDs.
 
 ## Lifecycle
@@ -71,19 +71,18 @@ the file.
 
 ## Editing from agents
 
-Agents should edit the inbox with `collie-server inbox` (also available as
-`collie-hq inbox`) instead of rewriting lines by hand. The commands check the
+Agents should edit the inbox with `collie inbox` instead of rewriting lines by hand. The commands check the
 format, keep IDs last, refuse duplicates and replace the file atomically.
 They never commit. An ingest commits its pages and the inbox together.
 
 ```sh
-collie-server inbox list [--tag mine|waiting|fyi] [--json]
-collie-server inbox add --tag mine [--date YYYY-MM-DD] [--source "Page title"] "Renew the staging certificate"
-collie-server inbox update k3f9a2 [--date YYYY-MM-DD] "Ops renewed it in staging"
-collie-server inbox done k3f9a2 [--date YYYY-MM-DD]
-collie-server inbox drop k3f9a2 [--reason "Replaced by the vendor tool"]
-collie-server inbox retag k3f9a2 waiting
-collie-server inbox validate [--fix] [--json]
+collie inbox list [--tag mine|waiting|fyi] [--json]
+collie inbox add --tag mine [--date YYYY-MM-DD] [--source "Page title"] "Renew the staging certificate"
+collie inbox update k3f9a2 [--date YYYY-MM-DD] "Ops renewed it in staging"
+collie inbox done k3f9a2 [--date YYYY-MM-DD]
+collie inbox drop k3f9a2 [--reason "Replaced by the vendor tool"]
+collie inbox retag k3f9a2 waiting
+collie inbox validate [--fix] [--json]
 ```
 
 `add` prints the new ID. IDs may be given with or without the caret. Dates
@@ -93,7 +92,7 @@ default to today on the host.
 every operation succeeds:
 
 ```sh
-collie-server inbox apply - <<'JSON'
+collie inbox apply - <<'JSON'
 [
   {"op": "add", "tag": "waiting", "text": "Hear back on the vendor quote", "source": "2026-11-24 Planning"},
   {"op": "update", "id": "p7m2x4", "text": "Ops is checking the record", "date": "2026-11-23"},
@@ -113,7 +112,7 @@ for a pre-commit hook in the notes checkout:
 
 ```sh
 #!/bin/sh
-git diff --cached --quiet -- wiki/inbox.md || exec collie-server inbox validate
+git diff --cached --quiet -- wiki/inbox.md || exec collie inbox validate
 ```
 
 `validate --fix --json` also prints `today_ids`, mapping each Today ID that

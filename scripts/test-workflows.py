@@ -109,7 +109,7 @@ def check_quota_refresh(primary, fallback):
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp)
     state = home / "hq"
-    env = dict(HOME=tmp, COLLIE_HQ_STATE=str(state), PATH=tmp + ":/usr/bin:/bin")
+    env = dict(HOME=tmp, COLLIE_SERVER_STATE=str(state), PATH=tmp + ":/usr/bin:/bin")
     for name in ["codex", "gh", "claude"]:
         file = home / name
         file.write_text('#!/bin/sh\necho "$@" >> "$HOME/unexpected"\nexit 1\n')
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp:
     start()
     try:
         if len(sys.argv)>3:
-            ui=dict(env,COLLIE_HQ_URL=url.split("/v1/")[0],COLLIE_HQ_TOKEN_FILE=str(state/"token"),
+            ui=dict(env,COLLIE_SERVER_URL=url.split("/v1/")[0],COLLIE_SERVER_TOKEN_FILE=str(state/"token"),
                     COLLIE_DEMO="1",COLLIE_WORKFLOW_LIVE_PROOF="1")
             subprocess.run([sys.argv[3],"--proof","artifacts/workflows"],env=ui,check=True,timeout=60)
             print("Connected workflow dialog passed")

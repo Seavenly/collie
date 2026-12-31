@@ -69,7 +69,7 @@ pub(super) fn install(release: &Release) -> Result<Installed> {
         fs::read_to_string(folder.join("REVISION"))?.trim() == release.commit,
         "Wrong desktop revision"
     );
-    let binary = folder.join("collie");
+    let binary = folder.join("collie-desktop");
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
     let result = Command::new(&binary).arg("--version").output()?;
     ensure!(
@@ -93,7 +93,20 @@ fn activate(exe: &Path, binary: &Path, _version: &str) -> Result<Installed> {
     let staging = binary.with_extension("previous");
     fs::hard_link(exe, &staging)?;
     fs::rename(staging, &backup)?;
+    // Only update a sibling launcher shipped with this desktop. A separate
+    // server installation owns its own command and release journal.
+    let launcher = exe.with_file_name("collie");
+    let staged_launcher = binary.with_file_name("collie");
+    let managed = !launcher.is_symlink()
+        && fs::read(&launcher).is_ok_and(|bytes| bytes == include_bytes!("../../scripts/collie-command"));
+    if managed {
+        fs::set_permissions(&staged_launcher, fs::Permissions::from_mode(0o755))?;
+    }
     fs::rename(binary, exe)?;
+    if managed && let Err(error) = fs::rename(staged_launcher, launcher) {
+        fs::rename(&backup, exe)?;
+        return Err(error.into());
+    }
     Ok(Installed {
         note: format!(
             "Installed. Quit and reopen Collie. Previous version saved at {}",
@@ -278,14 +291,20 @@ mod tests {
     #[test]
     fn replace_and_retain_previous_binary() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let old = temp.path().join("collie");
-        let new = temp.path().join("staged");
+        let old = temp.path().join("collie-desktop");
+        let stage = temp.path().join("staged");
+        fs::create_dir(&stage)?;
+        let new = stage.join("collie-desktop");
+        let launcher = temp.path().join("collie");
+        fs::write(&launcher, include_bytes!("../../scripts/collie-command"))?;
+        fs::write(stage.join("collie"), "new launcher")?;
         fs::write(&old, "previous")?;
         fs::write(&new, "updated")?;
         activate(&old, &new, "1.2.3")?;
         assert_eq!(fs::read_to_string(&old)?, "updated");
+        assert_eq!(fs::read_to_string(launcher)?, "new launcher");
         assert_eq!(
-            fs::read_to_string(temp.path().join("collie.previous"))?,
+            fs::read_to_string(temp.path().join("collie-desktop.previous"))?,
             "previous"
         );
         Ok(())

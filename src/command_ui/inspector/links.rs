@@ -1,6 +1,6 @@
 //! The links kept with a task's conversation, such as the Slack threads it waits on: a quiet
 //! footer link that opens the list, each entry opening in the browser (which hands Slack links
-//! to Slack), and a field to paste another. Agents add them with `collie-hq link`.
+//! to Slack), and a field to paste another. Agents add them with `collie link`.
 
 use std::borrow::Cow;
 

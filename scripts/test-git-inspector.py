@@ -256,7 +256,7 @@ os.execv("/bin/cat", ["/bin/cat"])
         tuicr.write_text('#!/bin/sh\nprintf "BRANCH_REVIEW_READY\\n%s\\n" "$PWD"\n'
                          'printf "%s\\n" "$@"\nstty raw -echo\nexec /bin/cat\n')
         tuicr.chmod(0o755)
-    env = dict(environment, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state),
+    env = dict(environment, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_SERVER_STATE=str(state),
                XDG_CONFIG_HOME=str(root / "config"), GIT_DIR=str(root / "incorrect-ambient-directory"),
                PATH=str(fixture_bin) + os.pathsep + environment["PATH"])
     fixture_login.keep_path(env, root / "login-profile")
@@ -297,7 +297,7 @@ else:
         open_lazygit = service["open_lazygit"]
         def delayed_lazygit(*args):
             target = open_lazygit(*args)
-            root = Path(os.environ["COLLIE_HQ_STATE"]).parent
+            root = Path(os.environ["COLLIE_SERVER_STATE"]).parent
             (root / "lazygit-started").touch()
             deadline = time.monotonic() + 8
             while not (root / "lazygit-release").exists() and time.monotonic() < deadline:
@@ -314,7 +314,7 @@ else:
     if editor_case:
         open_editor = service["open_worktree_editor"]
         def delayed_editor(*args):
-            root = Path(os.environ["COLLIE_HQ_STATE"]).parent
+            root = Path(os.environ["COLLIE_SERVER_STATE"]).parent
             target = open_editor(*args)
             if (root / "editor-hold").exists():
                 receipt = root / "editor-response"
@@ -377,7 +377,7 @@ else:
         else:
             raise AssertionError("Launching lazygit must require the HQ token")
         fixture = dict(anchor=scope, plain=plain, checkout=str(linked), root=str(root), mode=lazygit_case)
-        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+        desktop = dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                        COLLIE_LAZYGIT_PROOF=json.dumps(fixture))
         if sys.platform == "darwin":
             desktop["HOME"] = str(root / "desktop-home")
@@ -417,7 +417,7 @@ else:
         refs = "".join(f"create refs/heads/scale/branch-{index:03} {base}\n" for index in range(120))
         subprocess.run(["git", "-C", str(checkout), "update-ref", "--stdin"],
                        input=refs, text=True, env=environment, check=True)
-        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+        desktop = dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                        COLLIE_BRANCH_PICKER_SCALE_PROOF=json.dumps(main))
         if sys.platform == "darwin":
             desktop["HOME"] = str(root / "desktop-home")
@@ -540,7 +540,7 @@ else:
                            "session_id": "b5715088-3e01-4deb-9ccb-55f6c63ee313",
                            "session_title": f"{editor_provider.title()} worktree",
                            "cwd": str(checkout)}))
-        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+        desktop = dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                        COLLIE_GIT_EDITOR_FOCUS_PROOF=json.dumps({
                            "target": main, "checkout": str(checkout), "gate": str(root),
                        }))
@@ -653,7 +653,7 @@ else:
         initial_head = commit("rev-parse", topic_ref)
         advanced_head = commit("commit-tree", f"{base_ref}^{{tree}}", "-p", initial_head,
                                "-m", "Advance the checked-out branch while Review is open")
-        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+        desktop = dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                        COLLIE_WORKTREE_EDITOR_PROOF=str(root),
                        COLLIE_WORKTREE_PROOF=json.dumps({"linked":second["block"], "plain":plain["block"],
                                                          "source": main["block"],
@@ -701,9 +701,9 @@ else:
 
         inspect(desktop, 45)
         only_terminal = dict(desktop, COLLIE_TEST_INSPECTOR_REOPEN="terminal-only")
-        only_terminal.pop("COLLIE_HQ_URL")
-        only_terminal.pop("COLLIE_HQ_TOKEN_FILE")
-        only_terminal.pop("COLLIE_HQ_TOKEN", None)
+        only_terminal.pop("COLLIE_SERVER_URL")
+        only_terminal.pop("COLLIE_SERVER_TOKEN_FILE")
+        only_terminal.pop("COLLIE_SERVER_TOKEN", None)
         inspect(only_terminal, 14)
         inspect(dict(desktop, COLLIE_TEST_INSPECTOR_REOPEN="git"), 14)
         if os.environ.get("COLLIE_TEST_GIT_BOOKMARK"):
@@ -763,7 +763,7 @@ else:
             raise AssertionError("A file path outside the active checkout was accepted")
         if binary:
             subprocess.run([str(binary), "--proof", str(output / "large")], check=True, timeout=30,
-                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                           env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                                     COLLIE_WORKTREE_TRACKED_FILE_PROOF=large_target["block"]))
         assert (large / ".git/index").read_bytes() == large_index
         assert (large / small).read_text() == "small unstaged fixture\n"
@@ -785,7 +785,7 @@ else:
     for diff in (make_patch, patch(main, checkout, "unstaged-file", path=executable.name)):
         assert "\nold mode 100644\nnew mode 100755\n" in diff
     if binary:
-        ui_env = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+        ui_env = dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                       COLLIE_LOCAL_FIDELITY_PROOF=main["block"])
         if sys.platform == "darwin":
             ui_env["HOME"] = str(root / "fidelity-home")

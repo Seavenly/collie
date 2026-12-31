@@ -159,6 +159,8 @@ pub struct State {
     relative_age_minute: Option<u64>,
     heading_focus: Option<journal::Panel>,
     attention_loaded: bool,
+    #[cfg(feature = "desktop")]
+    pending_link: Option<(String, std::time::Instant)>,
     toast_ids: Vec<String>,
     #[cfg(collie_webview)]
     desktop_alerts: notifications::system::View,
@@ -1868,6 +1870,8 @@ fn init() -> State {
         trails: trails_ui::Trails::default(),
         trails_origin: None,
         attention_loaded: false,
+        #[cfg(feature = "desktop")]
+        pending_link: None,
         toast_ids: Vec::new(),
         #[cfg(collie_webview)]
         desktop_alerts: notifications::system::View::default(),
@@ -1967,7 +1971,7 @@ fn setup_desktop_connection(s: &mut State, waker: Waker) {
         .clone()
         .or_else(|| s.bundle.as_ref()?.socket.clone());
     let use_bundle_hq =
-        configured_socket.is_none() && collie::legacy::var_os("COLLIE_HQ_URL").is_none();
+        configured_socket.is_none() && collie::legacy::var_os("COLLIE_SERVER_URL").is_none();
     if use_bundle_hq && let Some(bundle) = s.bundle.clone() {
         s.rex_forward = bundle::RexForward::new(bundle, waker.clone());
     }
@@ -2322,6 +2326,10 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         command_ui::navigation::set_feedback(s, error, tx);
         changed = true;
     }
+    #[cfg(feature = "desktop")]
+    {
+        changed |= command_ui::references::poll_link(s, tx);
+    }
     changed |= s.poll_terminal_closes(tx);
     changed |= s.poll_native_open(tx);
     changed |= s.poll_archive_resume(tx);
@@ -2534,9 +2542,16 @@ pub fn run_desktop() {
         }
         return;
     }
-    let app = client_app(move || desktop_init(profile))
-        .args(args)
-        .chrome(APP_CHROME);
+    let link = args.first().filter(|arg| arg.starts_with("collie://")).cloned();
+    let app = client_app(move || {
+        let mut state = desktop_init(profile);
+        if let Some(link) = link {
+            command_ui::references::queue_link(&mut state, &link);
+        }
+        state
+    })
+    .args(args)
+    .chrome(APP_CHROME);
     #[cfg(target_os = "macos")]
     let app = app.on_window(local_html::attach);
     #[cfg(target_os = "macos")]
@@ -2591,8 +2606,16 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
             s.command.close_settings();
             journal::close(s);
         });
-    #[cfg(collie_webview)]
+    #[cfg(all(collie_webview, not(feature = "desktop")))]
     let app = app.on_open_url(local_html::queue_report_link);
+    #[cfg(all(collie_webview, feature = "desktop"))]
+    let app = app.on_open_url(|s, address, tx| {
+        if !command_ui::references::queue_link(s, address) {
+            local_html::queue_report_link(s, address, tx);
+        } else {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+    });
     app
 }
 

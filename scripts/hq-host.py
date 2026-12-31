@@ -32,18 +32,18 @@ from uuid import UUID, uuid4
 # Collie was called Rune Rex. Honour settings under the old names, before the
 # HQ modules below read the environment. Use the same workspace precedence
 # as the installer and native hooks, even when a shell exports an empty path.
-for _name in ("COLLIE_HQ_STATE", "RUNE_HQ_STATE", "RUNE_REX_HQ_STATE"):
+for _name in ("COLLIE_SERVER_STATE", "RUNE_HQ_STATE", "RUNE_REX_HQ_STATE"):
     if os.environ.get(_name):
-        os.environ["COLLIE_HQ_STATE"] = os.environ[_name]
+        os.environ["COLLIE_SERVER_STATE"] = os.environ[_name]
         break
 else:
-    os.environ.pop("COLLIE_HQ_STATE", None)
+    os.environ.pop("COLLIE_SERVER_STATE", None)
 for _name in [name for name in os.environ if name.startswith(("RUNE_REX_", "RUNE_HQ_"))]:
     if _name in ("RUNE_HQ_STATE", "RUNE_REX_HQ_STATE"):
         continue
     os.environ.setdefault(
         _name.replace("RUNE_REX_", "COLLIE_", 1) if _name.startswith("RUNE_REX_")
-        else _name.replace("RUNE_HQ_", "COLLIE_HQ_", 1),
+        else _name.replace("RUNE_HQ_", "COLLIE_SERVER_", 1),
         os.environ[_name])
 
 import hq_activity
@@ -85,10 +85,10 @@ REVIEW_DEPTHS = ("walkthrough", "quick", "detailed", "feedback")
 
 
 def workspace():
-    if "COLLIE_HQ_STATE" in os.environ:
-        return Path(os.environ["COLLIE_HQ_STATE"])
+    if "COLLIE_SERVER_STATE" in os.environ:
+        return Path(os.environ["COLLIE_SERVER_STATE"])
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    return hq_legacy.migrated(state / "rune-rex-hq", state / "collie-hq")
+    return state / "collie/server"
 
 
 @contextmanager
@@ -982,14 +982,14 @@ def register_agent(db, provider, payload, background_viewer=False):
     if not isinstance(cwd, str) or not Path(cwd).is_absolute():
         raise ValueError("The agent's working directory must be an absolute path.")
     checkout = read_checkout(cwd)
-    title = payload.get("session_title") or os.environ.get("COLLIE_HQ_TITLE")
+    title = payload.get("session_title") or os.environ.get("COLLIE_SERVER_TITLE")
     if not isinstance(title, str) or not title.strip():
         name = "Claude" if provider == "claude" else "Codex"
         title = f"{name} · {Path(cwd).name}" if Path(cwd).name else name
-    stamp = os.environ.get("COLLIE_HQ_LAUNCH")
+    stamp = os.environ.get("COLLIE_SERVER_LAUNCH")
     stamp = stamp if isinstance(stamp, str) and re.fullmatch(r"[0-9a-f]{16}", stamp) else None
     review_pr = None
-    if review := os.environ.get("COLLIE_HQ_REVIEW"):
+    if review := os.environ.get("COLLIE_SERVER_REVIEW"):
         repo, number = hq_review.coordinate(review)
         review_pr = f"{repo}#{number}"
     hq_task_attention.lock(db)
@@ -2730,18 +2730,18 @@ def terminal_claude(arguments, environ=None):
                    and not flags & (CLAUDE_UNTRACKED_FLAGS | {"--settings"}))
     if not interactive:
         return program, [program, *arguments], environ
-    environ.update(COLLIE_HQ_STATE=str(workspace()), COLLIE_HQ_LAUNCH=launch_stamp("claude"))
+    environ.update(COLLIE_SERVER_STATE=str(workspace()), COLLIE_SERVER_LAUNCH=launch_stamp("claude"))
     # A title from an enclosing HQ terminal would name this session after another task.
-    environ.pop("COLLIE_HQ_TITLE", None)
+    environ.pop("COLLIE_SERVER_TITLE", None)
     return program, [*agent_command("claude"), *arguments], environ
 
 
 def agent_environment(root, title, provider=None):
-    env = dict(os.environ, COLLIE_HQ_STATE=str(root), COLLIE_HQ_TITLE=title)
+    env = dict(os.environ, COLLIE_SERVER_STATE=str(root), COLLIE_SERVER_TITLE=title)
     if provider:
-        env["COLLIE_HQ_LAUNCH"] = launch_stamp(provider)
+        env["COLLIE_SERVER_LAUNCH"] = launch_stamp(provider)
     else:
-        env.pop("COLLIE_HQ_LAUNCH", None)
+        env.pop("COLLIE_SERVER_LAUNCH", None)
     return env
 
 
@@ -4103,7 +4103,7 @@ def main():
         prompt = consume_prompt(args.state, args.prompt_ticket) if args.prompt_ticket else ""
         if args.review is not None:
             repo, number = hq_review.coordinate(args.review)
-            env["COLLIE_HQ_REVIEW"] = f"{repo}#{number}"
+            env["COLLIE_SERVER_REVIEW"] = f"{repo}#{number}"
             url = f"https://github.com/{repo}/pull/{number}"
             if args.provider == "claude" and args.review_depth in ("quick", "detailed"):
                 # Claude reviews with the review-flow skill: parallel reviewers, a verifier and
@@ -4115,7 +4115,7 @@ def main():
                 if focus := " ".join(prompt.split()):
                     review_prompt += f" --focus {shlex.quote(focus)}"
                 command.extend(("--", review_prompt))
-                with track_review_launch(args.state, env["COLLIE_HQ_REVIEW"], args.provider, address):
+                with track_review_launch(args.state, env["COLLIE_SERVER_REVIEW"], args.provider, address):
                     raise SystemExit(subprocess.run(command, env=env, check=False).returncode)
             if args.review_depth == "detailed":
                 review_prompt = (
@@ -4146,7 +4146,7 @@ def main():
             prompt = f"{review_prompt}\n\n{prompt}" if prompt else review_prompt
         if prompt:
             command.extend(("--", prompt))
-        with track_review_launch(args.state, env.get("COLLIE_HQ_REVIEW") if args.review else None,
+        with track_review_launch(args.state, env.get("COLLIE_SERVER_REVIEW") if args.review else None,
                                  args.provider, address):
             raise SystemExit(subprocess.run(command, env=env, check=False).returncode)
     root = workspace()

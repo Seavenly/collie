@@ -1,5 +1,4 @@
 //! Commands invoked locally by agents, including while the service is offline.
-//! Parse and execute once, including when invoked through a legacy alias.
 #[cfg(target_os = "linux")]
 mod adopt;
 pub(crate) mod decisions;
@@ -22,6 +21,7 @@ use std::{ffi::OsString, path::PathBuf};
 #[derive(Parser)]
 #[command(
     version,
+    bin_name = "collie",
     about = "Manage Collie workspaces, agent sessions and terminal attention."
 )]
 struct Cli {

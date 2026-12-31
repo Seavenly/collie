@@ -146,7 +146,7 @@ def run(server, home):
     for tool in ("codex", "claude", "acli", "gh", "tuicr-reviews"):
         shutil.copyfile(__file__, home / tool)
         (home / tool).chmod(0o700)
-    env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_HQ_STATE=str(state),
+    env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_SERVER_STATE=str(state),
                GIT_AUTHOR_NAME="Example", GIT_AUTHOR_EMAIL="example@example.org",
                GIT_COMMITTER_NAME="Example", GIT_COMMITTER_EMAIL="example@example.org",
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")

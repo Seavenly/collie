@@ -73,7 +73,7 @@ def permission(agent, action, question="", status=200):
 def approvals(task, session, provider, rex, block):
     env = {
         "HOME": str(root),
-        "COLLIE_HQ_STATE": str(root),
+        "COLLIE_SERVER_STATE": str(root),
         "REX_SESSION": rex,
         "REX_BLOCK": block,
         "PATH": "/usr/bin:/bin",

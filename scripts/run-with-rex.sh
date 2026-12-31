@@ -4,28 +4,29 @@ set -euo pipefail
 # Collie was called Rune Rex: honour settings under the old names.
 for old in $(compgen -e); do
   case $old in
+    COLLIE_HQ_*|RUNE_REX_HQ_*) new=COLLIE_SERVER_${old#*HQ_} ;;
     RUNE_REX_*) new=COLLIE_${old#RUNE_REX_} ;;
-    RUNE_HQ_*) new=COLLIE_HQ_${old#RUNE_HQ_} ;;
+    RUNE_HQ_*) new=COLLIE_SERVER_${old#RUNE_HQ_} ;;
     *) continue ;;
   esac
   [[ -n ${!new+set} ]] || export "$new=${!old}"
 done
 cd "$(dirname "$0")/.."
 socket=${COLLIE_SOCKET:?Set COLLIE_SOCKET to the Rex Unix socket on this Mac}
-export COLLIE_HQ_TOKEN_FILE=${COLLIE_HQ_TOKEN_FILE:-"$PWD/hq.token"}
+export COLLIE_SERVER_TOKEN_FILE=${COLLIE_SERVER_TOKEN_FILE:-"$PWD/server.token"}
 client=${COLLIE_CLIENT:-"$PWD/rex"}
-desktop=${COLLIE_BINARY:-"$PWD/collie"}
-remote_port=${COLLIE_HQ_PORT:-8765}
-local_port=${COLLIE_LOCAL_HQ_PORT:-0}
+desktop=${COLLIE_BINARY:-"$PWD/collie-desktop"}
+remote_port=${COLLIE_SERVER_PORT:-8765}
+local_port=${COLLIE_LOCAL_SERVER_PORT:-0}
 [[ "$remote_port" =~ ^[1-9][0-9]{0,4}$ && "$remote_port" -le 65535 ]] ||
-  { echo "Invalid HQ server port." >&2; exit 64; }
+  { echo "Invalid Collie Server port." >&2; exit 64; }
 [[ "$local_port" =~ ^(0|[1-9][0-9]{0,4})$ && "$local_port" -le 65535 ]] ||
-  { echo "Invalid local HQ port." >&2; exit 64; }
+  { echo "Invalid local server port." >&2; exit 64; }
 [[ -S "$socket" ]] || { echo "Connect to the host in Rex first." >&2; exit 69; }
-[[ -r "$COLLIE_HQ_TOKEN_FILE" ]] || { echo "The local HQ token file is missing." >&2; exit 69; }
+[[ -r "$COLLIE_SERVER_TOKEN_FILE" ]] || { echo "The local server token file is missing." >&2; exit 69; }
 export COLLIE_SOCKET="$socket"
 rex() { "$client" --server "$socket" "$@"; }
-scratch=$(mktemp -d /tmp/collie-hq.XXXXXX)
+scratch=$(mktemp -d /tmp/collie.XXXXXX)
 forward='' lifetime='' session=''
 cleanup() {
   if [[ -n "$lifetime" ]]; then kill "$lifetime" 2>/dev/null || true; wait "$lifetime" 2>/dev/null || true; fi
@@ -36,12 +37,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if ! reply=$(rex --timeout 5s api call session.create '{"label":"Collie HQ connection"}'); then
-  echo "Rex could not start the HQ connection." >&2
+if ! reply=$(rex --timeout 5s api call session.create '{"label":"Collie Server connection"}'); then
+  echo "Rex could not start the Collie Server connection." >&2
   exit 69
 fi
 if ! session=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["session_id"])' <<< "$reply"); then
-  echo "Rex did not return the HQ connection session." >&2
+  echo "Rex did not return the Collie Server connection session." >&2
   exit 69
 fi
 : >"$scratch/forward.log"
@@ -50,7 +51,7 @@ fi
 forward=$!
 hq_url=''
 for ((i=0;i<40;i++)); do
-  kill -0 "$forward" 2>/dev/null || { echo "Rex could not forward the HQ port." >&2; exit 69; }
+  kill -0 "$forward" 2>/dev/null || { echo "Rex could not forward the server port." >&2; exit 69; }
   if IFS= read -r endpoint <"$scratch/forward.log" &&
      [[ "$endpoint" =~ ^http://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})/?$ && "${BASH_REMATCH[2]}" -le 65535 ]]; then
     hq_url="http://127.0.0.1:${BASH_REMATCH[2]}"
@@ -59,11 +60,11 @@ for ((i=0;i<40;i++)); do
   sleep .25
 done
 if [[ -z "$hq_url" ]]; then
-  echo "Rex did not report a local HQ port:" >&2
+  echo "Rex did not report a local server port:" >&2
   head -c 500 "$scratch/forward.log" >&2
   exit 69
 fi
-export COLLIE_HQ_URL="$hq_url"
+export COLLIE_SERVER_URL="$hq_url"
 if [[ ${1-} == --forward-only ]]; then
   printf '%s\n' "$hq_url"
   # The desktop holds this pipe open while using the forward. Stop if either

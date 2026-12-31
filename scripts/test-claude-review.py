@@ -120,9 +120,9 @@ def fixture_environment(root, port):
         ANTHROPIC_API_KEY="collie-synthetic-key",
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
         DISABLE_TELEMETRY="1",
-        COLLIE_HQ_STATE=str(root / "hq"),
-        COLLIE_HQ_TITLE="Installed Claude fixture",
-        COLLIE_HQ_REVIEW="fixture/repo#42",
+        COLLIE_SERVER_STATE=str(root / "hq"),
+        COLLIE_SERVER_TITLE="Installed Claude fixture",
+        COLLIE_SERVER_REVIEW="fixture/repo#42",
         REX_SESSION=f"session:{uuid4()}",
         REX_BLOCK=f"block:{uuid4()}",
     )

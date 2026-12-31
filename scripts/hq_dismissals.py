@@ -24,7 +24,7 @@ def migrate(db):
 
 def source(kind, event_key):
     """Where a request came from: a turn brief, the reply parser, an agent's question tool,
-    an approval prompt, or someone's collie-hq ask."""
+    an approval prompt, or someone's collie ask."""
     key = event_key or ""
     if key.startswith("reply:"):
         return "brief" if ":brief:" in key else "reply"

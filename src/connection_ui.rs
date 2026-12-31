@@ -121,6 +121,20 @@ pub(crate) fn hq_servers_button(key: &str) -> El {
         .border(1., color(theme::BORDER))
 }
 
+#[cfg(feature = "desktop")]
+pub(crate) fn named_server(s: &mut State, name: &str, tx: &mut Tx) {
+    let mut matches = servers::list(s).into_iter().filter(|server| server.name == name);
+    match (matches.next(), matches.next()) {
+        (Some(server), None) => {
+            open(s, tx);
+            manager::settings(s, &server.id, tx);
+        }
+        _ => crate::command_ui::navigation::set_feedback(
+            s, "Choose a unique saved server name.".into(), tx,
+        ),
+    }
+}
+
 pub(crate) fn active_details(s: &mut State, tx: &mut Tx) {
     let id = servers::active(s);
     open(s, tx);

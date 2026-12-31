@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-root = Path(os.environ["COLLIE_HQ_STATE"])
+root = Path(os.environ["COLLIE_SERVER_STATE"])
 assert root == Path.home() and not any(root.iterdir()), "Use cargo test with a disposable home"
 sys.path.insert(0, "../scripts")
 fixture = runpy.run_path("../scripts/test-engineering.py")

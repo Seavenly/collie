@@ -25,8 +25,10 @@ def affected(path):
         return ()
     if path.startswith("server/protocol/") or path == "assets/release-public.pem":
         return COMPONENTS
-    if (path.startswith(("server/", "scripts/hq_", "scripts/hq-", "scripts/collie-server.", "scripts/collie-hq."))
-            or path in ("scripts/collie-command", "scripts/install-server.py", "scripts/collie_service.py", "scripts/collie_rex.py",
+    if path == "scripts/collie-command":
+        return ("desktop", "server")
+    if (path.startswith(("server/", "scripts/hq_", "scripts/hq-", "scripts/collie-server."))
+            or path in ("scripts/install-server.py", "scripts/collie_service.py", "scripts/collie_rex.py",
                          "scripts/test-collie-rex.py", "scripts/package-server.sh")):
         return ("server",)
     if (path.startswith(("android/", "src/android_", "scripts/prepare-android-"))

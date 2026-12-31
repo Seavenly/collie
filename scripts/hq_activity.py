@@ -187,7 +187,7 @@ def permission_hook_guard(command, root, directory):
     root = root.resolve()
     # A tool completion normally needs no Python process or database access.
     return (
-        f'state="${{COLLIE_HQ_STATE:-}}"; [ -n "$state" ] || state={shlex.quote(str(root))}; '
+        f'state="${{COLLIE_SERVER_STATE:-}}"; [ -n "$state" ] || state={shlex.quote(str(root))}; '
         'block="${REX_BLOCK:-}"; [ -n "$block" ] || exit 0; '
         'if [ -n "${REX_SESSION:-}" ]; then '
         f'if [ -f "$state/{directory}/${{REX_SESSION}}_$block" ]; then exec {command}; fi; '

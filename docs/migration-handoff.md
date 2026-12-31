@@ -17,7 +17,7 @@ edits and existing profiles intact.
 
 ## What is running
 
-- The dev VM runs Rust Collie Server under the existing `collie-hq.service`
+- The dev VM runs Rust Collie Server under the existing `collie.service`
   user unit, listening on loopback port 8765. Its token, schema 11 workspace,
   push registry, earlier hook commands and rollback release were preserved.
   Rex stayed running.
@@ -55,7 +55,7 @@ Choose an unused destination and run from the repository root.
 ```sh
 TEST_APP="$HOME/Applications/Collie Migration Test.app"
 ./scripts/package-mac.sh --from-app "${OLD_APP:?Set OLD_APP first}" --output "$TEST_APP"
-"$TEST_APP/Contents/MacOS/collie" --check-connection
+"$TEST_APP/Contents/MacOS/collie-desktop" --check-connection
 open "$TEST_APP"
 ```
 
@@ -96,7 +96,7 @@ from dev if its architecture and runtime match. The installer tests run
 on the builder. Keep compilation off mgmt. On the target, after verifying
 the checksum and extracting the package, you can check the database
 separately before the approved install. From the extracted directory run
-`./collie-server check-upgrade "${STATE:?Set STATE first}/attention.sqlite3"`.
+`collie check-upgrade "${STATE:?Set STATE first}/attention.sqlite3"`.
 This uses an in-memory copy. Allow enough free memory for the copy even
 when using a prebuilt binary. Confirm the original schema is 11 and that
 the installer resolves the same state directory. The installer repeats

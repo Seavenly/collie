@@ -9,7 +9,7 @@ import sys
 import time
 from uuid import uuid4
 
-root = Path(os.environ["COLLIE_HQ_STATE"])
+root = Path(os.environ["COLLIE_SERVER_STATE"])
 assert root == Path.home() and not any(root.iterdir())
 sys.path.insert(0, "../scripts")
 import hq_turn_briefs as reference

@@ -160,6 +160,13 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
 fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(servers::counts(&rt.state) == Some((2, 2)));
     screenshot(rt, &dir.join("servers-workspace.png"))?;
+    rt.update(|s, _| {
+        assert!(crate::command_ui::references::queue_link(s, "collie://open-host/name/Mac"));
+    });
+    step(rt);
+    ensure!(matches!(&rt.state.connection_details.page, super::manager::Page::Server(id) if id == "mac"));
+    screenshot(rt, &dir.join("server-cli-open.png"))?;
+    tap(rt, "connection-close")?;
     tap(rt, "sidebar-settings")?;
     visible_controls(rt, &["settings-servers", "settings-updates", "reduce-motion"])?;
     screenshot(rt, &dir.join("settings-desktop.png"))?;

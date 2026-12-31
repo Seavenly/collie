@@ -11,7 +11,7 @@ scripts = Path(__file__).resolve().parents[2] / "scripts"
 root = Path.home()
 runs = root / "runs"
 env = dict(HOME=str(root), COLLIE_EPIC_ROOT=str(runs), CLAUDE_CONFIG_DIR=str(root / "custom-claude"),
-           CODEX_HOME=str(root / "custom-codex"), PATH="/missing", TZ="UTC", COLLIE_HQ_STATE=str(root),
+           CODEX_HOME=str(root / "custom-codex"), PATH="/missing", TZ="UTC", COLLIE_SERVER_STATE=str(root),
            PYTHONDONTWRITEBYTECODE="1")
 
 

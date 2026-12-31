@@ -25,7 +25,7 @@ def netbird_host():
         return ""
 
 
-DEFAULT_TOKEN = Path.home() / ".local/state/collie-hq/token"
+DEFAULT_TOKEN = Path.home() / ".local/state/collie/server/token"
 
 
 def hq_ready(port, token_file):
@@ -42,41 +42,6 @@ def hq_ready(port, token_file):
         return False
 
 
-def install_hq():
-    scripts = Path(__file__).resolve().parent
-    if not (scripts / "hq-host.py").is_file():
-        sys.exit("Run --install-hq from a complete Collie checkout.")
-    if sys.platform == "darwin":
-        if (Path.home() / ".local/lib/collie-server/current").is_symlink():
-            # Pairing can start an installed release without building or replacing it.
-            domain = f"gui/{os.getuid()}"
-            job = domain + "/local.collie.hq"
-            if subprocess.run(["launchctl", "print", job], capture_output=True).returncode:
-                run("launchctl", "bootstrap", domain, Path.home() / "Library/LaunchAgents/local.collie.hq.plist")
-            else:
-                run("launchctl", "kickstart", job)
-        else:
-            subprocess.run(["bash", scripts / "install-hq-mac.sh"], stdout=sys.stderr, check=True)
-    elif sys.platform.startswith("linux"):
-        # Follow the repository's systemd user installation. Don't overwrite a
-        # stopped installation or switch an existing service to another build.
-        home = Path.home()
-        unit = home / ".config/systemd/user/collie-hq.service"
-        binary = home / ".local/bin/collie-hq"
-        if not unit.exists():
-            if binary.exists() or unit.is_symlink() or binary.is_symlink():
-                sys.exit("Existing Collie Server installation found. Restore its user service before pairing.")
-            run("/usr/bin/python3", "-c", "import sys; sys.exit(sys.version_info < (3, 10))")
-            for module in sorted(scripts.glob("hq_*.py")):
-                run("install", "-Dm644", str(module), str(binary.parent / module.name))
-            run("install", "-Dm755", str(scripts / "hq-host.py"), str(binary))
-            run("install", "-Dm644", str(scripts / unit.name), str(unit))
-            run("systemctl", "--user", "daemon-reload")
-        run("systemctl", "--user", "enable", "--now", "collie-hq.service")
-    else:
-        sys.exit("Automatic installation supports Linux with systemd or macOS. Start Collie Server manually.")
-
-
 def ensure_hq(args):
     if args.skip_hq_check or hq_ready(args.hq_port, args.hq_token_file):
         return
@@ -87,19 +52,15 @@ def ensure_hq(args):
         pass
     if args.hq_port != 8765 or args.hq_token_file != DEFAULT_TOKEN:
         sys.exit("Start Collie Server with the custom settings and check its token file before pairing.")
-    install = args.install_hq or args.install_server
+    install = args.install_server
     if not install and sys.stdin.isatty():
         print("Collie Server is offline. Start the existing service or install Rust Collie Server on a new host? [y/N] ",
               file=sys.stderr, end="", flush=True)
         install = sys.stdin.readline().strip().lower() in ("y", "yes")
     if not install:
-        sys.exit("Collie Server is offline. Run collie-setup.py --install-server for Rust or --install-hq for Python. Either starts an existing service.")
-    if args.install_hq:
-        install_hq()
-    else:
-        # Only the setup code belongs on stdout, including during a build.
-        subprocess.run([sys.executable, Path(__file__).with_name("install-server.py"), "--pair"],
-                       check=True, stdout=sys.stderr)
+        sys.exit("Collie Server is offline. Run collie-setup.py --install-server to start or install the service.")
+    subprocess.run([sys.executable, Path(__file__).with_name("install-server.py"), "--pair"],
+                   check=True, stdout=sys.stderr)
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:
         if hq_ready(args.hq_port, args.hq_token_file):
@@ -118,12 +79,10 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--install-server", action="store_true",
                       help="start an existing service or install Rust Collie Server on a new host")
-    mode.add_argument("--install-hq", action="store_true",
-                      help="start an existing service or install Python HQ on a new host")
-    mode.add_argument("--skip-hq-check", action="store_true", help="skip the host check for manual terminal-only setup")
-    mode.add_argument("--include-hq", action="store_true", help="legacy only: print a secret token for private transfer")
-    p.add_argument("--hq-port", type=int, default=8765)
-    p.add_argument("--hq-token-file", type=Path, default=DEFAULT_TOKEN)
+    mode.add_argument("--skip-server-check", dest="skip_hq_check", action="store_true", help="skip the host check for manual terminal-only setup")
+    mode.add_argument("--include-server", dest="include_hq", action="store_true", help="legacy only: print a secret token for private transfer")
+    p.add_argument("--server-port", dest="hq_port", type=int, default=8765)
+    p.add_argument("--server-token-file", dest="hq_token_file", type=Path, default=DEFAULT_TOKEN)
     p.add_argument("--qr", action="store_true", help="display the non-secret setup code as a QR in the terminal")
     a = p.parse_args()
     if a.qr:

@@ -60,7 +60,7 @@ fn simultaneous_first_publish_without_python() -> Result<()> {
     let folder = Path::new(folder.trim());
     let id = folder.file_name().unwrap().to_str().unwrap();
     assert_eq!(id.len(), 48);
-    let host = fs::read_to_string(root.join(".local/state/collie-hq/reference-host"))?;
+    let host = fs::read_to_string(root.join(".local/state/collie/server/reference-host"))?;
     assert!(collie_protocol::reference::valid_host(&host));
     let url = format!("collie://{host}/report/{id}");
     assert_eq!(links, HashSet::from([format!("{url}\n")]));
@@ -74,7 +74,7 @@ fn simultaneous_first_publish_without_python() -> Result<()> {
     assert_eq!(report["data"]["id"], id);
     assert_eq!(report["reference"], url);
     assert!(pages.contains(&fs::read_to_string(folder.join("index.html"))?));
-    let state = root.join(".local/state/collie-hq");
+    let state = root.join(".local/state/collie/server");
     let path = state.join("attention.sqlite3");
     assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
     assert_eq!(
@@ -112,7 +112,7 @@ fn no_bootstrap_over_unknown_data() -> Result<()> {
         )?;
         db.pragma_update(None, "user_version", version)?;
         let result = publisher(home.path())
-            .env("COLLIE_HQ_STATE", home.path())
+            .env("COLLIE_SERVER_STATE", home.path())
             .arg("report-dir")
             .output()?;
         assert!(!result.status.success());
@@ -178,7 +178,7 @@ fn offline_pins_and_notification_batches_without_python() -> Result<()> {
         "Next?",
     ])?;
     assert_eq!(cli(&["ask", "--key", "review", "retry"])?, id);
-    let db = Connection::open(root.join(".local/state/collie-hq/attention.sqlite3"))?;
+    let db = Connection::open(root.join(".local/state/collie/server/attention.sqlite3"))?;
     let details: String = db.query_row(
         "SELECT value FROM question_details WHERE question=?",
         [&id],
@@ -243,7 +243,7 @@ fn task_handoff_tracks_current_terminal_owner_without_python() -> Result<()> {
             .output()
     };
     assert!(!update(&["No owner"])?.status.success());
-    let db = Connection::open(home.path().join(".local/state/collie-hq/attention.sqlite3"))?;
+    let db = Connection::open(home.path().join(".local/state/collie/server/attention.sqlite3"))?;
     for (id, archived) in [("previous", None), ("current", None), ("archived", Some(1))] {
         db.execute("INSERT INTO agent_sessions(id,provider,agent_id,session,block,cwd,title,archived_at)
         VALUES(?1,'codex',?1,'session:00000000-0000-0000-0000-000000000001','block:00000000-0000-0000-0000-000000000002','/repo','Task',?2)",rusqlite::params![id,archived])?;

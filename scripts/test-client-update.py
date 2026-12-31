@@ -79,6 +79,20 @@ class UpdateTest(unittest.TestCase):
             self.assertFalse(failed["verified"])
             self.assertEqual(failed["history"], state["history"])
 
+    def test_server_location_tracks_migration_and_rollback(self):
+        selected = update["selected_binary"]
+        old = self.home / ".local/lib/collie-server/current/collie-server"
+        new = self.home / ".local/lib/collie/server/current/collie-server"
+        with patch.object(Path, "home", return_value=self.home), patch.dict(selected.__globals__, BINARY=new):
+            old.parent.mkdir(parents=True)
+            old.touch()
+            self.assertEqual(selected(), old)
+            new.parent.mkdir(parents=True)
+            new.touch()
+            self.assertEqual(selected(), new)
+            new.unlink()
+            self.assertEqual(selected(), old)
+
     def test_invalid_package(self):
         fn = update["fetch"]
         with patch.dict(fn.__globals__, urlopen=self.download):

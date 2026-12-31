@@ -132,7 +132,7 @@ def run(binary, captures, root):
     base = {key: value for key, value in os.environ.items() if key in keep}
     base.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
                 XDG_STATE_HOME=str(home / "state"), XDG_CACHE_HOME=str(home / "cache"),
-                CODEX_HOME=str(config), COLLIE_HQ_STATE=str(state), REX_SERVER=str(sock),
+                CODEX_HOME=str(config), COLLIE_SERVER_STATE=str(state), REX_SERVER=str(sock),
                 TERM="xterm-256color")
     with ExitStack() as resources:
         claude_model = resources.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), CLAUDE["Messages"]))
@@ -144,7 +144,7 @@ def run(binary, captures, root):
             claude = HOST["agent_command"]("claude")
             codex = HOST["agent_command"]("codex")
             env = CLAUDE["fixture_environment"](root, claude_model.server_port)
-        for key in ("REX_SESSION", "REX_BLOCK", "COLLIE_HQ_REVIEW", "COLLIE_HQ_TITLE"):
+        for key in ("REX_SESSION", "REX_BLOCK", "COLLIE_SERVER_REVIEW", "COLLIE_SERVER_TITLE"):
             env.pop(key, None)
         errors = resources.enter_context((captures / "codex-setup.log").open("w"))
         setup_codex(config, codex_model.server_port, work, codex, env, errors)
@@ -235,8 +235,8 @@ def run(binary, captures, root):
             if restart:
                 fixture["hq_restart"] = str(root)
             proof_env = dict(
-                env, COLLIE_SOCKET=str(sock), COLLIE_HQ_URL="http://" + listen,
-                COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_CLI_PAIR_PROOF=json.dumps(fixture),
+                env, COLLIE_SOCKET=str(sock), COLLIE_SERVER_URL="http://" + listen,
+                COLLIE_SERVER_TOKEN_FILE=str(state / "token"), COLLIE_CLI_PAIR_PROOF=json.dumps(fixture),
             )
             command = [str(binary), "--proof", str(captures)]
             if restart:

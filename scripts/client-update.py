@@ -19,7 +19,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-ROOT = Path.home() / ".local/lib/collie-server"
+ROOT = Path.home() / ".local/lib/collie/server"
 WORK = ROOT / "updates"
 BINARY = ROOT / "current/collie-server"
 STATUS = WORK / "status.json"
@@ -52,26 +52,36 @@ def build(binary):
     return text
 
 
+def selected_binary():
+    # The first update must be able to find the service it is replacing.
+    if BINARY.exists():
+        return BINARY
+    return Path.home() / ".local/lib/collie-server/current/collie-server"
+
+
 def running():
-    if not BINARY.exists():
+    binary = selected_binary()
+    if not binary.exists():
         return None
     if sys.platform == "darwin":
-        job = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/local.collie.hq"],
+        label = "local.collie.server" if binary == BINARY else "local.collie.hq"
+        job = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
                              capture_output=True, text=True, timeout=5)
         pid = re.search(r"(?m)^\s*pid = (\d+)$", job.stdout)
         if not pid:
             return None
         files = subprocess.check_output(["/usr/sbin/lsof", "-a", "-p", pid[1], "-d", "txt",
                                          "-Fn"], text=True, timeout=5)
-        if "n" + str(BINARY.resolve()) not in files.splitlines():
+        if "n" + str(binary.resolve()) not in files.splitlines():
             return None
     else:
-        pid = subprocess.run(["systemctl", "--user", "show", "collie-hq.service",
+        unit = "collie.service" if binary == BINARY else "collie-hq.service"
+        pid = subprocess.run(["systemctl", "--user", "show", unit,
                               "--property=MainPID", "--value"], capture_output=True,
                              text=True, timeout=5).stdout.strip()
-        if not pid.isdigit() or not Path(f"/proc/{pid}/exe").resolve() == BINARY.resolve():
+        if not pid.isdigit() or not Path(f"/proc/{pid}/exe").resolve() == binary.resolve():
             return None
-    return version(BINARY)
+    return version(binary)
 
 
 def write(path, value):
@@ -98,7 +108,8 @@ def recovery():
         record = ROOT / f"{name}.json"
         if record.is_file():
             data = record.read_bytes()
-            previous = json.loads(data)["before"].get("current")
+            before = json.loads(data)["before"]
+            previous = before.get("current") or before.get("legacy")
             if previous and previous.get("link"):
                 return hashlib.sha256(data).hexdigest()
             return None
@@ -117,7 +128,7 @@ def inspect():
             except BlockingIOError:
                 pass
     current = running()
-    info.update(target=target(), running=current, build=build(BINARY) if current else None,
+    info.update(target=target(), running=current, build=build(selected_binary()) if current else None,
                 recovery=recovery())
     return info
 
@@ -215,9 +226,9 @@ def execute(request):
 
 
 def start(request, source):
-    if sys.version_info < (3, 10) or not ROOT.is_dir():
+    if sys.version_info < (3, 10) or not (ROOT.is_dir() or selected_binary().is_file()):
         raise ValueError("Requires a managed Collie installation and Python 3.10+")
-    WORK.mkdir(exist_ok=True, mode=0o700)
+    WORK.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (WORK / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = WORK / "worker.py"
@@ -235,7 +246,7 @@ if __name__ == "__main__":
         try:
             execute(json.loads(sys.argv[1]))
         except Exception:
-            status("Update failed. Check ~/.local/lib/collie-server/updates/last.log", False)
+            status("Update failed. Check ~/.local/lib/collie/server/updates/last.log", False)
             raise
     else:
         request = json.loads(sys.stdin.readline())

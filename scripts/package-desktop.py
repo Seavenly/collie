@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC_FILES = ("Cargo.toml", "assets/Collie.icns", "scripts/package-mac.sh",
+MAC_FILES = ("scripts/collie-command", "Cargo.toml", "assets/Collie.icns", "scripts/package-mac.sh",
              "scripts/run-with-rex.sh", "scripts/signing-identity-mac.sh")
 
 
@@ -21,7 +21,8 @@ def package(binary, output, version, host, revision):
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         archive = Path(tmp) / f"{name}.tar.gz"
         with tarfile.open(archive, "w:gz", dereference=True) as bundle:
-            bundle.add(binary, f"{name}/collie", recursive=False)
+            bundle.add(binary, f"{name}/collie-desktop", recursive=False)
+            bundle.add(ROOT / "scripts/collie-command", f"{name}/collie", recursive=False)
             stamp = Path(tmp) / "REVISION"
             stamp.write_text(revision + "\n")
             bundle.add(stamp, f"{name}/REVISION")
@@ -66,9 +67,9 @@ def main():
         prefetch_aro(os.environ["ZIG"])
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     os.environ["COLLIE_RELEASE_REVISION"] = revision
-    subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "collie",
+    subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "collie-desktop",
                     "--target-dir", target], check=True)
-    print(package(target / "release/collie", ROOT / "dist", version, host, revision))
+    print(package(target / "release/collie-desktop", ROOT / "dist", version, host, revision))
 
 
 if __name__ == "__main__":

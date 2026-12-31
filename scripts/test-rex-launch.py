@@ -160,7 +160,7 @@ while data := os.read(0, 4096):
         (notes / "briefs").mkdir(parents=True)
         (notes / "wiki").mkdir()
         (notes / "wiki/inbox.md").write_text("")
-        env = dict(HOME=str(root), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(state), COLLIE_NOTES_DIR=str(notes),
+        env = dict(HOME=str(root), PATH="/usr/bin:/bin", COLLIE_SERVER_STATE=str(state), COLLIE_NOTES_DIR=str(notes),
                    REX_SESSION=created["session_id"], REX_BLOCK=created["initial_windows"][0]["block_ids"][0])
         subprocess.run([sys.executable, "scripts/hq-host.py", "ask", "Check desktop SSH?"], env=env,
                        check=True, stdout=subprocess.DEVNULL)
@@ -214,8 +214,8 @@ while data := os.read(0, 4096):
         endpoint.health_gate = root / "hq-read-gate"
         endpoint.health_gate.write_text("ready")
         env = dict(os.environ, COLLIE_SOCKET=str(socket),
-                   COLLIE_HQ_URL=f"http://127.0.0.1:{endpoint.server_port}",
-                   COLLIE_HQ_TOKEN_FILE=str(token), COLLIE_HQ_READ_PROOF=str(endpoint.health_gate),
+                   COLLIE_SERVER_URL=f"http://127.0.0.1:{endpoint.server_port}",
+                   COLLIE_SERVER_TOKEN_FILE=str(token), COLLIE_SERVER_READ_PROOF=str(endpoint.health_gate),
                    XDG_CONFIG_HOME=str(root / "hq-read-config"), XDG_STATE_HOME=str(root / "hq-read-state"))
         if sys.platform == "darwin":
             env["HOME"] = str(root / "hq-read-home")
@@ -228,7 +228,7 @@ while data := os.read(0, 4096):
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
-url = os.environ["COLLIE_HQ_URL"]
+url = os.environ["COLLIE_SERVER_URL"]
 assert urlsplit(url).hostname == "127.0.0.1"
 with urlopen(url, timeout=5) as response:
     assert response.read() == b"isolated-hq-forward"
@@ -237,9 +237,9 @@ time.sleep(.4)
 """)
     executable.chmod(0o700)
     launcher = str(Path(__file__).with_name("run-with-rex.sh").resolve())
-    env = {**os.environ, "COLLIE_SOCKET": str(socket), "COLLIE_HQ_PORT": str(endpoint.server_port),
-           "COLLIE_LOCAL_HQ_PORT": "0", "COLLIE_CLIENT": rex, "COLLIE_BINARY": str(executable),
-           "COLLIE_HQ_TOKEN_FILE": str(token)}
+    env = {**os.environ, "COLLIE_SOCKET": str(socket), "COLLIE_SERVER_PORT": str(endpoint.server_port),
+           "COLLIE_LOCAL_SERVER_PORT": "0", "COLLIE_CLIENT": rex, "COLLIE_BINARY": str(executable),
+           "COLLIE_SERVER_TOKEN_FILE": str(token)}
 
     def launch(_):
         return subprocess.check_output([launcher], env=env, text=True, timeout=25).strip()
@@ -294,11 +294,11 @@ def prove_direct(root, binary, rex, socket, token, port, sessions):
     app = root / "Collie direct fixture.app"
     package = Path(__file__).with_name("package-mac.sh").resolve()
     env = package_environment(root)
-    subprocess.run([str(package), "--binary", str(binary), "--socket", str(link), "--hq-token", str(token),
-                    "--rex-cli", rex, "--hq-port", str(port), "--output", str(app)],
+    subprocess.run([str(package), "--binary", str(binary), "--socket", str(link), "--server-token", str(token),
+                    "--rex-cli", rex, "--server-port", str(port), "--output", str(app)],
                    env=env, check=True, timeout=30, stdout=subprocess.DEVNULL)
     before = sessions()
-    check = subprocess.run([app / "Contents/MacOS/collie", "--check-connection"], env=env,
+    check = subprocess.run([app / "Contents/MacOS/collie-desktop", "--check-connection"], env=env,
                            capture_output=True, text=True, timeout=30)
     assert check.returncode == 0 and "reached directly on this machine" in check.stdout, check.stdout + check.stderr
     assert sessions() == before, "A direct connection must not create a Rex session"
@@ -313,19 +313,19 @@ def prove_bundle(root, binary, rex, socket, token, port, sessions):
     env = package_environment(root)
 
     command = [str(package), "--binary", str(binary), "--socket", str(socket),
-               "--hq-token", str(token), "--rex-cli", rex, "--hq-port", str(port),
+               "--server-token", str(token), "--rex-cli", rex, "--server-port", str(port),
                "--output", str(app)]
     subprocess.run(command, env=env, check=True, timeout=30)
     contents = app / "Contents"
     with (contents / "Info.plist").open("rb") as metadata:
         plist = plistlib.load(metadata)
-    assert plist["CFBundleExecutable"] == "collie"
+    assert plist["CFBundleExecutable"] == "collie-desktop"
     assert plist["CFBundleIconFile"] == "Collie"
     # Without them macOS refuses the recorder Collie starts instead of asking.
     assert plist["NSMicrophoneUsageDescription"] and plist["NSAudioCaptureUsageDescription"]
     icon =contents / "Resources/Collie.icns"
     assert icon.read_bytes() == (Path(__file__).parent.parent / "assets/Collie.icns").read_bytes()
-    packaged = subprocess.check_output([contents / "MacOS/collie", "--version"],
+    packaged = subprocess.check_output([contents / "MacOS/collie-desktop", "--version"],
                                        text=True, timeout=5).strip()
     assert packaged == f'collie {plist["CFBundleShortVersionString"]}'
     wrong = root / "stale Collie binary"
@@ -343,7 +343,7 @@ def prove_bundle(root, binary, rex, socket, token, port, sessions):
     assert repeated.returncode != 0 and b"already exists" in repeated.stderr
     upgraded = root / "Collie desktop updated fixture.app"
     upgrade = [str(package), "--binary", str(binary), "--from-app", str(app), "--output", str(upgraded)]
-    collision = subprocess.run([*upgrade, "--hq-port", str(port)], env=env, capture_output=True, timeout=10)
+    collision = subprocess.run([*upgrade, "--server-port", str(port)], env=env, capture_output=True, timeout=10)
     assert collision.returncode and b"by itself" in collision.stderr and not upgraded.exists()
     corrupt = root / "Invalid Collie settings.app" / "Contents/Resources"
     corrupt.mkdir(parents=True)
@@ -360,19 +360,19 @@ def prove_bundle(root, binary, rex, socket, token, port, sessions):
     shots = root / "shots"
     desktop_env = dict(env, COLLIE_BUNDLE_PROOF="1")
     if os.getenv("COLLIE_TEST_HQ_ACTION_CONCURRENCY"):
-        desktop_env["COLLIE_HQ_ACTION_RELEASE"] = str(root / "release-hq-action")
-    with subprocess.Popen([contents / "MacOS/collie", "--proof", shots],
+        desktop_env["COLLIE_SERVER_ACTION_RELEASE"] = str(root / "release-hq-action")
+    with subprocess.Popen([contents / "MacOS/collie-desktop", "--proof", shots],
                           env=desktop_env) as desktop:
         try:
             deadline = time.monotonic() + 10
             while not (shots / "hq-forward-ready").is_file():
                 assert desktop.poll() is None and time.monotonic() < deadline, "Bundle did not start its first forward"
                 time.sleep(.04)
-            forwards = [item["session_id"] for item in sessions() if item["label"] == "Collie HQ connection"]
+            forwards = [item["session_id"] for item in sessions() if item["label"] == "Collie Server connection"]
             assert len(forwards) == 1, "Bundle must have its own temporary Rex session"
             # Let the lifecycle pipe sit idle before the deliberate interruption.
             time.sleep(2.5)
-            live = [item["session_id"] for item in sessions() if item["label"] == "Collie HQ connection"]
+            live = [item["session_id"] for item in sessions() if item["label"] == "Collie Server connection"]
             assert live == forwards, "An idle lifecycle pipe replaced the healthy HQ forward"
             suspend = os.getenv("COLLIE_TEST_SUSPENDED_CLIENT") == "1"
             if suspend:
@@ -480,14 +480,14 @@ def prove_android_preflight(root, stack, rex_socket, token, hq_port, rust_state=
         return subprocess.check_output(["ssh-keygen", "-lf", identity / name], text=True).split()[1]
 
     # Isolate the remote home. Never let a test read the account's actual HQ token.
-    credential = identity / ".local/state/collie-hq/token"
+    credential = identity / ".local/state/collie/server/token"
     credential.parent.mkdir(parents=True)
     credential.write_text(token.read_text() + "\n")
     gate = identity / "read-hq"
     gate.write_text("""#!/bin/sh
-[ "$SSH_ORIGINAL_COMMAND" = 'cat "$HOME/.local/state/collie-hq/token"' ] || exit 1
+[ "$SSH_ORIGINAL_COMMAND" = 'cat "$HOME/.local/state/collie/server/token"' ] || exit 1
 HOME=$(dirname "$0")
-cat "$HOME/.local/state/collie-hq/token"
+cat "$HOME/.local/state/collie/server/token"
 """)
     gate.chmod(0o700)
     (identity / "authorized").write_text(f'command="{gate}" ' + (identity / "client.pub").read_text())
@@ -546,7 +546,7 @@ def source_launcher(root, binary, env):
         tool.chmod(0o700)
     target = root / "build target"
     (target / "debug").mkdir(parents=True)
-    (target / "debug/collie").symlink_to(binary.resolve())
+    (target / "debug/collie-desktop").symlink_to(binary.resolve())
     return launcher, dict(env, PATH=f"{scripts}:{env['PATH']}", CARGO_TARGET_DIR=str(target),
                           RUNE_REX_DEMO="1", COLLIE_SOCKET="/missing", RUNE_REX_SOCKET="/missing",
                           RUNE_HQ_URL="http://127.0.0.1:1", RUNE_REX_HQ_URL="http://127.0.0.1:1")
@@ -567,7 +567,7 @@ def prove_pinned_bundle(root, stack, binary, rex_socket, token, hq_port, peer=No
     app = root / "Pinned SSH.app"
     updated = root / "Upgraded SSH.app"
     command = [package, "--binary", binary, "--collie-ssh", setup, "--output", app]
-    options = ["--hq-token", token, "--hq-port", str(hq_port)]
+    options = ["--server-token", token, "--server-port", str(hq_port)]
 
     def fingerprint(name):
         return subprocess.check_output(["ssh-keygen", "-lf", identity / name], text=True).split()[1]
@@ -581,10 +581,10 @@ def prove_pinned_bundle(root, stack, binary, rex_socket, token, hq_port, peer=No
     setup.write_text(private)
     rejected = subprocess.run([*source, "--", "--check-connection"], env=source_env,
                               capture_output=True, timeout=10)
-    assert rejected.returncode and b"--include-hq" in rejected.stderr
+    assert rejected.returncode and b"--include-server" in rejected.stderr
     assert token.read_bytes() not in rejected.stderr + rejected.stdout
     failure = subprocess.run(command, env=env, capture_output=True, timeout=20)
-    assert failure.returncode and b"--include-hq" in failure.stderr and not app.exists()
+    assert failure.returncode and b"--include-server" in failure.stderr and not app.exists()
     assert token.read_bytes() not in failure.stderr + failure.stdout
     setup.write_text(code)
     check = subprocess.check_output([*source, "--", "--check-connection"], env=source_env, timeout=15)
@@ -593,15 +593,15 @@ def prove_pinned_bundle(root, stack, binary, rex_socket, token, hq_port, peer=No
         mixed = subprocess.run([*source, conflict, "fixture"], env=source_env, capture_output=True, timeout=10)
         assert mixed.returncode
     check = subprocess.check_output([*source, *options, "--", "--check-connection"], env=source_env, timeout=15)
-    assert b"Rex connected" in check and b"HQ connected" in check
+    assert b"Rex connected" in check and b"Collie Server connected" in check
     late_token = root / "restored token"
-    prove_pinned_reconnect([*source, "--hq-token", late_token, "--hq-port", str(hq_port), "--"],
+    prove_pinned_reconnect([*source, "--server-token", late_token, "--server-port", str(hq_port), "--"],
                            root / "proof-source", source_env, relay, restore=(token, late_token))
     print("PASS source launcher, pinned connection, terminal only, token and recovery")
     mixed = subprocess.run([*command, "--ssh", "fixture"], env=env, capture_output=True, timeout=10)
     assert mixed.returncode and not app.exists()
     subprocess.run(command, env=env, check=True, timeout=30)
-    executable = app / "Contents/MacOS/collie"
+    executable = app / "Contents/MacOS/collie-desktop"
     check = subprocess.check_output([executable, "--check-connection"], env=env, timeout=15)
     assert b"Rex connected" in check and b"Terminal only" in check
     subprocess.run([executable, "--proof", root / "proof-terminal-only"],
@@ -623,14 +623,14 @@ def prove_pinned_bundle(root, stack, binary, rex_socket, token, hq_port, peer=No
     assert token.read_bytes() not in (updated / settings).read_bytes()
     assert json.loads((updated / settings).read_text())["hq"]["token"] == str(token)
     shutil.rmtree(app)
-    executable = updated / "Contents/MacOS/collie"
+    executable = updated / "Contents/MacOS/collie-desktop"
     check = subprocess.check_output([executable, "--check-connection"], env=env, timeout=15)
-    assert b"Rex connected" in check and b"HQ connected" in check
+    assert b"Rex connected" in check and b"Collie Server connected" in check
     proof = root / "proof-pinned"
     # The launched app must use the same pinned pair as --check-connection,
     # even when run from a shell with an old local socket and server forward.
     stale = dict(env, COLLIE_SOCKET="/missing/old-rex.sock", RUNE_HQ_URL="http://127.0.0.1:1",
-                 COLLIE_HQ_URL="http://127.0.0.1:1", COLLIE_HQ_TOKEN_FILE="/missing/old.token")
+                 COLLIE_SERVER_URL="http://127.0.0.1:1", COLLIE_SERVER_TOKEN_FILE="/missing/old.token")
     if peer:
         stale.update(COLLIE_BUNDLE_SSH_EXPECT_SPLIT=peer, COLLIE_BUNDLE_SSH_PEER=peer)
     if os.environ.get("COLLIE_TEST_SSH_REPORT"):
@@ -645,7 +645,7 @@ def prove_pinned_bundle(root, stack, binary, rex_socket, token, hq_port, peer=No
     # Old installations used rune-rex.json. A broken new file must never
     # activate that old destination or an unrelated shell connection.
     damaged = root / "Damaged.app"
-    client = damaged / "Contents/MacOS/collie"
+    client = damaged / "Contents/MacOS/collie-desktop"
     client.parent.mkdir(parents=True)
     shutil.copy(executable, client)
     current = damaged / settings
@@ -654,8 +654,8 @@ def prove_pinned_bundle(root, stack, binary, rex_socket, token, hq_port, peer=No
     legacy.write_text(json.dumps(dict(demo=False, socket=str(rex_socket))))
     old = subprocess.check_output([client, "--check-connection"], env=env, timeout=15)
     assert b"Rex connected" in old
-    inherited = dict(env, COLLIE_SOCKET=str(rex_socket), COLLIE_HQ_TOKEN_FILE=str(token),
-                     COLLIE_HQ_URL=f"http://127.0.0.1:{hq_port}", COLLIE_BUNDLE_SSH_PROOF="invalid-settings")
+    inherited = dict(env, COLLIE_SOCKET=str(rex_socket), COLLIE_SERVER_TOKEN_FILE=str(token),
+                     COLLIE_SERVER_URL=f"http://127.0.0.1:{hq_port}", COLLIE_BUNDLE_SSH_PROOF="invalid-settings")
     for case in ("alias", "malformed", "empty", "unreadable", "dangling", "missing"):
         if case == "alias":
             current.write_text(json.dumps(dict(demo=False, ssh={"host": "fixture"})))

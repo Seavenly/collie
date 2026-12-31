@@ -240,7 +240,7 @@ def verify_archived_fork_return(root, host=None):
     root.mkdir(parents=True)
     runner = ([os.environ["COLLIE_TEST_SERVER"]] if not host and os.environ.get("COLLIE_TEST_SERVER")
               else [sys.executable, str(host or Path(__file__).with_name("hq-host.py").resolve())])
-    env = dict(os.environ, HOME=str(root), CODEX_HOME=str(root), COLLIE_HQ_STATE=str(root),
+    env = dict(os.environ, HOME=str(root), CODEX_HOME=str(root), COLLIE_SERVER_STATE=str(root),
                RUNE_REX_HQ_STATE=str(root), REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     parent, fork = str(uuid4()), str(uuid4())
 
@@ -298,7 +298,7 @@ def verify_early_question_ownership(root):
         incoming = str(uuid4())
         registered = str(uuid4()) if outcome == "different" else incoming
         env = dict(os.environ, HOME=str(folder), XDG_CONFIG_HOME=str(folder),
-                   XDG_STATE_HOME=str(folder), COLLIE_HQ_STATE=str(folder),
+                   XDG_STATE_HOME=str(folder), COLLIE_SERVER_STATE=str(folder),
                    REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
 
         def hook(provider, event, conversation, **parts):
@@ -336,7 +336,7 @@ def run(root, binary, stack):
     rex = shutil.which("rex")
     if rex is None:
         raise RuntimeError("Rex CLI is required")
-    # HQ needs the Python the installer requires (see install-hq-mac.sh), not macOS's 3.9.
+    # HQ needs the Python the installer requires, not macOS's 3.9.
     python = sys.executable
     repo = Path(__file__).resolve().parent
     host = [python, str(fixture_host(repo, root))]
@@ -353,13 +353,13 @@ def run(root, binary, stack):
     login_marker = root / "login-profile-bin"
     (shell_config / ".zprofile").write_text(f'export PATH="{login_marker}:$PATH"\n')
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               XDG_STATE_HOME=str(root / "state"), COLLIE_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
+               XDG_STATE_HOME=str(root / "state"), COLLIE_SERVER_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
                ZDOTDIR=str(shell_config), CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
     if os.environ.get("COLLIE_TEST_AGENT_LAUNCH"):
         (root / "hq").mkdir(exist_ok=True)
         alias = root / "state alias"
         alias.symlink_to(root / "hq")
-        env["COLLIE_HQ_STATE"] = str(alias)
+        env["COLLIE_SERVER_STATE"] = str(alias)
     # With COLLIE_TEST_DEFAULT_CONFIG, HQ runs with the provider variables unset, so its
     # conversations live in the default directories under HOME.
     default_config = bool(os.environ.get("COLLIE_TEST_DEFAULT_CONFIG"))
@@ -423,7 +423,7 @@ result = pathlib.Path(os.environ["HQ_PROOF_DIR"]) / f"{provider}-{os.getpid()}.j
 pending = result.with_suffix(".pending")
 pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
                                "config_set":config_key in os.environ,
-                               "launch":os.environ.get("COLLIE_HQ_LAUNCH"),
+                               "launch":os.environ.get("COLLIE_SERVER_LAUNCH"),
                                "parent":os.readlink(f"/proc/{os.getppid()}/exe") if sys.platform == "linux" else None,
                                "path":os.environ.get("PATH", "")}))
 if sys.argv[1] not in ("--resume", "resume"):
@@ -662,8 +662,8 @@ module["main"]()
         assert catalog() == {**expected, home: "Home"}, catalog()
         print("PASS Default Space on", defaults_test, "host and restart after rename")
         return
-    proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
-                     COLLIE_HQ_TOKEN_FILE=str(token_file), XDG_CONFIG_HOME=str(root / "proof-config"))
+    proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=url,
+                     COLLIE_SERVER_TOKEN_FILE=str(token_file), XDG_CONFIG_HOME=str(root / "proof-config"))
     if sys.platform == "darwin":
         proof_env["HOME"] = str(root / "proof-home")
     if os.environ.get("COLLIE_TEST_AGENT_LAUNCH"):
@@ -1903,7 +1903,7 @@ Should I start a canary after review?
         subprocess.run(native + [f"{provider}-hook"], text=True, stdout=subprocess.DEVNULL, check=True,
                        input=json.dumps(dict(payload, source="resume")),
                        env=dict(env, REX_SESSION=restarted["session"], REX_BLOCK=restarted["block"],
-                                COLLIE_HQ_LAUNCH=record["launch"]))
+                                COLLIE_SERVER_LAUNCH=record["launch"]))
         after = next(row for row in attention()["agents"] if row["id"] == agent["id"])
         assert after["archived_at"] is None and not after["outdated"], after
         assert after["phase"] == "done", f"{provider} lost its unread reply in the restart: {after['phase']}"
@@ -1943,7 +1943,7 @@ Should I start a canary after review?
             subprocess.run(native + [f"{provider}-hook"], text=True, stdout=subprocess.DEVNULL, check=True,
                            input=json.dumps(dict(payload, source="resume")),
                            env=dict(env, REX_SESSION=moved["session"], REX_BLOCK=moved["block"],
-                                    COLLIE_HQ_LAUNCH=record["launch"]))
+                                    COLLIE_SERVER_LAUNCH=record["launch"]))
             assert request(f"/v1/agents/{agent['id']}/models")["choice"] == chosen
             print(f"PASS {provider} lists its own models and restarts with the chosen model and effort")
             restarted = moved

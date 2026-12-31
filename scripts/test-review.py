@@ -303,7 +303,7 @@ hook = {
     "hook_event_name":"SessionStart", "source":"startup",
     "session_id":str(uuid4()), "cwd":os.getcwd(),
 }
-pr = os.environ.get("COLLIE_HQ_REVIEW", "")
+pr = os.environ.get("COLLIE_SERVER_REVIEW", "")
 pending_companion = provider == "codex" and pr == "sample/alpha#1" and (fixture / "pending-companion").exists()
 if pending_companion or (provider == "codex" and pr == "sample/alpha#7"):
     print("CODEX_WAITING_FOR_HOOK_TRUST", flush=True)
@@ -395,7 +395,7 @@ def check_schedule(root, host, env, stack, repositories):
     }))
     def start():
         service = subprocess.Popen(host + ["serve", "--port", "0"], stdout=subprocess.PIPE, text=True,
-                                   env=dict(env, XDG_CONFIG_HOME=str(config_root), COLLIE_HQ_STATE=str(state)))
+                                   env=dict(env, XDG_CONFIG_HOME=str(config_root), COLLIE_SERVER_STATE=str(state)))
         stack.callback(stop, service)
         return service, "http://" + service.stdout.readline().split()[-1]
 
@@ -872,7 +872,7 @@ def run(root, binary, artifacts, stack):
     if bot_gate_proof:
         prepare_bot_gate(root, review_settings)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               COLLIE_HQ_STATE=str(root / "hq"), COLLIE_PROJECTS_DIR=str(projects),
+               COLLIE_SERVER_STATE=str(root / "hq"), COLLIE_PROJECTS_DIR=str(projects),
                XDG_CONFIG_HOME=str(config_root),
                XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(root / "data"),
                REVIEW_FIXTURE=str(root), REVIEW_REAL_TUICR=real_tuicr, REVIEW_HQ=host[1],
@@ -1006,18 +1006,18 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         verify_review_intents(root, request, expect_error, canonical)
         return
     if bot_gate_proof:
-        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
-                         COLLIE_HQ_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="bot-gate")
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=url,
+                         COLLIE_SERVER_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="bot-gate")
         verify_bot_gate(root, review_settings, request, expect_error, binary, artifacts, proof_env, rpc)
         return
     if agent_actions:
-        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
-                         COLLIE_HQ_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="agent-actions")
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=url,
+                         COLLIE_SERVER_TOKEN_FILE=str(token_file), COLLIE_REVIEW_RESTORE_PROOF="agent-actions")
         verify_agent_review_actions(root, work, request, expect_error, binary, artifacts, proof_env, rpc)
         return
     if os.environ.get("COLLIE_TEST_REVIEW_AUTHORING_AGENTS"):
-        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
-                         COLLIE_HQ_TOKEN_FILE=str(token_file))
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=url,
+                         COLLIE_SERVER_TOKEN_FILE=str(token_file))
         verify_authoring_agents(root, work, fork, request, binary, artifacts, proof_env, host, rpc)
         return
 
@@ -1133,8 +1133,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     assert "isn't cloned" in expect_error(409, route, {"pr": "sample/beta#3"})
     assert not list(root.glob("tuicr-cwd-*")), "Rejected launch opened a tuicr process"
 
-    proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
-                     COLLIE_HQ_TOKEN_FILE=str(token_file),
+    proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=url,
+                     COLLIE_SERVER_TOKEN_FILE=str(token_file),
                      COLLIE_REVIEW_PROOF=f"{question},{wide_question}")
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE") == "only":
         verify_large_queue(root, settings, binary, artifacts, proof_env)
@@ -1820,7 +1820,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 time.sleep(.03)
         return False
 
-    proof_env = dict(proof_env, COLLIE_HQ_URL=relay(url, stack, hold_overview))
+    proof_env = dict(proof_env, COLLIE_SERVER_URL=relay(url, stack, hold_overview))
     subprocess.run([str(binary), *profile, "--proof", str(artifacts)], env=proof_env,
                    check=True, timeout=85 + soak)
     if fullscreen or compact or os.environ.get("COLLIE_TEST_REVIEW_READING"):

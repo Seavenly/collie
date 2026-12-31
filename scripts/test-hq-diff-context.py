@@ -49,9 +49,9 @@ def verify(root, stack, binary, screenshots):
     home.mkdir()
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(root / "config"),
                XDG_STATE_HOME=str(root / "state"), COLLIE_PROJECTS_DIR=str(project.parent),
-               COLLIE_HQ_STATE=str(root / "hq"), GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.test",
+               COLLIE_SERVER_STATE=str(root / "hq"), GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.test",
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.test")
-    for name in ("COLLIE_HQ_TOKEN", "COLLIE_DEMO", "REX_BLOCK", "REX_SESSION"):
+    for name in ("COLLIE_SERVER_TOKEN", "COLLIE_DEMO", "REX_BLOCK", "REX_SESSION"):
         env.pop(name, None)
 
     def git(directory, *args):
@@ -268,7 +268,7 @@ else:
     print("PASS staged and working-tree gaps pin the original old blobs across index changes")
 
     if binary:
-        env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token),
+        env.update(COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token),
                    COLLIE_DIFF_CONTEXT_PROOF=f"{REPO}#7")
         subprocess.run([binary, "--profile", "pr-context-fixture", "--proof", screenshots],
                        env=env, timeout=40, check=True)

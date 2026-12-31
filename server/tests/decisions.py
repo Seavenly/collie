@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as folder:
     config.mkdir(parents=True)
     # Exercise both providers with no host configuration.
     assert not (config / "turn-briefs.json").exists()
-    env = dict(HOME=str(home), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(home),
+    env = dict(HOME=str(home), PATH="/usr/bin:/bin", COLLIE_SERVER_STATE=str(home),
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     def run(*args, payload=None, fail=False):
         proc = subprocess.run([binary, *args], cwd=home, env=env, input=json.dumps(payload),
@@ -99,13 +99,13 @@ with tempfile.TemporaryDirectory() as folder:
             assert not context("compact")
             start = context("startup")
             assert "request_user_input_async" in start and "AskUserQuestion" in start
-            assert "MUST publish" in start and "collie-hq ask --decision" in start
-            assert "collie-hq inspect" in start
-            assert "collie-hq workflow skill" in start and "collie-hq retro skill" in start
+            assert "MUST publish" in start and "collie ask --decision" in start
+            assert "collie inspect" in start
+            assert "collie workflow skill" in start and "collie retro skill" in start
             for kind in ("review", "feature", "epic"):
                 assert f"trail-{kind}" in start
                 assert f"flock-{kind}" not in start
-            assert "collie-hq skill" in start and "collie-hq update-task" in start
+            assert "collie skill" in start and "collie update-task" in start
             agent = db.execute("SELECT id FROM agent_sessions WHERE block=?", (env["REX_BLOCK"],)).fetchone()[0]
             agents.append((agent, env["REX_BLOCK"]))
             def schedule(action, ticket=None):
@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory() as folder:
             assert json.loads(run("decision", q))["decision"] == thread
             post(2, "notify", "", status=409)
             notice = dict(event, hook_event_name="UserPromptSubmit", turn_id=str(uuid4()),
-                          prompt=f"Collie · Follow-up question · collie-hq inspect 'collie://{host}/decision/{q}'")
+                          prompt=f"Collie · Follow-up question · collie inspect 'collie://{host}/decision/{q}'")
             for guidance in (run(provider+"-hook", payload=notice), context("compact")):
                 assert "same Markdown as Chat" in guidance and "`code`" in guidance and "--reply" in guidance
             markdown = "**Page after three failures.**\n\n- Check `worker.ts`.\n- Review retries.\n\n```ts\nconst retries = 3;\n```"
@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as folder:
             other = run("ask", "--decision", "--context", "Deploy", "Where?")
             prompt = dict(event, hook_event_name="UserPromptSubmit", turn_id=str(uuid4()), prompt="Test")
             reminder = run(provider+"-hook", payload=prompt)
-            assert "collie-hq ask --decision" in reminder
+            assert "collie ask --decision" in reminder
             assert other in reminder and q not in reminder, reminder
             # A mid-turn compaction must not reset activity, register a different
             # conversation or expose the pending decision to delegated work.
@@ -326,7 +326,7 @@ with tempfile.TemporaryDirectory() as folder:
             check = json.loads(run("inspect", ref))
             assert {i["response"] for i in check["data"]} == {"Private west", "Two", "Tomorrow"}
             assert all(v["batch"] == batch for v in inbox().values())
-            notice = dict(prompt, turn_id=str(uuid4()), prompt=f"Collie · 3 answers received · collie-hq inspect '{ref}'")
+            notice = dict(prompt, turn_id=str(uuid4()), prompt=f"Collie · 3 answers received · collie inspect '{ref}'")
             guidance = run(provider+"-hook", payload=notice)
             assert "same Markdown as Chat" not in guidance
             assert "ack-inbox" in guidance and first not in guidance and "Private west" not in guidance

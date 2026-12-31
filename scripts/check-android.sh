@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-python="${COLLIE_HQ_PYTHON:-${RUNE_HQ_PYTHON:-python3}}"
+python="${COLLIE_SERVER_PYTHON:-${RUNE_HQ_PYTHON:-python3}}"
 if [[ ! -f "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/platforms/android-35/android.jar" ]]; then
     echo "Set ANDROID_HOME to an Android SDK with platform 35 installed." >&2
     exit 1

@@ -20,7 +20,7 @@ class DevInstallTest(unittest.TestCase):
 
     def bundle(self, path, marker):
         (path / "Contents/MacOS").mkdir(parents=True)
-        (path / "Contents/MacOS/collie").write_text(marker)
+        (path / "Contents/MacOS/collie-desktop").write_text(marker)
         return path
 
     def test_swap_keeps_previous_and_prunes_oldest(self):
@@ -30,8 +30,8 @@ class DevInstallTest(unittest.TestCase):
         app = self.bundle(self.root / "Collie.app", "old")
         staged = self.bundle(self.root / "Collie.next.app", "new")
         previous = dev["swap"](app, staged, backups, "0.2.0")
-        self.assertEqual((app / "Contents/MacOS/collie").read_text(), "new")
-        self.assertEqual((previous / "Contents/MacOS/collie").read_text(), "old")
+        self.assertEqual((app / "Contents/MacOS/collie-desktop").read_text(), "new")
+        self.assertEqual((previous / "Contents/MacOS/collie-desktop").read_text(), "old")
         self.assertFalse(staged.exists())
         kept = sorted(p.name for p in backups.iterdir())
         self.assertEqual(len(kept), 3)
@@ -43,7 +43,7 @@ class DevInstallTest(unittest.TestCase):
         # A missing staged bundle makes the final rename fail after the move aside.
         with self.assertRaises(OSError):
             dev["swap"](app, self.root / "missing.app", self.root / "previous", "0.2.0")
-        self.assertEqual((app / "Contents/MacOS/collie").read_text(), "old")
+        self.assertEqual((app / "Contents/MacOS/collie-desktop").read_text(), "old")
 
     def test_prune_ignores_links_and_other_files(self):
         folder = self.root / "previous"
@@ -79,7 +79,7 @@ class DevInstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         steps = [line for line in result.stdout.splitlines() if line.startswith("+ ")]
         self.assertIn("install-server.py", steps[0])
-        self.assertTrue(any("cargo build --release --locked --bin collie" in s for s in steps))
+        self.assertTrue(any("cargo build --release --locked --bin collie-desktop" in s for s in steps))
         self.assertTrue(any("package-mac.sh --from-app" in s for s in steps))
         self.assertIn("--check-connection", steps[-1])
         self.assertFalse((home / ".cache/collie/dev-install.lock").exists())

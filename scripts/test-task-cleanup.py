@@ -28,7 +28,7 @@ def stop(process):
 
 def run(root, stack, binary=None, output=None):
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-               COLLIE_HQ_STATE=str(root / "hq"), XDG_CONFIG_HOME=str(root / "config"),
+               COLLIE_SERVER_STATE=str(root / "hq"), XDG_CONFIG_HOME=str(root / "config"),
                XDG_STATE_HOME=str(root / "state"), HOME=str(root / "home"),
                CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
     Path(env["HOME"]).mkdir()
@@ -391,7 +391,7 @@ main()
         fixture = {"target": address(close_primary, space=close_session), "owner": old_owner, "gate": str(gate)}
         exact_close = subprocess.Popen(
             [binary, "--proof", output], env=dict(
-                env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                 COLLIE_EXACT_CLOSE_PROOF=json.dumps(fixture),
             ),
         )
@@ -551,7 +551,7 @@ main()
                        index for index, row in enumerate(fresh["steps"])
                        if row["confirmation"] and row["kind"] != "worktree"]}
         subprocess.run([binary, "--proof", output], check=True, timeout=55,
-                       env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                       env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                                 COLLIE_TASK_CLEANUP_PROOF=json.dumps(fixture)))
         background.write_text("[]")
     else:
@@ -765,7 +765,7 @@ main()
     if binary:
         fixture = {"old": old, "invalid": invalid, "recent": recent}
         subprocess.run([binary, "--proof", output], check=True, timeout=30,
-                       env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                       env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                                 COLLIE_ARCHIVE_RETENTION_PROOF=json.dumps(fixture)))
     else:
         assert http("/v1/archive/hide-old", {"entries": selection}) == {"hidden": 2}
@@ -912,7 +912,7 @@ main()
             fixture = {"agent": owner, "worktree": str(directory),
                        "confirmations": [index for index, row in enumerate(plan["steps"]) if row["confirmation"]]}
             subprocess.run([binary, "--proof", output], check=True, timeout=35,
-                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                           env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                                     COLLIE_ARCHIVED_CLEANUP_PROOF=json.dumps(fixture)))
             result = http(result_path)["progress"]
         else:
@@ -1000,7 +1000,7 @@ main()
             fixture = {"agent": scope["agent"], "worktree": str(directory),
                        "confirm": last_step["confirmation"], "provider": provider}
             subprocess.run([binary, "--proof", output], check=True, timeout=45,
-                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                           env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                                     COLLIE_CLEANUP_RECHECK_PROOF=json.dumps(fixture)))
         else:
             result = read_result(http("/v1/task-cleanup/start", dict(
@@ -1052,7 +1052,7 @@ main()
         fixture = {"agent": owner, "folder": str(parked), "protected_folder": str(protected),
                    "protected": address(protected_block, space=protected_session)}
         subprocess.run([binary, "--proof", output], check=True, timeout=35,
-                       env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                       env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                                 COLLIE_CLEANUP_FOLDER_PROOF=json.dumps(fixture)))
         assert (protected / "private.env").read_text() == "This ignored file must stay"
     print("PASS archived cleanup recovers its exact report after an HQ restart without moving the worktree again")
@@ -1062,7 +1062,7 @@ main()
         if binary:
             fixture = {"agent": owner, "folder": str(parked), "archived": archived, "verified": verified}
             subprocess.run([binary, "--proof", output], check=True, timeout=35,
-                           env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                           env=dict(env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                                     COLLIE_CLEANUP_RECOVERY_PROOF=json.dumps(fixture)))
 
     resumed = http(f"/v1/agents/{owner}/resume", {})

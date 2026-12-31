@@ -191,7 +191,7 @@ async fn independent_transport_recovery() -> Result<()> {
             .env_clear()
             .env("HOME", &state)
             .env("PATH", "/usr/bin:/bin")
-            .env("COLLIE_HQ_STATE", &state)
+            .env("COLLIE_SERVER_STATE", &state)
             .env("REX_SESSION", &target.session)
             .env("REX_BLOCK", &target.block)
             .args(["ask", "--notify", body])

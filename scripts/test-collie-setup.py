@@ -41,7 +41,7 @@ class Setup(unittest.TestCase):
         spec.loader.exec_module(self.helper)
         self.key = root / "host"
         subprocess.run(["ssh-keygen", "-qt", "ed25519", "-N", "", "-f", self.key], check=True)
-        self.token = root / ".local/state/collie-hq/token"
+        self.token = root / ".local/state/collie/server/token"
         self.token.parent.mkdir(parents=True)
         self.token.write_text("a" * 64)
         self.sock = root / "rex.sock"
@@ -57,10 +57,10 @@ class Setup(unittest.TestCase):
 
     def generate(self, *args, fail=False):
         # The subprocess must never probe the developer's own HQ service.
-        if "--include-hq" not in args:
-            args = (*args, "--skip-hq-check")
+        if "--include-server" not in args:
+            args = (*args, "--skip-server-check")
         else:
-            args = (*args, "--hq-port", str(self.port))
+            args = (*args, "--server-port", str(self.port))
         result = subprocess.run([sys.executable, SCRIPT, "--host-key", str(self.key) + ".pub", *args],
                                 text=True, capture_output=True, env=self.env)
         self.assertNotIn(self.token.read_text(), result.stderr)
@@ -90,7 +90,7 @@ class Setup(unittest.TestCase):
 
     def test_qr(self):
         self.start_hq()
-        self.generate("--qr", "--include-hq", fail=True)
+        self.generate("--qr", "--include-server", fail=True)
         (self.root / "segno.py").write_text(
             "def make_qr(code, error):\n"
             "    class QR:\n"
@@ -101,7 +101,7 @@ class Setup(unittest.TestCase):
 
     def test_private_opt_in(self):
         self.start_hq()
-        data = self.generate("--host", "studio", "--port", "2222", "--include-hq")
+        data = self.generate("--host", "studio", "--port", "2222", "--include-server")
         self.assertEqual((data["host"], data["port"]), ("studio", 2222))
         self.assertEqual(data["hq_token"], self.token.read_text())
         self.assertEqual(data["hq_port"], self.port)
@@ -110,47 +110,45 @@ class Setup(unittest.TestCase):
         self.start_hq()
         self.assertTrue(self.helper.hq_ready(self.port, self.token))
         self.token.write_text("b" * 64)
-        args = SimpleNamespace(skip_hq_check=False, install_server=False, hq_port=self.port, hq_token_file=self.token, install_hq=True)
-        with patch.object(self.helper, "install_hq") as install, self.assertRaisesRegex(SystemExit, "occupied"):
+        args = SimpleNamespace(skip_hq_check=False, install_server=False, hq_port=self.port, hq_token_file=self.token)
+        with patch.object(self.helper.subprocess, "run") as install, self.assertRaisesRegex(SystemExit, "occupied"):
             self.helper.ensure_hq(args)
         install.assert_not_called()
 
     def test_install_is_explicit(self):
-        args = SimpleNamespace(skip_hq_check=False, install_server=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN, install_hq=False)
+        args = SimpleNamespace(skip_hq_check=False, install_server=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN)
         with patch.object(self.helper, "hq_ready", side_effect=[False, False, True, True]), \
              patch.object(self.helper.socket, "create_connection", side_effect=ConnectionRefusedError), \
              patch.object(sys.stdin, "isatty", return_value=False), \
-             patch.object(self.helper, "install_hq") as install:
-            with self.assertRaisesRegex(SystemExit, "--install-hq"):
+             patch.object(self.helper.subprocess, "run") as install:
+            with self.assertRaisesRegex(SystemExit, "--install-server"):
                 self.helper.ensure_hq(args)
             install.assert_not_called()
-            args.install_hq = True
+            args.install_server = True
             self.helper.ensure_hq(args)
             self.helper.ensure_hq(args)
             install.assert_called_once()
 
     def test_interactive_pairing_offers_rust_and_defaults_to_no(self):
         args = SimpleNamespace(skip_hq_check=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN,
-                               install_hq=False, install_server=False)
+                               install_server=False)
         with (patch.object(self.helper, "hq_ready", side_effect=[False, False, True]),
               patch.object(self.helper.socket, "create_connection", side_effect=ConnectionRefusedError),
               patch.object(sys, "stdin", io.StringIO("\nyes\n")),
               patch.object(sys.stdin, "isatty", return_value=True),
               patch.object(sys, "stderr", io.StringIO()) as prompt,
-              patch.object(self.helper, "install_hq") as legacy,
               patch.object(self.helper.subprocess, "run") as run):
             with self.assertRaisesRegex(SystemExit, "--install-server"):
                 self.helper.ensure_hq(args)
             run.assert_not_called()
             self.helper.ensure_hq(args)
-            legacy.assert_not_called()
             self.assertIn("Rust Collie Server", prompt.getvalue())
             run.assert_called_once_with([sys.executable, SCRIPT.with_name("install-server.py"), "--pair"],
                                         check=True, stdout=prompt)
 
     def test_rust_install_only_for_offline_service(self):
         args = SimpleNamespace(skip_hq_check=False, hq_port=8765, hq_token_file=self.helper.DEFAULT_TOKEN,
-                               install_hq=False, install_server=True)
+                               install_server=True)
         with patch.object(self.helper, "hq_ready", side_effect=[False, True, True]), \
              patch.object(self.helper.socket, "create_connection", side_effect=ConnectionRefusedError), \
              patch.object(self.helper.subprocess, "run") as run:
@@ -158,21 +156,6 @@ class Setup(unittest.TestCase):
             self.helper.ensure_hq(args)
         run.assert_called_once_with([sys.executable, SCRIPT.with_name("install-server.py"), "--pair"],
                                     check=True, stdout=sys.stderr)
-
-    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux install")
-    def test_linux_install(self):
-        stub = self.root / "systemctl"
-        stub.write_text('#!/bin/sh\necho "$@" >> "$HOME/commands"\n')
-        stub.chmod(0o700)
-        with patch.dict(os.environ, self.env):
-            self.helper.install_hq()
-            binary = self.root / ".local/bin/collie-hq"
-            self.assertTrue(os.access(binary, os.X_OK))
-            self.assertTrue((binary.parent / "hq_schema.py").is_file())
-            binary.write_text("already installed")
-            self.helper.install_hq()
-            self.assertEqual(binary.read_text(), "already installed")
-        self.assertIn("--user enable --now collie-hq.service", (self.root / "commands").read_text())
 
     def test_new_hq_service(self):
         self.token.unlink()
@@ -195,7 +178,7 @@ class Setup(unittest.TestCase):
         self.generate("--port", "0", fail=True)
         self.generate("--socket", str(self.key), fail=True)
         self.token.write_text("invalid-token")
-        self.generate("--include-hq", fail=True)
+        self.generate("--include-server", fail=True)
 
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@ def main():
     parser.add_argument("report", nargs="?", type=Path, help="Defaults to the newest saved report")
     args = parser.parse_args()
     base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    directory = Path(os.environ.get("COLLIE_HQ_STATE") or base / "collie-hq")
+    directory = Path(os.environ.get("COLLIE_SERVER_STATE") or base / "collie/server")
     older = list((Path.home() / ".local/state/collie/handoffs").glob("handoff-*.json"))
     try:
         report = args.report or max(

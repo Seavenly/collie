@@ -31,7 +31,7 @@ else:
         # This fixture has no subscription meter.
         sys.exit(1)
     assert Path.cwd().parent == home / "hq"
-    assert not any(k in os.environ for k in ("REX_SESSION", "REX_BLOCK", "COLLIE_HQ_STATE"))
+    assert not any(k in os.environ for k in ("REX_SESSION", "REX_BLOCK", "COLLIE_SERVER_STATE"))
     model = sys.argv[sys.argv.index("--model") + 1]
     if exe == "claude":
         effort = sys.argv[sys.argv.index("--effort") + 1]

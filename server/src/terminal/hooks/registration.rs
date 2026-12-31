@@ -122,7 +122,7 @@ impl Hook<'_> {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
-            .or_else(|| setting("COLLIE_HQ_TITLE"))
+            .or_else(|| setting("COLLIE_SERVER_TITLE"))
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| {
                 Path::new(cwd)
@@ -131,12 +131,12 @@ impl Hook<'_> {
                     .map_or_else(|| name.to_owned(), |folder| format!("{name} · {folder}"))
             });
         let title = title.trim().chars().take(128).collect::<String>();
-        let stamp = setting("COLLIE_HQ_LAUNCH").filter(|s| {
+        let stamp = setting("COLLIE_SERVER_LAUNCH").filter(|s| {
             s.len() == 16
                 && s.bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         });
-        let review = setting("COLLIE_HQ_REVIEW")
+        let review = setting("COLLIE_SERVER_REVIEW")
             .map(|s| {
                 commands::coordinate(&s)
                     .filter(|_| !s.starts_with("https://"))

@@ -27,9 +27,9 @@ def compare(home, native, main, linked):
     (tools / "git").symlink_to(shutil.which("git"))
     # No Python on the native search path. Inherited repository variables
     # must not make the provider's working directory look like the main one.
-    env = dict(HOME=str(home), PATH=str(tools), COLLIE_HQ_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
+    env = dict(HOME=str(home), PATH=str(tools), COLLIE_SERVER_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
                REX_SESSION=SESSION, REX_BLOCK=BLOCK, GIT_DIR=str(main / ".git"), GIT_WORK_TREE=str(main),
-               COLLIE_HQ_TITLE="Fixture task", RUNE_HQ_LAUNCH="0123456789abcdef")
+               COLLIE_SERVER_TITLE="Fixture task", RUNE_HQ_LAUNCH="0123456789abcdef")
     program = [SERVER] if native else [sys.executable, WORKER]
     db = sqlite3.connect(home / "attention.sqlite3")
     db.executescript((Path(__file__).resolve().parents[1] / "src/schema.sql").read_text())
@@ -53,9 +53,9 @@ def compare(home, native, main, linked):
     def rows(query):
         return db.execute(query).fetchall()
 
-    env["COLLIE_HQ_REVIEW"] = "Org/Repo#12"
+    env["COLLIE_SERVER_REVIEW"] = "Org/Repo#12"
     emit("claude", path=linked / "subfolder")
-    del env["COLLIE_HQ_REVIEW"]
+    del env["COLLIE_SERVER_REVIEW"]
     original, = rows("SELECT id FROM agent_sessions")[0]
     assert rows("SELECT agent FROM reports") == rows("SELECT agent FROM task_notes") == [(original,)]
     assert rows("SELECT agent FROM review_tasks") == [(original,)]
@@ -175,7 +175,7 @@ hq_review.save_feed_cache(Path.home() / 'review-feed.json', settings.feed_key(),
         if replay:
             assert json.loads(output) == {}  # Duplicate turn
         else:
-            assert "collie-hq ask --decision" in json.loads(output)["hookSpecificOutput"]["additionalContext"]
+            assert "collie ask --decision" in json.loads(output)["hookSpecificOutput"]["additionalContext"]
 
     emit("implicit", "No explicit SessionStart before this prompt")
     with sqlite3.connect(home / "attention.sqlite3") as db:
@@ -224,7 +224,7 @@ def handoffs(home):
     config = home / ".config/collie"
     config.mkdir(parents=True)
     settings = config / "turn-briefs.json"
-    env = dict(HOME=str(home), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(home),
+    env = dict(HOME=str(home), PATH="/usr/bin:/bin", COLLIE_SERVER_STATE=str(home),
                REX_SESSION=SESSION, REX_BLOCK=BLOCK)
     for provider, identity in [("codex", CODEX), ("claude", CLAUDE)]:
         env["REX_BLOCK"] = f"block:{uuid4()}"
@@ -235,17 +235,17 @@ def handoffs(home):
 
         event = dict(hook_event_name="SessionStart", source="startup", session_id=identity, cwd=str(home))
         settings.write_text('{"enabled":false}')
-        assert "collie-hq ask --decision" in run(provider + "-hook", payload=event)
+        assert "collie ask --decision" in run(provider + "-hook", payload=event)
         settings.write_text('{"agent_handoffs":true,"enabled":false,"decision_inbox":false}')
         response = json.loads(run(provider + "-hook", payload=event))["hookSpecificOutput"]
         assert response["hookEventName"] == "SessionStart"
-        assert "collie-hq inspect" in response["additionalContext"]
-        assert "collie-hq workflow skill" in response["additionalContext"]
-        assert "collie-hq retro skill" in response["additionalContext"]
+        assert "collie inspect" in response["additionalContext"]
+        assert "collie workflow skill" in response["additionalContext"]
+        assert "collie retro skill" in response["additionalContext"]
         for kind in ("review", "feature", "epic"):
             assert f"trail-{kind}" in response["additionalContext"]
             assert f"flock-{kind}" not in response["additionalContext"]
-        assert "collie-hq update-task" in response["additionalContext"]
+        assert "collie update-task" in response["additionalContext"]
         assert "ask --decision" not in response["additionalContext"]
         assert json.loads(run(provider + "-hook", payload=dict(event, source="compact")))["hookSpecificOutput"] == response
         run("update-task", "Preserve the goal", "--decision", "Keep the worker disabled")

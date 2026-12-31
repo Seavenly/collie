@@ -1,5 +1,5 @@
 //! Start a conversation again in the terminal Rex restored after a restart.
-//! Rex runs `collie-server restore AGENT` from the record that the
+//! Rex runs `collie restore AGENT` from the record that the
 //! terminal's Collie wrapper reported. Rex never retries a failed start and
 //! may run a record more than once. So check that this terminal still owns
 //! the conversation, retry transient failures here, and move a conversation
@@ -115,7 +115,7 @@ impl Restore {
         let (mut command, stamp) = ticket::program(root, &provider, Some(id), &row.thread, &config, evidence)
             .map_err(Refusal::Final)?;
         let title = commit(&mut db, &row, address, stamp.as_deref()).map_err(Refusal::Final)?;
-        command.env("COLLIE_HQ_TITLE", title);
+        command.env("COLLIE_SERVER_TITLE", title);
         Ok(Prepared {
             owner,
             command,
@@ -295,7 +295,7 @@ mod tests {
     fn only_a_trusted_collie_record_for_the_same_conversation_is_ready() {
         let record = |rule: &str, id: &str| {
             json!({"records":[{"chosen":true,"trusted":true,"rule":rule,
-                "command":["/home/.local/bin/collie-server","restore",id]}]})
+                "command":["/home/.local/bin/collie","restore",id]}]})
         };
         assert!(judge(&record("collie", "a"), "a").0);
         assert!(!judge(&record("collie", "b"), "a").0);

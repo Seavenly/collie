@@ -328,7 +328,7 @@ mod tests {
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &root)
-                .env("COLLIE_HQ_STATE", state)
+                .env("COLLIE_SERVER_STATE", state)
                 .env(
                     "REX_SESSION",
                     "session:00000000-0000-0000-0000-000000000001",

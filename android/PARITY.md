@@ -40,7 +40,7 @@ This uses a desktop build, a local Rex executable, a temporary profile and
 disposable sessions. It saves captures under the output directory.
 
 ```sh
-python3 scripts/test-foldable.py target/debug/collie artifacts/foldable
+python3 scripts/test-foldable.py target/debug/collie-desktop artifacts/foldable
 ```
 
 To isolate a failure, run one mode with demo data and a temporary profile.
@@ -67,26 +67,26 @@ each gesture once and confirm that the previously focused task and draft remain.
 
 Run from the Collie directory with a built client, a local Rex executable and
 the usual [fixture prerequisites](../README.md#compatibility-and-verification).
-The Rex tests launch disposable servers. Replace `target/debug/collie` with your
+The Rex tests launch disposable servers. Replace `target/debug/collie-desktop` with your
 build path. The host checks need Kotlin and a JVM. The JNI check uses cached
 Rust dependencies and runs without Android or a connected device.
 
 | Fixture | What it verifies |
 | --- | --- |
-| `python3 scripts/test-multi-server.py target/debug/collie artifacts/servers` | Two hosts share task IDs. Finder and Archive must find the task on the named host and show both server names after clearing the search. |
-| `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/recovery all` | Run all connection recovery scenarios with separate profiles and captures. Include preview loss on a narrow screen with the keyboard open. |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --unfold` | Restore a 59 × 29 terminal without an owner. Record every live PTY resize and compare the sequence of column changes with usable cells before typing, on the inner display, with the keyboard open and back on the cover. |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --pan` | Shared-grid ownership, panning, cursor tracking, Resize here and focus changes |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --search` | Find with the real scrollback, match visibility after resize, arrow direction, drafts and Back |
-| `python3 scripts/test-usage.py target/debug/collie artifacts/usage` | Simulated account limits and usage history served through HQ and rendered from folded Details, docked Details and Commands, with both cards aligned on desktop |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --menu` | Desktop and touch clipboard actions, Unicode, exact selected text, terminal ownership, Cancel and Back |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --ime` | Real PTY input, Shift and Ctrl keys, draft focus, composition, subprocess restart and isolation between endpoints |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --touch-flick` | Vertical flicks in a full-screen terminal program |
-| `python3 scripts/test-terminal-exit.py target/debug/collie --touch-history-flick` | Coasting in both directions in terminal history |
-| `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/receipts composer-ack` | Held and lost acknowledgements, duplicate-send prevention, retained drafts and retry after relaunch |
-| `COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF=1 python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/folded composer-ack` | The same receipt and restart checks with the Android sheet, including a narrow hinge pane at 125% scale |
-| `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/catalog reconnect-catalog` | Cached entries remain visible during reconnect and become selectable when metadata returns |
-| `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/empty reconnect-empty` | A confirmed empty catalog replaces stale rows |
+| `python3 scripts/test-multi-server.py target/debug/collie-desktop artifacts/servers` | Two hosts share task IDs. Finder and Archive must find the task on the named host and show both server names after clearing the search. |
+| `python3 scripts/test-catalog-recovery.py target/debug/collie-desktop artifacts/recovery all` | Run all connection recovery scenarios with separate profiles and captures. Include preview loss on a narrow screen with the keyboard open. |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --unfold` | Restore a 59 × 29 terminal without an owner. Record every live PTY resize and compare the sequence of column changes with usable cells before typing, on the inner display, with the keyboard open and back on the cover. |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --pan` | Shared-grid ownership, panning, cursor tracking, Resize here and focus changes |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --search` | Find with the real scrollback, match visibility after resize, arrow direction, drafts and Back |
+| `python3 scripts/test-usage.py target/debug/collie-desktop artifacts/usage` | Simulated account limits and usage history served through HQ and rendered from folded Details, docked Details and Commands, with both cards aligned on desktop |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --menu` | Desktop and touch clipboard actions, Unicode, exact selected text, terminal ownership, Cancel and Back |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --ime` | Real PTY input, Shift and Ctrl keys, draft focus, composition, subprocess restart and isolation between endpoints |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --touch-flick` | Vertical flicks in a full-screen terminal program |
+| `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --touch-history-flick` | Coasting in both directions in terminal history |
+| `python3 scripts/test-catalog-recovery.py target/debug/collie-desktop artifacts/receipts composer-ack` | Held and lost acknowledgements, duplicate-send prevention, retained drafts and retry after relaunch |
+| `COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF=1 python3 scripts/test-catalog-recovery.py target/debug/collie-desktop artifacts/folded composer-ack` | The same receipt and restart checks with the Android sheet, including a narrow hinge pane at 125% scale |
+| `python3 scripts/test-catalog-recovery.py target/debug/collie-desktop artifacts/catalog reconnect-catalog` | Cached entries remain visible during reconnect and become selectable when metadata returns |
+| `python3 scripts/test-catalog-recovery.py target/debug/collie-desktop artifacts/empty reconnect-empty` | A confirmed empty catalog replaces stale rows |
 | `python3 scripts/test-rex-launch.py --android-preflight` | On Linux with OpenSSH and Rex, check server identity, socket and HQ credentials against disposable local services |
 | `scripts/check-android.sh` | Run the complete local Android suite before release, including updates, signing, WebView and push. |
 | `scripts/test-android-host.sh` | Two JVM objects use the real JNI bridge. A late stop, preference callback or detach from the former Activity cannot hide or change the replacement. |

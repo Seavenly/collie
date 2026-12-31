@@ -138,7 +138,7 @@ def main():
     if args.from_app:
         revision = (destination / "REVISION").read_text().strip()
         new_app = Path.home() / "Applications" / f"Collie {args.tag} {revision[:12]}.app"
-        subprocess.run([destination / "scripts/package-mac.sh", "--binary", destination / "collie",
+        subprocess.run([destination / "scripts/package-mac.sh", "--binary", destination / "collie-desktop",
                         "--from-app", args.from_app.resolve(), "--output", new_app], check=True,
                        env=dict(os.environ, COLLIE_REQUIRE_SIGN_IDENTITY="1"))
 

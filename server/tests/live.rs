@@ -27,7 +27,7 @@ fn isolated(binary: &str, root: &Path) -> Command {
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", root)
-        .env("COLLIE_HQ_STATE", root)
+        .env("COLLIE_SERVER_STATE", root)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .kill_on_drop(true);
     command

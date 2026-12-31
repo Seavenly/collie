@@ -417,7 +417,7 @@ def control_finding():
 
 def exercise(home, server, artifacts):
     state = home / "state"
-    env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_HQ_STATE=str(state),
+    env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_SERVER_STATE=str(state),
                GIT_CONFIG_NOSYSTEM="1", REX_SESSION="session:" + str(uuid.uuid4()),
                REX_BLOCK="block:" + str(uuid.uuid4()))
     base, head = snapshot(home, env)

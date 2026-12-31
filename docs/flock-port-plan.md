@@ -54,7 +54,7 @@ the original Workflows view.
 
 Keep the original Claude commands and Review shortcuts available for
 side-by-side trials. Keep `/collie-workflows` for the dialog, the existing
-`collie-hq workflow` API, SQLite history, stored programs and profile IDs.
+`collie workflow` API, SQLite history, stored programs and profile IDs.
 Use Trails in navigation and search, with Workflows as a search term.
 Only expose commands supported by the selected task host.
 

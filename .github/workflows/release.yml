@@ -74,7 +74,7 @@ jobs:
       - if: inputs.component == 'desktop'
         run: |
           python3 scripts/package-desktop.py
-          COLLIE_DEMO=1 target/release/collie --proof artifacts/release-proof
+          COLLIE_DEMO=1 target/release/collie-desktop --proof artifacts/release-proof
       - working-directory: dist
         run: shasum -a 256 collie-*.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -105,7 +105,7 @@ jobs:
       - run: |
           scripts/bootstrap.sh
           export ZIG="$PWD/.deps/zig-0.17.0/zig"
-          cargo build --locked --bin collie
+          cargo build --locked --bin collie-desktop
           python3 scripts/release-visuals.py
   android:
     needs: verify

@@ -11,10 +11,10 @@ or permission. The user's current scope takes precedence.
 
 ## Select findings
 
-- With no arguments, run `collie-hq retro list --status accepted`.
-- With a retro ID, use `collie-hq retro show ID` and keep that scope.
+- With no arguments, run `collie retro list --status accepted`.
+- With a retro ID, use `collie retro show ID` and keep that scope.
 - With `--target TARGET`, filter the accepted list by that target.
-- `--pending` is a review pass only. Run `collie-hq retro list --pending`
+- `--pending` is a review pass only. Run `collie retro list --pending`
   with any target filter to discuss proposed, accepted and watching items.
   Record the user's choices without editing source.
 - Lists default to 30 findings. Page with `--limit 30 --offset 30` and so
@@ -22,19 +22,19 @@ or permission. The user's current scope takes precedence.
   If nothing is accepted, show relevant proposals and ask which to accept
   through the Collie decision inbox. Do not infer acceptance from recurrence.
 
-Use `collie-hq retro show ID` for the full capture and change history.
+Use `collie retro show ID` for the full capture and change history.
 To record an explicit choice use the finding's numeric ID and current
-version, for example `collie-hq retro set 12 accepted --version 1 --note 'User selected this improvement'`.
+version, for example `collie retro set 12 accepted --version 1 --note 'User selected this improvement'`.
 A stale version means reread the record and reconcile before proceeding.
 
 ## Verify and apply
 
-1. Read `collie-hq retro list --pattern PATTERN` across all targets and
+1. Read `collie retro list --pattern PATTERN` across all targets and
    statuses. Check for conflicting, declined, deferred, reverted or already
    implemented changes. The sources count measures distinct references.
    Confirm they represent independent incidents before treating repetition
    as corroboration. Ask about genuine conflicts before reversing a choice.
-2. Inspect source and refs with `collie-hq inspect 'URL'`. Verify against
+2. Inspect source and refs with `collie inspect 'URL'`. Verify against
    current behavior and recent commits. Explain why this would help another
    session. A single reproducible defect can justify a fix. Leave weak
    signals for observation and explain why. Respect decisions to preserve
@@ -49,7 +49,7 @@ A stale version means reread the record and reconcile before proceeding.
    existing fix instead of applying it again. No merge, deployment, push,
    live replay or publication without the user's separate request.
 5. Only after verification record the outcome, for example
-   `collie-hq retro set 12 implemented --version 2 --note 'Verified existing change with a reconnect test'`.
+   `collie retro set 12 implemented --version 2 --note 'Verified existing change with a reconnect test'`.
    Include affected components, test evidence and a commit if available.
    Keep incomplete work accepted. If a user requests a revert, verify the
    actual revert before setting `reverted` with the reason. Never silently

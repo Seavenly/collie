@@ -34,7 +34,7 @@ fn pinned_profile<'de, D: serde::Deserializer<'de>>(
 
 fn public_profile(code: &str) -> Result<crate::servers::Config> {
     let config = crate::connection_ui::setup::parse(code)?;
-    ensure!(config.hq_token.is_empty(), "Use a public Collie setup code without --include-hq");
+    ensure!(config.hq_token.is_empty(), "Use a public Collie setup code without --include-server");
     Ok(config)
 }
 
@@ -213,7 +213,7 @@ impl Bundle {
             control.version, control.api_revision
         );
         if bundle.hq.is_none() {
-            println!("Terminal only. Package with --hq-token to check HQ and tracked agents.");
+            println!("Terminal only. Package with --server-token to check Collie Server and tracked agents.");
         } else {
             let forward = bundle.connect(|| {})
                 .context("Could not open the Collie Server forward")?;
@@ -241,7 +241,7 @@ impl Bundle {
         let codex = live
             .filter(|agent| agent.provider == hq::Provider::Codex)
             .count();
-        println!("HQ connected. Tracked conversations: {claude} Claude, {codex} Codex.");
+        println!("Collie Server connected. Tracked conversations: {claude} Claude, {codex} Codex.");
     }
 
     #[cfg(not(target_os = "android"))]
@@ -257,7 +257,7 @@ impl Bundle {
             Ok::<_, anyhow::Error>(())
         })?;
         if config.hq_port.is_empty() {
-            println!("Terminal only. Use --hq-token to check Collie Server.");
+            println!("Terminal only. Use --server-token to check Collie Server.");
         } else {
             let forward = crate::ssh::HqForward::start(profile, identity, config.hq_port.parse()?)?;
             let attention = hq::check_attention(&forward.origin, Path::new(&config.token_file))
@@ -275,11 +275,11 @@ impl Bundle {
             .context("Cannot open Collie SSH setup file")?
             .take(4097)
             .read_to_string(&mut code)?;
-        let hq = std::env::var_os("COLLIE_SOURCE_HQ_PORT")
+        let hq = std::env::var_os("COLLIE_SOURCE_SERVER_PORT")
             .map(|port| -> Result<Hq> {
                 Ok(Hq {
                     client: None,
-                    token: std::env::var_os("COLLIE_HQ_TOKEN_FILE")
+                    token: std::env::var_os("COLLIE_SERVER_TOKEN_FILE")
                         .context("Missing Collie Server token file")?.into(),
                     port: port.to_str().context("Invalid Collie Server port")?.parse()?,
                 })
@@ -365,8 +365,8 @@ impl Bundle {
         command
             .arg("--forward-only")
             .env("COLLIE_CLIENT", client)
-            .env("COLLIE_HQ_TOKEN_FILE", &hq.token)
-            .env("COLLIE_HQ_PORT", hq.port.to_string());
+            .env("COLLIE_SERVER_TOKEN_FILE", &hq.token)
+            .env("COLLIE_SERVER_PORT", hq.port.to_string());
         let mut helper = command
             .env("COLLIE_SOCKET", socket)
             .stdin(Stdio::piped())

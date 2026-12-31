@@ -798,12 +798,12 @@ impl Worker {
     }
 
     pub fn from_environment(wake: impl Fn() + Send + Sync + 'static) -> Result<Option<Self>> {
-        let Some(origin) = crate::legacy::var_os("COLLIE_HQ_URL") else {
+        let Some(origin) = crate::legacy::var_os("COLLIE_SERVER_URL") else {
             return Ok(None);
         };
         let origin = origin.to_str().context("Invalid Collie Server URL")?;
         let token =
-            crate::legacy::var_os("COLLIE_HQ_TOKEN_FILE").context("Collie Server token file is missing")?;
+            crate::legacy::var_os("COLLIE_SERVER_TOKEN_FILE").context("Collie Server token file is missing")?;
         Self::start(origin, token.as_ref(), wake).map(Some)
     }
 

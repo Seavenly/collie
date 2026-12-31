@@ -16,12 +16,12 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
     home = Path(tmp).resolve()
     tmp = str(home)
     server = Path(shutil.copy(source, home / "collie-server"))
-    hq = home / "collie-hq"
+    hq = home / "collie"
     hq.symlink_to(server)
     state = home / "state"
     repo = home / "repo"
     repo.mkdir()
-    env = dict(HOME=tmp, PATH=f"{tmp}:/usr/bin:/bin", COLLIE_HQ_STATE=str(state),
+    env = dict(HOME=tmp, PATH=f"{tmp}:/usr/bin:/bin", COLLIE_SERVER_STATE=str(state),
                REX_SESSION="session:" + str(uuid.uuid4()), REX_BLOCK="block:" + str(uuid.uuid4()),
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
     def git(*args):

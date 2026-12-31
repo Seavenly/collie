@@ -4,15 +4,15 @@ set -euo pipefail
 source_dir=$(cd "$(dirname "$0")/.." && pwd)
 usage() {
   cat <<USAGE
-Usage: $0 --socket PATH [--hq-token FILE --rex-cli PATH] [--hq-port PORT]
+Usage: $0 --socket PATH [--server-token FILE --rex-cli PATH] [--server-port PORT]
           [--binary PATH] [--output PATH.app]
-       $0 --collie-ssh SETUP_FILE [--hq-token FILE] [--hq-port PORT]
+       $0 --collie-ssh SETUP_FILE [--server-token FILE] [--server-port PORT]
           [--binary PATH] [--output PATH.app]
        $0 --demo [--binary PATH] [--output PATH.app]
        $0 --from-app OLD.app [--binary PATH] [--output PATH.app]
 
 Use a local Rex socket or embedded SSH.
-For embedded SSH use the public setup code from collie-setup.py without --include-hq.
+For embedded SSH use the public setup code from collie-setup.py without --include-server.
 Use --from-app to keep an existing bundle's connection settings in a new version.
 USAGE
 }
@@ -21,9 +21,9 @@ while (($#)); do
   case "$1" in
     --socket) socket=${2:?Missing Unix socket path}; shift 2 ;;
     --collie-ssh) pinned=${2:?Missing public Collie setup file}; shift 2 ;;
-    --hq-token) token=${2:?Missing HQ token file}; shift 2 ;;
+    --server-token) token=${2:?Missing server token file}; shift 2 ;;
     --rex-cli) client=${2:?Missing Rex CLI path}; shift 2 ;;
-    --hq-port) port=${2:?Missing HQ port}; custom_port=1; shift 2 ;;
+    --server-port) port=${2:?Missing server port}; custom_port=1; shift 2 ;;
     --binary) binary=${2:?Missing native binary path}; shift 2 ;;
     --output) output=${2:?Missing app destination}; shift 2 ;;
     --demo) demo=1; shift ;;
@@ -95,12 +95,17 @@ elif pinned is not None:
 if hq is not None:
     if not isinstance(hq, dict):
         invalid()
-    include("--hq-token", hq.get("token"))
+    token = hq.get("token")
+    if token == str(Path.home() / ".local/state/collie-hq/token"):
+        migrated = Path.home() / ".local/state/collie/server/token"
+        if migrated.is_file() and not Path(token).exists():
+            token = str(migrated)
+    include("--server-token", token)
     include("--rex-cli", hq.get("client"), optional=True)
     if "port" in hq:
         if type(hq["port"]) is not int:
             invalid()
-        args.extend(("--hq-port", str(hq["port"])))
+        args.extend(("--server-port", str(hq["port"])))
 if binary:
     include("--binary", binary)
 if output:
@@ -121,10 +126,10 @@ else
   [[ "$socket" == /* ]] || { echo "Use an absolute Unix socket path." >&2; exit 64; }
   if [[ -n "$token" || -n "$client" ]]; then
     [[ "$token" == /* && -r "$token" && "$client" == /* && -x "$client" ]] ||
-      { echo "Use readable, absolute paths for the Mac HQ token file and executable Rex CLI." >&2; exit 64; }
+      { echo "Use readable, absolute paths for the Mac server token file and executable Rex CLI." >&2; exit 64; }
   fi
 fi
-[[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || { echo "Invalid HQ server port." >&2; exit 64; }
+[[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || { echo "Invalid Collie Server port." >&2; exit 64; }
 version=$(awk -F '"' '/^version = "/ { print $2; exit }' "$source_dir/Cargo.toml")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid app version." >&2; exit 65; }
 output=${output:-"$HOME/Applications/Collie $version.app"}
@@ -135,11 +140,11 @@ if [[ -z "$binary" ]]; then
     cd "$source_dir"
     ./scripts/bootstrap.sh
     export ZIG="${ZIG:-$PWD/.deps/zig-0.17.0/zig}"
-    rustup run 1.99.1 cargo build --locked --bin collie
+    rustup run 1.99.1 cargo build --locked --bin collie-desktop
   )
   target_dir=${CARGO_TARGET_DIR:-"$source_dir/target"}
   [[ "$target_dir" == /* ]] || target_dir="$source_dir/$target_dir"
-  binary="$target_dir/debug/collie"
+  binary="$target_dir/debug/collie-desktop"
 fi
 [[ -x "$binary" ]] || { echo "The Collie binary is missing or not executable." >&2; exit 66; }
 python3 - "$binary" "$version" <<'PYTHON'
@@ -163,7 +168,8 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/Collie.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/scripts"
-install -m 755 "$binary" "$contents/MacOS/collie"
+install -m 755 "$source_dir/scripts/collie-command" "$contents/Resources/collie"
+install -m 755 "$binary" "$contents/MacOS/collie-desktop"
 install -m 755 "$source_dir/scripts/run-with-rex.sh" "$contents/Resources/scripts/run-with-rex.sh"
 # Built from assets/icon.png by scripts/make-icon.sh.
 install -m 644 "$source_dir/assets/Collie.icns" "$contents/Resources/Collie.icns"
@@ -180,7 +186,7 @@ contents = Path(contents)
 info = {
     "CFBundleDevelopmentRegion": "en",
     "CFBundleDisplayName": "Collie",
-    "CFBundleExecutable": "collie",
+    "CFBundleExecutable": "collie-desktop",
     "CFBundleIconFile": "Collie",
     "CFBundleIdentifier": "local.collie.desktop",
     "CFBundleInfoDictionaryVersion": "6.0",
@@ -209,13 +215,13 @@ if pinned:
     try:
         with (os.fdopen(3, "rb") if pinned == "-" else open(pinned, "rb")) as file:
             raw = file.read(4097)
-        public = subprocess.check_output([contents / "MacOS/collie", "--public-setup"],
+        public = subprocess.check_output([contents / "MacOS/collie-desktop", "--public-setup"],
                                          input=raw, stderr=subprocess.DEVNULL, timeout=5)
         if not public.startswith(b"collie-v1:"):
             raise ValueError
         settings["collie_ssh"] = public.decode().strip()
     except (OSError, ValueError, subprocess.SubprocessError):
-        sys.exit("Use a public collie-v1 setup code from collie-setup.py without --include-hq.")
+        sys.exit("Use a public collie-v1 setup code from collie-setup.py without --include-server.")
 if token:
     settings["hq"] = {"token": token, "port": int(port)}
     if client:

@@ -65,7 +65,7 @@ def run(root, stack, binary, output):
     }}]})["session_id"]
     state = root / "hq"
     env = dict(os.environ, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket),
-               COLLIE_HQ_STATE=str(state), COLLIE_PROJECTS_DIR=str(repos), XDG_CONFIG_HOME=str(root / "config"))
+               COLLIE_SERVER_STATE=str(state), COLLIE_PROJECTS_DIR=str(repos), XDG_CONFIG_HOME=str(root / "config"))
     hq = subprocess.Popen([sys.executable, str(Path(__file__).with_name("hq-host.py")), "serve", "--port", "0"],
                           stdout=subprocess.PIPE, text=True, env=env)
     stack.callback(stop, hq)
@@ -108,7 +108,7 @@ def run(root, stack, binary, output):
             settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie" / "command.json"
         else:
             settings = root / "config" / "collie" / "command.json"
-        env.update(COLLIE_HQ_URL=f"http://{endpoint}", COLLIE_HQ_TOKEN_FILE=str(token_file))
+        env.update(COLLIE_SERVER_URL=f"http://{endpoint}", COLLIE_SERVER_TOKEN_FILE=str(token_file))
         if os.environ.get("COLLIE_TEST_REPOS_SCALE"):
             count = 320
             for index in range(count):

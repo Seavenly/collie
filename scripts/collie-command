@@ -1,24 +1,99 @@
 #!/bin/sh
-""":"
-# Follow the installed aliases without changing the caller's working
-# directory. Both macOS and Linux supply readlink at this path.
+# The server and desktop can be installed and rolled back independently.
+set -eu
+fail() { printf '%s\n' "$*" >&2; exit 1; }
 case $0 in
-    /*) command_path=$0 ;;
-    *) command_path=./$0 ;;
+    /*) path=$0 ;;
+    *) path=$PWD/$0 ;;
 esac
-while [ -L "$command_path" ]; do
-    target=$(/usr/bin/readlink "$command_path") || exit 1
+while [ -L "$path" ]; do
+    target=$(/usr/bin/readlink "$path")
     case $target in
-        /*) command_path=$target ;;
-        *) command_path=${command_path%/*}/$target ;;
+        /*) path=$target ;;
+        *) path=${path%/*}/$target ;;
     esac
 done
-exec "${command_path%/*}/collie-server" "$@"
-":"""
-# Hooks saved before the migration run "python /path/to/collie-hq ...".
-# Keep that path valid without starting Python for ordinary invocations.
-import os
-import sys
+dir=${path%/*}
+base=$HOME/.local/lib/collie
+server=$base/server/current/collie-server
+if [ -x "$dir/collie-desktop" ]; then
+    desktop=$dir/collie-desktop
+elif [ -x "$dir/../MacOS/collie-desktop" ]; then
+    desktop=$dir/../MacOS/collie-desktop
+else
+    desktop=
+    server=$dir/collie-server
+fi
 
-binary = os.path.join(os.path.dirname(os.path.realpath(__file__)), "collie-server")
-os.execv(binary, [binary, *sys.argv[1:]])
+# Register only the desktop location. Never replace a server-managed command.
+if [ "${1-}" = install-desktop ]; then
+    [ "$#" = 1 ] || fail 'Usage: collie install-desktop'
+    [ -n "$desktop" ] ||
+        fail 'Run install-desktop from the desktop package.'
+    bin=$HOME/.local/bin/collie
+    mkdir -p "$base" "$HOME/.local/bin"
+    if [ -e "$bin" ] || [ -L "$bin" ]; then
+        case $(/usr/bin/readlink "$bin" || :) in
+            "$base/desktop/collie"|"$base/server/current/collie") ;;
+            *) fail "Existing command at $bin is unmanaged." ;;
+        esac
+    fi
+    [ ! -e "$base/desktop" ] || [ -L "$base/desktop" ] || fail 'Desktop location is unmanaged.'
+    # Re-registering through the public command must not link desktop to itself.
+    location=$(cd "$dir" && pwd -P)
+    ln -sfn "$location" "$base/desktop"
+    [ -L "$bin" ] || ln -s "$base/desktop/collie" "$bin"
+    exit 0
+fi
+
+case ${1-} in
+    open) shift ;;
+    '') if [ -n "${SSH_CONNECTION-}${REX_BLOCK-}" ] ||
+            { [ -z "$desktop" ] && [ ! -x "$base/desktop/collie" ]; }; then
+            [ ! -x "$server" ] || exec "$server" --help
+        fi ;;
+    --help|-h)
+        printf '%s\n' 'Usage: collie open [--host NAME | collie://HOST/TYPE/ID]' '       collie install-desktop  (from the desktop package)'
+        [ ! -x "$server" ] || exec "$server" --help
+        exit 0 ;;
+    --version|-V)
+        if [ -n "$desktop" ]; then
+            version=$("$desktop" --version)
+            printf 'Collie Desktop %s\n' "${version#collie }"
+        else
+            version=$("$server" --version)
+            printf 'Collie Server %s\n' "${version#collie-server }"
+        fi
+        exit 0 ;;
+    *) [ -x "$server" ] || fail 'This command requires Collie Server on this host.'
+       exec "$server" "$@" ;;
+esac
+if [ "${1-}" = --host ]; then
+    [ "$#" = 2 ] || fail 'Usage: collie open --host NAME'
+    case "$2" in
+        ''|*[!a-zA-Z0-9_.-]*) fail 'Use a simple server name or a host-qualified link.' ;;
+    esac
+    set -- "collie://open-host/name/$2"
+fi
+[ "$#" -le 1 ] || fail 'Usage: collie open [--host NAME | collie://HOST/TYPE/ID]'
+if [ "$#" = 1 ]; then
+    case "$1" in
+        *[[:cntrl:]]*) fail 'Invalid Collie link.' ;;
+        collie://open-host/name/*|collie://[a-z0-9][a-z0-9][a-z0-9][a-z0-9]/?*/?*) ;;
+        *) fail 'Expected a host-qualified Collie link.' ;;
+    esac
+fi
+if [ -n "${SSH_CONNECTION-}${REX_BLOCK-}" ]; then
+    [ "$#" = 1 ] || fail 'Open a host-qualified Collie link from this terminal.'
+    printf '%s\n' "$1"
+    exit 0
+fi
+if [ -z "$desktop" ]; then
+    [ -x "$base/desktop/collie" ] && [ ! "$path" -ef "$base/desktop/collie" ] || fail 'Install Collie Desktop on this machine to open the app.'
+    exec "$base/desktop/collie" open "$@"
+fi
+if [ "$desktop" = "$dir/../MacOS/collie-desktop" ]; then
+    app=$(cd "$dir/../.." && pwd -P)
+    exec /usr/bin/open -a "$app" "$@"
+fi
+exec "$desktop" "$@"

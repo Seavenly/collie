@@ -30,7 +30,7 @@ pub(super) fn retro_prompt(text: &str) -> Option<String> {
     let head = text.split_whitespace().next()?.strip_prefix('/')?;
     let (name, _) = RETROS.iter().find(|(name, _)| *name == head)?;
     let flag = if *name == "collie-retro-consume" { " --consume" } else { "" };
-    Some(format!("Follow `collie-hq retro skill{flag}` on this host for {}", text.trim()))
+    Some(format!("Follow `collie retro skill{flag}` on this host for {}", text.trim()))
 }
 
 const CODEX: &[(&str, &str)] = &[

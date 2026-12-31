@@ -261,20 +261,20 @@ pub async fn record(provider: &str, raw: &[u8]) -> Result<Outcome> {
         {
             // Already-running and implicitly registered sessions can miss SessionStart.
             if event == "UserPromptSubmit" && briefs::explicit_only() {
-                text.push_str("Use collie-hq ask --decision for choices and missing input instead of request_user_input, request_user_input_async or AskUserQuestion. Keep permissions native. See collie-hq skill.\n");
+                text.push_str("Use collie ask --decision for choices and missing input instead of request_user_input, request_user_input_async or AskUserQuestion. Keep permissions native. See collie skill.\n");
             }
             let notice = event == "UserPromptSubmit"
                 && payload["prompt"].as_str().is_some_and(|text| {
-                    text.starts_with("Collie · ") && text.contains("collie-hq inspect 'collie://")
+                    text.starts_with("Collie · ") && text.contains("collie inspect 'collie://")
                 });
             let pending = super::decisions::pending(&tx, agent)?;
             if notice {
-                text.push_str("Inspect the referenced responses only. After reading, run collie-hq ack-inbox URL for batch answers. Reply separately to each follow_up with collie-hq decision ID --revision N --reply TEXT. Leave other decisions open.");
+                text.push_str("Inspect the referenced responses only. After reading, run collie ack-inbox URL for batch answers. Reply separately to each follow_up with collie decision ID --revision N --reply TEXT. Leave other decisions open.");
             } else if !pending.summaries.is_empty() {
                 text.push_str(&format!(
-                    "Collie decisions here: {}. Read each with collie-hq decision ID. \
-                     For state answered, read and acknowledge with collie-hq decision ID --revision N --ack. \
-                     For follow_up, use --revision N --reply TEXT and revise choices when needed (see collie-hq skill). If the user clearly answered in this chat, \
+                    "Collie decisions here: {}. Read each with collie decision ID. \
+                     For state answered, read and acknowledge with collie decision ID --revision N --ack. \
+                     For follow_up, use --revision N --reply TEXT and revise choices when needed (see collie skill). If the user clearly answered in this chat, \
                      record --revision N --answer TEXT. A clarification is not an answer. Never resolve unrelated questions.",
                     pending.summaries.join(", ")
                 ));

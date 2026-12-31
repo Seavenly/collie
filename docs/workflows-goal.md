@@ -327,10 +327,10 @@ The file locations below are starting points, subject to the current checkout. K
 
 ### W6 - Launch and follow from either assistant
 
-- [ ] Bundle server-owned skill content. Provide a namespaced workflow entry, definition listing, preview, start, status, wait, stop and report access through collie-hq. Keep native UI and CLI on the same service contract. Use one durable completion per run revision. Waiting must tolerate disconnection, timeout and repeated requests. Preserve the initiating task's handoff, decisions and existing report until explicit replacement.
+- [ ] Bundle server-owned skill content. Provide a namespaced workflow entry, definition listing, preview, start, status, wait, stop and report access through collie. Keep native UI and CLI on the same service contract. Use one durable completion per run revision. Waiting must tolerate disconnection, timeout and repeated requests. Preserve the initiating task's handoff, decisions and existing report until explicit replacement.
 - [ ] Start with primary-session hook guidance and a Collie Chat command backed by the installed server skill. For Claude verify a launch-scoped plugin via --plugin-dir. For Codex verify skills/extraRoots/set in the actual App Server serving the TUI. Probe a local managed connection separately before changing session ownership. The disposable discovery experiment established visibility in one process only. If native discovery is unavailable keep the explicit Collie command functional and mark that integration incomplete.
 - [ ] Check server/src/launch/settings.rs configuration fingerprints, fresh and resumed launches, server/src/transcript/completions.rs cache invalidation, installer and rollback behavior. No shared CODEX_HOME changes, global plugin installs, shadowing the user's /review-flow or injection into workflow workers. Keep the terminal usable while the run proceeds. Prevent an accidental second launch when a completion arrives twice.
-- [ ] Follow AGENTS.md for skills/collie/SKILL.md, hook text, README examples, server/tests/decisions.py and registration.py. Verify installed collie-hq skill output and both provider fixtures. Launch outside Collie in a clean home to prove absence. Inspect actual terminal and Chat invocation on both providers, including restored sessions and concurrent Archive/Today resume.
+- [ ] Follow AGENTS.md for skills/collie/SKILL.md, hook text, README examples, server/tests/decisions.py and registration.py. Verify installed collie skill output and both provider fixtures. Launch outside Collie in a clean home to prove absence. Inspect actual terminal and Chat invocation on both providers, including restored sessions and concurrent Archive/Today resume.
 
 **Exit** - both assistants can start the same named review, return control immediately and inspect its progress and results later. Distinguish native skill discovery from the fallback in the verification record.
 
@@ -360,9 +360,9 @@ Use the current AGENTS.md, DESIGN.md, README.md and VERIFICATION.md at implement
 collie-build-safe cargo test --locked --manifest-path server/Cargo.toml --workspace
 collie-build-safe cargo test --locked --lib
 collie-build-safe cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
-collie-build-safe cargo build --locked --bin collie
-collie-build-safe python3 scripts/test-review.py ./target/debug/collie
-collie-build-safe python3 scripts/test-hq-sessions.py ./target/debug/collie
+collie-build-safe cargo build --locked --bin collie-desktop
+collie-build-safe python3 scripts/test-review.py ./target/debug/collie-desktop
+collie-build-safe python3 scripts/test-hq-sessions.py ./target/debug/collie-desktop
 ```
 
 Add focused server cases, a disposable end-to-end workflow harness and a native proof switch with the first slice. Run the Chat network and interaction checks when wiring task events and skills. Record snapshot size, reconnect traffic and behavior under many completed steps. Inspect the actual rendered states on desktop and Android where available. Record unavailable targets explicitly. Validate Linux and macOS server packaging before enabling new engines there. Release builds remain delegated to the normal release process.

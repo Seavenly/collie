@@ -25,7 +25,7 @@ git archive "$commit" -- server workflows skills/collie "${workflow_skills[@]/#/
   skills/collie-retro/SKILL.md skills/collie-retro-consume/SKILL.md \
   scripts/collie_state.py scripts/journal-summary.py scripts/retro-notes.py \
   scripts/install-server.py scripts/collie_service.py scripts/collie_rex.py \
-  scripts/collie-hq.service scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
+  scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
   scripts/test-install-server.py scripts/test-collie-rex.py | tar -xf - -C "$tmp/source"
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/server/target"}

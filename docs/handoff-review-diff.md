@@ -151,7 +151,7 @@ rustup run 1.99.1 cargo fmt --package collie
 rustup run 1.99.1 cargo clippy --locked --package collie --all-targets -- -D warnings
 rustup run 1.99.1 cargo test --locked --package collie
 rustup run 1.99.1 cargo build --locked --package collie
-python3 scripts/test-review.py target/debug/collie artifacts/review
+python3 scripts/test-review.py target/debug/collie-desktop artifacts/review
 ```
 
 - `test-review.py` runs the Review proofs (`src/review_ui/proof.rs`) and

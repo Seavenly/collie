@@ -211,7 +211,7 @@ sys.exit(1 if mode == "logout" else 0)
         os.environ, PATH=f"{root}:{os.environ['PATH']}", XDG_STATE_HOME=str(root / "state"),
         XDG_CONFIG_HOME=str(root / "config"), REX_SERVER=str(root / "unused-rex.sock"),
         CLAUDE_CONFIG_DIR=str(config), CODEX_HOME=str(codex_home),
-        COLLIE_HQ_STATE=str(root / "state" / "collie-hq"),
+        COLLIE_SERVER_STATE=str(root / "state" / "collie/server"),
         COLLIE_CLAUDE_API_ORIGIN=api_origin, COLLIE_CHATGPT_API_ORIGIN=api_origin,
     )
     # HQ prefers mise shims over PATH. Never launch a real provider in this fixture.
@@ -242,8 +242,8 @@ sys.exit(1 if mode == "logout" else 0)
             address = service.stdout.readline().strip().rsplit(" ", 1)[-1]
             assert address.startswith("127.0.0.1:"), address
             origin = f"http://{address}"
-            token_path = root / "state" / "collie-hq" / "token"
-            collie_sessions(root / "state" / "collie-hq")
+            token_path = root / "state" / "collie/server" / "token"
+            collie_sessions(root / "state" / "collie/server")
             try:
                 urlopen(origin + "/v1/usage", timeout=3)
             except HTTPError as error:
@@ -289,7 +289,7 @@ sys.exit(1 if mode == "logout" else 0)
                 assert personal["accounts"][0]["days"] == {time.strftime("%Y-%m-%d"): 4_000_000}, personal
             subprocess.run([str(binary), "--proof", str(output)], env=dict(
                 env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="personal",
-                COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path),
             ), check=True, timeout=30)
             # That refresh began counting this host's Collie sessions. Replies
             # from then on are counted; one written as two records counts once.
@@ -377,7 +377,7 @@ sys.exit(1 if mode == "logout" else 0)
             text = json.dumps(data)
             for private in ("private reply text", "fixture-account", "/fixture/web-app", str(config)):
                 assert private not in text, private
-            with sqlite3.connect(root / "state" / "collie-hq" / "usage.sqlite3") as history_db:
+            with sqlite3.connect(root / "state" / "collie/server" / "usage.sqlite3") as history_db:
                 stored = "\n".join(history_db.iterdump())
             assert "private reply text" not in stored and "fixture-account" not in stored
             print("PASS HQ counts what Collie's own sessions used, by day, model and task, and keeps only numbers")
@@ -399,7 +399,7 @@ sys.exit(1 if mode == "logout" else 0)
             (root / "used").write_text("43")
             subprocess.run([str(binary), "--proof", str(output)], env=dict(
                 env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="1",
-                COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path),
             ), check=True, timeout=30)
             # When Claude's account API limits Collie, keep the last reading
             # and leave the API alone for a while, even on a manual refresh.

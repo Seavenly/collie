@@ -267,7 +267,7 @@ If the access token expires or the API rejects it, Collie Server runs
 Only Claude Code updates the login. Usage keeps the last reading during
 temporary failures and asks you to sign in if Claude Code confirms
 you're signed out.
-No status line is needed. `collie-hq setup-claude-usage` removes the
+No status line is needed. `collie setup-claude-usage` removes the
 status line earlier releases installed and leaves any other one alone.
 
 See [Publish an Android update](#publish-an-android-update) to make a new
@@ -478,8 +478,8 @@ installation running. On a fresh Linux systemd or macOS launchd host,
 `--install-server` builds [Rust Collie Server](../README.md#install-collie-server)
 with Cargo. On an existing host it starts the selected service and preserves
 its version. To switch a Python host to Rust, follow the upgrade instructions
-in the installation guide. Use `--install-hq` for a fresh Python installation.
-Without either flag, the helper asks before starting a stopped service or
+in the installation guide.
+Without the flag, the helper asks before starting a stopped service or
 installing Rust on a new host. Enter declines. Unattended setup exits with
 instructions if the service is offline. An occupied port with failed
 authentication stops setup. Use a trusted checkout and run as the
@@ -502,7 +502,7 @@ optional Python package `segno` draws the code locally. With uv, run
 `uv run --no-project --with segno python scripts/collie-setup.py --qr`.
 Scan with a phone QR reader, copy the decoded text and use **Paste setup code**.
 The QR includes server details and the public fingerprint. Keep it private.
-It cannot be combined with `--include-hq`. Verify the host before connecting.
+It cannot be combined with `--include-server`. Verify the host before connecting.
 
 For plain text, transfer the line over a trusted channel. Choose **Paste setup code**,
 verify the host and fingerprint against the trusted server and tap **Save**
@@ -522,7 +522,7 @@ send it this request along with the phone public key.
 
 **Auto-connect Collie Server** (previously **Automatic HQ**) is on by default
 for new connections, including codes from older helpers. After checking the pinned
-SSH host key and Rex socket, Collie reads `~/.local/state/collie-hq/token`
+SSH host key and Rex socket, Collie reads `~/.local/state/collie/server/token`
 through that authenticated connection. It checks Collie Server through an SSH forward
 before saving. Failure leaves the draft open. Saved servers keep their existing
 configuration. To upgrade an existing terminal-only server, open
@@ -530,8 +530,8 @@ configuration. To upgrade an existing terminal-only server, open
 
 For a nonstandard port or token location, turn off **Auto-connect Collie Server** and
 supply the port and token privately. To use Rex alone, run the helper with
-`--skip-hq-check` and turn off **Auto-connect Collie Server** after pasting. Leave the
-port and token fields blank. For older clients only, `--include-hq` embeds a plaintext
+`--skip-server-check` and turn off **Auto-connect Collie Server** after pasting. Leave the
+port and token fields blank. For older clients only, `--include-server` embeds a plaintext
 token in the code. Keep that code out of chat, logs and shared clipboards.
 The additional settings are encrypted with Android Keystore. When editing
 an additional server, a blank token keeps the current token if the port
@@ -1413,7 +1413,7 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/check-android.sh
 
 Use Java 21, Kotlin and Rust on `PATH`, Android SDK platform 35 and build
 tools 35.0.0. Use the HQ Python environment for push encryption or set
-`COLLIE_HQ_PYTHON` to its interpreter. The Activity fixture runs Cargo
+`COLLIE_SERVER_PYTHON` to its interpreter. The Activity fixture runs Cargo
 offline using cached dependencies. The push registration check builds Collie
 Server and verifies removal of a legacy binding against a disposable host.
 Set `COLLIE_TEST_SERVER` to an existing native executable to test that build.
@@ -1528,8 +1528,8 @@ then generate and inspect the candidate gallery on the release host.
 state="$HOME/.local/state/collie/android-visuals"
 target="${COLLIE_DESKTOP_TARGET_DIR:-$PWD/target}"
 mkdir -p "$state"
-rustup run 1.99.1 cargo build --locked --bin collie --target-dir "$target"
-python3 scripts/component-gallery.py "$target/debug/collie" "$state/gallery.html" --screens --record "$state/candidate"
+rustup run 1.99.1 cargo build --locked --bin collie-desktop --target-dir "$target"
+python3 scripts/component-gallery.py "$target/debug/collie-desktop" "$state/gallery.html" --screens --record "$state/candidate"
 ```
 
 After visual review, archive any existing `reviewed` directory under a unique

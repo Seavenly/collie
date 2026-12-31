@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="permission guard ") as tmp:
             continue
 
         def check(expected="", session=""):
-            env = dict(os.environ, COLLIE_HQ_STATE=tmp, REX_SESSION=session, REX_BLOCK="block:one")
+            env = dict(os.environ, COLLIE_SERVER_STATE=tmp, REX_SESSION=session, REX_BLOCK="block:one")
             result = subprocess.run([shell, "-c", command], env=env, text=True,
                                     capture_output=True, check=False)
             assert (result.returncode, result.stdout, result.stderr) == (0, expected, ""), (shell, result)

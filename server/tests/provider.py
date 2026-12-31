@@ -23,7 +23,7 @@ def exercise(home):
     tickets = state / "launch-prompts"
     tickets.mkdir(parents=True)
     session, block = f"session:{uuid4()}", f"block:{uuid4()}"
-    env = dict(PATH=str(tools), HOME=str(home), COLLIE_HQ_STATE=str(state),
+    env = dict(PATH=str(tools), HOME=str(home), COLLIE_SERVER_STATE=str(state),
                REX_SESSION=session, REX_BLOCK=block, PYTHONDONTWRITEBYTECODE="1")
     for name in ("claude", "codex"):
         fake = tools / name
@@ -33,11 +33,11 @@ from pathlib import Path
 args = sys.argv[1:]
 if "--settings" in args:
     args[1] = json.loads(args[1])
-state = Path(os.environ["COLLIE_HQ_STATE"])
+state = Path(os.environ["COLLIE_SERVER_STATE"])
 with sqlite3.connect(state / "attention.sqlite3") as db:
     pending = db.execute("SELECT * FROM review_launches").fetchall()
-print(json.dumps(dict(args=args, pending=pending, title=os.getenv("COLLIE_HQ_TITLE"),
-    stamp=os.getenv("COLLIE_HQ_LAUNCH"), review=os.getenv("COLLIE_HQ_REVIEW"))))
+print(json.dumps(dict(args=args, pending=pending, title=os.getenv("COLLIE_SERVER_TITLE"),
+    stamp=os.getenv("COLLIE_SERVER_LAUNCH"), review=os.getenv("COLLIE_SERVER_REVIEW"))))
 sys.exit(17)
 """)
         fake.chmod(0o700)

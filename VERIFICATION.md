@@ -12,7 +12,7 @@ Run the demo proofs with a disposable home and a local desktop build.
 ```sh
 for proof in TAB_COUNTS FOLDED_TERMINAL RESPONSIVE; do
     env HOME="$(mktemp -d)" COLLIE_DEMO=1 "COLLIE_${proof}_PROOF=1" \
-        target/debug/collie --proof artifacts/navigation
+        target/debug/collie-desktop --proof artifacts/navigation
 done
 ```
 
@@ -31,8 +31,8 @@ workspaces, with the divider below them.
 Run the touch proof with a disposable home and the live server check with Rex on PATH.
 
 ```sh
-HOME="$(mktemp -d)" COLLIE_DEMO=1 COLLIE_DRAWER_MOTION_PROOF=1 target/debug/collie --proof artifacts/drawer-motion
-python3 scripts/test-multi-server.py target/debug/collie artifacts/server-motion --motion
+HOME="$(mktemp -d)" COLLIE_DEMO=1 COLLIE_DRAWER_MOTION_PROOF=1 target/debug/collie-desktop --proof artifacts/drawer-motion
+python3 scripts/test-multi-server.py target/debug/collie-desktop artifacts/server-motion --motion
 ```
 
 Inspect the `slide-*.png` frames. On the first tap in Details and when switching
@@ -47,9 +47,9 @@ Rex state. The first captures the sidebar and Sessions drawer under
 `artifacts/terminal-spaces`.
 
 ```sh
-cargo build --locked --bin collie
-python3 scripts/test-terminal-exit.py target/debug/collie --spaces
-python3 scripts/test-terminal-exit.py target/debug/collie --tab-scope
+cargo build --locked --bin collie-desktop
+python3 scripts/test-terminal-exit.py target/debug/collie-desktop --spaces
+python3 scripts/test-terminal-exit.py target/debug/collie-desktop --tab-scope
 ```
 
 Check the active agent and shortcut numbers while selecting multiple Spaces.
@@ -72,7 +72,7 @@ matching server build and disposable provider fixtures.
 
 ```sh
 COLLIE_TEST_REMOVE_SPACE=1 COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server" \
-  python3 scripts/test-hq-sessions.py target/debug/collie
+  python3 scripts/test-hq-sessions.py target/debug/collie-desktop
 ```
 
 With the same server build, verify provisioning on empty and populated hosts,
@@ -98,7 +98,7 @@ the build guard after building both binaries.
 ```sh
 python3 scripts/test-health.py server/target/debug/collie-server
 cargo test --locked --manifest-path server/Cargo.toml --lib health::tests:: -- --ignored --nocapture
-HOME="$captures/home" COLLIE_DEMO=1 COLLIE_SERVER_UI_PROOF=1 target/debug/collie --proof "$captures/servers"
+HOME="$captures/home" COLLIE_DEMO=1 COLLIE_SERVER_UI_PROOF=1 target/debug/collie-desktop --proof "$captures/servers"
 bash scripts/test-android-alert-delivery.sh
 bash scripts/test-android-push.sh
 ```
@@ -138,13 +138,13 @@ Use a temporary directory for the captures and demo home.
 ```sh
 cargo test --locked --manifest-path server/Cargo.toml --workspace
 cargo test --locked --lib
-cargo build --locked --bin collie
+cargo build --locked --bin collie-desktop
 cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
 captures=$(mktemp -d)
 mkdir "$captures/home"
 HOME="$captures/home" COLLIE_DEMO=1 COLLIE_CHAT_PROOF=1 \
-  target/debug/collie --proof "$captures/demo"
-python3 scripts/test-chat.py target/debug/collie server/target/debug/collie-server "$captures/live"
+  target/debug/collie-desktop --proof "$captures/demo"
+python3 scripts/test-chat.py target/debug/collie-desktop server/target/debug/collie-server "$captures/live"
 ```
 
 Inspect `demo/chat-retro-menu.png` at phone width. Both commands should
@@ -359,14 +359,14 @@ Usage made one request and displayed the sample account with 62% left.
 System bars can still change the row count. These are simulated display
 sizes, with no physical hinge or vendor keyboard.
 
-- Run `python3 scripts/test-terminal-exit.py target/debug/collie --unfold`.
+- Run `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --unfold`.
   The disposable shell records every window change. On Linux the first
   unfold sent 57, 104 and 83 columns. The fixed sequence was 57, 83, 77,
   83, 51, 83 and 57 across the cover, inner display, narrower window,
   restored width, Details, dismissal and refold. Five consecutive runs
   passed. The test compares column changes with the settled layouts so
   a transient, incorrect width fails even when the last frame looks right.
-- Run `python3 scripts/test-usage.py target/debug/collie artifacts/usage`.
+- Run `python3 scripts/test-usage.py target/debug/collie-desktop artifacts/usage`.
   The first account response used to move Close by 137 points on the
   cover. The proof checks its bounds on load and refresh, captures a
   195-point view and checks both providers, an expired limit, the keyboard,
@@ -380,17 +380,17 @@ sizes, with no physical hinge or vendor keyboard.
 
 ### Launch and Today
 
-- Run `python3 scripts/test-today.py target/debug/collie artifacts/today`.
+- Run `python3 scripts/test-today.py target/debug/collie-desktop artifacts/today`.
   Check the full date and day arrows, direct Terminal at 360 points,
   narrow source notes with the keyboard, and Undo with Return. After
   undoing a triage change the restored item must regain keyboard focus.
 - Use `COLLIE_TEST_ARCHIVE_RESUME_FOCUS=phone` with
-  `python3 scripts/test-hq-sessions.py target/debug/collie`. Repeat with
+  `python3 scripts/test-hq-sessions.py target/debug/collie-desktop`. Repeat with
   `1`, `archive`, `finder` and `find`. All five modes passed with both
   providers in isolated Linux process and network namespaces. Running
   this on a host with unrelated Codex processes can correctly prevent
   resume. Keep the production guard enabled.
-- Run `python3 scripts/test-hq-sessions.py target/debug/collie` with
+- Run `python3 scripts/test-hq-sessions.py target/debug/collie-desktop` with
   `COLLIE_TEST_DEFAULT_CONFIG=1`, with `COLLIE_TEST_ARCHIVE_CONFIG=1`, and
   with both. A conversation in the default provider directory must resume
   with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` unset, even when Rex names
@@ -453,7 +453,7 @@ This fixture does not measure carrier billing or all traffic on the device.
 - Check a physical Fold with the vendor keyboard, system navigation
   modes, a live account and actual mobile data counters. The emulator
   changes display size without a hinge sensor.
-- `python3 scripts/test-terminal-exit.py target/debug/collie --floating-controls`
+- `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --floating-controls`
   passed the live-layer checks. Rune also logged an `on_key` view commit
   on six of six scroll frames in the debug build. Profile the handler
   before deciding which updates can skip rebuilding the view. This
@@ -470,7 +470,7 @@ from Tasks to Commands and two notification searches.
 
 ### Input and focus
 
-- Run `python3 scripts/test-foldable.py target/debug/collie artifacts/fold`.
+- Run `python3 scripts/test-foldable.py target/debug/collie-desktop artifacts/fold`.
   A pasted 26-line draft put the cursor 37 points below the editor after
   opening Keys and 171 below it after collapsing. The proof follows the
   active line through expansion, collapse, Keys and keyboard transitions.
@@ -478,7 +478,7 @@ from Tasks to Commands and two notification searches.
   active over three sizes, and commits it once. Very short windows can
   shrink the shortcut strip to keep the editor and Send reachable.
 - Build Collie Server, then run
-  `python3 scripts/test-usage.py target/debug/collie artifacts/usage`.
+  `python3 scripts/test-usage.py target/debug/collie-desktop artifacts/usage`.
   Loopback fixtures stand in for Claude's usage API and ChatGPT's thread
   estimates, with throwaway logins and sample allowances. The personal
   Codex fixture shows the account chart with no session estimates in
@@ -547,7 +547,7 @@ a read. A stale result cannot replace the visible archive.
 The live Rex proof reproduced two issues. An unowned preview kept the
 previous 80 × 24 grid even after the terminal pane changed size. An
 unexpanded draft switched to the inline desktop controls. To repeat
-the check, run `python3 scripts/test-terminal-exit.py target/debug/collie --unfold`.
+the check, run `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --unfold`.
 The final test leaves a 59 × 29 grid behind, releases the other client's
 lease and asks the foreground view to fit it before any input. The PTY
 program prints its dimensions on resize. Assertions compare that output,
@@ -611,8 +611,8 @@ use `scripts/release.sh all --dry-run` to check the planned tags. Inspect
 Settings → Updates, each server’s Updates page and the confirmation on a
 narrow screen. Check the Settings badge, channel selection and batch host list.
 At 430 × 620, check that all five current versions and their checkmarks
-fit without scrolling. Run `target/debug/collie --build-revision` and
-`collie-server build-revision`: a local build prints `local COMMIT` and
+fit without scrolling. Run `target/debug/collie-desktop --build-revision` and
+`collie build-revision`: a local build prints `local COMMIT` and
 Updates shows "Local build" with no checkmark. Builds with
 `COLLIE_RELEASE_REVISION` print `release COMMIT` and show the checkmark
 only for the published commit. Compare the dialog and both host positions while
@@ -648,7 +648,7 @@ over 3m 30s after closing and reopening settings.
 
 ### Shared UI and recovery
 
-Run `python3 scripts/test-foldable.py target/debug/collie artifacts/foldable`
+Run `python3 scripts/test-foldable.py target/debug/collie-desktop artifacts/foldable`
 to combine the motion, terminal, Usage and input recovery checks. The suite
 uses a temporary profile and discards inherited session and test selectors.
 
@@ -855,7 +855,7 @@ from gesture, background and timing claims.
 
 - Run `cargo test --locked --lib` and `cargo test --locked --lib -- --ignored --test-threads=2` on a Linux host with Rex. The disposable server test verifies the size owner, empty recovery state, consent, exact file bytes, conditional reuse, changed size and missing file.
 - Run `python3 scripts/test-rex-preview.py` with OpenSSH server tools and Rex available. It creates temporary host and client keys, starts an isolated SSH daemon on loopback and serves a sample file in a disposable Rex session. Two independent instances of the shared embedded SSH client forward the same port simultaneously. The test checks the body, then stops one listener at a time and checks each port is released.
-- Run `python3 scripts/test-terminal-exit.py target/debug/collie --menu`. Inspect the compact details and text preview captures. The sample includes literal script markup.
+- Run `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --menu`. Inspect the compact details and text preview captures. The sample includes literal script markup.
 - Run `python3 scripts/test-hq-sessions.py`. Both providers must distinguish a missing transcript, an unrelated conversation in the expected filename and a matching transcript. Restart and archive tests use disposable conversations.
 - Build `rex-latency` with `cargo build --locked --no-default-features --bin rex-latency`. Run `python3 scripts/test-rex-catalog.py target/debug/rex-latency --typing --delay 22 --typing-limit 350` against the baseline and changed worker. With 48 sessions, 56 blocks and four runs each, median saved-terminal readiness moved from 382 to 273 ms and median recovery from 830 to 723 ms. Worst recovery moved from 832 to 737 ms. The idle catalog exchange stayed at 4,500 bytes before SSH. The proxy adds 22 ms in each direction. These timings measure the worker and exclude phone rendering and physical network variation.
 
@@ -865,7 +865,7 @@ from gesture, background and timing claims.
 - The gallery’s `COLLIE_SERVER_UI_PROOF` exercises Add server with a rejecting clipboard and a successful retry, checks that stale callbacks leave a new draft alone, and verifies valid and invalid setup pastes. The memory clipboard simulates write failures. It cannot validate the Android clipboard service.
 - On a phone, copy the public key, switch to a trusted text editor and verify the complete public line. Return to the open form, paste a trusted non-secret setup code, verify the fields, then cancel and check the registry stayed unchanged. Repeat with Save on a disposable server. Confirm that the original session remains usable.
 - Run `python3 scripts/test-rex-launch.py --android-preflight` to check automatic HQ against the isolated OpenSSH fixture. Its forced command only reads a fake token under the test directory. Test wrong SSH pin, missing Rex socket, malformed, oversized and rejected credentials, manual credentials and terminal-only access. The UI proof switches from automatic to manual and back, preserving the draft.
-- Run `python3 scripts/test-rex-launch.py target/debug/collie` on a Mac to check bundled launches. A socket in the fixture Rex state directory must reach Collie Server directly with no new Rex session. The fixture socket elsewhere must use, replace and clean up its "Collie HQ connection" forward. Run `--check-connection` in the installed app and confirm it reports the direct path.
+- Run `python3 scripts/test-rex-launch.py target/debug/collie-desktop` on a Mac to check bundled launches. A socket in the fixture Rex state directory must reach Collie Server directly with no new Rex session. The fixture socket elsewhere must use, replace and clean up its "Collie HQ connection" forward. Run `--check-connection` in the installed app and confirm it reports the direct path.
 - Run `python3 scripts/test-collie-setup.py` to check the helper’s authenticated loopback probe, refusal to replace an unexpected listener, explicit install behavior and Linux file installation with a stub systemd user manager.
 
 ### Android touch at non-default interface sizes
@@ -879,7 +879,7 @@ Rune Git checkout, apply `scripts/patches/rune-android-window-touch.patch`
 in that checkout first. Recheck this patch at the next Rune update.
 
 The screen gallery now runs the Settings touch proof. To run it alone,
-use `COLLIE_DEMO=1 COLLIE_SCALE_TOUCH_PROOF=1 target/debug/collie --proof artifacts/scale-touch`.
+use `COLLIE_DEMO=1 COLLIE_SCALE_TOUCH_PROOF=1 target/debug/collie-desktop --proof artifacts/scale-touch`.
 It drives visible window coordinates through Rune's touch mapping at
 100%, 110%, 80% and 125%. On Android also reopen Settings after a cold
 start at 110%, reset to 100%, and check scrolling and selection near the
@@ -947,9 +947,9 @@ build guard. Adjust binary paths if using separate target directories.
 collie-build-safe cargo test --locked --manifest-path server/Cargo.toml --workspace
 collie-build-safe cargo test --locked --lib
 collie-build-safe cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
-collie-build-safe cargo build --locked --bin collie
+collie-build-safe cargo build --locked --bin collie-desktop
 server=server/target/debug/collie-server
-client=target/debug/collie
+client=target/debug/collie-desktop
 cases="$HOME/.cache/collie-build/wf-cases.json"
 "$server" skill | diff -u skills/collie/SKILL.md -
 "$server" workflow skill | diff -u skills/workflow/SKILL.md -

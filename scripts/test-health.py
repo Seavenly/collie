@@ -18,7 +18,7 @@ def service(binary, root):
     env = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(root),
-        "COLLIE_HQ_STATE": str(hq),
+        "COLLIE_SERVER_STATE": str(hq),
         "XDG_CONFIG_HOME": str(root / "config"),
         "XDG_STATE_HOME": str(root / "state"),
         "REX_SERVER": str(root / "rex.sock"),

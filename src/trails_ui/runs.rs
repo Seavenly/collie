@@ -130,7 +130,7 @@ fn run_reference(host: &str, run: &Run) -> String {
     // Keep the JSON a single shell argument even if the ID contains an apostrophe.
     let request = json!({"id": run.id}).to_string().replace('\'', "'\\''");
     format!(
-        "Collie trail {} on {}\ncollie-hq workflow trails_inspect '{request}'",
+        "Collie trail {} on {}\ncollie workflow trails_inspect '{request}'",
         json!(run.title),
         json!(host),
     )

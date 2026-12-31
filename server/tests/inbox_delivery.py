@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as folder:
     home = Path(folder).resolve()
     session = f"session:{uuid4()}"
     thread = str(uuid4())
-    env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_HQ_STATE=str(home),
+    env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_SERVER_STATE=str(home),
                TEST_THREAD=thread, REX_SESSION=session)
     rex = home / "rex"
     rex.write_text(f"#!{sys.executable}\n" + r'''

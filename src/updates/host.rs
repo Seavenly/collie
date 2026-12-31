@@ -51,7 +51,7 @@ impl Host {
         #[cfg(not(target_os = "android"))]
         if cfg.host.is_empty() {
             // A packaged app learns its server address when it connects, not
-            // from COLLIE_HQ_URL. A direct connection means the server is here.
+            // from COLLIE_SERVER_URL. A direct connection means the server is here.
             let direct = s
                 .rex_forward
                 .as_ref()

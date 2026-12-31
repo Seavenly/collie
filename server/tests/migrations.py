@@ -117,7 +117,7 @@ def snapshot(db):
 
 
 def migrate(root, copies):
-    env = dict(HOME=str(root), PATH=str(root / "empty"), COLLIE_HQ_STATE=str(root))
+    env = dict(HOME=str(root), PATH=str(root / "empty"), COLLIE_SERVER_STATE=str(root))
     with closing(sqlite3.connect(root / "attention.sqlite3")) as db:
         children = [subprocess.Popen([binary, "dismissals", "--json"], env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(copies)]
@@ -161,7 +161,7 @@ with tempfile.TemporaryDirectory() as directory, closing(
     db.commit()
     before = list(db.iterdump())
     failed = subprocess.run([binary, "dismissals", "--json"],
-                            env=dict(HOME=directory, PATH=str(root / "empty"), COLLIE_HQ_STATE=directory),
+                            env=dict(HOME=directory, PATH=str(root / "empty"), COLLIE_SERVER_STATE=directory),
                             capture_output=True, timeout=20)
     assert failed.returncode != 0 and b"questions_recent_closed" in failed.stderr, failed.stderr
     assert db.execute("PRAGMA user_version").fetchone()[0] == 0
@@ -214,15 +214,15 @@ with tempfile.TemporaryDirectory() as directory:
         seed(db, 0)
     session = "session:00000000-0000-0000-0000-000000000001"
     block = "block:00000000-0000-0000-0000-000000000002"
-    env = dict(HOME=directory, PATH=str(root / "empty"), COLLIE_HQ_STATE=directory,
-               REX_SESSION=session, REX_BLOCK=block, COLLIE_HQ_TITLE="Recovered terminal")
+    env = dict(HOME=directory, PATH=str(root / "empty"), COLLIE_SERVER_STATE=directory,
+               REX_SESSION=session, REX_BLOCK=block, COLLIE_SERVER_TITLE="Recovered terminal")
     payload = dict(hook_event_name="SessionStart", source="startup", cwd=directory, session_id=other)
     result = subprocess.run([binary, "codex-hook"], env=env, cwd=root, input=json.dumps(payload),
                             text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     context = json.loads(result.stdout)["hookSpecificOutput"]
     assert context["hookEventName"] == "SessionStart"
-    assert "collie-hq ask --decision" in context["additionalContext"]
+    assert "collie ask --decision" in context["additionalContext"]
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == host["hq_schema"].VERSION
     with host["open_db"](root) as db:

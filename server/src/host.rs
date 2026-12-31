@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     env,
     fs::{self, DirBuilder},
-    os::unix::fs::{DirBuilderExt, symlink},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
 
@@ -12,7 +12,8 @@ use std::{
 // An explicit empty value can disable a setting such as push credentials.
 fn configured(key: &str) -> Option<std::ffi::OsString> {
     env::var_os(key)
-        .or_else(|| env::var_os(format!("RUNE_HQ_{}", key.strip_prefix("COLLIE_HQ_")?)))
+        .or_else(|| env::var_os(format!("COLLIE_HQ_{}", key.strip_prefix("COLLIE_SERVER_")?)))
+        .or_else(|| env::var_os(format!("RUNE_HQ_{}", key.strip_prefix("COLLIE_SERVER_")?)))
         .or_else(|| env::var_os(format!("RUNE_REX_{}", key.strip_prefix("COLLIE_")?)))
         .filter(|v| !v.is_empty())
 }
@@ -62,27 +63,28 @@ pub fn create(path: &Path) -> Result<()> {
 pub fn state() -> Result<PathBuf> {
     // The workspace has historically used the first nonempty path.
     // Keep an empty override from moving an existing database.
-    if let Some(path) = ["COLLIE_HQ_STATE", "RUNE_HQ_STATE", "RUNE_REX_HQ_STATE"]
-        .into_iter()
-        .find_map(|key| env::var_os(key).filter(|v| !v.is_empty()))
+    if let Some(path) = [
+        "COLLIE_SERVER_STATE",
+        "COLLIE_HQ_STATE",
+        "RUNE_HQ_STATE",
+        "RUNE_REX_HQ_STATE",
+    ]
+    .into_iter()
+    .find_map(|key| env::var_os(key).filter(|v| !v.is_empty()))
     {
         return Ok(path.into());
     }
     let parent = variable("XDG_STATE_HOME").unwrap_or(home()?.join(".local/state"));
-    let root = parent.join("collie-hq");
-    let old = parent.join("rune-rex-hq");
-    if !root.exists()
-        && old.is_dir()
-        && !old.is_symlink()
-        && let Err(err) = fs::rename(&old, &root)
-        && !root.exists()
-    {
-        return Err(err.into());
+    let root = parent.join("collie/server");
+    if !root.exists() {
+        for old in ["collie-hq", "rune-rex-hq"].map(|name| parent.join(name)) {
+            anyhow::ensure!(
+                !old.is_dir(),
+                "Run the Collie Server installer to migrate the existing workspace first."
+            );
+        }
     }
     create(&root)?;
-    if !old.exists() && !old.is_symlink() {
-        let _ = symlink("collie-hq", old);
-    }
     Ok(root)
 }
 

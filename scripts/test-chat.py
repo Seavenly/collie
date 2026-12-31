@@ -145,7 +145,7 @@ else:
         "PATH": "/usr/bin:/bin",
         "REX_SERVER": str(socket),
         "ZDOTDIR": str(root),
-        "COLLIE_HQ_STATE": str(hq),
+        "COLLIE_SERVER_STATE": str(hq),
         "XDG_CONFIG_HOME": str(root / "config"),
         "XDG_STATE_HOME": str(root / "state"),
         "COLLIE_SOCKET": str(socket),
@@ -443,8 +443,8 @@ time.sleep(40)
     if managed:
         env["COLLIE_CHAT_MODELS_UNAVAILABLE"] = "1"
     env.update(
-        COLLIE_HQ_URL=url,
-        COLLIE_HQ_TOKEN_FILE=str(hq / "token"),
+        COLLIE_SERVER_URL=url,
+        COLLIE_SERVER_TOKEN_FILE=str(hq / "token"),
         COLLIE_CHAT_LIVE_PROOF=provider,
         COLLIE_CHAT_ACK_FILE=str(root / "sent.ready"),
     )
@@ -480,8 +480,8 @@ time.sleep(40)
         assert resumed[1] == native and any(resumed[i:i + 4] == flags for i in range(len(resumed))), resumed
     if provider == "claude":
         assert (root / "sent.stop").read_bytes() == b"\x1b", "Stop should send only Escape"
-    assert (root / "sent.retro").read_text().endswith("`collie-hq retro skill` on this host for /collie-retro decisions")
-    assert (root / "sent.consume").read_text().endswith("`collie-hq retro skill --consume` on this host for /collie-retro-consume --pending")
+    assert (root / "sent.retro").read_text().endswith("`collie retro skill` on this host for /collie-retro decisions")
+    assert (root / "sent.consume").read_text().endswith("`collie retro skill --consume` on this host for /collie-retro-consume --pending")
     prompt = shlex.split((root / "sent.image").read_text())
     assert prompt[:-2] == ["Inspect", "this", "image"]
     uploaded, logo = map(Path, prompt[-2:])

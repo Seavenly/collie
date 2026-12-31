@@ -75,7 +75,7 @@ server, client, artifacts = (Path(arg).resolve() for arg in sys.argv[1:4])
 artifacts.mkdir(exist_ok=True, parents=True)
 with tempfile.TemporaryDirectory(prefix="junction-") as temp:
     state = Path(temp) / "hq"
-    env = dict(HOME=temp, PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(state))
+    env = dict(HOME=temp, PATH="/usr/bin:/bin", COLLIE_SERVER_STATE=str(state))
     process = subprocess.Popen([server, "serve", "--port", "0"], cwd=temp, env=env,
                                stdout=subprocess.PIPE, text=True)
     try:
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="junction-") as temp:
         ref = f"collie://{host}/trail/epic-large/step/history-checkpoint-15-state"
         result = json.loads(subprocess.check_output([server, "inspect", ref], env=env))
         assert result["data"]["step"]["title"] == "Dispatch wave 15"
-        ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"),
+        ui = dict(env, COLLIE_SERVER_URL=url, COLLIE_SERVER_TOKEN_FILE=str(state / "token"),
                   COLLIE_DEMO="1", COLLIE_FLOCK_PROOF=json.dumps(dict(junction=True)))
         subprocess.run([client, "--proof", artifacts], cwd=temp, env=ui, check=True, timeout=90)
         print("PASS large family, decision owner, checkpoint links and pagination")

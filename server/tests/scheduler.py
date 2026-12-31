@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 server = Path(sys.argv[1]).resolve()
-root = Path(os.environ["COLLIE_HQ_STATE"])
+root = Path(os.environ["COLLIE_SERVER_STATE"])
 assert root == Path.home() and not any(root.iterdir()), "Run through cargo test with an empty temporary home"
 day = date.today().isoformat()
 notes = root / "notes"

@@ -262,7 +262,7 @@ time.sleep(60)
     stub.chmod(0o700)
     state = root / "hq"
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
-               COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state), XDG_CONFIG_HOME=str(config),
+               COLLIE_SOCKET=str(socket), COLLIE_SERVER_STATE=str(state), XDG_CONFIG_HOME=str(config),
                XDG_STATE_HOME=str(root / "state"), BRIEF_HOST=str(HOST), BRIEF_FIXTURE=str(root))
     # HQ prefers mise shims to PATH. Keep both provider launches and their
     # configuration inside the disposable fixture, even on a configured host.
@@ -329,7 +329,7 @@ os.execv(sys.argv[0], sys.argv)
         stack.callback(relay_thread.join, 3)
         stack.callback(relay.shutdown)
     proof_env = dict(env, COLLIE_SOCKET=str(proof_socket),
-                     COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                     COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                      COLLIE_TODAY_BRIEF_PROOF=json.dumps({
                          "ask": str(root / "ask"), "publish": str(root / "publish"),
                          "initial": initial["initial_windows"][0]["block_ids"][0],

@@ -323,7 +323,7 @@ impl Pins<'_> {
         );
         ensure!(
             !super::decisions::interactive(self.db, &id)?,
-            "Use collie-hq decision ID --revision N --answer TEXT for this decision."
+            "Use collie decision ID --revision N --answer TEXT for this decision."
         );
         let text = line(body, 500);
         if resolved.is_some() {

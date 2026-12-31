@@ -1154,8 +1154,8 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
             coding = rpc("session.create", {"label": "Ongoing input fixture",
                                             "initial_windows": [{"layout": shell}]})
             typing = {"session": coding["session_id"], "block": coding["initial_windows"][0]["block_ids"][0]}
-        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
-                         COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"),
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=origin,
+                         COLLIE_SERVER_TOKEN_FILE=str(root / "hq/token"),
                          COLLIE_TODAY_CONVERSATION_PROOF=json.dumps({
                              **refs, "background": background_ui["sessionId"],
                              "rapid_first": env["TODAY_CONVERSATION_RAPID_FIRST"],
@@ -1218,7 +1218,7 @@ def run(root, binary, artifacts, stack):
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(root / "state"),
                MISE_DATA_DIR=str(root / "mise"), XDG_DATA_HOME=str(root / "data"),
-               COLLIE_HQ_STATE=str(root / "hq"),
+               COLLIE_SERVER_STATE=str(root / "hq"),
                CODEX_HOME=str(root / "codex-config"), CLAUDE_CONFIG_DIR=str(root / "claude-config"))
     fixture_login.keep_path(env, Path(root) / "login-profile")
     env.pop("COLLIE_NOTES_DIR", None)
@@ -1454,8 +1454,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         assert not historical["triage"]["brief"]
         assert [row["title"] for row in historical["brief"]["items"]] == ["Check yesterday's decision"]
         if binary:
-            ui = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
-                      COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=f"copy:{yday}")
+            ui = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=origin,
+                      COLLIE_SERVER_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=f"copy:{yday}")
             subprocess.run([str(binary), "--profile", "fixture-today-copy", "--proof", str(artifacts)],
                            env=ui, check=True, timeout=30)
         assert invoke(["git", "status", "--porcelain"], cwd=notes) == ""
@@ -1517,8 +1517,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         if binary:
             if os.environ.get("COLLIE_TEST_SERVER"):
                 gate_today_launches(root, rex)
-            editor_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
-                              COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
+            editor_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=origin,
+                              COLLIE_SERVER_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
             subprocess.run([str(binary), "--profile", "today-editor-focus", "--proof", str(artifacts)],
                            env=dict(editor_env, COLLIE_TODAY_EDITOR_PROOF="focus"),
                            check=True, timeout=45)
@@ -1544,8 +1544,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             hook = notes / ".git/hooks/pre-commit"
             hook.write_text('#!/bin/sh\necho "Review the inbox wording before saving" >&2\nexit 1\n')
             hook.chmod(0o755)
-            proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
-                             COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due,
+            proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=origin,
+                             COLLIE_SERVER_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due,
                              COLLIE_TODAY_INBOX_COMMIT_PROOF="1",
                              COLLIE_TODAY_INBOX_HOOK=str(hook))
             subprocess.run([str(binary), "--profile", "fixture-today-git", "--proof", str(artifacts)],
@@ -1555,12 +1555,12 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             assert invoke(["git", "rev-list", "--count", f"{before_ui}..HEAD"], cwd=notes).strip() == "4"
         return
     if binary:
-        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=origin,
-                         COLLIE_HQ_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
+        proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_SERVER_URL=origin,
+                         COLLIE_SERVER_TOKEN_FILE=str(root / "hq/token"), COLLIE_TODAY_PROOF=due)
         if sys.platform == "darwin":
             proof_env["HOME"] = str(root / "app-home")
         if os.environ.get("COLLIE_TEST_SERVER") and os.environ.get("COLLIE_TEST_SLOW_TODAY"):
-            proof_env["COLLIE_HQ_URL"] = delayed_brief_origin(stack, origin, Path(env["TODAY_SLOW_FIXTURE"]))
+            proof_env["COLLIE_SERVER_URL"] = delayed_brief_origin(stack, origin, Path(env["TODAY_SLOW_FIXTURE"]))
         seconds = int(env.get("COLLIE_TODAY_SOAK_SECONDS", "0"))
         app = [str(binary), "--profile", "fixture-today", "--proof", str(artifacts)]
         subprocess.run(app, env=dict(proof_env, COLLIE_TODAY_PROOF="phone"), check=True, timeout=30)
@@ -1723,7 +1723,7 @@ def verify_day_rollover(environment, day, due):
     timezone_offset = timezone.utc
     first = datetime.combine(day, datetime.min.time(), tzinfo=timezone_offset) + timedelta(hours=12)
     tomorrow = first + timedelta(days=1)
-    state = Path(environment["COLLIE_HQ_STATE"])
+    state = Path(environment["COLLIE_SERVER_STATE"])
     with patch.dict(os.environ, environment), host["open_db"](state) as db:
         current = hq_today.snapshot(db, now=first)
         db.commit()

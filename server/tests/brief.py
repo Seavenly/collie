@@ -17,7 +17,7 @@ notes = root / "notes with spaces"
 day = "2026-03-09"
 source = root / "brief.tmp"
 address = dict(REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
-env = dict(HOME=str(root), COLLIE_HQ_STATE=str(root), TZ="America/New_York", PATH="/missing",
+env = dict(HOME=str(root), COLLIE_SERVER_STATE=str(root), TZ="America/New_York", PATH="/missing",
            PYTHONDONTWRITEBYTECODE="1", **address)
 
 

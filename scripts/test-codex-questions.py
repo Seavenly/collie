@@ -85,7 +85,7 @@ command = "/bin/true"
 ''')
         safe = ("PATH","HOME","USER","LANG","TERM","SHELL","LD_LIBRARY_PATH","MISE_DATA_DIR","MISE_CONFIG_DIR")
         env = {key: os.environ[key] for key in safe if key in os.environ}
-        env.update(CODEX_HOME=str(codex_config), COLLIE_HQ_STATE=str(state),
+        env.update(CODEX_HOME=str(codex_config), COLLIE_SERVER_STATE=str(state),
                    REX_SESSION="session:"+str(uuid4()), REX_BLOCK="block:"+str(uuid4()))
         cmd = ["codex","app-server", *hq["codex_flags"]()]
         with (temp/"codex.stderr").open("w+") as err:

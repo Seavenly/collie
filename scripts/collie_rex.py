@@ -1,7 +1,7 @@
 """Let Rex start Collie conversations again after Rex or the computer restarts.
 
 Each Collie terminal reports a Program Resume record naming
-`~/.local/bin/collie-server restore AGENT`. Rex reruns a record by itself only
+`~/.local/bin/collie restore AGENT`. Rex reruns a record by itself only
 when a trust rule in init.lua names the command, so this module keeps that rule
 in a marked block of the user's init.lua and replaces only that block. On
 macOS it also adds a login item that starts the Rex server, because nothing
@@ -28,14 +28,14 @@ def lua(text):
 
 
 def block(home):
-    command = home / ".local/bin/collie-server"
+    command = home / ".local/bin/collie"
     return "\n".join([
         BEGIN,
         "-- After a restart, Rex runs this command in each restored Collie terminal",
         "-- to start its conversation again. The installer replaces this block.",
         f'rex.set("resume.trust.{RULE}", {{',
         f'  command = {{ {lua(str(command))}, "restore", rex.match.id }},',
-        '  env = { COLLIE_HQ_STATE = "keep" },',
+        '  env = { COLLIE_SERVER_STATE = "keep" },',
         "})",
         END,
     ]) + "\n"

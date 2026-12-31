@@ -162,7 +162,7 @@ def verify_codex_source():
             """, (agent, conversation, session, block))
         settings_path.write_text('{"enabled": true, "provider": "claude", "model": "fixture"}')
         with patch.dict(os.environ, {"REX_SESSION": session, "REX_BLOCK": block,
-                                     "CODEX_HOME": str(root / "codex"), "COLLIE_HQ_STATE": str(root)}), \
+                                     "CODEX_HOME": str(root / "codex"), "COLLIE_SERVER_STATE": str(root)}), \
              patch.object(briefs.hq_legacy, "config_directory", return_value=root):
             assert briefs.settings() == config
             event("UserPromptSubmit", "default")

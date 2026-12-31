@@ -26,8 +26,8 @@ from collie_service import Launchd, Systemd
 SCRIPTS = Path(__file__).resolve().parent
 
 
-def hq_setting(name):
-    for prefix in ("COLLIE_HQ_", "RUNE_HQ_", "RUNE_REX_HQ_"):
+def server_setting(name):
+    for prefix in ("COLLIE_SERVER_", "COLLIE_HQ_", "RUNE_HQ_", "RUNE_REX_HQ_"):
         if value := os.environ.get(prefix + name):
             return value
     return None
@@ -41,23 +41,6 @@ def build():
     artifacts = [json.loads(line) for line in output.splitlines()]
     return Path(next(item["executable"] for item in artifacts if item.get("executable")
                      and item["target"]["name"] == "collie-server"))
-
-
-def interpreter(home):
-    selected = hq_setting("PYTHON")
-    if selected:
-        candidates = [selected]
-    elif sys.platform == "darwin":
-        candidates = [home / ".local/share/mise/shims/python3", "/opt/homebrew/bin/python3",
-                      "/usr/local/bin/python3", sys.executable]
-    else:
-        candidates = ["/usr/bin/python3", sys.executable]
-    for path in map(Path, candidates):
-        if (path.is_absolute() and not re.search(r"\s", str(path)) and os.access(path, os.X_OK)
-                and subprocess.run([path, "-c", "import sys; sys.exit(sys.version_info < (3, 10))"],
-                                   timeout=10, check=False).returncode == 0):
-            return path
-    raise RuntimeError("Set COLLIE_HQ_PYTHON to an absolute, whitespace-free path to Python 3.10 or newer.")
 
 
 def healthy(port, token_file, native):
@@ -85,7 +68,7 @@ def smoke(release):
     # Do not run monitors against the real workspace or inherit push settings.
     with tempfile.TemporaryDirectory(prefix="collie-verify-") as scratch:
         root = Path(scratch)
-        env = {"HOME": scratch, "PATH": "/usr/bin:/bin", "COLLIE_HQ_STATE": scratch,
+        env = {"HOME": scratch, "PATH": "/usr/bin:/bin", "COLLIE_SERVER_STATE": scratch,
                "PYTHONDONTWRITEBYTECODE": "1"}
         with subprocess.Popen([release / "collie-server", "serve", "--port", "0"], env=env,
                               stdout=subprocess.PIPE, text=True) as process:
@@ -123,29 +106,22 @@ def verify_release(release):
         raise RuntimeError("The staged release has been modified. Inspect it before installing.")
 
 
-def check_launcher(release, python):
-    # Older binaries read the alias shebang to locate Python and would
-    # invoke /bin/sh on the restored Python hook after a rollback.
+def check_launcher(release):
     with tempfile.TemporaryDirectory(prefix="collie-hooks-") as scratch:
-        folder = Path(scratch) / ".local/lib/collie-server"
+        folder = Path(scratch) / ".local/lib/collie/server"
         folder.mkdir(parents=True)
         (folder / "releases").symlink_to(release.parent.resolve())
-        output = subprocess.check_output(
-            [release / "collie-hq", "codex-hooks"], stdin=subprocess.DEVNULL, timeout=10,
-            env={"HOME": scratch, "PATH": "/usr/bin:/bin", "COLLIE_HQ_STATE": scratch})
-        try:
+        for action in ("codex-hooks", "claude-settings"):
+            output = subprocess.check_output(
+                [release / "collie", action], stdin=subprocess.DEVNULL, timeout=10,
+                env={"HOME": scratch, "PATH": "/usr/bin:/bin", "COLLIE_SERVER_STATE": scratch})
             command = json.loads(output)["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-            if shlex.split(command)[-3] == str(python):
-                return
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            pass
-        raise RuntimeError("Hook launcher mismatch. Build collie-server from this checkout.")
+            if shlex.split(command) != [str(folder / "current/collie"), action.split("-")[0] + "-hook"]:
+                raise RuntimeError("Hook launcher mismatch. Build Collie Server from this checkout.")
 
 
-def stage(folder, binary, python):
-    files = {"collie-server": binary.read_bytes(),
-             "collie-hq": (SCRIPTS / "collie-command").read_bytes(),
-             "rollback-python": f"{python}\n".encode()}
+def stage(folder, binary):
+    files = {"collie-server": binary.read_bytes(), "collie": (SCRIPTS / "collie-command").read_bytes()}
     release = folder / release_id(files)
     if release.exists():
         verify_release(release)
@@ -154,9 +130,9 @@ def stage(folder, binary, python):
             for name, body in files.items():
                 target = Path(tmp) / name
                 target.write_bytes(body)
-                target.chmod(0o600 if name == "rollback-python" else 0o700)
+                target.chmod(0o700)
             os.rename(tmp, release)
-    check_launcher(release, python)
+    check_launcher(release)
     return release, smoke(release)
 
 
@@ -208,18 +184,67 @@ class Installer:
         self.manager = manager
         self.state = state
         self.port = port
-        self.folder = home / ".local/lib/collie-server"
+        self.folder = home / ".local/lib/collie/server"
         self.releases = self.folder / "releases"
         self.pending = self.folder / "pending.json"
         self.previous = self.folder / "previous.json"
         binary = home / ".local/bin"
-        self.paths = {"current": self.folder / "current", "server": binary / "collie-server",
-                      "hq": binary / "collie-hq", "rune": binary / "rune-hq", **manager.paths()}
+        self.desktop = self.folder.parent / "desktop/collie"
+        self.paths = {"current": self.folder / "current", "server": binary / "collie",
+                      "state_alias": self.state.parent.parent / "rune-rex-hq",
+                      "previous_current": home / ".local/lib/collie-server/current",
+                      "legacy": binary / "collie-server", "hq": binary / "collie-hq",
+                      "rune": binary / "rune-hq", **manager.paths()}
+
+    def previous_state(self):
+        if self.state.parts[-2:] != ("collie", "server"):
+            return None
+        candidates = [self.state.parent.parent / name for name in ("collie-hq", "rune-rex-hq")]
+        found = [path for path in candidates if path.is_dir() and not path.is_symlink()]
+        if len(found) > 1 or (found and self.state.exists()):
+            raise RuntimeError("Multiple server state directories found. Resolve the conflict before upgrading.")
+        return found[0] if found else None
+
+    def move_state(self, record, restoring):
+        if not record.get("prior_state"):
+            return
+        old = Path(record["prior_state"])
+        source, dest = (self.state, old) if restoring else (old, self.state)
+        if source.exists():
+            if os.path.lexists(dest):
+                raise RuntimeError("Refusing to merge two server state directories.")
+            dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            source.rename(dest)
+        elif not dest.is_dir():
+            raise RuntimeError("Missing workspace during migration.")
+
+    def commands(self):
+        commands = {"server": str(self.folder / "current/collie")}
+        state_alias = self.paths["state_alias"]
+        if (self.state.parts[-2:] == ("collie", "server") and state_alias.is_symlink()
+                and os.readlink(state_alias) == "collie-hq"):
+            commands["state_alias"] = None
+        current = self.paths["previous_current"]
+        if current.is_symlink() and current.resolve().parent == current.parent / "releases":
+            commands["previous_current"] = None
+        # Remove only launcher files owned by a previous installation.
+        for key in ("legacy", "hq", "rune"):
+            path = self.paths[key]
+            if path.is_symlink():
+                target = os.readlink(path)
+                expected = self.home / ".local/lib/collie-server/current" / path.name
+                if target == str(expected) or (key == "rune" and target == "collie-hq"):
+                    commands[key] = None
+            elif key == "hq" and path.is_file():
+                body = path.read_bytes()
+                if b"codex-hook" in body and b"attention.sqlite3" in body:
+                    commands[key] = None
+        return commands
 
     def verify(self, native):
         deadline = time.monotonic() + 18
         while time.monotonic() < deadline:
-            if self.manager.owns_listener(self.port) and healthy(self.port, self.state / "token", native):
+            if self.manager.owns_listener(self.port) and healthy(self.port, (self.previous_state() or self.state) / "token", native):
                 return
             time.sleep(.2)
         raise RuntimeError("The selected service did not pass the authenticated health check.")
@@ -245,54 +270,57 @@ class Installer:
     def restore(self, record):
         self.manager.stop()
         self.manager.prepare_restore(record["status"])
+        self.move_state(record, not record.get("reverse"))
         self.apply(record["before"])
+        # Desktop may have been registered after a first server installation.
+        if (not record["before"]["server"] and self.desktop.is_file()
+                and not os.path.lexists(self.paths["server"])):
+            self.paths["server"].symlink_to(self.desktop)
         self.manager.start(record["status"])
         if any(item["active"] for item in record["status"].values()):
             self.verify(record["before"]["current"] is not None)
 
     def check_database(self, version):
-        file = self.state / "attention.sqlite3"
+        file = (self.previous_state() or self.state) / "attention.sqlite3"
         if file.exists() and schema(file) != version:
             raise RuntimeError("Database version differs from the selected release. Check a copy with "
                                "test-hq-schema.py --check-copy and migrate the existing host before switching.")
 
     def install(self, binary):
-        release, version = stage(self.releases, binary, interpreter(self.home))
+        release, version = stage(self.releases, binary)
         self.check_database(version)
         # Check the actual schema with the staged binary while the current
         # service is still available. A version stamp alone can be stale.
-        database = self.state / "attention.sqlite3"
+        prior = self.previous_state()
+        database = (prior or self.state) / "attention.sqlite3"
         if database.exists():
             with tempfile.TemporaryDirectory(prefix="collie-upgrade-") as scratch:
                 checked = subprocess.run(
                     [release / "collie-server", "check-upgrade", database.resolve()],
-                    env={"HOME": scratch, "COLLIE_HQ_STATE": scratch, "PATH": "/usr/bin:/bin"},
+                    env={"HOME": scratch, "COLLIE_SERVER_STATE": scratch, "PATH": "/usr/bin:/bin"},
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=120,
                 )
             if checked.returncode:
                 raise RuntimeError("The staged server failed its workspace check. The service was not changed.")
-        target = {"current": str(release), "server": str(self.folder / "current/collie-server"),
-                  "hq": str(self.folder / "current/collie-hq"), "rune": "collie-hq", **self.manager.plan()}
+        target = {"current": str(release), **self.commands(), **self.manager.plan()}
         after = {name: entry(value) for name, value in target.items()}
         before = self.current(after)
-        for key in ("server", "rune", "hq"):
-            if key != "server" and self.paths[key].is_file():
-                body = self.paths[key].read_bytes()
-                if b"codex-hook" in body and b"attention.sqlite3" in body:
-                    continue
-            if before[key] is not None and before[key] != after[key]:
-                raise RuntimeError(f"Refusing to replace an unrelated command at {self.paths[key]}")
+        desktop = entry(str(self.desktop))
+        if before["server"] not in (None, desktop, after["server"]):
+            raise RuntimeError(f"Refusing to replace an unrelated command at {self.paths['server']}")
         if before["current"] and (not self.paths["current"].is_symlink() or
                                   self.paths["current"].resolve().parent != self.releases.resolve()):
             raise RuntimeError("The current release path is not a symlink.")
         status = self.manager.status()
-        if before == after and status == self.manager.desired():
+        if not prior and before == after and status == self.manager.desired():
             self.verify(True)
             return
-        record = dict(before=before, after=after, status=status, version=version, state=str(self.state))
+        record = dict(before=before, after=after, status=status, version=version, state=str(self.state),
+                      prior_state=str(prior) if prior else None)
         write_json(self.pending, record)
         try:
             self.manager.stop()
+            self.move_state(record, False)
             self.apply(after)
             self.manager.start(self.manager.desired())
             self.verify(True)
@@ -300,7 +328,7 @@ class Installer:
             self.restore(record)
             self.pending.unlink()
             raise
-        if before == after:
+        if not prior and before == after:
             self.pending.unlink()
         else:
             os.replace(self.pending, self.previous)
@@ -316,6 +344,8 @@ class Installer:
         self.check_database(record["version"])
         for key, installed in record["after"].items():
             current = capture(self.paths[key])
+            if key == "server" and not installed and current == entry(str(self.desktop)):
+                continue
             if current != installed and current != record["before"][key]:
                 raise RuntimeError(f"Preserving a local change at {self.paths[key]}. Restore it before rollback.")
         if interrupted:
@@ -328,7 +358,7 @@ class Installer:
                     raise RuntimeError("Previous release failed its startup check.")
             # If rollback fails, leave the working release selected. A crash
             # during rollback can also be recovered from this reverse journal.
-            reverse = dict(record, before=record["after"], after=record["before"], status=self.manager.status())
+            reverse = dict(record, reverse=True, before=record["after"], after=record["before"], status=self.manager.status())
             write_json(self.pending, reverse)
             try:
                 self.restore(record)
@@ -343,14 +373,16 @@ class Installer:
         # Pairing must never perform an implicit upgrade. Inspect the selected
         # service under the same lock that serializes upgrade and rollback.
         status = self.manager.status()
-        if status[self.manager.old]["active"]:
+        if any(state["active"] for name, state in status.items() if name != self.manager.name):
             raise RuntimeError("An older workspace service is active. Check it before pairing.")
         if self.paths["unit"].is_file():
             self.manager.start_current()
             self.verify(self.paths["current"].is_symlink())
             return
-        if any(os.path.lexists(path) for key, path in self.paths.items() if key != "rex") or any(
-                state["active"] or state.get("enabled") for state in status.values()):
+        existing = any(os.path.lexists(path) for key, path in self.paths.items()
+                       if key != "rex" and not (key == "server" and path.is_symlink()
+                                                and os.readlink(path) == str(self.desktop)))
+        if existing or self.previous_state() or any(state["active"] or state.get("enabled") for state in status.values()):
             raise RuntimeError("Existing workspace installation found. Restore its user service before pairing.")
         self.install(build())
 
@@ -358,6 +390,8 @@ class Installer:
         self.releases.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (self.folder / "install.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if (self.home / ".local/lib/collie-server/pending.json").is_file():
+                raise RuntimeError("Recover the interrupted previous installation before migration.")
             if args.rollback:
                 self.rollback()
             elif self.pending.exists():
@@ -385,11 +419,9 @@ def main():
     else:
         parser.error("Collie Server installation supports macOS and Linux.")
     state = Path(os.environ.get("XDG_STATE_HOME", home / ".local/state"))
-    override = hq_setting("STATE")
-    folder = Path(override) if override else state / "collie-hq"
-    if not override and not folder.exists() and (state / "rune-rex-hq").exists():
-        folder = state / "rune-rex-hq"
-    if args.pair and folder != home / ".local/state/collie-hq":
+    override = server_setting("STATE")
+    folder = Path(override) if override else state / "collie/server"
+    if args.pair and folder != home / ".local/state/collie/server":
         parser.error("Pairing expects the standard token path. Use manual setup for custom state directories.")
     Installer(home, manager, folder).run(args)
     if args.rollback:

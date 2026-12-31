@@ -9,6 +9,7 @@ builds in Settings → Updates until a published release replaces them.
 """
 import argparse
 import os
+import plistlib
 from pathlib import Path
 import platform
 import re
@@ -66,7 +67,7 @@ def install_server(dry):
     run([sys.executable, ROOT / "scripts/install-server.py"], dry=dry, env=local_env())
     if dry:
         return "Collie Server (dry run)"
-    binary = HOME / ".local/bin/collie-server"
+    binary = HOME / ".local/bin/collie"
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).strip()
     revision = build_revision([binary, "build-revision"])
     if not revision.startswith("local"):
@@ -79,8 +80,16 @@ def bundle_id(app):
                                    text=True).strip()
 
 
+def installed_executable(app):
+    with (app / "Contents/Info.plist").open("rb") as stream:
+        name = plistlib.load(stream)["CFBundleExecutable"]
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise ValueError("Invalid app executable")
+    return app / "Contents/MacOS" / name
+
+
 def running(app):
-    executable = app / "Contents/MacOS/collie"
+    executable = installed_executable(app)
     return subprocess.run(["pgrep", "-f", f"^{executable}"], capture_output=True).returncode == 0
 
 
@@ -121,15 +130,15 @@ def swap(app, staged, backups, label):
 
 def install_desktop(dry, debug, app, reopen):
     if platform.system() != "Darwin":
-        raise SystemExit("Desktop installation is for macOS. On Linux, run the built target/*/collie directly.")
+        raise SystemExit("Desktop installation is for macOS. On Linux, run the built target/*/collie-desktop directly.")
     if not (app / "Contents/Resources").is_dir():
         raise SystemExit(f"Install Collie at {app} first, or pass --app. Its connection settings are reused.")
     env = local_env()
     run([ROOT / "scripts/bootstrap.sh"], dry=dry, env=env)
     profile = "debug" if debug else "release"
-    run(["cargo", "build", *([] if debug else ["--release"]), "--locked", "--bin", "collie"], dry=dry, env=env)
+    run(["cargo", "build", *([] if debug else ["--release"]), "--locked", "--bin", "collie-desktop"], dry=dry, env=env)
     target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
-    binary = (target if target.is_absolute() else ROOT / target) / profile / "collie"
+    binary = (target if target.is_absolute() else ROOT / target) / profile / "collie-desktop"
     staged = app.with_name("Collie.next.app")
     if not dry and staged.exists():
         # Left by an interrupted run of this script, never a user's bundle.
@@ -137,7 +146,7 @@ def install_desktop(dry, debug, app, reopen):
     run(["bash", ROOT / "scripts/package-mac.sh", "--from-app", app, "--binary", binary, "--output", staged],
         dry=dry, env=dict(env, COLLIE_REQUIRE_SIGN_IDENTITY="1"))
     run(["codesign", "--verify", "--strict", staged], dry=dry)
-    run([staged / "Contents/MacOS/collie", "--check-connection"], dry=dry)
+    run([staged / "Contents/MacOS/collie-desktop", "--check-connection"], dry=dry)
     if dry:
         return "Collie app (dry run)", None
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).strip()
@@ -145,9 +154,10 @@ def install_desktop(dry, debug, app, reopen):
     if not revision.startswith("local"):
         raise SystemExit(f"Built app does not report a local build: {revision or 'unknown'}")
     was_running = quit_app(app)
-    label = subprocess.check_output([app / "Contents/MacOS/collie", "--version"], text=True,
+    label = subprocess.check_output([installed_executable(app), "--version"], text=True,
                                     timeout=10).strip().removeprefix("collie ")
     previous = swap(app, staged, BACKUPS, label)
+    subprocess.run([app / "Contents/Resources/collie", "install-desktop"], check=True)
     if reopen or was_running:
         subprocess.run(["open", app], check=True)
     return f"{version} ({revision})", previous

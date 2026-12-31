@@ -1,4 +1,4 @@
-"""A shareable reference to an agent session, and what `collie-hq session` says about one:
+"""A shareable reference to an agent session, and what `collie session` says about one:
 enough for another agent to investigate it (its conversation and transcript, folder,
 terminal, pull requests, links, wait, epic, and where it stands) without hunting."""
 from datetime import datetime
@@ -62,7 +62,7 @@ def describe(root, db, reference, epics=None):
     except ValueError:
         transcript = None
     return {
-        "reference": f"collie-hq session {agent}",
+        "reference": f"collie session {agent}",
         "id": agent,
         "title": row["title"],
         "provider": row["provider"],

@@ -156,7 +156,7 @@ fn native_background_question_posts_once_and_clears_on_answer() -> Result<()> {
         cmd.env_clear()
             .env("HOME", root.path())
             .env("PATH", root.path().join("empty"))
-            .env("COLLIE_HQ_STATE", root.path())
+            .env("COLLIE_SERVER_STATE", root.path())
             .stdout(Stdio::null());
         cmd
     };

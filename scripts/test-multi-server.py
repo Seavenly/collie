@@ -126,7 +126,7 @@ def run(binary, output, *, motion=False):
                 if phase in ("retry-home", "retry-hq"):
                     # Leave Rex intact and restore only the affected local
                     # token file between the first and second retry.
-                    key = "COLLIE_HQ_TOKEN_FILE" if phase == "retry-home" else "COLLIE_SECOND_HQ_TOKEN_FILE"
+                    key = "COLLIE_SERVER_TOKEN_FILE" if phase == "retry-home" else "COLLIE_SECOND_HQ_TOKEN_FILE"
                     held = Path(env[key])
                     held.rename(held.with_suffix(".held"))
                 subprocess.run([binary, "--proof", output], check=True, timeout=45,

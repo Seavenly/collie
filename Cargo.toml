@@ -2,7 +2,7 @@
 name = "collie"
 version = "0.508.23"
 edition = "2024"
-default-run = "collie"
+default-run = "collie-desktop"
 
 [features]
 default = ["desktop"]
@@ -58,7 +58,7 @@ accesskit_windows = { path = ".deps/rune/vendor/accesskit_windows" }
 accesskit_atspi_common = { path = ".deps/rune/vendor/accesskit_atspi_common" }
 
 [[bin]]
-name = "collie"
+name = "collie-desktop"
 path = "src/main.rs"
 required-features = ["desktop"]
 

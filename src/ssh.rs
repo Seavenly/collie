@@ -197,7 +197,7 @@ async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
     use russh::ChannelMsg;
     let mut channel = ssh.handle.channel_open_session().await?;
     channel
-        .exec(true, r#"cat "$HOME/.local/state/collie-hq/token""#)
+        .exec(true, r#"cat "$HOME/.local/state/collie/server/token""#)
         .await?;
     channel.eof().await?;
     let mut output = Vec::new();
@@ -318,7 +318,7 @@ impl HqForward {
             .build()?;
         let (stop, stopped) = tokio::sync::oneshot::channel();
         std::thread::Builder::new()
-            .name("collie-hq-ssh".into())
+            .name("collie-ssh".into())
             .spawn(move || {
                 runtime.block_on(async move {
                     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {

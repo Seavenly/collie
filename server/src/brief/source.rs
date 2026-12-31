@@ -162,9 +162,9 @@ This run is unattended. Where CLAUDE.md would have you stop and ask me (a source
         r#"{first}Write my standup brief for {day} in the Rex host's local timezone.{extra}
 Follow the instructions in {skill} for gathering and synthesis. Its chat-only output rule is overridden for this one brief.
 
-Write version 1 JSON. Run `collie-hq brief-example --date {day}` for a valid example and the required fields. The window and generated_at need timezone offsets.
+Write version 1 JSON. Run `collie brief-example --date {day}` for a valid example and the required fields. The window and generated_at need timezone offsets.
 Use did for work themes, one row per theme with a two-to-six-word title and concise plain sentences. Put calendar events with offset times in outlook.meetings and other next steps in outlook.next. Put action items in items with a mine, waiting or fyi tag and a source, excluding items already in wiki/inbox.md and PRs only awaiting my review. Use sources_note to mention unavailable sources.
 Rows and items have a refs array, empty when no evidence link is available. A session ref has kind, label, full lowercase session_id and optional session_name. A PR ref has kind pr, label, repo, number and optional url. A Jira ref has kind jira, label, key and url. Use kind slack, meeting, doc or url with a label and HTTP(S) URL. A meeting has title, at and optional note and url.
-Write a private temporary file outside the notes repository. Run `collie-hq check-brief --date {day} FILE` and fix any errors. Then run `collie-hq publish-brief --run {identifier} FILE` once to save it atomically to {brief}. Do not change any other notes files{beyond}, commit the brief, or send it anywhere. After publication, say it is saved."#
+Write a private temporary file outside the notes repository. Run `collie check-brief --date {day} FILE` and fix any errors. Then run `collie publish-brief --run {identifier} FILE` once to save it atomically to {brief}. Do not change any other notes files{beyond}, commit the brief, or send it anywhere. After publication, say it is saved."#
     )
 }

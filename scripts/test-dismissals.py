@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check that requests dismissed from Collie are kept as examples: where each came from, what
-it said, and the turn its parser or brief read, listed by `collie-hq dismissals`."""
+it said, and the turn its parser or brief read, listed by `collie dismissals`."""
 import json
 import os
 from pathlib import Path
@@ -70,7 +70,7 @@ def main():
         assert items[tool]["turn"] is None and [item["question"] for item in briefs] == [brief]
         print("PASS a dismissed reply card keeps the turn it was read from, and a brief's card its brief")
 
-        env = dict(os.environ, COLLIE_HQ_STATE=str(root), XDG_CONFIG_HOME=str(root / "config"))
+        env = dict(os.environ, COLLIE_SERVER_STATE=str(root), XDG_CONFIG_HOME=str(root / "config"))
         output = subprocess.run([sys.executable, str(SCRIPTS / "hq-host.py"), "dismissals", "--source", "reply"],
                                 env=env, capture_output=True, text=True, check=True).stdout
         assert "## Tell me if you want it migrated?" in output and "reply · Cache tidy" in output, output
@@ -84,7 +84,7 @@ def main():
                     assert json.loads(actual) == json.loads(expected)
                 else:
                     assert actual == expected, (actual, expected)
-        print("PASS collie-hq dismissals lists them, with the turn each was read from")
+        print("PASS collie dismissals lists them, with the turn each was read from")
 
 
 if __name__ == "__main__":

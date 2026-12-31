@@ -1,4 +1,4 @@
-//! `collie-server inbox`: agent-facing edits and validation for the notes
+//! `collie inbox`: agent-facing edits and validation for the notes
 //! inbox. Each command reads wiki/inbox.md once, applies all of its
 //! operations or none, checks the result and replaces the file atomically.
 //! The caller commits, so an ingest can commit its pages and inbox together.
@@ -190,7 +190,7 @@ fn batch(content: &str, ops: &[Op], today: Date) -> Result<(String, Vec<Value>)>
     }
     ensure!(
         errors(&text) <= before,
-        "The edit would leave the inbox invalid. Nothing was changed. Run collie-server inbox validate."
+        "The edit would leave the inbox invalid. Nothing was changed. Run collie inbox validate."
     );
     Ok((text, results))
 }
@@ -246,9 +246,9 @@ fn find(doc: &Document, id: &str) -> Result<(usize, inbox::Task)> {
         .collect::<Vec<_>>();
     match found.len() {
         1 => Ok(found.pop().unwrap()),
-        0 => bail!("No open item has the ID ^{key}. Run collie-server inbox list."),
+        0 => bail!("No open item has the ID ^{key}. Run collie inbox list."),
         _ => bail!(
-            "The ID ^{key} is on more than one open line. Run collie-server inbox validate --fix."
+            "The ID ^{key} is on more than one open line. Run collie inbox validate --fix."
         ),
     }
 }
@@ -518,13 +518,13 @@ fn check(content: &str) -> Vec<Issue> {
             None => flag(
                 n,
                 true,
-                "has no ^ID. Run collie-server inbox validate --fix.".into(),
+                "has no ^ID. Run collie inbox validate --fix.".into(),
             ),
             Some(b) if !b.trailing => flag(
                 n,
                 true,
                 format!(
-                    "must end with its ID ^{}. Run collie-server inbox validate --fix.",
+                    "must end with its ID ^{}. Run collie inbox validate --fix.",
                     b.id
                 ),
             ),

@@ -18,7 +18,7 @@ HOST = str(Path(__file__).with_name("hq-host.py").resolve())
 
 @contextmanager
 def serve(root, binary):
-    env = {"HOME": str(root), "COLLIE_HQ_STATE": str(root), "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {"HOME": str(root), "COLLIE_SERVER_STATE": str(root), "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"}
     command = [str(binary), "serve"] if binary else [sys.executable, HOST, "serve"]
     with subprocess.Popen(command + ["--port", "0"], env=env, stdout=subprocess.PIPE, text=True) as server:
         try:

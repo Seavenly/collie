@@ -27,7 +27,7 @@ KOTLIN
 kotlinc android/push/PushEnvelope.kt "$stage/Test.kt" -include-runtime -d "$stage/test.jar"
 # Finish the producer before launching Kotlin so a missing Python dependency
 # yields one actionable error instead of a second EOF failure.
-PYTHONPATH=scripts "${COLLIE_HQ_PYTHON:-${RUNE_HQ_PYTHON:-python3}}" - > "$stage/fixture" <<'PY'
+PYTHONPATH=scripts "${COLLIE_SERVER_PYTHON:-${RUNE_HQ_PYTHON:-python3}}" - > "$stage/fixture" <<'PY'
 import hq_push
 device = dict(binding="a"*32, token="fixture", secret=bytes(range(32)))
 print(hq_push.message(device, "event", "Café · done", 123)["message"]["data"]["sealed"])

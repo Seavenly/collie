@@ -32,7 +32,7 @@ class Rule(unittest.TestCase):
         self.assertTrue(merged.startswith(text))
         self.assertTrue(merged.endswith("-- after\n"))
         self.assertEqual(merged.count(collie_rex.BEGIN), 1)
-        self.assertIn(str(self.home / ".local/bin/collie-server"), merged)
+        self.assertIn(str(self.home / ".local/bin/collie"), merged)
         self.assertNotIn("/old/home", merged)
         with self.assertRaises(RuntimeError):
             collie_rex.merged(collie_rex.BEGIN + "\n", "x")

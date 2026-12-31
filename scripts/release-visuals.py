@@ -18,7 +18,7 @@ def digests(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record-reviewed", type=Path)
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/collie"))
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/collie-desktop"))
     args = parser.parse_args()
     if args.record_reviewed:
         baseline.write_text(json.dumps(digests(args.record_reviewed), indent=2, sort_keys=True) + "\n")

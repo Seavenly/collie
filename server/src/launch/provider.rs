@@ -40,8 +40,8 @@ fn configure(command: &mut Command, provider: &str, root: &Path) -> Result<()> {
     let (args, stamp) = settings::arguments(provider, root)?;
     command
         .args(args)
-        .env("COLLIE_HQ_STATE", root)
-        .env("COLLIE_HQ_LAUNCH", stamp);
+        .env("COLLIE_SERVER_STATE", root)
+        .env("COLLIE_SERVER_LAUNCH", stamp);
     crate::workflows::attach(command, provider, root);
     Ok(())
 }
@@ -203,7 +203,7 @@ pub(crate) fn typed(provider: &str, args: Vec<OsString>) -> Result<()> {
     let root = host::state()?;
     configure(&mut cmd, provider, &root)?;
     // Only this process reports the terminal's restart record.
-    cmd.env_remove("COLLIE_HQ_TITLE").args(args);
+    cmd.env_remove("COLLIE_SERVER_TITLE").args(args);
     let run = super::resume::follow(&root, &block, provider).ok();
     if let Some(run) = &run {
         cmd.env(super::resume::RUN, &run.id);
@@ -305,7 +305,7 @@ impl Interactive {
         let provider = &self.provider;
         let mut cmd = command(provider)?;
         configure(&mut cmd, provider, root)?;
-        cmd.env("COLLIE_HQ_TITLE", &self.title);
+        cmd.env("COLLIE_SERVER_TITLE", &self.title);
         let review = if let Some(pr) = self.review {
             ensure!(
                 !pr.contains("://"),
@@ -314,7 +314,7 @@ impl Interactive {
             let key = commands::coordinate(&pr)
                 .context("Enter a pull request as owner/repository#number.")?;
             let db = database::initialize(root)?;
-            cmd.env("COLLIE_HQ_REVIEW", &key);
+            cmd.env("COLLIE_SERVER_REVIEW", &key);
             Some((db, key))
         } else {
             None

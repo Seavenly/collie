@@ -85,7 +85,7 @@ impl Ticket {
             )?;
         }
         tx.commit()?;
-        command.env("COLLIE_HQ_TITLE", &current.title);
+        command.env("COLLIE_SERVER_TITLE", &current.title);
         Ok(Claim {
             command,
             watch: record::Watch::new(
@@ -138,8 +138,8 @@ pub(super) fn program(
         command.env(key, config);
     }
     command
-        .env("COLLIE_HQ_STATE", root)
-        .env_remove("COLLIE_HQ_LAUNCH")
+        .env("COLLIE_SERVER_STATE", root)
+        .env_remove("COLLIE_SERVER_LAUNCH")
         .env_remove(record::RUN)
         // Only the Collie wrapper reports this terminal's restart record.
         .env_remove("OSC7577_TOKEN");
@@ -170,7 +170,7 @@ pub(super) fn program(
                     let choice = crate::launch::model_choice::load(root, agent);
                     crate::launch::model_choice::arguments(provider, &choice)
                 }))
-                .env("COLLIE_HQ_LAUNCH", &stamp);
+                .env("COLLIE_SERVER_LAUNCH", &stamp);
             crate::workflows::attach(&mut command, provider, root);
             Some(stamp)
         }

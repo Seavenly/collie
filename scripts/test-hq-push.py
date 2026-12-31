@@ -48,7 +48,7 @@ class PushTests(unittest.TestCase):
         credentials.write_text(json.dumps(dict(
             type="service_account", project_id="demo", private_key=pem.decode(),
             client_email="fixture@example.invalid", token_uri="https://oauth2.googleapis.com/token")))
-        env = dict(HOME=str(self.root), PATH="/usr/bin:/bin", COLLIE_HQ_STATE=str(self.root),
+        env = dict(HOME=str(self.root), PATH="/usr/bin:/bin", COLLIE_SERVER_STATE=str(self.root),
                    COLLIE_FCM_CREDENTIALS=str(credentials), PYTHONDONTWRITEBYTECODE="1")
         binary = os.environ["COLLIE_TEST_SERVER"]
         with subprocess.Popen([binary, "serve", "--port", "0"], env=env,

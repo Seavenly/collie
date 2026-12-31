@@ -59,7 +59,7 @@ def prove(root, stack, binary):
     state = root / "hq"
     home = root / "home"
     home.mkdir(mode=0o700)
-    env = dict(os.environ, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state),
+    env = dict(os.environ, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_SERVER_STATE=str(state),
                HOME=str(home), XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
     for name in ("COLLIE_HTML", "COLLIE_REPORT_URL"):
         env.pop(name, None)
@@ -214,7 +214,7 @@ def prove(root, stack, binary):
         output = Path("artifacts/published-reports").resolve()
         ready = root / "report-version-read"
         with subprocess.Popen([str(binary), "--proof", str(output)], env=dict(
-            env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+            env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
             COLLIE_REPORT_PROOF=f"{first[1]},{other[1]},{blank[1]}",
             COLLIE_REPORT_VERSION_READY=str(ready),
             COLLIE_FILE_LINK_PROOF=file_link,
@@ -257,7 +257,7 @@ def prove(root, stack, binary):
             fixture = {"shell": target_data(blank), "tracked": target_data(other),
                        "destination": first[0], "report": folder.name}
             subprocess.run([str(binary), "--proof", str(output)], check=True, timeout=45, env=dict(
-                env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
+                env, COLLIE_SERVER_URL=endpoint, COLLIE_SERVER_TOKEN_FILE=str(token_file),
                 COLLIE_NATIVE_WINDOWS_PROOF=json.dumps(fixture),
             ))
             moved = (first[0], other[1])

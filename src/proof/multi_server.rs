@@ -483,7 +483,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         );
     } else if phase == "retry-hq" || phase == "retry-home" {
         let (marker, token, count) = if phase == "retry-home" {
-            ("FIRST", "COLLIE_HQ_TOKEN_FILE", 1)
+            ("FIRST", "COLLIE_SERVER_TOKEN_FILE", 1)
         } else {
             ("SECOND", "COLLIE_SECOND_HQ_TOKEN_FILE", 2)
         };

@@ -40,7 +40,7 @@ fn notice(host: &str, batch: &str, requests: &[(String, i64)], answers: usize) -
     let url = entity
         .url(host)
         .ok_or_else(|| anyhow::anyhow!("Invalid inbox reference"))?;
-    Ok(format!("Collie · {title} · collie-hq inspect '{url}'"))
+    Ok(format!("Collie · {title} · collie inspect '{url}'"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

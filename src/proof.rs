@@ -830,7 +830,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(rows) = std::env::var("COLLIE_LARGE_SIDEBAR_PROOF") {
         return prove_sidebar(&mut rt, dir, &rows);
     }
-    if let Some(gate) = std::env::var_os("COLLIE_HQ_READ_PROOF") {
+    if let Some(gate) = std::env::var_os("COLLIE_SERVER_READ_PROOF") {
         return prove_hq_reads(&mut rt, dir, Path::new(&gate));
     }
     if std::env::var_os("COLLIE_BUNDLE_PROOF").is_some() {
@@ -879,7 +879,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         let connected = positions(&rt)?;
         screenshot(&mut rt, &dir.join("hq-connected-command.png"))?;
         tap(&mut rt, &format!("question-resolve/{question}"))?;
-        if let Some(release) = std::env::var_os("COLLIE_HQ_ACTION_RELEASE") {
+        if let Some(release) = std::env::var_os("COLLIE_SERVER_ACTION_RELEASE") {
             let later = "bdec".repeat(8);
             tap(&mut rt, "terminal")?;
             rt.paste("INPUT_DURING_PENDING_HQ_ACTION");
@@ -1238,7 +1238,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(tasks) = std::env::var("COLLIE_TASK_STANDING_PROOF") {
         return prove_task_standing(&mut rt, dir, &tasks);
     }
-    if let Ok(questions) = std::env::var("COLLIE_HQ_PROOF_QUESTIONS") {
+    if let Ok(questions) = std::env::var("COLLIE_SERVER_PROOF_QUESTIONS") {
         let (first, second) = questions
             .split_once(',')
             .context("Supply two HQ question IDs")?;

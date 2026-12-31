@@ -30,7 +30,7 @@ install, download the `.apk`.
 The client supplies the update helper over pinned SSH. The host fetches a
 specific signed-catalog package, verifies the exact bytes and revision,
 and uses a detached worker. Status and the last installer log are under
-`~/.local/lib/collie-server/updates`. A lost client connection does not
+`~/.local/lib/collie/server/updates`. A lost client connection does not
 authorize another installation. Check the current operation before retrying.
 For a custom port, unsupported service manager, unexpected executable or
 restricted SSH account use the manual instructions.
@@ -71,8 +71,11 @@ real migration and verification in [issue #2](https://github.com/Seavenly/collie
 
 ## Desktop
 
+For the first upgrade to the split desktop package, download the archive manually.
+Older updaters expect a single desktop executable.
 On Linux, download a desktop tag and run the extracted `./collie --version`.
-Keep the previous executable and existing connection settings.
+Keep the previous directory and existing connection settings. Run
+`./collie install-desktop` from the new directory to register it on your PATH.
 
 Mac builds contain the precompiled executable, icon and packaging tools.
 Keep machine settings and private keys on the Mac. For an existing install,
@@ -87,12 +90,12 @@ the previous app and requires its configured local signing identity. The
 default identity is **Collie Local Signing**. If the key is missing, check
 the login Keychain. For first setup use the included
 `scripts/signing-identity-mac.sh` once, then use the included
-`scripts/package-mac.sh --binary "$PWD/collie"` with the connection flags
+`scripts/package-mac.sh --binary "$PWD/collie-desktop"` with the connection flags
 in the [Mac guide](../README.md). No Rust compiler is needed on the target.
 Local signing does not provide Apple notarization. Respect managed Mac policy.
 
 Check `codesign --verify --strict "$NEW_APP"`, run
-`"$NEW_APP/Contents/MacOS/collie" --check-connection` and test opening
+`"$NEW_APP/Contents/MacOS/collie-desktop" --check-connection` and test opening
 the new copy in Finder. Check local and remote connections, notification
 clicks, microphone permission and sleep/wake. Reopen the old app to revert.
 

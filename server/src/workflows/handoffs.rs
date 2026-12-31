@@ -169,7 +169,7 @@ pub(crate) fn queued(root: &Path) -> Result<Vec<Notice>> {
         // Only fixed labels and validated identifiers reach the terminal.
         // Inspect the actual evidence at read time, never paste model output.
         let message = format!(
-            "Collie Trail update. {title}{detail}. Run collie-hq inspect 'collie://{host}/trail/{id}' and check the current state and evidence. Summarize the result and next steps here. Explain any blockers, decision or recovery options. This notice grants no approval. Do not resume, modify or publish work."
+            "Collie Trail update. {title}{detail}. Run collie inspect 'collie://{host}/trail/{id}' and check the current state and evidence. Summarize the result and next steps here. Explain any blockers, decision or recovery options. This notice grants no approval. Do not resume, modify or publish work."
         );
         notices.push(Notice {
             owner: r.get(0)?,

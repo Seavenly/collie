@@ -16,7 +16,7 @@ pub(crate) fn text(s: &State, agent: &Agent) -> String {
         return url;
     }
     let id = local(&agent.id);
-    let mut reference = format!("Collie session \"{}\"\ncollie-hq session {id}", agent.title);
+    let mut reference = format!("Collie session \"{}\"\ncollie session {id}", agent.title);
     let link = format!("collie://agent/{id}");
     if SessionLink::parse(&link).is_some() {
         reference.push('\n');

@@ -582,7 +582,7 @@ fn desktop_home(s: &State) -> Config {
     Config {
         name: "Local".into(),
         socket: socket.or_else(|| bundle?.socket.clone()).unwrap_or_default(),
-        hq_url: crate::legacy::var("COLLIE_HQ_URL").unwrap_or_default(),
+        hq_url: crate::legacy::var("COLLIE_SERVER_URL").unwrap_or_default(),
         hq_port: bundle
             .and_then(bundle::Bundle::hq_port)
             .map(|p| p.to_string())
@@ -1287,7 +1287,7 @@ mod tests {
             ..Default::default()
         };
         cfg.validate().unwrap();
-        cfg.token_file = "/tmp/hq.token".into();
+        cfg.token_file = "/tmp/server.token".into();
         for url in [
             "http://example.net:80",
             "http://127.0.0.1:0",

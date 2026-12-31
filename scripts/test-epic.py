@@ -460,7 +460,7 @@ else:
 ''')
     projection.chmod(0o700)
     env = dict(env, PATH=f"{fake_bin}:{env['PATH']}", REX_SERVER=str(socket),
-               COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(root / "hq"),
+               COLLIE_SOCKET=str(socket), COLLIE_SERVER_STATE=str(root / "hq"),
                XDG_CONFIG_HOME=str(root / "config"), COLLIE_EPIC_ROOT=str(runs), EPIC_PROOF_MODE=str(mode),
                COLLIE_PROJECTS_DIR=str(root), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
@@ -516,7 +516,7 @@ else:
         env["EPIC_TRANSPORT_FIXTURE"] = str(root)
         origin = transport_fixture(origin, root, stack)
         subprocess.run([str(binary), "--profile", "epic-transport", "--proof", str(artifacts)],
-                       env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       env=dict(env, COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                                 COLLIE_EPIC_PROOF="transport"),
                        check=True, timeout=30)
         return
@@ -533,7 +533,7 @@ else:
         })
         expected = hashes(runs)
         subprocess.run([str(binary), "--profile", "epic-scale", "--proof", str(artifacts)],
-                       env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       env=dict(env, COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                                 COLLIE_EPIC_PROOF="scale"), check=True, timeout=60)
         assert hashes(runs) == expected
         return
@@ -548,7 +548,7 @@ else:
             os.utime(record, (stamp, stamp))
         expected = hashes(runs)
         subprocess.run([str(binary), "--profile", "epic-index-scale", "--proof", str(artifacts)],
-                       env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       env=dict(env, COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                                 COLLIE_EPIC_PROOF="index-scale"), check=True, timeout=45)
         assert hashes(runs) == expected
         return
@@ -598,7 +598,7 @@ else:
         assert story["status"] == "building" and story["run"]["unavailable"], story
         assert "EPIC-3 run evidence is unavailable" in active["issues"]
         if binary:
-            proof_env = dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+            proof_env = dict(env, COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path),
                              COLLIE_EPIC_PROOF="evidence")
             proof = [str(binary), "--proof", str(artifacts)]
             if sys.platform != "darwin":
@@ -664,7 +664,7 @@ else:
     assert not settled()["issues"]
     print("PASS GitHub matches exact and title-linked PRs, retains prior evidence on failure and reads in the background", flush=True)
     if binary:
-        env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path), COLLIE_EPIC_PROOF="1")
+        env.update(COLLIE_SERVER_URL=origin, COLLIE_SERVER_TOKEN_FILE=str(token_path), COLLIE_EPIC_PROOF="1")
         proof = [str(binary), "--proof", str(artifacts)]
         if os.environ.get("COLLIE_TEST_EPIC_PHONE"):
             subprocess.run(proof + ["--profile", "epic-phone"],

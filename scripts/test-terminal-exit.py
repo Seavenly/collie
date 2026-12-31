@@ -62,7 +62,7 @@ def run(binary, root, mode):
 
             env = dict(os.environ, COLLIE_SOCKET=str(socket),
                        XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "app-state"))
-            for key in ("COLLIE_DEMO", "COLLIE_HQ_URL", "RUNE_REX_DEMO", "RUNE_REX_HQ_URL"):
+            for key in ("COLLIE_DEMO", "COLLIE_SERVER_URL", "RUNE_REX_DEMO", "RUNE_REX_HQ_URL"):
                 env.pop(key, None)
             if sys.platform == "darwin":
                 env["HOME"] = str(root / "app-home")

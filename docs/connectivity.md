@@ -259,19 +259,19 @@ cargo build --release --manifest-path server/Cargo.toml --locked
 python3 scripts/test-install-server.py "${CARGO_TARGET_DIR:-server/target}/release/collie-server"
 python3 scripts/test-collie-setup.py
 server="$(cd "${CARGO_TARGET_DIR:-server/target}/debug" && pwd)/collie-server"
-cargo build --locked --bin collie
+cargo build --locked --bin collie-desktop
 COLLIE_TEST_SERVER="$server" python3 scripts/test-hq-push.py
-COLLIE_TEST_SERVER="$server" python3 scripts/test-usage.py "${CARGO_TARGET_DIR:-target}/debug/collie" "$(mktemp -d)"
+COLLIE_TEST_SERVER="$server" python3 scripts/test-usage.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop" "$(mktemp -d)"
 COLLIE_TEST_SERVER="$server" python3 scripts/test-reports.py
 COLLIE_TEST_SERVER="$server" COLLIE_TEST_BLOCK_ONLY=1 python3 scripts/test-reports.py
 COLLIE_TEST_SERVER="$server" python3 scripts/test-hq-sessions.py
-COLLIE_TEST_SERVER="$server" COLLIE_TEST_CLIPBOARD_IMAGE=1 python3 scripts/test-hq-sessions.py "${CARGO_TARGET_DIR:-target}/debug/collie"
+COLLIE_TEST_SERVER="$server" COLLIE_TEST_CLIPBOARD_IMAGE=1 python3 scripts/test-hq-sessions.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop"
 COLLIE_TEST_SERVER="$server" python3 scripts/test-dismissals.py
 COLLIE_TEST_SERVER="$server" python3 scripts/test-task-cleanup.py
 COLLIE_TEST_SERVER="$server" COLLIE_TEST_TODAY_CONVERSATIONS=1 python3 scripts/test-today.py
-COLLIE_TEST_SERVER="$server" COLLIE_TEST_TODAY_EDITOR=1 python3 scripts/test-today.py "${CARGO_TARGET_DIR:-target}/debug/collie" "$(mktemp -d)"
-COLLIE_TEST_SERVER="$server" python3 scripts/test-brief.py "${CARGO_TARGET_DIR:-target}/debug/collie" "$(mktemp -d)"
-COLLIE_TEST_SERVER="$server" COLLIE_TEST_STANDUP_FOCUS=both python3 scripts/test-brief.py "${CARGO_TARGET_DIR:-target}/debug/collie" "$(mktemp -d)"
+COLLIE_TEST_SERVER="$server" COLLIE_TEST_TODAY_EDITOR=1 python3 scripts/test-today.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop" "$(mktemp -d)"
+COLLIE_TEST_SERVER="$server" python3 scripts/test-brief.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop" "$(mktemp -d)"
+COLLIE_TEST_SERVER="$server" COLLIE_TEST_STANDUP_FOCUS=both python3 scripts/test-brief.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop" "$(mktemp -d)"
 python3 scripts/test-rex-launch.py --server-preflight "${CARGO_TARGET_DIR:-server/target}/debug/collie-server"
 ```
 
@@ -281,10 +281,10 @@ Build both executables and exercise the pinned package against disposable Rex,
 Collie Server and sshd processes. Run these commands from the Collie repository root.
 
 ```sh
-cargo build --locked --bin collie
+cargo build --locked --bin collie-desktop
 cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
 server_bin="${CARGO_TARGET_DIR:-server/target}/debug/collie-server"
-desktop_bin="${CARGO_TARGET_DIR:-target}/debug/collie"
+desktop_bin="${CARGO_TARGET_DIR:-target}/debug/collie-desktop"
 python3 scripts/test-rex-launch.py --pinned-bundle "$server_bin" "$desktop_bin"
 COLLIE_TEST_SSH_PANES=1 COLLIE_TEST_SSH_REPORT=1 python3 scripts/test-rex-launch.py "$desktop_bin"
 ```
@@ -315,15 +315,14 @@ free loopback port when trying it alongside a running installation.
 ```sh
 state=$(mktemp -d)
 env -u COLLIE_FCM_CREDENTIALS -u RUNE_REX_FCM_CREDENTIALS \
-  HOME="$state" COLLIE_HQ_STATE="$state" \
+  HOME="$state" COLLIE_SERVER_STATE="$state" \
   "${CARGO_TARGET_DIR:-server/target}/debug/collie-server" serve --port 0
 ```
 
 The listener reports its port at startup. Rust handles all public HTTP
 routes and returns 404 for unknown paths. It runs the monitors and provider
 refreshes directly. Rust can initialize, upgrade and serve workspace data
-with an empty PATH. Only hooks saved with an explicit Python interpreter
-still need that interpreter to launch the Rust command. Keep the original
+with an empty PATH. Keep the original
 installation available for rollback. Rex terminal traffic stays on its own
 connection. Stop the development instance before switching back to the
 original service so two sets of monitors never share the same database.
@@ -336,13 +335,12 @@ uses the upgrade lock to inspect existing commands and service files. A
 stopped service keeps its release and rollback history. A new host gets the
 Rust service. Pairing stops on incomplete installs, conflicting services or
 custom state paths. Use the [installer](../README.md#install-collie-server)
-for explicit upgrades. The `--install-hq` option remains available for Python.
+for explicit upgrades.
 
 ### Workspace and command compatibility
 
-The installer, Rust server and standalone Python HQ select the
-first nonempty workspace path in this order - `COLLIE_HQ_STATE`,
-`RUNE_HQ_STATE`, then `RUNE_REX_HQ_STATE`. Keep the same workspace path
+Use `COLLIE_SERVER_STATE` to override the server workspace.
+Keep the same workspace path
 in the service manager and in shells running hooks or upgrades. A custom
 path still requires manual pairing. Rust accepts older `RUNE_REX_` settings
 for the project directory, notes, Epic runs, Jira and push credentials.
@@ -361,7 +359,7 @@ Before switching a host, use the built binary to rehearse the migration.
 
 ```sh
 "${CARGO_TARGET_DIR:-server/target}/debug/collie-server" check-upgrade \
-  "$HOME/.local/state/collie-hq/attention.sqlite3"
+  "$HOME/.local/state/collie/server/attention.sqlite3"
 ```
 
 Supply the actual database path for a custom state directory. This command
@@ -388,7 +386,7 @@ notifications, editing task and pull request links and changing archive
 visibility. Native attention updates check the schema inside an immediate
 transaction and wake the feed after commit.
 
-`collie-server` runs `ask`, `answer`, `pins`, `update-task`, `decided`, `fyi`, `wait`, `wait-pr`,
+`collie` runs `ask`, `answer`, `pins`, `update-task`, `decided`, `fyi`, `wait`, `wait-pr`,
 `show-wait`, `clear-wait`, `rename`, `link`, `links`, `link-pr`, `dismissals`,
 `session`, `publish-report`, `report-patch-link` and `report-dir` locally even
 while the service is offline.
@@ -415,7 +413,7 @@ come from the Codex app server; a business plan's credits are priced from
 ChatGPT's per-thread usage estimate, cached in memory for six hours.
 Claude limits come from Claude's account usage API with Claude Code's own
 login, which Collie reads and never refreshes. Provider replies are
-projected to meter fields only. `collie-server setup-claude-usage` removes
+projected to meter fields only. `collie setup-claude-usage` removes
 the Claude status line earlier releases installed. The hidden
 `record-claude` command stays as a silent no-op for status lines that
 still call it.
@@ -450,7 +448,7 @@ before opening a tab. The editor reopens the path itself, so changes
 after this check can still reach the editor. The lazygit action opens
 a right split at the current checkout root.
 
-Rex starts `collie-server launch-interactive` in the host login shell.
+Rex starts `collie launch-interactive` in the host login shell.
 The layout includes only a ticket ID for the first message. The terminal
 atomically claims the private file, removes the directory entry, checks
 its age and size, and passes the message as one argument after `--`.
@@ -753,35 +751,19 @@ brief appears without switching terminals.
 
 ### Local command discovery
 
-Run `collie-server --help` to list commands, or append `--help` to a
+Run `collie --help` to list commands, or append `--help` to a
 command such as `serve`, `ask` or `report-patch-link`. Rust prints usage
-before opening state or starting the service. `collie-server claude` passes
-every following argument to Claude Code, including `--help`. The installed
-aliases also transfer `serve` directly to Rust before importing HQ modules.
+before opening state or starting the service. `collie claude` passes
+every following argument to Claude Code, including `--help`.
 
 ### Agent hooks during an upgrade
 
-Newly launched agents use a short shell command to select the current
-Rust binary. After rollback to a legacy installation the same command
-selects the original Python entry point. Selection happens before reading
-standard input. Changing the hook command changes the launch stamp, so
-an older session may offer to restart for updated hooks.
-
-The installed `collie-hq` and `rune-hq` aliases use a shell launcher that
-resolves the release and executes its Rust binary. Older agents can still
-pass the same path to an explicit Python interpreter. That entry point
-executes the same binary. The installer checks
-that the staged binary selects the pinned Python interpreter for rollback.
-It restores the old command paths before removing the current release link
-so both kinds of hook can run between replacements.
-
-Each new release stores the absolute interpreter path in a non-executable
-`rollback-python` file. No Python HQ worker or modules are staged. Keep
-previous installations intact for rollback, including any Python modules
-referenced by their launchers. Rust parses command arguments once. Unknown
-commands and invalid options return a usage error without starting Python.
-Direct `collie-server codex-hook` and `collie-server claude-hook` calls accept
-JSON on standard input even when the service is offline.
+The installer verifies both providers against the staged launcher. New hooks
+resolve the server-managed `current/collie` on each invocation. Restart agents
+across the first migration to refresh any saved absolute paths. Later release
+switches atomically select the launcher and executable together.
+`collie codex-hook` and `collie claude-hook` accept JSON on standard input
+even when the service is offline.
 
 The Rust hooks check the terminal owner under the SQLite write lock. An
 early question stays hidden until registration supplies the matching

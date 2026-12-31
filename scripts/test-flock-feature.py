@@ -955,7 +955,7 @@ if __name__ == "__main__":
         state = home / "state"
         repo = home / "project with spaces"
         repo.mkdir()
-        env = dict(HOME=directory, PATH=directory + ":/usr/bin:/bin", COLLIE_HQ_STATE=str(state))
+        env = dict(HOME=directory, PATH=directory + ":/usr/bin:/bin", COLLIE_SERVER_STATE=str(state))
         for name in ("claude", "codex", "tuicr-reviews"):
             tool = home / name
             tool.write_text(ADAPTER)

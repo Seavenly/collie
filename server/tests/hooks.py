@@ -15,7 +15,7 @@ WORKER = str(Path(__file__).resolve().parents[2] / "scripts/hq-host.py")
 # without starting the legacy worker or opening the user's workspace.
 with tempfile.TemporaryDirectory() as tmp:
     detached = subprocess.run([SERVER, "codex-hook"], input=json.dumps({"output": "a" * (8 * 1024**2)}),
-                              env=dict(HOME=tmp, COLLIE_HQ_STATE=tmp, PATH="/missing"),
+                              env=dict(HOME=tmp, COLLIE_SERVER_STATE=tmp, PATH="/missing"),
                               capture_output=True, text=True, timeout=5, check=True)
     assert detached.stdout == "{}\n" and not detached.stderr
     assert not list(Path(tmp).iterdir())
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # Reject invalid input before opening state. Missing IDs on non-start events
 # are ignored, as in the provider hooks used by pre-upgrade sessions.
 with tempfile.TemporaryDirectory() as tmp:
-    env = dict(HOME=tmp, PATH="/missing", COLLIE_HQ_STATE=tmp,
+    env = dict(HOME=tmp, PATH="/missing", COLLIE_SERVER_STATE=tmp,
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     for provider in ("codex", "claude"):
         for payload, accepted in [
@@ -46,7 +46,7 @@ def check(root, provider):
     config = root / ".config/collie"
     config.mkdir(parents=True)
     (config / "turn-briefs.json").write_text('{"decision_inbox":false}')
-    env = dict(HOME=str(root), PATH="/missing", COLLIE_HQ_STATE=str(root), PYTHONDONTWRITEBYTECODE="1",
+    env = dict(HOME=str(root), PATH="/missing", COLLIE_SERVER_STATE=str(root), PYTHONDONTWRITEBYTECODE="1",
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     session = str(uuid4())
     task = uuid4().hex
@@ -208,7 +208,7 @@ def hidden_threads(root):
     def run(native):
         home = root / ("rust" if native else "python")
         home.mkdir()
-        env = dict(HOME=str(home), PATH="/missing", COLLIE_HQ_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
+        env = dict(HOME=str(home), PATH="/missing", COLLIE_SERVER_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
                    **address)
         program = [SERVER] if native else [sys.executable, WORKER]
         if not native:
@@ -275,7 +275,7 @@ def reply_parity(root, provider):
         config = home / ".config/collie"
         config.mkdir(parents=True)
         (config / "turn-briefs.json").write_text(json.dumps(dict(enabled=True, decision_inbox=False, sources=["codex", "claude"])))
-        env = dict(HOME=str(home), PATH="/missing", COLLIE_HQ_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
+        env = dict(HOME=str(home), PATH="/missing", COLLIE_SERVER_STATE=str(home), PYTHONDONTWRITEBYTECODE="1",
                    **address)
         program = [SERVER] if native else [sys.executable, WORKER]
         with sqlite3.connect(home / "attention.sqlite3") as db:

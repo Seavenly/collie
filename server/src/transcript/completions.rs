@@ -78,7 +78,7 @@ pub(super) async fn probe(service: &Service, agent: &str) -> Result<Probe, Statu
         });
     }
     let dir = Path::new(&cwd);
-    let active = host::setting("COLLIE_HQ_COMPLETION_PROBES").as_deref() != Some("0")
+    let active = host::setting("COLLIE_SERVER_COMPLETION_PROBES").as_deref() != Some("0")
         && (codex || !managed());
     let result = if active {
         discover(codex, dir).await.ok()

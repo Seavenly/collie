@@ -69,7 +69,11 @@ class Releases(unittest.TestCase):
     def test_linux_payload(self):
         path = desktop["package"](self.binary, self.root, self.version, "x86_64-unknown-linux-gnu", revision)
         folder = release["unpack"](path)
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["REVISION", "collie"])
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["REVISION", "collie", "collie-desktop"])
+
+        # A pre-migration updater must never install the launcher as the GUI.
+        output = subprocess.check_output([folder / "collie", "--version"], text=True, env={"HOME": str(self.root)})
+        self.assertEqual(output.strip(), f"Collie Desktop {self.version}")
 
     def test_mac_repackage_no_compiler(self):
         path = desktop["package"](self.binary, self.root, self.version, target, revision)
@@ -86,7 +90,7 @@ class Releases(unittest.TestCase):
         env = dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin", LOG=str(self.root / "sign.log"),
                    COLLIE_REQUIRE_SIGN_IDENTITY="1", COLLIE_SIGN_IDENTITY="Test")
         dest = self.root / "New.app"
-        command = [folder / "scripts/package-mac.sh", "--from-app", old, "--binary", folder / "collie",
+        command = [folder / "scripts/package-mac.sh", "--from-app", old, "--binary", folder / "collie-desktop",
                    "--output", dest]
         failure = subprocess.run(command, capture_output=True, env=env)
         self.assertIn(b"Missing signing identity", failure.stderr)

@@ -19,8 +19,13 @@ HOST = Path(__file__).with_name("hq-host.py").resolve()
 
 def run(root, program, trials):
     state = root / uuid4().hex
+    # Benchmark reply extraction in both implementations. The decision inbox
+    # normally suppresses implicit questions in the native hooks.
+    config = root / ".config/collie"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "turn-briefs.json").write_text(json.dumps({"decision_inbox": False}))
     session = str(uuid4())
-    env = dict(HOME=str(root), COLLIE_HQ_STATE=str(state), PATH=os.defpath, PYTHONDONTWRITEBYTECODE="1",
+    env = dict(HOME=str(root), COLLIE_SERVER_STATE=str(state), PATH=os.defpath, PYTHONDONTWRITEBYTECODE="1",
                REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
 
     def emit(event, turn, **fields):
@@ -29,7 +34,10 @@ def run(root, program, trials):
         start = perf_counter()
         output = subprocess.check_output([*program, "codex-hook"], env=env, input=payload, timeout=10)
         elapsed = 1000 * (perf_counter() - start)
-        assert json.loads(output) == {}
+        result = json.loads(output)
+        if result:
+            assert event in ("SessionStart", "UserPromptSubmit")
+            assert result["hookSpecificOutput"]["additionalContext"].strip()
         if turn > 0:
             samples.setdefault(event, []).append(elapsed)
 
@@ -61,26 +69,22 @@ if __name__ == "__main__":
         print(name)
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp), command, args.trials)
-    print("Installed hook with explicit Python interpreter")
+    print("Installed launcher")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        release = root / ".local/lib/collie-server/releases/test"
+        release = root / ".local/lib/collie/server/releases/test"
         release.mkdir(parents=True)
-        entry = root / ".local/bin/collie-hq"
+        entry = root / ".local/bin/collie"
         entry.parent.mkdir()
         current = release.parent.parent / "current"
         current.symlink_to(release)
-        entry.symlink_to(current / "collie-hq")
+        entry.symlink_to(current / "collie")
         shutil.copy(args.server, release / "collie-server")
-        worker = release / "collie-hq"
-        worker.write_bytes(f"#!{sys.executable}\n".encode() + HOST.read_bytes().split(b"\n", 1)[1])
-        worker.chmod(0o700)
-        for source in HOST.parent.glob("hq_*.py"):
-            shutil.copy(source, release)
-        run(root, [sys.executable, entry], args.trials)
+        shutil.copy(HOST.with_name("collie-command"), release / "collie")
+        run(root, [entry], args.trials)
         print("Newly launched agent")
         settings = json.loads(subprocess.check_output(
-            [sys.executable, entry, "codex-hooks"],
+            [entry, "codex-hooks"],
             env=dict(HOME=str(root), PATH=os.defpath, PYTHONDONTWRITEBYTECODE="1")))
         command = shlex.split(settings["hooks"]["SessionStart"][0]["hooks"][0]["command"])
         assert command[-1] == "codex-hook"

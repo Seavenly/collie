@@ -2,7 +2,7 @@
 Description=Collie Server
 
 [Service]
-ExecStart=%h/.local/bin/collie-server serve
+ExecStart=%h/.local/bin/collie serve
 Restart=on-failure
 UMask=0077
 KillMode=mixed

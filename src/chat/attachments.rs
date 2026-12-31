@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn terminal_uploads_are_links_only_at_message_boundaries() {
-        let path = "/home/demo/.local/state/collie-hq/clipboard-images/collie-image-0123456789abcdef0123456789abcdef.png";
+        let path = "/home/demo/.local/state/collie/server/clipboard-images/collie-image-0123456789abcdef0123456789abcdef.png";
         for value in [format!("{path}. Check this"), format!("Check this {path}")] {
             let (body, images) = historical(&value);
             assert_eq!(body, "Check this");

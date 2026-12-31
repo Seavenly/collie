@@ -182,10 +182,10 @@ def verify_visuals(version):
     root = Path(__file__).resolve().parents[1]
     # The Android target cache can live on a different volume from the desktop client.
     target = Path(os.environ.get("COLLIE_DESKTOP_TARGET_DIR", root / "target")).resolve()
-    subprocess.run(["rustup", "run", "1.99.1", "cargo", "build", "--locked", "--bin", "collie",
+    subprocess.run(["rustup", "run", "1.99.1", "cargo", "build", "--locked", "--bin", "collie-desktop",
                     "--target-dir", target], cwd=root, check=True)
     subprocess.run([sys.executable, root / "scripts/release-visuals.py",
-                    "--binary", target / "debug/collie"], cwd=root, check=True)
+                    "--binary", target / "debug/collie-desktop"], cwd=root, check=True)
 
 
 def signed_build(apk, tools, certificate, *, app):

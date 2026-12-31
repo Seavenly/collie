@@ -124,8 +124,8 @@ server access. Firebase setup and delivery checks are separate. For a personal s
 
 ### Linux with the repository systemd user unit
 
-Run as the Rex user. Review `systemctl --user cat collie-hq.service` locally
-and preserve existing overrides. Use `systemctl --user edit collie-hq.service`
+Run as the Rex user. Review `systemctl --user cat collie.service` locally
+and preserve existing overrides. Use `systemctl --user edit collie.service`
 to add the following setting.
 
 ```ini
@@ -148,29 +148,22 @@ Restart the service and check the logs on either installation.
 
 ```sh
 systemctl --user daemon-reload
-systemctl --user restart collie-hq.service
-systemctl --user is-active collie-hq.service
-journalctl --user -u collie-hq --since '10 minutes ago' | grep -E 'Push unavailable|FCM'
+systemctl --user restart collie.service
+systemctl --user is-active collie.service
+journalctl --user -u collie --since '10 minutes ago' | grep -E 'Push unavailable|FCM'
 ```
 
 ### macOS with the repository LaunchAgent
 
-**Legacy Python HQ only.** Install `google-auth[requests]` and
-`cryptography` in the interpreter from
-`ProgramArguments[0]` in `~/Library/LaunchAgents/local.collie.hq.plist`.
-For a dedicated virtual environment, set `COLLIE_HQ_PYTHON` to its absolute
-Python path when running `scripts/install-hq-mac.sh`. The legacy installer rewrites
-the plist, so reapply this setting after reinstalling.
-
-For both Rust and Python, set the credentials and reload the LaunchAgent.
+On macOS, set the credentials and reload the LaunchAgent.
 
 ```sh
-agent="$HOME/Library/LaunchAgents/local.collie.hq.plist"
+agent="$HOME/Library/LaunchAgents/local.collie.server.plist"
 plutil -replace EnvironmentVariables.COLLIE_FCM_CREDENTIALS -string "$HOME/.config/collie/firebase/sender.json" "$agent" &&
   plutil -lint "$agent" &&
-  launchctl bootout "gui/$(id -u)/local.collie.hq" &&
+  launchctl bootout "gui/$(id -u)/local.collie.server" &&
   launchctl bootstrap "gui/$(id -u)" "$agent"
-grep -E 'Push unavailable|FCM' "$HOME/Library/Logs/collie-hq.log" | tail
+grep -E 'Push unavailable|FCM' "$HOME/Library/Logs/collie.log" | tail
 ```
 
 ### Verify the new server
@@ -188,7 +181,7 @@ grep -E 'Push unavailable|FCM' "$HOME/Library/Logs/collie-hq.log" | tail
 python3 - <<'PY'
 from pathlib import Path
 import sqlite3
-path = Path.home() / ".local/state/collie-hq/push.sqlite3"
+path = Path.home() / ".local/state/collie/server/push.sqlite3"
 with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
     print("Active registrations:", db.execute(
         "SELECT count(*) FROM devices WHERE expires > strftime('%s','now')"
@@ -197,7 +190,7 @@ PY
 ```
 
 - With **Push alerts active** and Collie open, run
-  `collie-hq ask --notify "Foreground push check?"` in a disposable Rex
+  `collie ask --notify "Foreground push check?"` in a disposable Rex
   terminal. Verify the request appears in Activity without an Android banner.
   Answer it, background Collie, and send a second question. Check for one
   banner and tap it to open the original task. Finish an agent turn with
@@ -235,13 +228,13 @@ development build without Firebase, connect to that host, and enable
 **Phone alerts**. Grant notification permission and enable **Live listener fallback**. Check for the ongoing
 listener notification before starting.
 
-1. With Collie open, run `collie-hq ask --notify "Foreground check?"`
+1. With Collie open, run `collie ask --notify "Foreground check?"`
    inside the Rex terminal. The question should appear in Activity without
-   an Android question notification. Run `collie-hq answer last` and wait
+   an Android question notification. Run `collie answer last` and wait
    for the question to clear.
 2. Press Home and leave Collie in Recents. From another Rex client attached
-   to that terminal, run `collie-hq ask --notify "Background check?"`.
-   Expect one new Android notification. Run `collie-hq answer last` while
+   to that terminal, run `collie ask --notify "Background check?"`.
+   Expect one new Android notification. Run `collie answer last` while
    Collie is still hidden. The question notification should disappear and
    the ongoing listener should stay.
 3. Repeat after a network handoff. Tap the question notification and check
@@ -268,7 +261,7 @@ above on a phone with Google Play services before rolling out push.
   Android attaches Rex once and subscribes to that same catalog for alerts.
   A Collie Server retry must reuse the catalog. Exercise both paths with
   `cargo test --lib --features android-client ssh_alerts_reuse_attached_rex`.
-- On the host, check `journalctl --user -u collie-hq --since "15 minutes ago"`.
+- On the host, check `journalctl --user -u collie --since "15 minutes ago"`.
   An “FCM accepted completion” entry confirms handoff to Firebase. Delivery
   to the device and display by Android still need a phone check. The log
   omits tokens, binding IDs, titles, and message content.
@@ -279,6 +272,6 @@ above on a phone with Google Play services before rolling out push.
   `COLLIE_TEST_SERVER` to the path of the built `collie-server` binary for
   `test-hq-push.py` to exercise upgrading a disposable legacy registry.
   If your build shell uses a different
-  Python, set `COLLIE_HQ_PYTHON` to the interpreter with `cryptography`
+  Python, set `COLLIE_SERVER_PYTHON` to the interpreter with `cryptography`
   for `scripts/test-android-push.sh`. Offline tests cannot prove background
   delivery by Google Play services or migration on a real Android device.

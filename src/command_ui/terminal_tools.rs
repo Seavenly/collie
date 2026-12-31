@@ -233,7 +233,7 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
             ready,
         )
     });
-    // A reference to paste to another agent, which `collie-hq session` expands.
+    // A reference to paste to another agent, which `collie session` expands.
     let reference = super::session_ref::label(agent.is_some(), target).map(|title| {
         let target = target.clone();
         let owner = agent.clone();

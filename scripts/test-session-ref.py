@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check `collie-hq session`: a session reference resolves by ID, prefix or conversation, and
+"""Check `collie session`: a session reference resolves by ID, prefix or conversation, and
 describes what HQ knows about the session."""
 from pathlib import Path
 import runpy
@@ -53,7 +53,7 @@ def main():
             print("PASS a reference resolves by session ID, prefix or conversation, and refuses an ambiguous one")
 
             info = ref.describe(root, db, first, epics=[{"key": "EPIC-1", "title": "Cache work"}])
-            assert info["reference"] == f"collie-hq session {first}" and info["state"] == "live"
+            assert info["reference"] == f"collie session {first}" and info["state"] == "live"
             assert info["pull_requests"] == ["owner/app#12"] and info["links"][0]["title"] == "Thread"
             assert info["wait"]["note"] == "API sign-off" and info["wait"]["until"] is None
             assert info["where_it_stands"]["decisions"] == ["Kept the old key format."]

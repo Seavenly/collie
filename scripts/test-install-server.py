@@ -72,7 +72,7 @@ class LocalService(Systemd):
             self.fail = False
             raise RuntimeError("Simulated start failure")
         if target[self.name]["active"]:
-            program = "collie-server" if self.paths()["override"].exists() else "collie-hq"
+            program = "collie" if self.paths()["override"].exists() else "collie-hq"
             self.process = subprocess.Popen([self.bin / program, "serve", "--port", str(self.port)],
                                             env=self.env, stdout=subprocess.DEVNULL)
 
@@ -91,7 +91,7 @@ class TestInstall(unittest.TestCase):
         self.home = Path(root.name)
         self.manager = LocalService(self.home)
         self.addCleanup(self.manager.stop)
-        self.state = self.home / ".local/state/collie-hq"
+        self.state = self.home / ".local/state/collie/server"
         self.install = Installer(self.home, self.manager, self.state, self.manager.port)
         self.paths = self.install.paths
         self.paths["server"].parent.mkdir(parents=True)
@@ -104,9 +104,9 @@ class TestInstall(unittest.TestCase):
 
     def test_legacy_workspace_selection(self):
         old = self.home / "old state"
-        env = dict(self.manager.env, RUNE_REX_HQ_STATE=str(old), COLLIE_HQ_STATE="")
+        env = dict(self.manager.env, RUNE_REX_HQ_STATE=str(old), COLLIE_SERVER_STATE="")
         for key, folder in (("RUNE_REX_HQ_STATE", old), ("RUNE_HQ_STATE", self.home / "rune"),
-                            ("COLLIE_HQ_STATE", self.state)):
+                            ("COLLIE_SERVER_STATE", self.state)):
             env[key] = str(folder)
             with self.subTest(key=key), patch.dict("os.environ", env, clear=True), \
                     patch.object(sys, "argv", ["install-server.py", "--rollback"]), \
@@ -115,7 +115,7 @@ class TestInstall(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0].state, folder)
 
     def test_legacy_hook_workspace(self):
-        for index, overrides in enumerate(({"COLLIE_HQ_STATE": ""}, {"RUNE_HQ_STATE": "rune state"})):
+        for index, overrides in enumerate(({"COLLIE_SERVER_STATE": ""}, {"RUNE_HQ_STATE": "rune state"})):
             work = self.home / str(index)
             work.mkdir()
             env = dict(self.manager.env, RUNE_REX_HQ_STATE="old state", **overrides)
@@ -136,7 +136,7 @@ class TestInstall(unittest.TestCase):
             (folder / "wiki").mkdir()
             (folder / "wiki/inbox.md").write_text("## Open\n")
         self.manager.env.update(RUNE_REX_PROJECTS_DIR=str(legacy), RUNE_REX_NOTES_DIR=str(legacy),
-                                COLLIE_HQ_STATE="",
+                                COLLIE_SERVER_STATE="",
                                 RUNE_REX_HQ_STATE=str(self.home / "old state"))
         self.install.state = self.home / "old state"
         self.switch()
@@ -175,7 +175,7 @@ class TestInstall(unittest.TestCase):
         legacy_host(self.paths["hq"])
         self.paths["hq"].chmod(0o755)
         self.paths["unit"].parent.mkdir(parents=True)
-        self.paths["unit"].write_bytes((SCRIPTS / "collie-hq.service").read_bytes())
+        self.paths["unit"].write_bytes(b"[Service]\nExecStart=/usr/bin/python3 %h/.local/bin/collie-hq serve\n")
         self.paths["rune"].symlink_to("collie-hq")
         original = self.install.current(self.paths)
         self.command("hq", "ask", "before migration")
@@ -200,10 +200,11 @@ class TestInstall(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
         self.assertEqual(secret, token.read_bytes())
         self.command("server", "ask", "after migration")
-        data = json.loads(self.command("rune", "codex-hooks"))
+        data = json.loads(self.command("server", "codex-hooks"))
         hook = shlex.split(data["hooks"]["SessionStart"][0]["hooks"][0]["command"])
-        self.assertEqual(hook[-2:], [str(self.paths["hq"]), "codex-hook"])
-        self.assertEqual(hook[-4], str(self.paths["current"] / "collie-server"))
+        self.assertEqual(hook, [str(self.paths["current"] / "collie"), "codex-hook"])
+        for old in ("legacy", "hq", "rune"):
+            self.assertFalse(os.path.lexists(self.paths[old]))
         for _ in range(2):
             self.switch()
             self.manager.stop()
@@ -218,31 +219,24 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(self.install.current(self.paths), original)
         self.assertEqual(secret, token.read_bytes())
         self.assertEqual(token.stat().st_mode & 0o777, 0o600)
-        result = subprocess.check_output([*hook[-3:-1], "pins", "--all", "--json"], env=self.manager.env)
+        result = subprocess.check_output([self.paths["hq"], "pins", "--all", "--json"], env=self.manager.env)
         for text in (b"before migration", b"after migration"):
             self.assertIn(text, result)
 
     def test_running_hook_survives_upgrade_and_rollback(self):
-        for file in SCRIPTS.glob("hq_*.py"):
-            shutil.copy(file, self.manager.bin)
-        legacy_host(self.paths["hq"])
-        self.paths["hq"].chmod(0o755)
-        self.paths["unit"].parent.mkdir(parents=True)
-        self.paths["unit"].write_bytes((SCRIPTS / "collie-hq.service").read_bytes())
-        command = shlex.split(json.loads(self.command("hq", "codex-hooks"))
+        self.switch()
+        command = shlex.split(json.loads(self.command("server", "codex-hooks"))
                               ["hooks"]["SessionStart"][0]["hooks"][0]["command"])
-
-        saved_command = command
 
         def emit(event, **parts):
             payload = dict(session_id="00000000-0000-0000-0000-000000000003",
                            hook_event_name=event, turn_id="first", cwd=str(self.home), **parts)
             result = subprocess.check_output(command, input=json.dumps(payload), text=True,
                                              env=self.manager.env, timeout=5)
-            if event == "UserPromptSubmit":
+            if event in ("SessionStart", "UserPromptSubmit"):
                 hook = json.loads(result)["hookSpecificOutput"]
                 self.assertEqual(hook["hookEventName"], event)
-                self.assertIn("collie-hq ask --decision", hook["additionalContext"])
+                self.assertIn("collie ask --decision", hook["additionalContext"])
             else:
                 self.assertEqual(result, "{}\n")
 
@@ -254,12 +248,12 @@ class TestInstall(unittest.TestCase):
         emit("SessionStart", source="startup")
         emit("PermissionRequest", **args)
         self.assertEqual(outstanding(), [("Approve Bash in the Codex terminal.",)])
-        self.switch()
+        self.upgrade()
         emit("PostToolUse", **args)
         self.assertFalse(outstanding())
-        command = shlex.split(json.loads(self.command("hq", "codex-hooks"))
+        command = shlex.split(json.loads(self.command("server", "codex-hooks"))
                               ["hooks"]["SessionStart"][0]["hooks"][0]["command"])
-        self.assertEqual(command[0], "/bin/sh")
+        self.assertEqual(command[0], str(self.paths["current"] / "collie"))
         emit("UserPromptSubmit", prompt="Test provider handoff")
         # Distinct integers that round to the same f64 must stay distinct
         # when the saved hook processes the completion.
@@ -275,12 +269,11 @@ class TestInstall(unittest.TestCase):
         # A provider may invoke its saved path between any two replacements.
         def replace_and_check(path, item):
             installer["replace"](path, item)
-            self.assertTrue(self.paths["hq"].is_file(), f"Lost saved hook after replacing {path}")
-            for hook in (saved_command, command):
-                result = subprocess.check_output(
-                    hook, input='{"hook_event_name":"UnrecognizedEvent"}', text=True,
-                    env=self.manager.env, timeout=5)
-                self.assertEqual(result, "{}\n")
+            self.assertTrue(self.paths["server"].is_file(), f"Lost saved hook after replacing {path}")
+            result = subprocess.check_output(
+                command, input='{"hook_event_name":"UnrecognizedEvent"}', text=True,
+                env=self.manager.env, timeout=5)
+            self.assertEqual(result, "{}\n")
 
         with patch.dict(Installer.apply.__globals__, replace=replace_and_check):
             self.switch(rollback=True)
@@ -302,65 +295,124 @@ class TestInstall(unittest.TestCase):
         self.assertIsNone(process.poll())
         self.assertEqual(previous, self.install.current(self.paths))
 
-    def test_aliases_without_installed_interpreter(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            python = Path(tmp) / "python"
-            python.symlink_to(sys.executable)
-            with patch.dict("os.environ", COLLIE_HQ_PYTHON=str(python)):
-                self.switch()
-            python.unlink()
-        for alias in ("hq", "rune"):
-            for prefix in ([], [sys.executable]):
-                result = subprocess.check_output(
-                    [*prefix, self.paths[alias], "report-patch-link", "org/repo#3", "a b"],
-                    env=dict(self.manager.env, PATH="/missing"), text=True, timeout=5)
-                self.assertEqual(result, "#collie-review?pr=org%2Frepo%233&file=a%20b\n")
-
     def test_installed_commands_use_native_dispatch(self):
         self.switch()
         release = self.paths["current"].resolve()
-        self.assertEqual({f.name for f in release.iterdir()},
-                         {"collie-server", "collie-hq", "rollback-python"})
-        self.assertFalse(os.access(release / "rollback-python", os.X_OK))
-        # Block Python worker imports in this interpreter. Both stable aliases
-        # must transfer the arguments to Rust before loading the worker.
-        probe = """
-import runpy, sys
-class NoWorker:
-    def find_spec(self, fullname, *args):
-        if fullname.startswith('hq_'):
-            raise RuntimeError('imported the compatibility worker')
-sys.meta_path.insert(0, NoWorker())
-sys.argv.pop(0)
-runpy.run_path(sys.argv[0], run_name='__main__')
-"""
-        for alias in ("hq", "rune"):
-            help_text = subprocess.check_output(
-                [sys.executable, "-c", probe, self.paths[alias], "serve", "--help"],
-                env=self.manager.env, text=True, timeout=5)
-            self.assertIn("8765", help_text)
-            self.assertIn("loopback", help_text)
-            example = subprocess.check_output(
-                [sys.executable, "-c", probe, self.paths[alias], "brief-example", "--date", "2026-03-09"],
-                env=self.manager.env, text=True, timeout=5)
-            self.assertEqual(json.loads(example)["date"], "2026-03-09")
-            self.assertEqual(self.command(alias, "report-patch-link", "org/repo#3", "a b"),
-                             "#collie-review?pr=org%2Frepo%233&file=a%20b\n")
-            for command in ("codex-hooks", "claude-settings"):
-                hooks = json.loads(self.command(alias, command))
-                provider = command.split("-")[0]
-                launch = shlex.split(hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"])
-                self.assertEqual(launch[-4:], [
-                    str(self.paths["current"] / "collie-server"),
-                    (release / "rollback-python").read_text().strip(),
-                    str(self.paths["hq"]), f"{provider}-hook",
-                ])
-        # All aliases must reject invalid syntax in Rust, even without Python.
-        for alias in ("server", "hq", "rune"):
-            result = subprocess.run([self.paths[alias], "pins", "--unknown-flag"], env=dict(self.manager.env, PATH="/missing"),
-                                    text=True, capture_output=True, timeout=5)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("--unknown-flag", result.stderr)
+        self.assertEqual({f.name for f in release.iterdir()}, {"collie-server", "collie"})
+        self.assertIn("8765", self.command("server", "serve", "--help"))
+        self.assertEqual(json.loads(self.command("server", "brief-example", "--date", "2026-03-09"))["date"],
+                         "2026-03-09")
+        self.assertEqual(self.command("server", "report-patch-link", "org/repo#3", "a b"),
+                         "#collie-review?pr=org%2Frepo%233&file=a%20b\n")
+        for command in ("codex-hooks", "claude-settings"):
+            hooks = json.loads(self.command("server", command))
+            launch = shlex.split(hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"])
+            self.assertEqual(launch, [str(self.paths["current"] / "collie"), command.split("-")[0] + "-hook"])
+        result = subprocess.run([self.paths["server"], "pins", "--unknown-flag"],
+                                env=dict(self.manager.env, PATH="/missing"), text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--unknown-flag", result.stderr)
+
+    def test_migrate_managed_install_and_rollback(self):
+        old = self.home / ".local/state/collie-hq"
+        old.mkdir(parents=True)
+        self.paths["state_alias"].symlink_to(old.name)
+        (old / "reference-host").write_text("k7m2")
+        (old / "token").write_text("a" * 64)
+        for key in ("legacy", "hq"):
+            path = self.paths[key]
+            path.symlink_to(self.home / ".local/lib/collie-server/current" / path.name)
+        self.paths["rune"].symlink_to("collie-hq")
+        original = self.install.current(self.paths)
+        self.manager.fail = True
+        with self.assertRaisesRegex(RuntimeError, "Simulated"):
+            self.switch()
+        self.assertTrue(old.exists())
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.install.current(self.paths), original)
+        self.switch()
+        self.assertFalse(old.exists())
+        self.assertFalse(self.paths["state_alias"].is_symlink())
+        self.assertEqual((self.state / "reference-host").read_text(), "k7m2")
+        self.assertEqual((self.state / "token").read_text().strip(), "a" * 64)
+        self.command("server", "ask", "during upgrade")
+        self.switch(rollback=True)
+        self.assertEqual(self.install.current(self.paths), original)
+        self.assertFalse(self.state.exists())
+        with closing(sqlite3.connect(old / "attention.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT body FROM questions").fetchone(), ("during upgrade",))
+
+    def desktop_package(self):
+        folder = self.home / "Desktop package"
+        folder.mkdir()
+        launcher = folder / "collie"
+        shutil.copy(SCRIPTS / "collie-command", launcher)
+        launcher.chmod(0o700)
+        app = folder / "collie-desktop"
+        app.write_text('#!/bin/sh\nprintf "desktop %s\\n" "$*"\n')
+        app.chmod(0o700)
+        return launcher
+
+    def test_server_first_rollback_keeps_desktop(self):
+        self.switch()
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home)}
+        cli = self.paths["server"]
+        subprocess.run([self.desktop_package(), "install-desktop"], env=env, check=True)
+        self.assertIn("Collie Server", subprocess.check_output([cli, "--version"], env=env, text=True))
+        self.switch(rollback=True)
+        self.assertEqual(subprocess.check_output([cli, "open"], env=env, text=True).strip(), "desktop")
+
+    def test_desktop_first_rollback_keeps_desktop(self):
+        launcher = self.desktop_package()
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home)}
+        cli = self.paths["server"]
+
+        def run(*args):
+            return subprocess.check_output([cli, *args], env=env, text=True).strip()
+
+        subprocess.run([launcher, "install-desktop"], env=env, check=True)
+        self.assertEqual(run(), "desktop")
+        run("install-desktop")
+        self.assertEqual(run("open"), "desktop")
+        self.assertEqual(run("open", "--host", "dev"), "desktop collie://open-host/name/dev")
+        url = "collie://k7m2/epic/COL-123"
+        self.assertEqual(run("open", url), "desktop " + url)
+        self.assertFalse(self.state.exists())
+        self.switch()
+        subprocess.run([launcher, "install-desktop"], env=env, check=True)
+        self.assertTrue(run("--version").startswith("Collie Server "))
+        self.assertEqual(run("open", url), "desktop " + url)
+        self.assertEqual(self.command("server", "open", url).strip(), url)
+        self.assertIn("collie ask --decision", run("skill"))
+        self.assertEqual(run("skill"), (SCRIPTS.parent / "skills/collie/SKILL.md").read_text().strip())
+        bad = subprocess.run([cli, "open", "file:///private"], env=env, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.switch(rollback=True)
+        self.assertEqual(run("open"), "desktop")
+
+    def test_service_migrates_custom_settings(self):
+        unit = self.paths["old_unit"]
+        unit.parent.mkdir(parents=True)
+        unit.write_text("[Service]\nExecStart=old serve\nEnvironment=CONFIG=demo\n")
+        drop = unit.with_name(unit.name + ".d") / "local.conf"
+        drop.parent.mkdir()
+        drop.write_text("[Service]\nEnvironment=LOCAL_SETTING=yes\n")
+        self.install = Installer(self.home, self.manager, self.state, self.manager.port)
+        self.switch()
+        self.assertIn("Environment=CONFIG=demo", self.paths["unit"].read_text())
+        self.assertFalse(unit.exists())
+        migrated = self.paths["override"].parent / drop.name
+        self.assertEqual(drop.read_bytes(), migrated.read_bytes())
+        self.switch(rollback=True)
+        self.assertIn("ExecStart=old serve", unit.read_text())
+        self.assertFalse(migrated.exists())
+
+    def test_conflicting_workspaces(self):
+        self.state.mkdir(parents=True)
+        (self.home / ".local/state/collie-hq").mkdir()
+        with self.assertRaisesRegex(RuntimeError, "Multiple server state"):
+            self.switch()
+        self.assertFalse(self.paths["server"].exists())
 
     def test_pair_installs_once_and_preserves_rollback(self):
         args = SimpleNamespace(rollback=False, pair=True)
@@ -386,7 +438,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     def test_fresh_and_interrupted(self):
         original = self.install.current(self.paths)
         self.switch()
-        self.assertIn(b"ExecStart=%h/.local/bin/collie-server serve", self.paths["unit"].read_bytes())
+        self.assertIn(b"ExecStart=%h/.local/bin/collie serve", self.paths["unit"].read_bytes())
         override = self.paths["override"]
         saved = override.read_bytes()
         override.write_bytes(b"local change")
@@ -394,23 +446,28 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.switch(rollback=True)
         override.write_bytes(saved)
         self.install.previous.rename(self.install.pending)
-        self.paths["rune"].unlink()
+        self.paths["server"].unlink()
         with self.assertRaisesRegex(RuntimeError, "incomplete"):
             self.switch()
         self.switch(rollback=True)
         self.assertEqual(self.install.current(self.paths), original)
         self.assertIsNone(self.manager.process)
 
+    def upgrade(self):
+        # Vary the launcher without invalidating the Mac executable signature.
+        folder = self.home / "next package"
+        folder.mkdir()
+        body = (SCRIPTS / "collie-command").read_bytes()
+        (folder / "collie-command").write_bytes(body + b"\n# update fixture\n")
+        with patch.dict(Installer.install.__globals__, SCRIPTS=folder):
+            self.install.install(binary)
+
     def test_release_upgrade(self):
         self.switch()
         first = self.paths["current"].resolve()
-        with tempfile.TemporaryDirectory() as tmp:
-            python = Path(tmp) / "python"
-            python.symlink_to(sys.executable)
-            with patch.dict("os.environ", COLLIE_HQ_PYTHON=str(python)):
-                self.switch()
-            self.assertNotEqual(self.paths["current"].resolve(), first)
-            self.switch(rollback=True)
+        self.upgrade()
+        self.assertNotEqual(self.paths["current"].resolve(), first)
+        self.switch(rollback=True)
         self.assertEqual(self.paths["current"].resolve(), first)
 
     def test_schema_guard(self):

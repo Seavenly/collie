@@ -426,7 +426,7 @@ def renderer(root, binary, directory):
         thread.start()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("COLLIE_", "RUNE_REX_", "XDG_"))}
         env.update(HOME=str(root), COLLIE_DEMO="1", COLLIE_ENGINEERING_PROOF="1",
-                   COLLIE_HQ_URL=f"http://127.0.0.1:{server.server_port}", COLLIE_HQ_TOKEN_FILE=str(root / "token"))
+                   COLLIE_SERVER_URL=f"http://127.0.0.1:{server.server_port}", COLLIE_SERVER_TOKEN_FILE=str(root / "token"))
         try:
             subprocess.run([binary, "--proof", directory], env=env, check=True, timeout=60)
         finally:

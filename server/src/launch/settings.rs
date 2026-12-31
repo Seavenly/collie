@@ -18,46 +18,22 @@ pub(super) fn quote(s: &str) -> String {
     }
 }
 
-fn hook(provider: &str) -> Result<(String, Option<String>)> {
+fn hook(provider: &str) -> Result<String> {
     let exe = host::current_exe()?;
-    let home = host::home()?.join(".local");
-    let current = home.join("lib/collie-server");
-    let action = format!("{provider}-hook");
-    if !exe.parent().and_then(Path::parent).is_some_and(|folder| {
-        current
-            .join("releases")
-            .canonicalize()
-            .is_ok_and(|p| folder == p)
-    }) {
-        return Ok((
-            format!(
-                "{} {action}",
-                quote(exe.to_str().context("Invalid binary path")?)
-            ),
-            None,
-        ));
-    }
-    // Legacy rollback can restore an entry point that was invoked through
-    // an explicit interpreter. Use the interpreter pinned by this release.
-    let path = std::fs::read_to_string(exe.with_file_name("rollback-python"))?;
-    let interpreter = path.trim_end();
-    anyhow::ensure!(
-        Path::new(interpreter).is_absolute() && !interpreter.contains(char::is_whitespace),
-        "Invalid rollback interpreter"
-    );
-    let native = current.join("current/collie-server");
-    let fallback = home.join("bin/collie-hq");
-    let argv = [
-        "/bin/sh",
-        "-c",
-        r#"if [ -x "$1" ]; then exec "$1" "$4"; fi; exec "$2" "$3" "$4""#,
-        "collie-hook",
-        native.to_str().context("Invalid installation path")?,
-        interpreter,
-        fallback.to_str().context("Invalid installation path")?,
-        &action,
-    ];
-    Ok((argv.map(quote).join(" "), Some(interpreter.to_owned())))
+    let current = host::home()?.join(".local/lib/collie/server");
+    let installed = current
+        .join("releases")
+        .canonicalize()
+        .is_ok_and(|releases| exe.parent().and_then(Path::parent) == Some(releases.as_path()));
+    let command = if installed {
+        current.join("current/collie")
+    } else {
+        exe
+    };
+    Ok(format!(
+        "{} {provider}-hook",
+        quote(command.to_str().context("Invalid binary path")?)
+    ))
 }
 
 fn permissions(cmd: &str, provider: &str, root: &Path) -> Result<String> {
@@ -66,7 +42,7 @@ fn permissions(cmd: &str, provider: &str, root: &Path) -> Result<String> {
     let state = quote(root.to_str().context("Invalid state path")?);
     Ok(format!(
         concat!(
-            r#"state="${{COLLIE_HQ_STATE:-}}"; [ -n "$state" ] || state={state}; "#,
+            r#"state="${{COLLIE_SERVER_STATE:-}}"; [ -n "$state" ] || state={state}; "#,
             r#"block="${{REX_BLOCK:-}}"; [ -n "$block" ] || exit 0; "#,
             r#"if [ -n "${{REX_SESSION:-}}" ]; then "#,
             r#"if [ -f "$state/{provider}-permissions/${{REX_SESSION}}_$block" ]; then exec {cmd}; fi; "#,
@@ -158,7 +134,7 @@ fn flags(settings: &Value) -> Vec<String> {
 }
 
 pub(crate) fn print(provider: &str) -> Result<()> {
-    let (cmd, _) = hook(provider)?;
+    let cmd = hook(provider)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&settings(provider, &cmd, &host::state()?)?)?
@@ -167,7 +143,7 @@ pub(crate) fn print(provider: &str) -> Result<()> {
 }
 
 pub(crate) fn arguments(provider: &str, root: &Path) -> Result<(Vec<String>, String)> {
-    let (cmd, interpreter) = hook(provider)?;
+    let cmd = hook(provider)?;
     let settings = settings(provider, &cmd, root)?;
     let (args, config) = if provider == "claude" {
         (vec!["--settings".into(), settings.to_string()], settings)
@@ -179,10 +155,7 @@ pub(crate) fn arguments(provider: &str, root: &Path) -> Result<(Vec<String>, Str
     let login = login_shell()
         .map(|(shell, name)| vec![shell, "-l".into(), "-c".into(), "exec \"$@\"".into(), name])
         .unwrap_or_default();
-    let mut encoded = host::legacy_json(&json!([config, login]))?;
-    if let Some(python) = interpreter {
-        encoded = encoded.replace(&python, "python");
-    }
+    let encoded = host::legacy_json(&json!([config, login]))?;
     let stamp = format!("{:x}", Sha256::digest(encoded.as_bytes()));
     Ok((args, stamp[..16].into()))
 }

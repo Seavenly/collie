@@ -9,10 +9,20 @@ use std::{
 /// Read a `COLLIE_*` variable, or its Rune Rex name (`RUNE_REX_*`) when the
 /// new one is unset.
 pub fn var_os(name: &str) -> Option<OsString> {
-    std::env::var_os(name).or_else(|| std::env::var_os(old_name(name)?))
+    std::env::var_os(name)
+        .or_else(|| {
+            std::env::var_os(format!(
+                "COLLIE_HQ_{}",
+                name.strip_prefix("COLLIE_SERVER_")?
+            ))
+        })
+        .or_else(|| std::env::var_os(old_name(name)?))
 }
 
 fn old_name(name: &str) -> Option<String> {
+    if let Some(key) = name.strip_prefix("COLLIE_SERVER_") {
+        return Some(format!("RUNE_REX_HQ_{key}"));
+    }
     Some(format!("RUNE_REX_{}", name.strip_prefix("COLLIE_")?))
 }
 
@@ -103,7 +113,7 @@ mod tests {
             Some("RUNE_REX_SOCKET")
         );
         assert_eq!(
-            old_name("COLLIE_HQ_TOKEN_FILE").as_deref(),
+            old_name("COLLIE_SERVER_TOKEN_FILE").as_deref(),
             Some("RUNE_REX_HQ_TOKEN_FILE")
         );
         assert_eq!(old_name("HOME"), None);

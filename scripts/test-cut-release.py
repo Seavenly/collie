@@ -23,7 +23,7 @@ def make_packages(root, commit, component):
         stem = f"collie-{component}-{commit[:12]}-{target}"
         file = directory / f"{stem}.tar.gz"
         with tarfile.open(file, "w:gz") as archive:
-            for name, body in (("REVISION", commit.encode()), ("collie-server" if component == "server" else "collie", b"ok")):
+            for name, body in (("REVISION", commit.encode()), ("collie-server" if component == "server" else "collie-desktop", b"ok")):
                 item = tarfile.TarInfo(stem + "/" + name)
                 item.mode, item.size = 0o700, len(body)
                 archive.addfile(item, io.BytesIO(body))
@@ -51,7 +51,7 @@ class CutRelease(unittest.TestCase):
             "android/CollieUpdates.kt": {"android"}, "src/ssh/android.rs": {"android"},
             "src/chat/view.rs": {"android", "desktop"}, "scripts/client-update.py": {"android", "desktop"},
             "server/src/lib.rs": {"server"}, "skills/collie/SKILL.md": {"server"},
-            "scripts/install-server.py": {"server"}, "server/protocol/src/lib.rs": set(cut.release_plan.COMPONENTS),
+            "scripts/install-server.py": {"server"}, "scripts/collie-command": {"server", "desktop"}, "server/protocol/src/lib.rs": set(cut.release_plan.COMPONENTS),
             "unknown/input": set(cut.release_plan.COMPONENTS), "docs/releases.md": set(),
             "scripts/test-release.py": set(), "src/proof/gallery.rs": set(),
         }.items():

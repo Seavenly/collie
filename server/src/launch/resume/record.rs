@@ -2,7 +2,7 @@
 //! runs, so Rex starts the conversation again after Rex or the computer
 //! restarts. Rex reruns a record by itself only when a trust rule in
 //! init.lua names its command, so the command is the stable
-//! ~/.local/bin/collie-server link, which survives upgrades and pruning.
+//! ~/.local/bin/collie link, which survives upgrades and pruning.
 //!
 //! The process running a conversation also holds a lock on it. macOS has
 //! no procfs to prove a provider is live, so a second restore, resume or
@@ -49,9 +49,18 @@ fn clear(pid: u32, time: i64, token: &str) -> String {
 /// The command the trust rule names. It must lead to this executable, so a
 /// development build or a second installation never reports.
 pub(crate) fn command() -> Result<PathBuf> {
-    let link = host::home()?.join(".local/bin/collie-server");
+    let link = host::home()?.join(".local/bin/collie");
     ensure!(
-        link.canonicalize().ok() == Some(host::current_exe()?),
+        link.canonicalize().is_ok_and(|launcher| {
+            host::current_exe().is_ok_and(|exe| {
+                launcher == exe
+                    || (launcher.file_name().is_some_and(|n| n == "collie")
+                        && launcher.with_file_name("collie-server") == exe
+                        && std::fs::read(launcher).is_ok_and(|bytes| {
+                            bytes == include_bytes!("../../../../scripts/collie-command")
+                        }))
+            })
+        }),
         "{} does not start this Collie Server.",
         link.display()
     );
@@ -164,7 +173,7 @@ pub(super) fn remembered(root: &Path, id: &str, provider: &str) -> Option<PathBu
 
 /// Names a wrapper's run in its provider's environment. The provider's hooks
 /// write each conversation they register into the run's file.
-pub(crate) const RUN: &str = "COLLIE_HQ_RUN";
+pub(crate) const RUN: &str = "COLLIE_SERVER_RUN";
 
 fn run_file(root: &Path, run: &str) -> Result<PathBuf> {
     ensure!(commands::valid(run), "Invalid run");
@@ -391,9 +400,9 @@ mod tests {
 
     #[test]
     fn reports_follow_the_program_resume_format() {
-        let argv = ["/home/me/.local/bin/collie-server", "restore", "abc"];
+        let argv = ["/home/me/.local/bin/collie", "restore", "abc"];
         let sequence = report(42, 1_800_000_000, &argv, Some("/work/repo"), "secret");
-        let body = "pid=42:time=1800000000:argv=L2hvbWUvbWUvLmxvY2FsL2Jpbi9jb2xsaWUtc2VydmVy,cmVzdG9yZQ==,YWJj:cwd=L3dvcmsvcmVwbw==";
+        let body = "pid=42:time=1800000000:argv=L2hvbWUvbWUvLmxvY2FsL2Jpbi9jb2xsaWU=,cmVzdG9yZQ==,YWJj:cwd=L3dvcmsvcmVwbw==";
         let mac = format!("{:x}", Sha256::digest(format!("{body}:secret")));
         assert_eq!(sequence, format!("\x1b]7577;{body}:mac={mac}\x1b\\"));
         let cleared = clear(42, 7, "secret");

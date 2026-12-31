@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
     root = Path(temp)
     state, repo, remote = root / "hq", root / "demo", root / "origin.git"
     repo.mkdir()
-    env = dict(HOME=temp, PATH=temp + ":/usr/bin:/bin", COLLIE_HQ_STATE=str(state),
+    env = dict(HOME=temp, PATH=temp + ":/usr/bin:/bin", COLLIE_SERVER_STATE=str(state),
                GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
     for cmd in ("codex", "claude", "tuicr-reviews"):
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         epic = dict(epic="DEMO-10", repo=str(repo), dry_run=True, profile="Work", stories=[
             dict(key="DEMO-11", label="agent-auto", summary="Update the answer"),
             dict(key="DEMO-12", label="human-gate", summary="Check the deployed value", blockedBy=["DEMO-11"])])
-        ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
+        ui = dict(env, COLLIE_SERVER_URL=url, COLLIE_SERVER_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
                   COLLIE_FLOCK_PROOF=json.dumps([proof, dict(epic, concurrency=1, stories=[
                       dict(key="DEMO-1", label="agent-auto", summary="Independent change"), *epic["stories"]])]))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=100, check=True)
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         print("PASS native Epic wave approval, Feature child and dependency hold")
         secondary = root / "secondary"
         other = subprocess.Popen([server, "serve", "--port", "0"], cwd=root, stdout=-1, text=True,
-                                 env=dict(env, COLLIE_HQ_STATE=str(secondary)))
+                                 env=dict(env, COLLIE_SERVER_STATE=str(secondary)))
         try:
             second_url = "http://" + other.stdout.readline().split()[-1]
             wait_for_schema(secondary)
@@ -154,10 +154,10 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
             reference = f"collie://{host}/trail/history-139"
             def inspect(url):
                 return json.loads(subprocess.check_output([server, "inspect", url],
-                    env=dict(env, COLLIE_HQ_STATE=str(secondary))))
+                    env=dict(env, COLLIE_SERVER_STATE=str(secondary))))
             assert inspect(reference)["data"]["run"]["target"] == "Check workspace 139"
             assert inspect(reference + "/step/step-1")["data"]["step"]["title"] == "Verify change 1"
-            pages = dict(ui, COLLIE_HQ_URL=second_url, COLLIE_HQ_TOKEN_FILE=str(secondary / "token"),
+            pages = dict(ui, COLLIE_SERVER_URL=second_url, COLLIE_SERVER_TOKEN_FILE=str(secondary / "token"),
                          COLLIE_FLOCK_PROOF=json.dumps(dict(pages=True, replacement=url)))
             subprocess.run([client, "--proof", artifacts], cwd=root, env=pages, timeout=60, check=True)
             print("PASS three pages of run and step history")
@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
 with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
     root = Path(temp)
     state = root / "state"
-    env = dict(HOME=temp, PATH=f"{root}:/usr/bin:/bin", COLLIE_HQ_STATE=str(state), GIT_CONFIG_NOSYSTEM="1")
+    env = dict(HOME=temp, PATH=f"{root}:/usr/bin:/bin", COLLIE_SERVER_STATE=str(state), GIT_CONFIG_NOSYSTEM="1")
     fixture = Path(__file__).with_name("test-flock-review.py")
     runpy.run_path(str(fixture))["snapshot"](root, env)
     subprocess.run(["git", "-C", str(root / "repo"), "remote", "add", "origin",
@@ -188,7 +188,7 @@ with tempfile.TemporaryDirectory(prefix="flock-review-ui-") as temp:
         roles = {role: dict(provider="claude" if role == "auditor" else "codex", model="fixture", effort="high")
                  for role in ("reviewer", "critic", "auditor", "verifier", "explainer")}
         api("configure", name="Work", project="demo/engine", profile=dict(roles=roles, allowed=["claude", "codex"], calls=16, seconds=90, parallel=4))
-        ui = dict(env, COLLIE_HQ_URL=url, COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
+        ui = dict(env, COLLIE_SERVER_URL=url, COLLIE_SERVER_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
                   COLLIE_FLOCK_PROOF=json.dumps(dict(review="#7", checkout=str(root / "repo"))))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=120, check=True)
         assert (root / "pending").exists()

@@ -69,7 +69,7 @@ pub(super) fn inspect(root: &Path, db: &mut Connection, reference: &str) -> Resu
     let select = |sql: &str| rows(&tx, sql, [&agent]);
     let one =
         |sql: &str| -> Result<Value> { Ok(select(sql)?.into_iter().next().unwrap_or_default()) };
-    info["reference"] = format!("collie-hq session {agent}").into();
+    info["reference"] = format!("collie session {agent}").into();
     info["archived"] = when(&info["archived_at"])?;
     info["state"] = if info["archived"].is_null() {
         "live"

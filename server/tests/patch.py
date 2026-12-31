@@ -24,7 +24,7 @@ def check(*args, valid=True):
     for program in ([sys.executable, legacy], [server]):
         result = subprocess.run([*program, "report-patch-link", *args], text=True, capture_output=True,
                                 cwd=folder, env=dict(PATH=str(root), HOME=str(root), PYTHONDONTWRITEBYTECODE="1",
-                                                     COLLIE_HQ_STATE=str(root / "unused")), timeout=8)
+                                                     COLLIE_SERVER_STATE=str(root / "unused")), timeout=8)
         if valid:
             assert result.returncode == 0 and result.stdout.startswith("#collie-review?"), result
             if len(program) == 2:

@@ -24,9 +24,9 @@ with tempfile.TemporaryDirectory() as scratch:
     folder = home / ".codex/sessions/2026/01/01"
     folder.mkdir(parents=True)
     transcript = folder / f"rollout-test-{thread}.jsonl"
-    env = dict(HOME=scratch, PATH=f"{home}:/usr/bin:/bin", COLLIE_HQ_STATE=scratch,
-               COLLIE_HQ_LAUNCH="0123456789abcdef", COLLIE_HQ_REVIEW="other/repo#123",
-               COLLIE_HQ_TITLE="Unrelated parent")
+    env = dict(HOME=scratch, PATH=f"{home}:/usr/bin:/bin", COLLIE_SERVER_STATE=scratch,
+               COLLIE_SERVER_LAUNCH="0123456789abcdef", COLLIE_SERVER_REVIEW="other/repo#123",
+               COLLIE_SERVER_TITLE="Unrelated parent")
     db = sqlite3.connect(home / "attention.sqlite3")
     db.executescript((Path(__file__).parents[1] / "src/schema.sql").read_text())
     rex = home / "rex"

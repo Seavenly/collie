@@ -97,7 +97,7 @@ def packages(folder, name, commit):
         with tarfile.open(path, "r:gz") as bundle:
             if bundle.extractfile(stem + "/REVISION").read().decode().strip() != commit:
                 raise ValueError(f"Wrong revision for {runner}")
-            binary = bundle.getmember(stem + ("/collie" if name == "desktop" else "/collie-server"))
+            binary = bundle.getmember(stem + ("/collie-desktop" if name == "desktop" else "/collie-server"))
             if not binary.isfile() or not binary.mode & 0o111 or not binary.size:
                 raise ValueError(f"Missing executable for {runner}")
         assets.append(path)
@@ -119,7 +119,7 @@ def local_native(name, commit, folder):
         run("scripts/package-server.sh", folder)
     else:
         run(sys.executable, "scripts/package-desktop.py")
-        binary = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release/collie"
+        binary = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release/collie-desktop"
         run("env", "COLLIE_DEMO=1", binary, "--proof", folder / "proof")
         shutil.copy(Path("dist") / f"collie-desktop-{commit[:12]}-{target}.tar.gz", folder)
     return [folder / f"collie-{name}-{commit[:12]}-{target}.tar.gz"]

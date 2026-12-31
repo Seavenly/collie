@@ -26,7 +26,7 @@ f.SERVER = home / "collie-server"
 shutil.copy(Path(server).resolve(), f.SERVER)
 f.state = home / "state"
 f.repo = home / "trial"
-f.env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_HQ_STATE=str(f.state))
+f.env = dict(HOME=str(home), PATH=f"{home}:/usr/bin:/bin", COLLIE_SERVER_STATE=str(f.state))
 f.gate = dict(suiteCmd="python3 test_answer.py", focusedTestCmd="python3 {files}", timeoutSec=10)
 if phase == "prepare":
     f.repo.mkdir()
