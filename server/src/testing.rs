@@ -37,7 +37,9 @@ pub(crate) fn repository() -> (tempfile::TempDir, PathBuf) {
 
 /// Replace the repository with a new one at the same path.
 pub(crate) fn recreate(main: &Path) {
-    std::fs::remove_dir_all(main).unwrap();
+    // Keep the old checkout alive in the tempdir so the filesystem cannot
+    // immediately reuse its worktree and Git directory inode numbers.
+    std::fs::rename(main, main.with_file_name("original")).unwrap();
     std::fs::create_dir(main).unwrap();
     git(main, &["init", "-q", "-b", "main"]);
     git(
