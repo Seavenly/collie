@@ -144,36 +144,70 @@ impl Checkout {
                 "Unsupported changed filename"
             );
             ensure!(patch.len() < 300, "Comparison exceeds the local file limit");
-            let mut args = vec![
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "-M",
-                &from,
-                &self.head,
-                "--",
-                path,
-            ];
-            if old != path {
-                args.push(old);
-            }
-            let raw = git(here, &args, (limit + 4096) as u64).await?;
-            let data = std::str::from_utf8(&raw)
-                .ok()
-                .and_then(|s| s.find("\n@@ ").map(|i| &s[i + 1..]));
-            size += data.map_or(0, str::len);
+            let mut file = json!({"path":path,"old_path":old,"status":status,"patch":null});
+            self.recover(&from, &mut file, limit).await;
+            size += file.to_string().len();
             ensure!(
                 size <= limit,
                 "Comparison exceeds the review size limit ({size} bytes, limit {limit})"
             );
-            patch.push(json!({"path":path,"old_path":old,"status":status,"patch":data}));
+            patch.push(file);
         }
         ensure!(!patch.is_empty(), "Nothing changed between these revisions");
         Ok((patch, Some(from)))
     }
 
-    pub(super) async fn rules(&self, paths: &BTreeSet<&str>) -> Result<V> {
+    // Read pinned objects only. A failed recovery leaves the file in the
+    // unreviewable census. Never use a working tree or invent a line number.
+    pub(super) async fn recover(&self, from: &str, file: &mut V, limit: usize) {
+        let Some(path) = file["path"].as_str().filter(|p| valid_path(p)) else {
+            return;
+        };
+        let old = file["old_path"].as_str().unwrap_or(path);
+        if !valid_path(old) {
+            return;
+        }
+        let here = self.dir.path();
+        if matches!(file["status"].as_str(), Some("added" | "A"))
+            && let Some(previous) = snapshot::previous(path)
+        {
+            // Local parsing has a separate memory ceiling. Only the bounded
+            // semantic delta crosses the worker boundary.
+            let old_blob = format!("{from}:{previous}");
+            let new_blob = format!("{}:{path}", self.head);
+            if let Ok(before) = git(here, &["cat-file", "blob", &old_blob], 8 << 20).await
+                && let Ok(after) = git(here, &["cat-file", "blob", &new_blob], 8 << 20).await
+                && let Some(delta) = snapshot::compare(&previous, &before, &after, limit)
+            {
+                file["snapshot_delta"] = delta;
+                return;
+            }
+        }
+        let mut args = vec![
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            from,
+            &self.head,
+            "--",
+            path,
+        ];
+        if old != path {
+            args.push(old);
+        }
+        if let Ok(raw) = git(here, &args, (limit + 4096) as u64).await
+            && let Ok(text) = std::str::from_utf8(&raw)
+            && !text.contains("\ndiff --git ")
+            && let Some(start) = text.find("\n@@ ")
+            && text.len() - start - 1 <= limit
+        {
+            file["patch"] = json!(&text[start + 1..]);
+        }
+    }
+
+    pub(super) async fn rules(&self, paths: &BTreeSet<&str>, limit: usize) -> Result<V> {
         let mut selected = BTreeSet::from(["REVIEW.md".to_owned(), ".github/REVIEW.md".to_owned()]);
         for file in paths {
             for dir in Path::new(file).ancestors().skip(1) {
@@ -199,11 +233,11 @@ impl Checkout {
             let body = git(
                 here,
                 &["cat-file", "blob", &format!("{}:{file}", self.base)],
-                32768,
+                limit as u64,
             )
             .await?;
             size += body.len();
-            ensure!(size <= 48000, "Base guidance exceeds the evidence budget");
+            ensure!(size <= limit, "Base guidance exceeds the evidence budget");
             entries[file] = json!(String::from_utf8(body)?);
         }
         Ok(entries)
@@ -211,10 +245,17 @@ impl Checkout {
 
     // Read objects, never follow a symlink checked out from the PR. A
     // changed rule file can be inspected in the diff, never as policy.
-    pub(super) async fn context(&self, revision: &str, paths: &BTreeSet<&str>) -> V {
+    pub(super) async fn context<'a>(
+        &self,
+        revision: &str,
+        paths: impl Iterator<Item = &'a str>,
+        mut remaining: usize,
+    ) -> V {
         let mut context = json!({});
-        let mut remaining = 48000;
-        for path in paths.iter().take(24) {
+        for path in paths {
+            if remaining == 0 {
+                break;
+            }
             if matches!(
                 path.rsplit('/').next(),
                 Some("AGENTS.md" | "CLAUDE.md" | "REVIEW.md")
@@ -224,17 +265,70 @@ impl Checkout {
             if let Ok(body) = git(
                 self.dir.path(),
                 &["cat-file", "blob", &format!("{revision}:{path}")],
-                16000,
+                remaining as u64,
             )
             .await
-                && body.len() <= remaining
                 && !body.contains(&0)
                 && let Ok(text) = std::str::from_utf8(&body)
             {
-                remaining -= body.len();
-                context[*path] = json!(text);
+                // Charge the serialized key, separator, escaped value and comma.
+                let cost = json!({(path):text}).to_string().len() - 1;
+                if cost <= remaining {
+                    remaining -= cost;
+                    context[path] = json!(text);
+                }
             }
         }
         context
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn context_uses_serialized_space_and_prioritizes_removed_behavior() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let here = dir.path();
+        git(here, &["init", "--quiet", "--template="], 2048).await?;
+        for i in 0..26 {
+            std::fs::write(here.join(format!("{i}.rs")), "x".repeat(2048))?;
+        }
+        std::fs::write(here.join("required.rs"), "\"".repeat(16096))?;
+        git(here, &["add", "."], 2048).await?;
+        let tree_id = String::from_utf8(git(here, &["write-tree"], 128).await?)?
+            .trim()
+            .to_owned();
+        let checkout = Checkout {
+            dir,
+            head: tree_id.clone(),
+            base: tree_id.clone(),
+        };
+        let mut evidence = json!({"diff_base":tree_id,"gaps":[],"old_file_context":null,"changed_file_context":null,
+            "removed_candidates":{"items":[{"path":"required.rs"}]},
+            "patch":(0..26).map(|i|json!({"path":format!("{i}.rs"),"patch":"changed"})).collect::<Vec<_>>()});
+        let mut small = evidence.clone();
+        add_context(&checkout, &mut evidence, 100_000).await?;
+        assert_eq!(evidence["gaps"], json!([]));
+        assert_eq!(
+            evidence["changed_file_context"].as_object().unwrap().len(),
+            26
+        );
+        assert_eq!(
+            evidence["old_file_context"]["required.rs"]
+                .as_str()
+                .unwrap()
+                .len(),
+            16096
+        );
+        let mut tight = small.clone();
+        add_context(&checkout, &mut small, 36_000).await?;
+        assert_eq!(small["gaps"], json!([]));
+        assert!(small.to_string().len() <= 36_000);
+        add_context(&checkout, &mut tight, 24_000).await?;
+        assert_eq!(tight["gaps"].as_array().unwrap().len(), 1);
+        assert!(tight.to_string().len() <= 24_000);
+        Ok(())
     }
 }

@@ -192,7 +192,7 @@ function explain(overview, ledger, audited) {
       ctx.phase("Correct the overview");
       const [replacement] = ctx.parallel([{
         role: "explainer", lens: "correction",
-        task: "Check each disputed key against the code, including page fields and diagrams. Correct unsupported labels and geometry. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. For disputed claims you keep unchanged, give a response with the annotation id and evidence-based reason in responses. Return no findings." + format,
+        task: "Check each disputed key against the code, including page fields and diagrams. Correct unsupported labels and geometry. Preserve all item, absence and ledger entry IDs. Return complete corrected items, absences and entries, keeping unaffected content unchanged. Leave entries empty when absent. In responses include exactly one id and evidence-based reason per unchanged disputed claim. Omit changed and supported claims. Return no findings." + format,
         data: {...original, corrections: pageCheck}
       }]);
       if (replacement) {
@@ -223,7 +223,7 @@ function explain(overview, ledger, audited) {
         }
         if (ledger) ledger.corrected = pageCheck.annotations.some(n => n.id.startsWith("ledger.") && revised(n));
         corrected = pageCheck.status === "applied" && pageCheck.annotations.some(revised) &&
-          !pageCheck.annotations.some(n => n.state === "open");
+          pageCheck.annotations.every(n => ["supported", "aligned", "reverted"].includes(n.state));
       }
     }
   }

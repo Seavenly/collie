@@ -3,10 +3,10 @@
 use super::*;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt::Write;
-#[path = "render_items.rs"]
-mod items;
 #[path = "figures.rs"]
 pub(super) mod figures;
+#[path = "render_items.rs"]
+mod items;
 
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -201,6 +201,17 @@ fn evidence(v: &V, md: &mut String, html: &mut String) -> Result<()> {
             && count != total
         {
             write!(detail, " of {total} reported")?;
+        }
+        for path in census["structured_snapshots"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            write!(
+                detail,
+                "\nCompared with its preceding schema snapshot: {}",
+                text(path)
+            )?;
         }
         if let Some(paths) = census["unreviewable"].as_array().filter(|a| !a.is_empty()) {
             write!(detail, "\n{} without a reviewable patch", paths.len())?;

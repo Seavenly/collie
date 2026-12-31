@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 mod checkout;
+mod snapshot;
 
 async fn discussion(repo: &str, n: u64) -> Result<V> {
     let (owner, name) = repo.split_once('/').context("Expected owner/repo")?;
@@ -207,6 +208,28 @@ async fn github_diff(
     ))
 }
 
+fn missing_patch(file: &V) -> bool {
+    !file["patch"].is_string() && !file["snapshot_delta"].is_object()
+}
+
+async fn recover(
+    tree: Option<&checkout::Checkout>,
+    base: Option<&str>,
+    files: &mut [V],
+    limit: usize,
+) {
+    if let (Some(tree), Some(base)) = (tree, base) {
+        let mut remaining = limit;
+        for file in files.iter_mut().filter(|f| missing_patch(f)) {
+            if remaining == 0 {
+                break;
+            }
+            tree.recover(base, file, remaining).await;
+            remaining = remaining.saturating_sub(file.to_string().len());
+        }
+    }
+}
+
 pub(super) async fn collect(run: &V) -> Result<V> {
     let limit = budget::evidence(run);
     let (repo, n) = coordinate(run["target"].as_str().context("Missing PR")?)?;
@@ -250,7 +273,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     if checkout.is_none() {
         gaps.push("Pinned checkout unavailable. Absence and replacement claims are based only on the diff.");
     }
-    let (patch, diff_base) = if replay {
+    let (mut patch, diff_base) = if replay {
         checkout
             .as_ref()
             .context("Replay requires a checkout of both approved revisions")?
@@ -268,6 +291,9 @@ pub(super) async fn collect(run: &V) -> Result<V> {
             }
         }
     };
+    if !replay {
+        recover(checkout.as_ref(), diff_base.as_deref(), &mut patch, limit).await;
+    }
     let paths = patch
         .iter()
         .map(|f| {
@@ -283,17 +309,22 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     }
     let missing = patch
         .iter()
-        .filter(|f| !f["patch"].is_string())
+        .filter(|f| missing_patch(f))
         .map(|f| &f["path"])
         .collect::<Vec<_>>();
     if !missing.is_empty() {
         gaps.push("Binary or omitted patches")
     }
-    let census = json!({"reported":if replay {json!(patch.len())}else{pr["changed_files"].clone()},
+    let structured: Vec<_> = patch
+        .iter()
+        .filter(|f| f["snapshot_delta"].is_object())
+        .map(|f| &f["path"])
+        .collect();
+    let census = json!({"structured_snapshots":structured,"reported":if replay {json!(patch.len())}else{pr["changed_files"].clone()},
         "observed":patch.len(),"unreviewable":missing});
     let delta = if run["delta"] == true {
         let (mut files, _) = github_diff(repo, &comparison, &head, true).await?;
-        if files.len() >= 300 || files.iter().any(|f| !f["patch"].is_string()) {
+        if files.len() >= 300 {
             gaps.push("Delta incomplete")
         }
         // A merge from the base branch can add unrelated changes since
@@ -305,13 +336,17 @@ pub(super) async fn collect(run: &V) -> Result<V> {
                 .iter()
                 .any(|key| file[*key].as_str().is_some_and(|name| names.contains(name)))
         });
+        recover(checkout.as_ref(), Some(&comparison), &mut files, limit).await;
+        if files.iter().any(missing_patch) && !gaps.contains(&"Delta incomplete") {
+            gaps.push("Delta incomplete");
+        }
         ensure!(!files.is_empty(), "No PR files changed since your review");
         V::Array(files)
     } else {
         V::Null
     };
     let prior = match prior {
-        Ok(mut p) => {
+        Ok(p) => {
             if !replay {
                 if ["comments", "reviews", "reviewThreads"]
                     .iter()
@@ -323,24 +358,6 @@ pub(super) async fn collect(run: &V) -> Result<V> {
                         .any(|r| r["comments"]["pageInfo"]["hasPreviousPage"] == true)
                 {
                     gaps.push("Prior discussion truncated")
-                }
-                // Keep the evidence consistently sized before it reaches every worker.
-                if p.to_string().len() > 48000 {
-                    for key in ["reviews", "comments", "reviewThreads"] {
-                        if let Some(rows) = p[key]["nodes"].as_array_mut() {
-                            for item in rows {
-                                trim_body(item);
-                                for comment in item["comments"]["nodes"]
-                                    .as_array_mut()
-                                    .into_iter()
-                                    .flatten()
-                                {
-                                    trim_body(comment);
-                                }
-                            }
-                        }
-                    }
-                    gaps.push("Prior discussion abridged");
                 }
             }
             p
@@ -355,14 +372,9 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     }
     if let Some(rows) = annotations.as_array_mut() {
         rows.retain(|v| v["path"].as_str().is_some_and(|s| paths.contains(s)));
-        if rows.len() > 40 {
-            rows.truncate(40);
-            gaps.push("CI annotations truncated");
-        }
     }
-    let (rules, context) = if let Some(tree) = &checkout {
-        let (rules, context) = tokio::join!(tree.rules(&paths), tree.context(&head, &paths));
-        (rules.unwrap_or_default(), context)
+    let rules = if let Some(tree) = &checkout {
+        tree.rules(&paths, limit).await.unwrap_or_default()
     } else {
         let rules = provider::read(
             "gh",
@@ -382,10 +394,7 @@ pub(super) async fn collect(run: &V) -> Result<V> {
         .await
         .ok()
         .and_then(|s| String::from_utf8(s).ok());
-        (
-            rules.map(|s| json!({"AGENTS.md":s})).unwrap_or_default(),
-            V::Null,
-        )
+        rules.map(|s| json!({"AGENTS.md":s})).unwrap_or_default()
     };
     if rules.is_null() {
         gaps.push("Base revision guidance unavailable");
@@ -398,28 +407,64 @@ pub(super) async fn collect(run: &V) -> Result<V> {
     if diff_base.is_none() {
         gaps.push("Comparison merge base unavailable. Old-side references cannot be verified");
     }
-    let old_context = match (&checkout, &diff_base, candidates["items"].as_array()) {
-        (Some(tree), Some(base), Some(rows)) => {
-            let names = rows
-                .iter()
-                .filter_map(|r| r["path"].as_str())
-                .filter(|s| valid_path(s))
-                .collect::<BTreeSet<_>>();
-            let context = tree.context(base, &names).await;
-            if names.iter().any(|name| !context[*name].is_string()) {
-                gaps.push("Some old-side candidate files unavailable. Check the removed lines in the patch");
-            }
-            context
-        }
-        _ => V::Null,
-    };
     let evidence = json!({
-        "diff_base":diff_base,"old_file_context":old_context,
+        "diff_base":diff_base,"old_file_context":null,
         "base":base,"head":head,"comparison":comparison,"replay":replay,"title":pr["title"],"intent":pr["body"],
         "prior":prior,"ci":ci,"ci_annotations":annotations,"rules":rules,"patch":patch,"delta":delta,
-        "checkout":checkout.as_ref().map(|c|&c.head),"changed_file_context":context,"census":census,"removed_candidates":candidates
+        "checkout":checkout.as_ref().map(|c|&c.head),"changed_file_context":null,"census":census,"removed_candidates":candidates
     });
-    fit(evidence, gaps, limit)
+    let mut evidence = fit(evidence, gaps, limit)?;
+    if let Some(tree) = &checkout {
+        add_context(tree, &mut evidence, limit).await?;
+    }
+    Ok(evidence)
+}
+
+async fn add_context(tree: &checkout::Checkout, evidence: &mut V, limit: usize) -> Result<()> {
+    let paths: BTreeSet<_> = evidence["removed_candidates"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["path"].as_str())
+        .filter(|s| valid_path(s))
+        .map(str::to_owned)
+        .collect();
+    if let Some(base) = evidence["diff_base"].as_str().filter(|_| !paths.is_empty()) {
+        let remaining = limit.saturating_sub(evidence.to_string().len());
+        let mut old = tree
+            .context(base, paths.iter().map(String::as_str), remaining)
+            .await;
+        if paths.iter().any(|p| !old[p].is_string()) {
+            let gap =
+                "Some old-side candidate files unavailable. Check the removed lines in the patch";
+            evidence["gaps"].as_array_mut().unwrap().push(json!(gap));
+            // Keep space for the coverage notice even at a tight boundary.
+            let available = limit.saturating_sub(evidence.to_string().len()) + 2;
+            while old.to_string().len() > available {
+                let Some(key) = old.as_object().unwrap().keys().last().cloned() else {
+                    break;
+                };
+                old.as_object_mut().unwrap().remove(&key);
+            }
+        }
+        evidence["old_file_context"] = old;
+    }
+    // Spend only the remaining bytes on supplementary new-side context.
+    // Prefer replacements for removed behavior, then other changed sources.
+    let mut names: Vec<_> = evidence["patch"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| {
+            f["patch"].is_string() && !matches!(f["status"].as_str(), Some("removed" | "D"))
+        })
+        .filter_map(|f| f["path"].as_str())
+        .collect();
+    names.sort_by_key(|p| !paths.contains(*p));
+    let remaining = limit.saturating_sub(evidence.to_string().len());
+    let context = tree.context(&tree.head, names.into_iter(), remaining).await;
+    evidence["changed_file_context"] = context;
+    check_size(evidence, limit)
 }
 
 fn fit(mut evidence: V, mut gaps: Vec<&str>, limit: usize) -> Result<V> {
@@ -437,21 +482,36 @@ fn fit(mut evidence: V, mut gaps: Vec<&str>, limit: usize) -> Result<V> {
             evidence["gaps"] = json!(gaps);
         }
     }
-    for field in [
-        "old_file_context",
-        "changed_file_context",
-        "prior",
-        "ci",
-        "ci_annotations",
-    ] {
+    if evidence.to_string().len() > limit {
+        let prior = &mut evidence["prior"];
+        let mut abridged = false;
+        for key in ["reviews", "comments", "reviewThreads"] {
+            if let Some(rows) = prior.get_mut(key).and_then(|p| p["nodes"].as_array_mut()) {
+                for item in rows {
+                    abridged |= trim_body(item);
+                    for comment in item
+                        .get_mut("comments")
+                        .and_then(|c| c["nodes"].as_array_mut())
+                        .into_iter()
+                        .flatten()
+                    {
+                        abridged |= trim_body(comment);
+                    }
+                }
+            }
+        }
+        if abridged {
+            gaps.push("Prior discussion abridged");
+            evidence["gaps"] = json!(gaps);
+        }
+    }
+    for field in ["prior", "ci", "ci_annotations"] {
         if evidence.to_string().len() <= limit {
             break;
         }
         if !evidence[field].is_null() {
             evidence[field] = V::Null;
             gaps.push(match field {
-                "old_file_context" => "Old-side context omitted for size",
-                "changed_file_context" => "Context files omitted for size",
                 "prior" => "Prior discussion omitted for size",
                 "ci" => "CI details omitted for size",
                 "ci_annotations" => "CI annotations omitted for size",
@@ -486,10 +546,15 @@ fn fit(mut evidence: V, mut gaps: Vec<&str>, limit: usize) -> Result<V> {
     Ok(evidence)
 }
 
-fn trim_body(item: &mut V) {
-    if let Some(body) = item["body"].as_str() {
+fn trim_body(item: &mut V) -> bool {
+    if let Some(body) = item["body"]
+        .as_str()
+        .filter(|s| s.chars().nth(600).is_some())
+    {
         item["body"] = json!(body.chars().take(600).collect::<String>());
+        return true;
     }
+    false
 }
 
 #[cfg(test)]

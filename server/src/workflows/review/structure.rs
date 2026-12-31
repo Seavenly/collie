@@ -355,19 +355,10 @@ fn check_page(out: &mut V, data: &V) -> Result<()> {
 fn reconcile(out: &mut V, data: &V) -> Result<()> {
     let current = claims(out);
     let mut notes = data["corrections"]["annotations"].clone();
-    let mut replies = BTreeMap::new();
-    for reply in out["responses"].as_array().into_iter().flatten() {
-        ensure!(
-            present(&reply["reason"])
-                && replies
-                    .insert(
-                        reply["id"].as_str().context("Missing key")?,
-                        &reply["reason"]
-                    )
-                    .is_none(),
-            "Invalid correction response"
-        );
-    }
+    // Reasons can defend only unchanged, disputed claims. Isolate ambiguous
+    // or extraneous replies without letting them veto independent revisions.
+    let mut replies = answers(&out["responses"], |r| present(&r["reason"]));
+    let mut ignored = out["responses"].as_array().map_or(0, Vec::len);
     let mut reverted = vec![];
     for note in notes.as_array_mut().context("Missing original audit")? {
         let key = note["id"].as_str().context("Missing key")?;
@@ -380,13 +371,19 @@ fn reconcile(out: &mut V, data: &V) -> Result<()> {
                 note["state"] = json!("reverted");
             }
         } else if note["state"] == "open"
-            && let Some(reason) = replies.remove(key)
+            && let Some(reply) = replies.remove(key)
         {
-            note["reason"] = reason.clone();
+            ignored -= 1;
+            note["reason"] = reply["reason"].clone();
             note["state"] = json!("kept");
         }
     }
-    ensure!(replies.is_empty(), "Unexpected correction response");
+    if ignored > 0 {
+        out["ignored_responses"] = json!(ignored);
+        if let Some(gaps) = out["gaps"].as_array_mut() {
+            gaps.push(json!(format!("Ignored {ignored} duplicate, empty or inapplicable correction replies. Only unchanged disputed claims accept a defense.")));
+        }
+    }
     for key in reverted {
         restore(out, data, &key)?;
     }
@@ -649,12 +646,15 @@ mod tests {
         assert_eq!(audit["status"], "partial");
         assert_eq!(audit["missing"], json!(["effort", "ledger.r1"]));
         let mut correction = json!({"summary":"Updated","items":data["items"],"absences":data["absences"],
-            "responses":[{"id":"absence.flag","reason":"Caller removed at line 3"}]});
+            "responses":[{"id":"absence.flag","reason":"Caller removed at line 3"},
+            {"id":"item.a","reason":"First"},{"id":"item.a","reason":"Second"},
+            {"id":"takeaway","reason":"Already changed"},{"id":"unknown","reason":"Extra"}]});
         reconcile(
             &mut correction,
             &json!({"corrections":{"annotations":audit["annotations"]}}),
         )
         .unwrap();
+        assert_eq!(correction["ignored_responses"], 4);
         assert_eq!(correction["checked"][0]["state"], "open");
         assert_eq!(correction["checked"][1]["state"], "kept");
         assert_eq!(correction["checked"][2]["state"], "changed");

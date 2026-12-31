@@ -240,7 +240,10 @@ always requires the user to confirm it in Collie.
 For review size failures, compare snapshot evidence bytes and the step's
 prompt and result bytes with their limits in workflow inspection. Check
 coverage gaps separately. A fresh review can collect missing evidence.
-Regeneration uses the saved snapshot.
+Regeneration uses the saved snapshot. A structured schema comparison
+covers JSON changes against the linked predecessor. It cannot supply line
+anchors. Ignored correction replies are diagnostic notes. Check individual
+claims for unresolved disputes or missing rechecks.
 
 To refresh a finished Trails Review, direct the user to **Run actions →
 Regenerate report**. It uses retained evidence, keeps findings and audit

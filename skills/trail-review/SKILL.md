@@ -54,7 +54,10 @@ without a valid agent position stays open and needs the user. Worker
 coverage notes and unavailable optional steps never make a review
 incomplete. Mention them without calling them gaps. Separate unverified
 ledger entries from established regressions. Report open overview
-claims. A claim marked not rechecked has had no second check. Keep page
+claims. File coverage identifies schema snapshots compared structurally
+with their linked predecessors. Cite changes from a real patch, never a
+synthetic line in a snapshot comparison. An ignored correction reply
+does not settle a dispute. A claim marked not rechecked has had no second check. Keep page
 observations local. Editing a Quick finding's text, tier or evidence
 makes its audit stale. Restore the audited content, exclude the finding
 or propose a new review before including it in a draft. A request to
