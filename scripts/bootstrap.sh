@@ -26,6 +26,7 @@ apply_rune_patch() {
 prepare_rune() {
   apply_rune_patch rune-markdown-emphasis.patch
   apply_rune_patch rune-horizontal-pan.patch
+  apply_rune_patch rune-touch-anchor.patch
 }
 
 if [[ "${1:-}" == --check-rune ]]; then

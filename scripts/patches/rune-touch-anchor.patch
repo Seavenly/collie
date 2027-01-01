@@ -1,0 +1,16 @@
+--- a/crates/rune/src/runtime/scroll/sticky.rs
++++ b/crates/rune/src/runtime/scroll/sticky.rs
+@@ -573,6 +573,13 @@
+             }
+             st.offset = to;
+             st.note_anchor_shift(actual);
++            // Touch moves are relative to the original press. Move that origin
++            // with the kept row so the next move cannot undo the adjustment.
++            let _ = scroll_touch::step(
++                self.pointer.touch_scroll_mut(),
++                scroll_touch::TouchEvent::AnchorShift {
++                    id: self.tree.nodes[s].id, horizontal: false, delta: actual,
++                });
+             st.keep_land(stick && delta >= 0.0 && (!growing || end_clamped));
+             st.moved();
+             st.note_source(crate::ScrollSource::Programmatic);

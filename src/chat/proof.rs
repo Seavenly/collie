@@ -1499,7 +1499,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-// Exercise both ways a live update can disturb a full conversation window.
+// Exercise earlier pages, live updates and the image viewer while reading.
 fn live_reading(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
     let row_top = |rt: &rune::Runtime<State>, key: &str| -> Result<f32> {
         Ok(rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
@@ -1521,7 +1521,48 @@ fn live_reading(rt: &mut rune::Runtime<State>, dir: &Path) -> Result<()> {
             ..saved.entries[0].clone()
         }).collect(),
     };
+    // A short tail can reach the earlier-page threshold during a small drag.
+    live.merge(page(100, 123));
+    rt.update(|s, tx| {
+        s.chat = Some(live);
+        tx.scroll_to_bottom_instant(LOG);
+    });
+    for _ in 0..6 { step(rt); }
+    let older = |rt: &rune::Runtime<State>| -> Result<bool> {
+        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chat-older"))
+            .context("Load earlier messages")?;
+        Ok(near_top(rt.state.chat.as_ref().unwrap(), row.rect))
+    };
+    ensure!(!older(rt)?, "Earlier page already in range at the bottom");
+    rt.touch(8, rune::TouchPhase::Started, 190., 240., 0.1);
+    for i in 1..=8 {
+        rt.touch(8, rune::TouchPhase::Moved, 190., 240. + 16. * i as f32, 0.1 + i as f64 / 60.);
+        step(rt);
+    }
+    let c = rt.state.chat.as_ref().unwrap();
+    ensure!(older(rt)? && c.away, "Drag should bring earlier messages into range");
+    let key = format!("chat-row/{}", c.anchor.context("Visible message")?);
+    let top = row_top(rt, &key)?;
+    rt.update(|s, tx| {
+        let c = s.chat.as_mut().unwrap();
+        c.request = ReadPage::Earlier;
+        c.apply_page(page(0, 100), tx);
+        c.request = ReadPage::Next;
+    });
+    for _ in 0..6 {
+        step(rt);
+        let after = row_top(rt, &key)?;
+        ensure!((after - top).abs() < 1., "Loading earlier messages moved {key} from {top} to {after}");
+    }
+    screenshot(rt, &dir.join("chat-after-older.png"))?;
+    rt.touch(8, rune::TouchPhase::Moved, 190., 400., 0.3);
+    step(rt);
+    ensure!((row_top(rt, &key)? - top - 32.).abs() < 1., "Drag should continue after paging");
+    rt.touch(8, rune::TouchPhase::Ended, 190., 400., 0.6);
+    let mut live = rt.state.chat.take().unwrap();
+    live.request = ReadPage::Latest;
     live.merge(page(0, 300));
+    live.request = ReadPage::Next;
     rt.update(|s, tx| {
         s.chat = Some(live);
         tx.scroll_to_bottom_instant(LOG);
@@ -1942,12 +1983,18 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
         (before - restored).abs() <= 1.,
         "Restoring row moved from {before} to {restored}"
     );
+    // Scrolling starts the earlier read automatically. Disconnect before
+    // crossing the threshold so a fast response cannot beat the interruption.
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.request != ReadPage::Earlier || c.pending.is_none()))?;
     let start = rt.state.chat.as_ref().unwrap().start;
-    rt.update(|_, tx| tx.scroll_to_y(LOG, 0.));
-    for _ in 0..24 {
-        step(rt);
-    }
-    interrupt_and_retry(rt, "chat-older", dir, "older")?;
+    let worker = rt.state.hq_worker.take();
+    rt.update(|_, tx| tx.scroll_to_instant(LOG, 0., 0.));
+    wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
+        c.request == ReadPage::Earlier && c.error.is_some()
+    })).context("Interrupt automatic earlier page")?;
+    rt.state.hq_worker = worker;
+    screenshot(rt, &dir.join("interrupted-older.png"))?;
+    tap(rt, "chat-retry")?;
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
         c.start < start && c.pending.is_none() && c.error.is_none()
     })).context("Retry earlier page")?;

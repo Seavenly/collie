@@ -267,6 +267,11 @@ response jump aligns the first line, and the compaction divider stays
 visible with its prompt. Check both providers for a prompt outside the
 loaded window and a return to the latest reply.
 
+The Chat proof drags up from the live end until older messages load.
+Check `chat-after-older.png` for the same recent messages. The proof checks
+the top row on each frame and continues the drag after the page arrives.
+Recheck `scripts/patches/rune-touch-anchor.patch` when upgrading Rune.
+
 Inspect the demo captures `chat-tools-256.png`, `chat-tools-412.png`,
 `chat-tools-1380.png` and `chat-tool-detail.png`. Repeated reads and searches
 should share one row. A failed command and an unmatched call stay separate.

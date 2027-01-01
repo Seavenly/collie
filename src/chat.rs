@@ -393,6 +393,20 @@ impl Chat {
         (limit > 0 && used <= limit).then_some((used, limit))
     }
 
+    fn apply_page(&mut self, page: Page, tx: &mut Tx) -> bool {
+        // Automatic scroll anchoring pauses during a drag or fling. Keep the
+        // current row in place when older messages arrive mid-gesture.
+        if self.request == ReadPage::Earlier
+            && page.generation == self.generation
+            && page.end == self.start
+            && self.away
+            && let Some(at) = self.anchor
+        {
+            tx.keep_on_screen(format!("chat-row/{at}"));
+        }
+        self.merge(page)
+    }
+
     fn merge(&mut self, mut page: Page) -> bool {
         let mut restored = false;
         if let Some(cached) = self.cached.take()
@@ -664,7 +678,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     _ => None,
                 };
                 let reopening = !c.validated && c.request == ReadPage::Next;
-                changed |= c.merge(page);
+                changed |= c.apply_page(page, tx);
                 for id in c.confirmed_replies.drain(..) {
                     if let Some(worker) = &s.hq_worker
                         && s.attention.questions.iter().any(|q| {
