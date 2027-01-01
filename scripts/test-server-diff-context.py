@@ -131,7 +131,7 @@ else:
     while not socket.is_socket():
         assert rex.poll() is None and time.monotonic() < deadline, "Fixture Rex did not start."
         time.sleep(.02)
-    host = str(Path(__file__).with_name("hq-host.py"))
+    host = str(Path(__file__).parent.joinpath("reference", "host.py"))
     server = os.environ.get("COLLIE_TEST_SERVER")
     startup = [server, "serve"] if server else [sys.executable, host, "serve"]
     service = subprocess.Popen([*startup, "--port", "0"], env=env,

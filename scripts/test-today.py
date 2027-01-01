@@ -27,6 +27,7 @@ from uuid import uuid4
 
 from fixture_host import fixture_host
 import fixture_login
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_today
 import hq_notes_git
 
@@ -841,7 +842,7 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
             db.execute("UPDATE agent_sessions SET resume_ticket = ?, ticket_at = unixepoch() WHERE id = ?",
                        (ticket, entry))
         native = os.environ.get("COLLIE_TEST_SERVER")
-        program = [native] if native else [sys.executable, str(Path(__file__).with_name("hq-host.py").resolve())]
+        program = [native] if native else [sys.executable, str(Path(__file__).parent.joinpath("reference", "host.py").resolve())]
         layout = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
             "shell": "none", "cwd": str(checkout), "command": [
                 *program, "resume-ticket", ticket, "--state", str(root / "hq"),
@@ -1254,7 +1255,7 @@ for message in sys.stdin:
         gate = root / "editor-gate"
         gate.mkdir()
         env["TODAY_EDITOR_GATE"] = str(gate)
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         serve_command = [sys.executable, "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -1275,7 +1276,7 @@ original.__globals__["open_notes_editor"] = delayed
 module["main"]()
 """, host[1]]
     if conversation_test:
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         serve_command = [sys.executable, "-c", """
 import hq_conversations, os, runpy, sys, time
 from pathlib import Path
@@ -1295,7 +1296,7 @@ sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name="__main__")
 """, host[1]]
     if os.environ.get("COLLIE_TEST_SLOW_TODAY") or os.environ.get("COLLIE_TEST_INBOX_COMMITS"):
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         env["TODAY_SLOW_FIXTURE"] = str(root / "slow-brief")
         env["TODAY_INBOX_WRITE_GATE"] = str(root / "hold-inbox-write")
         env["TODAY_INBOX_FAILURE"] = str(root / "fail-inbox-reference-commit")
@@ -1719,7 +1720,7 @@ def verify_fyi_retag(root, settings, day, http):
 def verify_day_rollover(environment, day, due):
     from unittest.mock import patch
 
-    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")))
+    host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")))
     timezone_offset = timezone.utc
     first = datetime.combine(day, datetime.min.time(), tzinfo=timezone_offset) + timedelta(hours=12)
     tomorrow = first + timedelta(days=1)

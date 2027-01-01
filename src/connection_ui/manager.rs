@@ -180,7 +180,7 @@ pub(super) fn save(s: &mut State, tx: &mut Tx) {
     };
     let embedded = form.embedded || s.connection_details.device.is_some();
     let config = form.values(embedded);
-    if !s.demo && embedded && (id.is_none() || form.automatic() || !config.hq_token.is_empty()) {
+    if !s.demo && embedded && (id.is_none() || form.automatic() || !config.server_token.is_empty()) {
         if form.checking() {
             return;
         }
@@ -232,7 +232,7 @@ pub(super) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
         Err(e) => error(s, e, tx),
         Ok(verified) => {
             let checked = verified.map(|(forward, token)| {
-                config.hq_token = token;
+                config.server_token = token;
                 forward
             });
             finish_save(s, tx, id, config, checked);
@@ -246,7 +246,7 @@ fn finish_save(
     tx: &mut Tx,
     id: Option<String>,
     config: servers::Config,
-    checked: Option<crate::ssh::HqForward>,
+    checked: Option<crate::ssh::ServerForward>,
 ) {
     let Some(editor) = &s.connection_details.form else { return };
     match servers::save_checked(s, id.as_deref(), config, editor.style, checked) {
@@ -362,14 +362,14 @@ fn directory(s: &State, servers: &[Server], narrow: bool, touch: bool) -> El {
     let mut body = col().key("server-directory").w_full().gap(7.);
     for server in servers {
         let (state, _) = status(server);
-        let subtitle = if server.primary && server.hq {
+        let subtitle = if server.primary && server.workspace_enabled {
             format!("{state} · Primary")
         } else {
             state.to_owned()
         };
         body = body.child(server_row(s, server, narrow, touch, &subtitle));
     }
-    if let Some(server) = servers.iter().find(|item| item.primary && item.hq) {
+    if let Some(server) = servers.iter().find(|item| item.primary && item.workspace_enabled) {
         let source = if server.enabled {
             format!("Today, Review and Epic use {}.", server.name)
         } else {
@@ -453,7 +453,7 @@ fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
             }
         }));
     }
-    if server.hq {
+    if server.workspace_enabled {
         body = body.child(link("server-health", "Health", health));
     }
     body = body.child(link("server-diagnostics", "Connection details", details));
@@ -489,7 +489,7 @@ fn actions(s: &State, server: &Server, height: f32, show_name: bool) -> El {
         ));
     }
     body = body.child(divider());
-    if !server.hq {
+    if !server.workspace_enabled {
         body = body.child(
             label("Terminal only. Connect Collie Server to use Today, Review and Epic.")
                 .w_full()
@@ -613,8 +613,8 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         }
         Page::Remove(id) => {
             let name = find(id).map_or("", |item| item.name.as_str());
-            let fallback = if find(id).is_some_and(|item| item.primary && item.hq) {
-                match servers.first().filter(|home| home.hq) {
+            let fallback = if find(id).is_some_and(|item| item.primary && item.workspace_enabled) {
+                match servers.first().filter(|home| home.workspace_enabled) {
                     Some(home) => format!(" Today, Review and Epic will use {}.", home.name),
                     None => {
                         " Choose a new primary server to use Today, Review and Epic.".to_string()

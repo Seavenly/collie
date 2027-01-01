@@ -1,4 +1,4 @@
-use collie::hq::ImageDestination;
+use collie::server_api::ImageDestination;
 use crate::image_processing::{self, Thumbnail};
 use image::ImageFormat;
 use rune::{Tx, Waker, clipboard::ClipboardImage};
@@ -77,9 +77,9 @@ pub(super) fn stage(
     stage_images(s, visit, revision, false, tx, std::iter::once(Ok(image)));
 }
 
-pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool {
+pub(super) fn server_available(s: &State, target: &collie::backend::Target) -> bool {
     let server = collie::server_id::server_of(&target.session);
-    s.hq_worker.as_ref().is_some_and(|worker| {
+    s.server_worker.as_ref().is_some_and(|worker| {
         worker.last_read_for(server).is_some() && worker.error_for(server).is_none()
     }) && s.clipboard_image.wake.is_some()
 }
@@ -111,13 +111,13 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
             return;
         }
         if let Some(id) = &owner
-            && (!crate::chat::ready(s) || !hq_available(s, visit.target())
+            && (!crate::chat::ready(s) || !server_available(s, visit.target())
                 || crate::chat::input_owner(s, visit.target()) != Some(id.as_str()))
         {
             navigation::set_feedback(s, "Reconnect to the same chat and choose images again.".into(), tx);
             return;
         }
-        if matches!(&visit, RoutedTerminal::Main(_)) && !hq_available(s, visit.target()) {
+        if matches!(&visit, RoutedTerminal::Main(_)) && !server_available(s, visit.target()) {
             if super::file_upload::uploading(s) {
                 navigation::set_feedback(s, "A file is already being uploaded to Rex.".into(), tx);
             } else if super::input_target(s).as_ref() == Some(visit.target()) {
@@ -232,7 +232,7 @@ fn stage_images(
         navigation::set_feedback(s, "An image is already being saved on Rex.".into(), tx);
         return;
     }
-    let Some((worker, wake)) = s.hq_worker.as_ref().zip(s.clipboard_image.wake.as_ref()) else {
+    let Some((worker, wake)) = s.server_worker.as_ref().zip(s.clipboard_image.wake.as_ref()) else {
         navigation::set_feedback(s, "Connect to Collie Server to paste an image.".into(), tx);
         return;
     };

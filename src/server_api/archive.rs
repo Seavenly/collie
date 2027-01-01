@@ -242,7 +242,7 @@ pub(super) fn start(
     let output = updates.clone();
     let (requests, wanted) = mpsc::sync_channel::<String>(1);
     std::thread::Builder::new()
-        .name("hq-archive".into())
+        .name("server-archive".into())
         .spawn(move || {
             let mut cache = PageCache::default();
             let mut loaded = None;
@@ -302,7 +302,7 @@ pub(super) fn start(
                         Err(error)
                     }
                 };
-                *output.lock().expect("HQ archive update lock") = Some(Update {
+                *output.lock().expect("Collie Server archive update lock") = Some(Update {
                     version,
                     result: result.map(Arc::new),
                 });
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn archive_retry_resumes_a_verified_prefix_and_rechecks_it_after_a_change() {
-        use crate::hq::attention_tests::{receive, server};
+        use crate::server_api::attention_tests::{receive, server};
         use std::io::Write;
         let (client, listener) = server();
         let mut cache = PageCache::default();
@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn archive_legacy_hosts_and_malformed_versions_do_not_seed_the_cache() {
-        use crate::hq::attention_tests::{receive, respond, server};
+        use crate::server_api::attention_tests::{receive, respond, server};
         let (client, listener) = server();
         let mut cache = PageCache::default();
         let mut read = |status, tag, body| {
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn failed_archive_ignores_duplicate_heartbeats_but_accepts_a_new_revision() {
-        use crate::hq::attention_tests::{receive, respond, server};
+        use crate::server_api::attention_tests::{receive, respond, server};
         let (client, listener) = server();
         let (wake, pulses) = mpsc::channel();
         let (requests, updates) = start(client, Default::default(), move || {
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn a_new_revision_and_shutdown_stop_old_requests_between_pages() {
-        use crate::hq::attention_tests::{receive, respond, server};
+        use crate::server_api::attention_tests::{receive, respond, server};
         let (client, listener) = server();
         let (wake, pulses) = mpsc::channel();
         let (requests, updates) = start(client, Default::default(), move || {

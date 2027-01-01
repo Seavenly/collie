@@ -83,7 +83,7 @@ fn png(image: &DynamicImage) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn picked_jpeg(bytes: &[u8]) -> Result<Vec<u8>> {
-    let max_bytes = crate::hq::ImageDestination::MAX_BYTES;
+    let max_bytes = crate::server_api::ImageDestination::MAX_BYTES;
     let image = Policy::PickedJpeg.decode(bytes)?;
     let mut data = png(&image)?;
     if data.len() > max_bytes {

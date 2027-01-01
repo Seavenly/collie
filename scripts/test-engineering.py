@@ -16,9 +16,10 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_engineering as eng
 
-host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")), run_name="hq_host")
 
 
 def article(n=1):

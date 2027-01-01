@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-// A server ID can be reused after editing a profile. Track its actual HQ
+// A server ID can be reused after editing a profile. Track its actual Collie Server
 // reader without keeping that worker or any account data alive.
 pub(crate) struct Source(Weak<Mutex<super::servers::Latest>>);
 

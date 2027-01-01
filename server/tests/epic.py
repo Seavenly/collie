@@ -11,7 +11,7 @@ import time
 
 root = Path(os.environ["COLLIE_SERVER_STATE"])
 assert root == Path.home() and not any(root.iterdir())
-sys.path.insert(0, "../scripts")
+sys.path.insert(0, "../scripts/reference")
 import hq_epic
 from hq_epic_sources import Cache, PullEvidence
 

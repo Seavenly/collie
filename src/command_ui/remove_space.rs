@@ -1,4 +1,4 @@
-//! Confirm a snapshot of the exact panes. Archive through HQ before stopping
+//! Confirm a snapshot of the exact panes. Archive through Collie Server before stopping
 //! shells, then ask Rex to remove the empty Space on the original server.
 use super::{Catalog, CommandView, navigation, tabs};
 use crate::{
@@ -24,7 +24,7 @@ pub(super) struct Removal {
     name: String,
     panes: Vec<Pane>,
     next: usize,
-    hq: bool,
+    workspace_enabled: bool,
     pending: Option<oneshot::Receiver<Result<(), String>>>,
     error: Option<String>,
 }
@@ -41,7 +41,7 @@ fn inventory(s: &State, session: &str, closed: &[Pane]) -> Result<Vec<Pane>, Str
     }
     let mut panes = Vec::new();
     for tab in tabs {
-        // HQ and Rex publish independently. A closed pane may lose its agent
+        // Collie Server and Rex publish independently. A closed pane may lose its agent
         // record before its block disappears from the Rex catalog.
         if closed.iter().any(|pane| pane.block == tab.block.block_id) {
             continue;
@@ -101,7 +101,7 @@ pub(super) fn open(s: &mut State, id: &str, tx: &mut Tx) {
         panes,
         next: 0,
         pending: None,
-        hq: s.hq_expected(),
+        workspace_enabled: s.server_expected(),
         error,
     });
     tx.focus_when_shown(CANCEL, tx.by_keys());
@@ -113,7 +113,7 @@ impl Removal {
         if s.snapshot.connection_epoch != self.epoch
             || !tabs::actions::space_online(s, id)
             || CommandView::default_space(s, id)
-            || self.hq != s.hq_expected()
+            || self.workspace_enabled != s.server_expected()
         {
             return Err(CHANGED.into());
         }
@@ -123,10 +123,10 @@ impl Removal {
             return Err(CHANGED.into());
         }
         if let Some(pane) = current.first()
-            && (self.hq || pane.agent.is_some())
+            && (self.workspace_enabled || pane.agent.is_some())
         {
-            let hq = s
-                .hq_worker
+            let server_api = s
+                .server_worker
                 .as_ref()
                 .filter(|w| w.exact_terminal_close_for(server_of(id)))
                 .ok_or("Reconnect to a Collie Server that supports verified archiving.")?;
@@ -135,7 +135,7 @@ impl Removal {
                 block: pane.block.clone(),
             };
             self.pending = Some(
-                hq.close_terminal(&target, s.active_terminal_agent(&target), false)
+                server_api.close_terminal(&target, s.active_terminal_agent(&target), false)
                     .map_err(|e| e.to_string())?,
             );
         } else {

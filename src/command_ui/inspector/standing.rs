@@ -5,7 +5,7 @@ use std::{
 
 use collie::{
     backend::Target,
-    hq::{Agent, AgentPhase, Question, StandingSource},
+    server_api::{Agent, AgentPhase, Question, StandingSource},
 };
 use rune::{El, GrowthSpec, Key, Tx, col, row, text};
 

@@ -11,7 +11,7 @@ target = scripts.parent / "server/src/schema.sql"
 
 
 def export():
-    host = runpy.run_path(str(scripts / "hq-host.py"))
+    host = runpy.run_path(str(scripts / "reference/host.py"))
     with closing(sqlite3.connect(":memory:")) as db:
         db.row_factory = sqlite3.Row
         host["initialize_db"](db)

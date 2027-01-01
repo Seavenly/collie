@@ -55,7 +55,7 @@ def prove(root, stack, binary):
     other = target("Other task")
     blank = target("Task without report", blank_output)
     host = ([os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER")
-            else [sys.executable, str(Path(__file__).with_name("hq-host.py"))])
+            else [sys.executable, str(Path(__file__).parent.joinpath("reference", "host.py"))])
     state = root / "hq"
     home = root / "home"
     home.mkdir(mode=0o700)

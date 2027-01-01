@@ -42,7 +42,7 @@ fn files(entries: &[&Entry]) -> BTreeMap<String, Counts> {
     files
 }
 
-pub(super) fn summary(entries: &[&Entry], a: &hq::Agent, archive: bool, h: f32) -> El {
+pub(super) fn summary(entries: &[&Entry], a: &server_api::Agent, archive: bool, h: f32) -> El {
     let files = files(entries);
     let mut summary = col().w_full().min_w(0.).gap(3.);
     if files.is_empty() {

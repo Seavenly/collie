@@ -1,12 +1,12 @@
 //! The HTML pages a task's agent wrote or named, such as an overview of a review or a design:
 //! a quiet footer link that opens the list, each page opening in the Browser view, which can
-//! hand it to its default app when it needs scripts. HQ keeps
+//! hand it to its default app when it needs scripts. Collie Server keeps
 //! them as the agent writes them or names them in a reply, so they needn't be found again in
 //! the scrollback.
 
 use std::path::Path;
 
-use collie::hq::{Agent, TaskPage};
+use collie::server_api::{Agent, TaskPage};
 use rune::{El, Tx, col};
 
 use super::attention::OUTER_SCROLL;

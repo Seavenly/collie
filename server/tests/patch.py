@@ -10,7 +10,7 @@ checkout = root / "source + café"
 checkout.mkdir()
 folder = checkout / "src"
 folder.mkdir()
-legacy = Path(__file__).resolve().parents[2] / "scripts/hq-host.py"
+legacy = Path(__file__).resolve().parents[2] / "scripts/reference/host.py"
 server = Path(sys.argv[1]).resolve()
 (root / "git").symlink_to(shutil.which("git"))
 

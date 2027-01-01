@@ -180,7 +180,7 @@ fn keep(s: &mut State, tx: &mut Tx) {
 
 fn restore_focus(s: &State, tx: &mut Tx, key: String) {
     let d = s.workflows.as_ref().unwrap();
-    if d.connection_changed(s.snapshot.connection_epoch, s.hq_worker.as_ref(), &s.trails) {
+    if d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails) {
         tx.focus_when_shown("flow-close", tx.by_keys());
         tx.scroll_to_instant("flow-scroll", 0., 0.);
     } else {

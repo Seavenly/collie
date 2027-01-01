@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use collie::{backend::Target, hq::Provider};
+use collie::{backend::Target, server_api::Provider};
 use serde::{Deserialize, Serialize};
 
 use crate::{command_ui::navigation::WorkspaceResume, review_ui::GitBookmark};

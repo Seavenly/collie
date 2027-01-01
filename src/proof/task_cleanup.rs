@@ -45,7 +45,7 @@ pub(super) fn exact_close(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
 
     std::fs::write(gate.with_extension("ready"), b"Archive confirmation open")?;
     let deadline = Instant::now() + Duration::from_secs(8);
-    // Deliver the click before consuming the next HQ attention update.
+    // Deliver the click before consuming the next Collie Server attention update.
     while !gate.is_file() {
         ensure!(
             Instant::now() < deadline,
@@ -69,7 +69,7 @@ pub(super) fn exact_close(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         }
         ensure!(
             Instant::now() < deadline,
-            "HQ did not reject the old close confirmation"
+            "Collie Server did not reject the old close confirmation"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -89,7 +89,7 @@ pub(super) fn exact_close(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         })
     })?;
     println!(
-        "PASS HQ rejects the stale Archive confirmation while the replacement terminal receives input"
+        "PASS Collie Server rejects the stale Archive confirmation while the replacement terminal receives input"
     );
     Ok(())
 }

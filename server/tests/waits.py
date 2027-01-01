@@ -30,7 +30,7 @@ if sys.argv[1:3] == ["api", "graphql"]:
     # Partial responses are usable even when gh returns a nonzero status.
     sys.exit(1)
 
-sys.path.insert(0, "../scripts")
+sys.path.insert(0, "../scripts/reference")
 import hq_wait
 
 binary = sys.argv[1]

@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use collie::hq::{Agent, TaskLink, TaskLinkChange};
+use collie::server_api::{Agent, TaskLink, TaskLinkChange};
 use rune::{El, Key, TextEdit, Tx, col, row, text};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
@@ -166,7 +166,7 @@ fn changed(s: &mut State, _: &mut Tx) {
 }
 
 fn save(s: &mut State) {
-    let (Some(draft), Some(worker)) = (&mut s.command.inspector.links.draft, &s.hq_worker) else {
+    let (Some(draft), Some(worker)) = (&mut s.command.inspector.links.draft, &s.server_worker) else {
         return;
     };
     if draft.pending.is_some() || draft.url.text.trim().is_empty() {
@@ -191,7 +191,7 @@ fn save(s: &mut State) {
 }
 
 fn remove(s: &mut State, agent: &str, link: &str) {
-    let (Some(draft), Some(worker)) = (&mut s.command.inspector.links.draft, &s.hq_worker) else {
+    let (Some(draft), Some(worker)) = (&mut s.command.inspector.links.draft, &s.server_worker) else {
         return;
     };
     if draft.agent != agent || draft.pending.is_some() {
@@ -214,7 +214,7 @@ fn remove(s: &mut State, agent: &str, link: &str) {
     };
 }
 
-/// Lands HQ's answer to an add or remove: a saved link clears the field for the next one.
+/// Lands Collie Server's answer to an add or remove: a saved link clears the field for the next one.
 pub(crate) fn poll(s: &mut State) -> bool {
     let Some(draft) = &mut s.command.inspector.links.draft else {
         return false;
@@ -420,7 +420,7 @@ pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
         .filter(|draft| draft.agent == agent.id);
     let mut list = col().key(LIST).w_full().min_w(0.0).gap(10.0);
     list = list.children(
-        of_agent(s, &agent.id).map(|link| entry(link, draft, s.hq_worker.is_some(), touch)),
+        of_agent(s, &agent.id).map(|link| entry(link, draft, s.server_worker.is_some(), touch)),
     );
     if let Some(draft) = draft {
         let saving = draft
@@ -515,7 +515,7 @@ pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
                         )
                         .child(with_availability(
                             add,
-                            s.hq_worker.is_some()
+                            s.server_worker.is_some()
                                 && draft.pending.is_none()
                                 && !draft.url.text.trim().is_empty(),
                         )),

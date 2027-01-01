@@ -545,7 +545,7 @@ impl LineAddress {
         if self.old || r.worktree_editor_target().is_none() {
             return None;
         }
-        // HQ checks the supplied line against the current worktree before opening it.
+        // Collie Server checks the supplied line against the current worktree before opening it.
         let (path, number, line) = self.line_in(self.file.displayed_file(r)?)?;
         let text = line.source_text();
         (text.len() <= 16384 && !text.contains('\0')).then_some((path, number, text))

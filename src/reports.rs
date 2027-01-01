@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use collie::{
     backend::Target,
-    hq::Report,
+    server_api::Report,
     review::{commit_id, pull_reference},
     worker::Connection,
     worktree::{DiffScope, ReportPatch},
@@ -109,8 +109,8 @@ pub(super) fn resolve_link(s: &State, id: &str) -> Option<Binding> {
 
 #[cfg(collie_webview)]
 pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Target> {
-    if s.hq_worker.is_none()
-        || s.hq_error.is_some()
+    if s.server_worker.is_none()
+        || s.server_error.is_some()
         || !s.attention_loaded
         || (!crate::servers::multiple(s) && !matches!(s.snapshot.connection, Connection::Online(_)))
     {
@@ -120,7 +120,7 @@ pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Targe
     if crate::servers::multiple(s) && !crate::servers::ready(s, owner) {
         return None;
     }
-    let worker = s.hq_worker.as_ref()?;
+    let worker = s.server_worker.as_ref()?;
     if !s.attention_loaded || !worker.has_server(owner) || worker.error_for(owner).is_some() {
         return None;
     }
@@ -159,7 +159,7 @@ pub(super) enum Source {
 
 impl Source {
     pub(super) fn current(s: &State, target: &Target, id: &str) -> Self {
-        let Some(worker) = &s.hq_worker else {
+        let Some(worker) = &s.server_worker else {
             return Self::Offline;
         };
         let owner = collie::server_id::server_of(id);
@@ -212,7 +212,7 @@ impl Binding {
     }
 
     pub(super) fn current(&self, s: &State) -> bool {
-        s.hq_worker.is_some()
+        s.server_worker.is_some()
             && self.has_live_terminal(s)
             && self.matches_surface_owner(s)
     }

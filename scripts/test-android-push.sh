@@ -27,13 +27,13 @@ KOTLIN
 kotlinc android/push/PushEnvelope.kt "$stage/Test.kt" -include-runtime -d "$stage/test.jar"
 # Finish the producer before launching Kotlin so a missing Python dependency
 # yields one actionable error instead of a second EOF failure.
-PYTHONPATH=scripts "${COLLIE_SERVER_PYTHON:-${RUNE_HQ_PYTHON:-python3}}" - > "$stage/fixture" <<'PY'
+PYTHONPATH=scripts/reference "${COLLIE_SERVER_PYTHON:-${RUNE_HQ_PYTHON:-python3}}" - > "$stage/fixture" <<'PY'
 import hq_push
 device = dict(binding="a"*32, token="fixture", secret=bytes(range(32)))
 print(hq_push.message(device, "event", "Café · done", 123)["message"]["data"]["sealed"])
 PY
 java -jar "$stage/test.jar" < "$stage/fixture"
-echo "PASS HQ push decryption, server binding and rejection of damaged messages"
+echo "PASS Python reference push decryption, server binding and rejection of damaged messages"
 COLLIE_TEST_PUSH_ENVELOPE="$stage/rust" cargo test --locked --manifest-path server/Cargo.toml \
     --lib push::tests::android_push_envelope -- --exact
 java -jar "$stage/test.jar" < "$stage/rust"

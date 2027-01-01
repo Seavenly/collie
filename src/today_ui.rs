@@ -524,7 +524,7 @@ impl State {
                 && self.snapshot.selected.as_ref() == Some(&frame.target)
                 && terminal_for(self, &frame.target).is_some()
             {
-                // HQ creates the split before Rex's layout arrives. Focus the
+                // Collie Server creates the split before Rex's layout arrives. Focus the
                 // terminal again once its final split has been mounted.
                 tx.focus_when_shown("terminal", false);
                 changed = true;
@@ -675,12 +675,12 @@ impl State {
             self.open_terminal(&target, tx);
             return;
         }
-        let Some(worker) = &self.hq_worker else {
+        let Some(worker) = &self.server_worker else {
             self.today.error = Some("Connect to Collie Server to open this conversation.".into());
             return;
         };
         let Some(conversation) = &reference.conversation else {
-            // Older HQ hosts send only the mapped Archive identity.
+            // Older Collie Server hosts send only the mapped Archive identity.
             if let Some((agent, at)) = local.and_then(|agent| Some((agent, agent.archived_at?))) {
                 match worker.resume_in(&agent.id, at, self.command.resume_space(&agent.id)) {
                     Ok(reply) => self.follow_archive_resume(reply),
@@ -747,7 +747,7 @@ impl State {
     }
 
     fn draft_triage_task(&mut self, id: &str, tx: &mut Tx) {
-        if !self.today.open || self.launch.open || self.hq_worker.is_none() {
+        if !self.today.open || self.launch.open || self.server_worker.is_none() {
             return;
         }
         let Some(snapshot) = &self.today.snapshot else {
@@ -1058,13 +1058,13 @@ impl Today {
         }
     }
 
-    fn hq_unavailable(&self) -> bool {
-        self.worker.is_none() && self.error.as_deref() == Some(HQ_OFFLINE)
+    fn server_unavailable(&self) -> bool {
+        self.worker.is_none() && self.error.as_deref() == Some(SERVER_OFFLINE)
     }
 
     pub(super) fn read(&mut self, day: Option<String>) {
         let Some(worker) = &self.worker else {
-            self.error = Some(HQ_OFFLINE.into());
+            self.error = Some(SERVER_OFFLINE.into());
             return;
         };
         let request = self.request.wrapping_add(1);
@@ -1249,7 +1249,7 @@ fn surface(compact: bool) -> El {
 
 fn can_open(s: &State, reference: &Reference) -> bool {
     if reference.kind == ReferenceKind::Session {
-        reference.value.is_some() || (reference.conversation.is_some() && s.hq_worker.is_some())
+        reference.value.is_some() || (reference.conversation.is_some() && s.server_worker.is_some())
     } else {
         reference.value.is_some()
             && (reference.kind != ReferenceKind::Pr || s.review.worker.is_some())
@@ -1840,7 +1840,7 @@ pub(super) mod proof;
 
 mod standup;
 
-const HQ_OFFLINE: &str = "Connect to Collie Server to load Today.";
+const SERVER_OFFLINE: &str = "Connect to Collie Server to load Today.";
 
 mod brief_panel;
 pub(crate) use brief_panel::reveal_focused_link as reveal_focused_brief_link;

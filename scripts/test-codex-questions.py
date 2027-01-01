@@ -15,7 +15,7 @@ from codex_test_api import AppServer, respond
 root = Path(__file__).resolve().parents[1]
 scratch = root / ".deps"
 scratch.mkdir(exist_ok=True)
-hq = runpy.run_path(str(root / "scripts/hq-host.py"))
+hq = runpy.run_path(str(root / "scripts/reference/host.py"))
 QUESTION = "Use the isolated test workspace?"
 qdata = {"questions":[{"id":"confirm","header":"Confirm","question":QUESTION,
                        "options":[{"label":"Yes","description":"Use it."},{"label":"No","description":"Stay here."}]}]}

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     backend::{Backend, Target},
-    hq,
+    server_api,
     worker::{Command, Connection, InputRequirement, Snapshot, Worker, forward},
 };
 use std::{
@@ -171,8 +171,8 @@ async fn independent_transport_recovery() -> Result<()> {
     let rex = Worker::empty(|| {}, None);
     rex.attach_ssh("", rex_profile.clone(), identity.clone())?;
     let port = serde_json::from_value(spec["hq"]["port"].clone())?;
-    let forward = HqForward::start(server_profile.clone(), identity.clone(), port)?;
-    let feed = hq::Worker::start(&forward.origin, &state.join("token"), || {})?;
+    let forward = ServerForward::start(server_profile.clone(), identity.clone(), port)?;
+    let feed = server_api::Worker::start(&forward.origin, &state.join("token"), || {})?;
     let initial = terminal(&rex, "BUNDLE_TERMINAL_READY").await?;
     let target = initial.selected.clone().context("Missing selected pane")?;
     rex.send(Command::TakeTerminalSize {

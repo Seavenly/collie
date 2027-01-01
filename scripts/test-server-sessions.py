@@ -27,6 +27,7 @@ from uuid import uuid4
 ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
 
 from fixture_host import fixture_host
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 from hq_reply_questions import reply_questions
 
 
@@ -151,7 +152,7 @@ def verify_clipboard_images(root, binary, rpc, origin, token, proof_env, gate):
 
 
 def verify_db_lifetime(root):
-    open_db = runpy.run_path(str(Path(__file__).with_name("hq-host.py")))["open_db"]
+    open_db = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")))["open_db"]
     with open_db(root) as db:
         db.execute("INSERT INTO review_seen VALUES ('fixture/repo#1', 'today', 0)")
     try:
@@ -168,7 +169,7 @@ def verify_db_lifetime(root):
 
 def verify_attention_migration(root):
     from hq_schema import VERSION
-    open_db = runpy.run_path(str(Path(__file__).with_name("hq-host.py")))["open_db"]
+    open_db = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")))["open_db"]
     root.mkdir()
     with sqlite3.connect(root / "attention.sqlite3") as db:
         db.executescript("""
@@ -239,7 +240,7 @@ def verify_archived_fork_return(root, host=None):
     """Returning from a discarded /fork can omit SessionStart on the parent."""
     root.mkdir(parents=True)
     runner = ([os.environ["COLLIE_TEST_SERVER"]] if not host and os.environ.get("COLLIE_TEST_SERVER")
-              else [sys.executable, str(host or Path(__file__).with_name("hq-host.py").resolve())])
+              else [sys.executable, str(host or Path(__file__).parent.joinpath("reference", "host.py").resolve())])
     env = dict(os.environ, HOME=str(root), CODEX_HOME=str(root), COLLIE_SERVER_STATE=str(root),
                RUNE_REX_HQ_STATE=str(root), REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
     parent, fork = str(uuid4()), str(uuid4())
@@ -285,7 +286,7 @@ def verify_archived_fork_return(root, host=None):
 def verify_early_question_ownership(root):
     from hq_notifications import alerts
 
-    host = [sys.executable, str(Path(__file__).with_name("hq-host.py").resolve())]
+    host = [sys.executable, str(Path(__file__).parent.joinpath("reference", "host.py").resolve())]
     native = [os.environ["COLLIE_TEST_SERVER"]] if os.environ.get("COLLIE_TEST_SERVER") else host
     for index, (first, second, outcome) in enumerate((
         ("claude", "codex", "different"), ("codex", "claude", "different"),
@@ -495,7 +496,7 @@ time.sleep(120)
     if launch_gate is not None:
         launch_gate.mkdir()
         env["HQ_TEST_LAUNCH_PENDING"] = str(launch_gate)
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -535,7 +536,7 @@ os.execv({str(rex)!r}, [{str(rex)!r}, *sys.argv[1:]])
         wrapper.chmod(0o700)
     elif resume_gate is not None:
         env["HQ_TEST_RESUME_GATE"] = str(resume_gate)
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -564,7 +565,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """, host[1]]
     elif os.environ.get("COLLIE_TEST_SLOW_WAIT_CLOCK"):
         env["COLLIE_TEST_WAIT_CLOCK_MARKER"] = str(root / "slow-clock-request")
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -583,7 +584,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """, host[1]]
     elif archive_scale:
         env["HQ_TEST_ARCHIVE_GATE"] = str(root / "archive-page")
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -604,7 +605,7 @@ handler.send_archive = gated_archive
 module["main"]()
 """, host[1]]
     elif agent_split == "legacy":
-        env["PYTHONPATH"] = str(repo)
+        env["PYTHONPATH"] = str(repo / "reference") + os.pathsep + str(repo)
         service_command = [host[0], "-c", """
 import runpy, sys
 sys.argv.pop(0)

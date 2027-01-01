@@ -22,11 +22,11 @@ pub(super) struct Index {
     pub cursor: Option<(u64, u32)>,
     pub before: Option<u64>,
     pub error: Option<String>,
-    pub pending: Option<hq::chat::Pending>,
+    pub pending: Option<server_api::chat::Pending>,
     pub due: Option<Instant>,
     pub paused: bool,
     pub outputs: std::collections::HashMap<String, Option<Entry>>,
-    lookup: Option<(String, u64, hq::chat::Pending)>,
+    lookup: Option<(String, u64, server_api::chat::Pending)>,
 }
 
 impl Chat {
@@ -153,7 +153,7 @@ pub(super) fn panel(s: &mut State, panel: Panel, tx: &mut Tx) {
 
 // Resolve a historical call only when expanded. Search backwards in bounded
 // windows, keep one lookup in flight and discard it when the panel changes.
-fn output(c: &mut Chat, worker: &hq::Worker, tx: &mut Tx) -> bool {
+fn output(c: &mut Chat, worker: &server_api::Worker, tx: &mut Tx) -> bool {
     let idx = &mut c.index;
     let (call, before) = if let Some((call, before, rx)) = idx.lookup.take() {
         match rx.try_recv() {
@@ -213,11 +213,11 @@ fn output(c: &mut Chat, worker: &hq::Worker, tx: &mut Tx) -> bool {
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let c = s.chat.as_mut().unwrap();
     if c.panel == Panel::Saved {
-        return saved::poll(c, s.hq_worker.as_ref(), tx);
+        return saved::poll(c, s.server_worker.as_ref(), tx);
     }
     let Some(mode) = c.mode() else { return false };
     if matches!(mode, "agents" | "changes")
-        && let Some(worker) = &s.hq_worker
+        && let Some(worker) = &s.server_worker
         && output(c, worker, tx)
     {
         return true;
@@ -267,7 +267,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if c.query.text.trim().len() > 1024 && mode == "find" {
         idx.error = Some("Use a shorter search.".into());
     } else {
-        idx.pending = s.hq_worker.as_ref().and_then(|w| {
+        idx.pending = s.server_worker.as_ref().and_then(|w| {
             w.chat_index(
                 &c.owner,
                 &c.generation,

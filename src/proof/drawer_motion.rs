@@ -108,12 +108,12 @@ fn check_workspace_exit(
 }
 
 pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
-    state.last_hq_read = Some(0);
+    state.last_server_read = Some(0);
     // Avoid GPU-only rotation in the sample frames, while keeping real drawer motion.
     Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
     // Returning to Command with a pending question refreshes relative ages
     // in the same frame as the tab press, just as a live workspace does.
-    state.attention.questions.push(collie::hq::Question {
+    state.attention.questions.push(collie::server_api::Question {
         asynchronous: false,
         id: "other-task".into(),
         target: collie::backend::Target {

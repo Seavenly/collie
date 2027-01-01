@@ -8,7 +8,7 @@ use crate::{
         type_scale,
     },
 };
-use collie::hq::Question;
+use collie::server_api::Question;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -282,7 +282,7 @@ fn send(s: &mut State, tx: &mut Tx, action: &'static str) {
         }.into());
         return;
     }
-    let Some(worker) = &s.hq_worker else {
+    let Some(worker) = &s.server_worker else {
         d.error = Some("Server unavailable.".into());
         return;
     };
@@ -598,7 +598,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         .gap(if bounds[2] < 375. { 1. } else { 6. });
     let small = bounds[2] < 540.;
     let mut key = "decision-empty".to_owned();
-    if s.hq_error.is_some() {
+    if s.server_error.is_some() {
         body = body
             .child(controls::Feedback::Warning.row("Updates delayed. Check the server connection."))
     }

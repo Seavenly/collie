@@ -382,11 +382,11 @@ fn child_story(rt: &mut rune::Runtime<State>, dir: &Path, id: &str) -> anyhow::R
     for _ in 0..12 {
         step(rt);
     }
-    let worker = rt.state.hq_worker.clone().context("Missing host")?;
+    let worker = rt.state.server_worker.clone().context("Missing host")?;
     // The other reader can return identical keys and controller IDs. Even
     // after its index refresh, the original frame must stay unavailable.
     let other =
-        collie::hq::Worker::combine(vec![("mac".into(), worker.clone())], "mac")?.epic(|| {})?;
+        collie::server_api::Worker::combine(vec![("mac".into(), worker.clone())], "mac")?.epic(|| {})?;
     rt.update(move |s, _| s.epic.replace_reader(Some(other)));
     android_back(rt);
     wait(rt, |s| s.epic.open && !s.epic.entries().is_empty())?;

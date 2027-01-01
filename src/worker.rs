@@ -1,6 +1,6 @@
 use crate::{
     backend::{Axis, Backend, LabelTarget, Session, Target},
-    hq::FolderCheck,
+    server_api::FolderCheck,
     protocol::{Endpoint, target_missing},
     terminal_screen::{SelectionEvent, TerminalFrame},
 };

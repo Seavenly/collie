@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from uuid import uuid4
 
-HOST = Path(__file__).with_name("hq-host.py").resolve()
+HOST = Path(__file__).parent.joinpath("reference", "host.py").resolve()
 PROMPT = "Summarize the synthetic pull request."
 REPLY = "Reviewed the synthetic PR safely."
 REPLY_QUESTION = "Which fixture branch should I use?"

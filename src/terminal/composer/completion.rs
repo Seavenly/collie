@@ -8,7 +8,7 @@ use crate::{
 };
 use collie::{
     backend::Target,
-    hq::{Provider, chat::Pending},
+    server_api::{Provider, chat::Pending},
 };
 use collie_protocol::chat::{Completion, completion_name};
 use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col};
@@ -196,7 +196,7 @@ fn ranked(provider: Provider, t: &Token, catalog: &[Completion]) -> Vec<Completi
                 })
             }
         }
-        for (name, description) in collie::hq::flock::COMMANDS.into_iter().chain(RETROS) {
+        for (name, description) in collie::server_api::flock::COMMANDS.into_iter().chain(RETROS) {
             // The slash namespace belongs to the local command on both
             // providers. Never offer a lookalike that cannot be submitted.
             items.retain(|c| c.name != name);
@@ -253,7 +253,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         if !s.demo {
             m.pending = s
-                .hq_worker
+                .server_worker
                 .as_ref()
                 .and_then(|w| w.completions(&owner.id).ok());
         }
@@ -278,10 +278,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if t.prefix == '/' {
             let host = collie::server_id::server_of(&owner.id);
             let workflows = s
-                .hq_worker
+                .server_worker
                 .as_ref()
                 .is_some_and(|w| w.supports_workflows(host));
-            let native = s.hq_worker.as_ref().is_some_and(|w| w.supports_flock(host));
+            let native = s.server_worker.as_ref().is_some_and(|w| w.supports_flock(host));
             matches.retain(|item| {
                 if RETROS.iter().any(|(name, _)| item.name == *name) {
                     return !owner.review && chat;
@@ -314,7 +314,7 @@ fn apply(draft: &mut TextEdit, t: &Token, name: &str) {
 }
 
 fn local(item: &Completion) -> bool {
-    collie::hq::flock::COMMANDS.contains(&(item.name.as_str(), item.description.as_str()))
+    collie::server_api::flock::COMMANDS.contains(&(item.name.as_str(), item.description.as_str()))
 }
 
 fn supported(name: &str, workflows: bool, native: bool) -> bool {
@@ -360,7 +360,7 @@ pub(super) fn intercept(
     target: &Target,
     line: &str,
 ) -> bool {
-    let Some(command) = collie::hq::flock::command(line) else {
+    let Some(command) = collie::server_api::flock::command(line) else {
         return false;
     };
     if !crate::chat::draft_images(s, review, target).is_empty() || super::attaching(s, target) {
@@ -381,7 +381,7 @@ pub(super) fn intercept(
     if agent.starting
         || agents.next().is_some()
         || crate::chat::input_owner(s, target).is_some_and(|other| other != id)
-        || !s.hq_worker.as_ref().is_some_and(|w| {
+        || !s.server_worker.as_ref().is_some_and(|w| {
             // The two bare entry points work on older workflow-only hosts.
             let bare = line.split_whitespace().nth(1).is_none();
             let native = w.supports_flock(host);
@@ -396,7 +396,7 @@ pub(super) fn intercept(
         return true;
     }
     let cwd = agent.cwd.clone();
-    let q = match collie::hq::flock::parse(line, &cwd) {
+    let q = match collie::server_api::flock::parse(line, &cwd) {
         Ok(q) => q,
         Err(e) => {
             s.notice = format!("Trails · {e}");
@@ -563,7 +563,7 @@ mod tests {
             let t = token(&TextEdit::new("/"), provider).unwrap();
             let items = ranked(provider, &t, &catalog);
             assert!(!items.iter().any(|item| item.name.starts_with("flock")));
-            for (name, _) in collie::hq::flock::COMMANDS {
+            for (name, _) in collie::server_api::flock::COMMANDS {
                 let mut matches = items.iter().filter(|item| item.name == name);
                 assert!(local(matches.next().unwrap()));
                 assert!(matches.next().is_none());

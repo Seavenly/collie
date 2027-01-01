@@ -21,7 +21,7 @@ struct Destination {
 pub(super) struct Jumps {
     prompt: Destination,
     answer: Destination,
-    lookup: Option<(u64, hq::chat::Pending)>,
+    lookup: Option<(u64, server_api::chat::Pending)>,
     no_prompt: bool,
     below: bool,
 }
@@ -118,7 +118,7 @@ fn go(s: &mut State, prompt: bool, tx: &mut Tx) {
 fn lookup(s: &mut State, before: u64, tx: &mut Tx) {
     let Some(c) = &mut s.chat else { return };
     c.jumps.lookup = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .and_then(|w| {
             w.chat_index(&c.owner, &c.generation, Some(before), "prompts", "")

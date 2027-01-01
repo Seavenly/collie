@@ -36,7 +36,7 @@ fn next_request(
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
-            Err(error) => panic!("HQ fixture failed: {error}"),
+            Err(error) => panic!("Collie Server fixture failed: {error}"),
         };
         stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -71,7 +71,7 @@ fn next_request(
 }
 
 #[test]
-fn anonymous_root_probe_does_not_count_as_an_hq_poll() {
+fn anonymous_root_probe_does_not_count_as_a_server_poll() {
     let (_, listener) = server();
     let mut probe = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     probe
@@ -371,7 +371,7 @@ fn repeated_outages_slow_attention_but_resume_still_wakes_it() {
     let third = receive(&listener, path, None);
     assert!(
         start.elapsed() >= Duration::from_secs(2),
-        "HQ retried too early"
+        "Collie Server retried too early"
     );
     respond(third, unavailable, None, "{}");
     // The next automatic delay is four seconds, beyond receive's deadline.
@@ -403,7 +403,7 @@ fn today_hide_cancels_queued_reads_even_when_full() {
     for id in 2..=7 {
         worker.read(id, None).unwrap();
     }
-    // An accepted write must still reach HQ even after leaving Today.
+    // An accepted write must still reach Collie Server even after leaving Today.
     let save = worker
         .engineering(serde_json::json!({"action":"saved","story":1,"value":1}))
         .unwrap();

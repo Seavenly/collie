@@ -436,7 +436,7 @@ pub(crate) const EMPTY_WORKSPACE_ACTION: &str = "terminal-empty-action";
 
 pub(crate) fn shows_empty_workspace_action(s: &State) -> bool {
     !s.today.open
-        && !s.hq_expected()
+        && !s.server_expected()
         && s.snapshot.selected.is_none()
         && s.snapshot.catalog_loaded
         && !s
@@ -1564,7 +1564,7 @@ pub(crate) fn composer_image(s: &mut State, review: bool, target: &Target, tx: &
     if review {
         if let Some(visit) = routes::ReviewVisit::capture(s, ReviewTerminal::Agent)
             .map(routes::RoutedTerminal::Review)
-            .filter(|visit| visit.target() == target && clipboard_image::hq_available(s, target))
+            .filter(|visit| visit.target() == target && clipboard_image::server_available(s, target))
         {
             clipboard_image::pick(s, visit, tx);
         } else {

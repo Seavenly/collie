@@ -604,7 +604,7 @@ pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
 #[cfg(collie_webview)]
 fn report_mark<'a>(
     anchor: &'a Anchor,
-    report: &collie::hq::Report,
+    report: &collie::server_api::Report,
     page: &str,
     page_revision: &str,
 ) -> Option<crate::reports::DraftMark<'a>> {
@@ -638,7 +638,7 @@ fn report_mark<'a>(
 #[cfg(collie_webview)]
 fn report_notes_at<'a>(
     s: &'a State,
-    report: &collie::hq::Report,
+    report: &collie::server_api::Report,
     page: &str,
     page_revision: &str,
 ) -> impl Iterator<Item = (&'a Note, crate::reports::DraftMark<'a>)> {
@@ -664,7 +664,7 @@ pub(crate) fn active_report_anchor(s: &State) -> Option<&Anchor> {
 #[cfg(collie_webview)]
 pub(crate) fn report_marks<'a>(
     s: &'a State,
-    report: &collie::hq::Report,
+    report: &collie::server_api::Report,
     page: &str,
     page_revision: &str,
 ) -> Vec<crate::reports::DraftMark<'a>> {
@@ -689,7 +689,7 @@ pub(crate) fn report_marks<'a>(
 #[cfg(collie_webview)]
 pub(crate) fn report_mark_anchor(
     s: &State,
-    report: &collie::hq::Report,
+    report: &collie::server_api::Report,
     page: &str,
     page_revision: &str,
     index: usize,

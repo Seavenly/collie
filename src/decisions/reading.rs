@@ -1,7 +1,7 @@
 //! Layout for agent-authored decisions. The original strings remain the source
 //! for every draft and reply. Native approval prompts use their own controls.
 use super::*;
-use collie::hq::QuestionOption;
+use collie::server_api::QuestionOption;
 
 fn marker(line: &str) -> Option<(&str, &str)> {
     let (label, rest) = line.split_once(' ')?;

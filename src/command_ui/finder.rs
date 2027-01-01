@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::{cmp::Reverse, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use collie::backend::Target;
-use collie::hq::{Agent, Provider, archive::Archive};
+use collie::server_api::{Agent, Provider, archive::Archive};
 use rune::{El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
 use super::{Catalog, Group, Tab, navigation::SearchOrigin};
@@ -193,7 +193,7 @@ impl Scope {
                 matches!(tab.group, Some(Group::Done | Group::NeedsYou))
                     || tab
                         .agent
-                        .is_some_and(|agent| agent.phase == collie::hq::AgentPhase::Done)
+                        .is_some_and(|agent| agent.phase == collie::server_api::AgentPhase::Done)
             }
             Scope::Pinned => tab.pinned(s),
             Scope::Working => tab.group == Some(Group::Working),

@@ -133,7 +133,7 @@ struct TrailReport {
 }
 
 enum TrailFile {
-    Loading(collie::hq::task_cleanup::Pending<collie::worker::download::HtmlPage>),
+    Loading(collie::server_api::task_cleanup::Pending<collie::worker::download::HtmlPage>),
     // Keep the private staging directory alive until the viewer closes.
     Loaded {
         _document: collie::worker::download::HtmlPage,
@@ -575,7 +575,7 @@ fn show_overview(s: &mut State, _: &mut Tx) {
 }
 
 fn can_reload(s: &State) -> bool {
-    !matches!(s.html.mode, Mode::Task(_)) || s.hq_worker.is_some()
+    !matches!(s.html.mode, Mode::Task(_)) || s.server_worker.is_some()
 }
 
 fn reload(s: &mut State, tx: &mut Tx) {
@@ -780,11 +780,11 @@ fn report_bookmark(s: &State, placement: Placement) -> Option<reports::Bookmark>
 
 pub(super) fn waiting_for_command_bookmark(s: &State, target: &Target) -> bool {
     s.snapshot.selected.as_ref() == Some(target)
-        && s.hq_expected()
+        && s.server_expected()
         && (!matches!(s.snapshot.connection, Connection::Online(_))
             || !s.snapshot.catalog_loaded
             || s.snapshot.catalog_error.is_some()
-            || s.hq_error.is_some()
+            || s.server_error.is_some()
             || !s.attention_loaded)
 }
 
@@ -1037,7 +1037,7 @@ pub(crate) struct ReviewReport {
 }
 
 pub(crate) fn review_agent_report(s: &State) -> Option<ReviewReport> {
-    s.hq_worker.as_ref()?;
+    s.server_worker.as_ref()?;
     let (owner, target) = s.review_report_owner()?;
     let id = &reports::published(s, target)?.id;
     Some(ReviewReport {
@@ -1106,8 +1106,8 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
     } else if !matches!(s.snapshot.connection, Connection::Online(_))
         || !s.snapshot.catalog_loaded
         || s.snapshot.catalog_error.is_some()
-        || s.hq_error.is_some()
-        || (s.hq_expected() && !s.attention_loaded)
+        || s.server_error.is_some()
+        || (s.server_expected() && !s.attention_loaded)
     {
         return false;
     }
@@ -1118,7 +1118,7 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         .expect("Queued report address");
     let link = ReportLink::parse(&address).expect("Validated report address");
     let binding = if let Some(reference) = collie_protocol::reference::Reference::parse(&address) {
-        s.hq_worker
+        s.server_worker
             .as_ref()
             .and_then(|w| w.reference_server(reference.host).ok())
             .and_then(|server| {
@@ -1132,7 +1132,7 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         reports::resolve_link(s, link.id)
     };
     let Some(binding) = binding else {
-        let message = if s.hq_expected() {
+        let message = if s.server_expected() {
             "This report is unavailable in the current connection."
         } else {
             "Connect Collie Server to open report links."
@@ -1487,7 +1487,7 @@ pub(crate) fn open_trail_report(
     address: &str,
 ) -> anyhow::Result<()> {
     let worker = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Host disconnected"))?;
     let pending = worker.trail_report(server, id.to_owned())?;

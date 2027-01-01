@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::{State, theme};
 use collie::{
     backend::{Block, Session, Target},
-    hq,
+    server_api,
     terminal_screen::TerminalScreen,
     worker::{Connection, Snapshot},
 };
@@ -320,7 +320,7 @@ pub(super) fn poll_age(s: &mut State, tx: &mut Tx) -> bool {
                     || s.attention.agents.iter().any(|agent| {
                         agent.archived_at.is_none()
                             && agent.phase_changed_at.is_some()
-                            && matches!(agent.phase, hq::AgentPhase::Working | hq::AgentPhase::Done)
+                            && matches!(agent.phase, server_api::AgentPhase::Working | server_api::AgentPhase::Done)
                     })))
     };
     if !shown {
@@ -347,7 +347,7 @@ pub(super) fn title_names_provider(title: &str, provider: &str) -> bool {
     for word in title.split(|ch: char| !ch.is_alphanumeric()) {
         if word.eq_ignore_ascii_case(provider) {
             named = true;
-        } else if [hq::Provider::Claude, hq::Provider::Codex]
+        } else if [server_api::Provider::Claude, server_api::Provider::Codex]
             .iter()
             .any(|other| word.eq_ignore_ascii_case(other.name()))
         {
@@ -1609,7 +1609,7 @@ enum TabSpace {
 
 impl TabSpace {
     fn drawer(s: &State, width: f32, height: f32) -> Self {
-        let destinations = 1 + usize::from(trails_tab(s)) + 3 * usize::from(s.hq_expected());
+        let destinations = 1 + usize::from(trails_tab(s)) + 3 * usize::from(s.server_expected());
         // Budget for the widest labels, the touch targets and up to three
         // badges. A narrow portrait drawer can wrap before it needs to scroll.
         let minimum = destinations as f32 * 50.0;
@@ -1630,9 +1630,9 @@ fn trails_tab(s: &State) -> bool {
     s.trails.open || crate::trails_ui::available(s)
 }
 
-// Keep the route back to Flock if HQ goes away in another workspace.
+// Keep the route back to Flock if Collie Server goes away in another workspace.
 fn needs_workspace_tabs(s: &State) -> bool {
-    trails_tab(s) || s.hq_expected() || s.today.open || s.review.open || s.epic.open
+    trails_tab(s) || s.server_expected() || s.today.open || s.review.open || s.epic.open
 }
 
 fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
@@ -1748,7 +1748,7 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
     if trails {
         keys.push("show-trails");
     }
-    if s.hq_expected() {
+    if s.server_expected() {
         keys.extend(["show-today", "show-review", "show-epic"]);
     }
     let count = keys.len();
@@ -1778,7 +1778,7 @@ fn workspace_tabs(s: &State, touch: bool, space: TabSpace) -> El {
     if trails {
         tabs = tabs.child(tab("show-trails", "Trails", s.trails.open, State::show_trails));
     }
-    if s.hq_expected() {
+    if s.server_expected() {
         tabs = tabs
             .child(tab("show-today", "Today", s.today.open, |s, tx| {
                 s.set_notification_center_open(false);

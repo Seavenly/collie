@@ -1,4 +1,4 @@
-//! An HQ reader owns one endpoint and only ever receives native wire IDs.
+//! A Collie Server reader owns one endpoint and only ever receives native wire IDs.
 //! A workspace owns its own read cursors, so changing membership can replay
 //! the latest successful snapshots without reconnecting or waiting for a 200.
 use super::*;
@@ -49,7 +49,7 @@ enum ArchiveStatus {
 
 impl Cursor {
     fn archive_status(&self, member: &Member) -> ArchiveStatus {
-        let latest = member.update.lock().expect("HQ update lock");
+        let latest = member.update.lock().expect("Collie Server update lock");
         let Some(attention) = latest.attention.as_ref().filter(|_| latest.error.is_none()) else {
             return ArchiveStatus::Unavailable;
         };
@@ -195,13 +195,13 @@ impl Worker {
             .ok()?
             .update
             .lock()
-            .expect("HQ update lock")
+            .expect("Collie Server update lock")
             .error
             .clone()
     }
 
     fn archive_status(&self, server: &str) -> ArchiveStatus {
-        let state = self.combined.lock().expect("HQ aggregate lock");
+        let state = self.combined.lock().expect("Collie Server aggregate lock");
         self.members
             .iter()
             .zip(&state.members)
@@ -214,7 +214,7 @@ impl Worker {
     /// Only resolve links after this owner's first response has actually
     /// reached the combined catalog. A different member can finish first.
     pub fn attention_ready_for(&self, server: &str) -> bool {
-        let state = self.combined.lock().expect("HQ aggregate lock");
+        let state = self.combined.lock().expect("Collie Server aggregate lock");
         self.members
             .iter()
             .zip(&state.members)
@@ -222,7 +222,7 @@ impl Worker {
                 if member.client.server != server {
                     return false;
                 }
-                let latest = member.update.lock().expect("HQ update lock");
+                let latest = member.update.lock().expect("Collie Server update lock");
                 latest.attention.is_some()
                     && latest.error.is_none()
                     && cursor.revision == latest.revision
@@ -234,7 +234,7 @@ impl Worker {
     }
 
     pub fn archive_loading(&self) -> bool {
-        let state = self.combined.lock().expect("HQ aggregate lock");
+        let state = self.combined.lock().expect("Collie Server aggregate lock");
         self.members
             .iter()
             .zip(&state.members)
@@ -251,19 +251,19 @@ impl Worker {
     pub fn take_action_error(&self) -> Option<String> {
         self.members
             .iter()
-            .find_map(|m| m.action_error.lock().expect("HQ action error lock").take())
+            .find_map(|m| m.action_error.lock().expect("Collie Server action error lock").take())
     }
 
     pub fn take_wait_result(&self) -> Option<WaitResult> {
         self.members
             .iter()
-            .find_map(|m| m.wait_result.lock().expect("HQ wait lock").take())
+            .find_map(|m| m.wait_result.lock().expect("Collie Server wait lock").take())
     }
 
     pub fn take_opened(&self) -> Vec<LaunchResult> {
         self.members
             .iter()
-            .flat_map(|m| std::mem::take(&mut *m.opened.lock().expect("HQ open lock")))
+            .flat_map(|m| std::mem::take(&mut *m.opened.lock().expect("Collie Server open lock")))
             .collect()
     }
 
@@ -274,9 +274,9 @@ impl Worker {
     }
 
     pub fn take_update(&self) -> Option<Update> {
-        let mut state = self.combined.lock().expect("HQ aggregate lock");
+        let mut state = self.combined.lock().expect("Collie Server aggregate lock");
         if self.native() {
-            let latest = self.members[0].update.lock().expect("HQ update lock");
+            let latest = self.members[0].update.lock().expect("Collie Server update lock");
             let cursor = &mut state.members[0];
             if cursor.revision == latest.revision {
                 return None;
@@ -301,7 +301,7 @@ impl Worker {
         let mut failures = Vec::new();
         for (member, cursor) in self.members.iter().zip(&mut state.members) {
             let server = &member.client.server;
-            let latest = member.update.lock().expect("HQ update lock");
+            let latest = member.update.lock().expect("Collie Server update lock");
             if let Some(error) = &latest.error {
                 failures.push(error.clone());
             }
@@ -342,7 +342,7 @@ impl Worker {
                 .attention
                 .as_ref()
                 .and_then(|a| a.archive_version.as_ref())
-                && let Some(update) = member.archive.lock().expect("HQ archive lock").as_ref()
+                && let Some(update) = member.archive.lock().expect("Collie Server archive lock").as_ref()
                 && &update.version == version
             {
                 let error = update.result.as_ref().err();
@@ -389,9 +389,9 @@ impl Worker {
 
     pub fn take_archive_for(&self, version: Option<&str>) -> Option<archive::Update> {
         let version = version?;
-        let mut state = self.combined.lock().expect("HQ aggregate lock");
+        let mut state = self.combined.lock().expect("Collie Server aggregate lock");
         if self.native() {
-            let archive = self.members[0].archive.lock().expect("HQ archive lock");
+            let archive = self.members[0].archive.lock().expect("Collie Server archive lock");
             let update = archive
                 .as_ref()
                 .filter(|update| update.version == version)?;
@@ -588,7 +588,7 @@ impl Worker {
             member
                 .update
                 .lock()
-                .expect("HQ update lock")
+                .expect("Collie Server update lock")
                 .attention
                 .as_ref()
                 .is_some_and(|a| a.exact_terminal_close)
@@ -600,7 +600,7 @@ impl Worker {
             member
                 .update
                 .lock()
-                .expect("HQ update lock")
+                .expect("Collie Server update lock")
                 .attention
                 .as_ref()
                 .is_some_and(|a| a.terminal_close_preflight)

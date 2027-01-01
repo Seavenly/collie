@@ -94,7 +94,7 @@ fn confirmation(s: &State, h: f32) -> El {
         {
             let reason = if !host.enabled {
                 "Disconnected"
-            } else if !host.hq {
+            } else if !host.workspace_enabled {
                 "Terminal only"
             } else {
                 match u.hosts.get(&host.id).map(|(_, r)| r) {
@@ -404,7 +404,7 @@ fn server_section(s: &State, host: servers::Server, h: f32, touch: bool) -> El {
         return body.child(heading(&host.name)).child(line("Disconnected"));
     }
     let rex = rex(s, id, h).key(format!("updates-rex/{id}"));
-    if !host.hq {
+    if !host.workspace_enabled {
         return body
             .child(heading(&host.name))
             .child(line("Terminal only"))
@@ -598,7 +598,7 @@ pub(crate) fn panel(s: &State, filter: Option<&str>, touch: bool, width: f32) ->
         .filter(|host| filter.is_none_or(|id| id == host.id))
         .collect();
     let batch =
-        filter.is_none() && hosts.iter().filter(|host| host.enabled && host.hq).count() >= 2;
+        filter.is_none() && hosts.iter().filter(|host| host.enabled && host.workspace_enabled).count() >= 2;
     let note = match u.checked {
         Some(t) if u.note.is_empty() => format!("Checked · {:02}:{:02} UTC", t.hour(), t.minute()),
         _ => u.note.clone(),

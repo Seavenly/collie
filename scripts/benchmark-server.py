@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-HOST = str(Path(__file__).with_name("hq-host.py").resolve())
+HOST = str(Path(__file__).parent.joinpath("reference", "host.py").resolve())
 
 
 @contextmanager
@@ -75,7 +75,7 @@ def run(root, args):
                         for i in range(1535)))
     previous = None
     for binary in (None, args.server):
-        print("Collie Server" if binary else "Python HQ")
+        print("Collie Server" if binary else "Python reference")
         with serve(root, binary) as endpoint:
             live = measure(endpoint, "live", "/v1/attention?scope=live", args.trials)
             archive = measure(endpoint, "archive", "/v1/archive?format=pages-v1&version=" + live["archive_version"],

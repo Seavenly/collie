@@ -6,7 +6,7 @@ use std::{
 
 use collie::{
     backend::Target,
-    hq::Agent,
+    server_api::Agent,
     review::{Action, Lane, Overview, Pull, pull_url},
 };
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
@@ -404,13 +404,13 @@ pub(super) fn footer_link(s: &State, agent: &Agent) -> El {
             link_task(s, &id, &target, tx);
         })
         .help("Link a pull request to this task"),
-        s.hq_worker.is_some(),
+        s.server_worker.is_some(),
     )
 }
 
 /// Opens the task's pull request view with the link editor ready.
 fn link_task(s: &mut State, id: &str, target: &Target, tx: &mut Tx) {
-    if s.snapshot.selected.as_ref() != Some(target) || s.hq_worker.is_none() {
+    if s.snapshot.selected.as_ref() != Some(target) || s.server_worker.is_none() {
         return;
     }
     let inspector = &mut s.command.inspector;
@@ -802,7 +802,7 @@ fn details(
                 move |s, tx| {
                     if s.snapshot.selected.as_ref() == Some(&target)
                         && !s.command.inspector.pulls.space_wide
-                        && let Some(worker) = &s.hq_worker
+                        && let Some(worker) = &s.server_worker
                     {
                         match worker.link_review(&id, pull.clone(), true) {
                             Ok(()) => tx.focus_when_shown("inspector-pulls", true),
@@ -814,7 +814,7 @@ fn details(
             .press_on_return()
             .label(format!("Unlink {key} from {}", agent.title))
             .h(target_size(touch, 25.0)),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         ));
     }
     let mut detail = col()

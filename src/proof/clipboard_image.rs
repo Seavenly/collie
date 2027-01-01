@@ -39,7 +39,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
         directory,
     } = serde_json::from_str(raw)?;
     wait(rt, |s| {
-        s.hq_worker.is_some()
+        s.server_worker.is_some()
             && s.snapshot
                 .sessions
                 .iter()
@@ -191,8 +191,8 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
     .context("A new clipboard image should paste into the original, reconnected Rex terminal")?;
     screenshot(rt, &dir.join("clipboard-after-reconnect.png"))?;
 
-    let mut hq = None;
-    rt.update(|s, _| hq = s.hq_worker.take());
+    let mut server_api = None;
+    rt.update(|s, _| server_api = s.server_worker.take());
     step(rt);
     let size = rt.state.terminal_size;
     let viewport = rt
@@ -213,7 +213,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
         "An unavailable upload should explain the error without resizing the live terminal"
     );
     screenshot(rt, &dir.join("clipboard-hq-unavailable.png"))?;
-    rt.update(|s, _| s.hq_worker = hq.take());
+    rt.update(|s, _| s.server_worker = server_api.take());
     step(rt);
     // Android can restore focus to the terminal instead of the draft as
     // the picker closes. The same, unchanged visit must still get the image.

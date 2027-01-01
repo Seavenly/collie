@@ -1,6 +1,6 @@
 use std::{sync::mpsc::TryRecvError, time::Duration};
 
-use collie::hq::{
+use collie::server_api::{
     Agent,
     task_cleanup::{ArchiveEntry, HiddenArchive, Pending},
 };
@@ -38,7 +38,7 @@ pub(crate) fn eligible(agent: &Agent) -> bool {
 }
 
 pub(crate) fn open(s: &mut State, rows: Vec<usize>, tx: &mut Tx) {
-    if s.archive_retention.is_some() || s.task_cleanup.is_some() || s.hq_worker.is_none() {
+    if s.archive_retention.is_some() || s.task_cleanup.is_some() || s.server_worker.is_none() {
         return;
     }
     let mut older: Vec<_> = rows
@@ -89,7 +89,7 @@ fn close(s: &mut State, tx: &mut Tx) {
 }
 
 fn hide(s: &mut State, tx: &mut Tx) {
-    let (Some(dialog), Some(worker)) = (&mut s.archive_retention, &s.hq_worker) else {
+    let (Some(dialog), Some(worker)) = (&mut s.archive_retention, &s.server_worker) else {
         return;
     };
     if dialog.pending.is_some() || dialog.hidden.is_some() {
@@ -275,7 +275,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     hide,
                 )
                 .h(if touch { 44.0 } else { 30.0 }),
-                !busy && s.hq_worker.is_some(),
+                !busy && s.server_worker.is_some(),
             )
         }));
     Some(

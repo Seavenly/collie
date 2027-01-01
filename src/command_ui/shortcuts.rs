@@ -165,7 +165,7 @@ fn common(s: &State) -> Vec<Shortcut> {
             super::navigation::NEXT_WORKSPACE_KEYS,
         ));
     }
-    if s.hq_worker.is_some() {
+    if s.server_worker.is_some() {
         rows.push(shortcut(
             "Open or close notifications",
             format!("{PRIMARY}{ALT}A"),
@@ -220,25 +220,25 @@ fn prefix(s: &State) -> Vec<Shortcut> {
             binding("Open the new terminal dialog", "Shift-C"),
             binding("Preview task cleanup", "Shift-X"),
         ]);
-        if s.hq_worker.is_some() && !s.today.open {
+        if s.server_worker.is_some() && !s.today.open {
             rows.push(binding("Review a local branch in tuicr", "B"));
         }
         if !s.today.open {
             rows.push(binding("Catch up on this session", "U"));
             rows.push(binding("Toggle Spaces and Agents", "Ctrl-B"));
         }
-        if s.hq_worker.is_some() && super::split::has_controls(s) {
+        if s.server_worker.is_some() && super::split::has_controls(s) {
             rows.push(binding("Start an agent in a split", "Shift-A"));
             rows.push(binding("Open lazygit in a split", "G"));
         }
     }
     rows.push(binding("Go to a numbered agent", "1–9"));
-    if s.hq_worker.is_some() {
+    if s.server_worker.is_some() {
         rows.push(binding("Open notifications", "Shift-I"));
     }
     if !s.review.open {
         rows.push(binding("Close the task", "X"));
-        if s.hq_worker.is_some() {
+        if s.server_worker.is_some() {
             rows.push(binding("Start an agent", "C"));
             rows.push(binding("Set or edit the task's wait", "W"));
         }
@@ -257,7 +257,7 @@ fn prefix(s: &State) -> Vec<Shortcut> {
         (crate::trails_ui::available(s), "Open Trails", "Shift-T"),
         (s.today.worker.is_some(), "Open Today", "T"),
         (s.epic.worker.is_some(), "Open Epic", "E"),
-        (s.hq_worker.is_some(), "Hide on-screen toasts", "D"),
+        (s.server_worker.is_some(), "Hide on-screen toasts", "D"),
         (
             super::leader::recorder_installed(),
             "Start or stop a meeting recording",
@@ -709,7 +709,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
     if cfg!(target_os = "macos") {
         rows.push(shortcut("Swap with a neighboring pane", "⌘⌥⇧↑ ↓ ← →"));
     }
-    if s.hq_worker.is_some() {
+    if s.server_worker.is_some() {
         rows.push(shortcut(
             "Start a Claude or Codex task",
             format!("{PRIMARY}L"),

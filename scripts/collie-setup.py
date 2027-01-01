@@ -28,7 +28,7 @@ def netbird_host():
 DEFAULT_TOKEN = Path.home() / ".local/state/collie/server/token"
 
 
-def hq_ready(port, token_file):
+def server_ready(port, token_file):
     """Check the loopback API directly. Never follow redirects or HTTP proxies."""
     try:
         token = token_file.read_text().strip()
@@ -42,15 +42,15 @@ def hq_ready(port, token_file):
         return False
 
 
-def ensure_hq(args):
-    if args.skip_hq_check or hq_ready(args.hq_port, args.hq_token_file):
+def ensure_server(args):
+    if args.skip_server_check or server_ready(args.server_port, args.server_token_file):
         return
     try:
-        with socket.create_connection(("127.0.0.1", args.hq_port), timeout=1):
+        with socket.create_connection(("127.0.0.1", args.server_port), timeout=1):
             sys.exit("The Collie Server port is occupied but authentication failed. Check the existing service and token.")
     except ConnectionRefusedError:
         pass
-    if args.hq_port != 8765 or args.hq_token_file != DEFAULT_TOKEN:
+    if args.server_port != 8765 or args.server_token_file != DEFAULT_TOKEN:
         sys.exit("Start Collie Server with the custom settings and check its token file before pairing.")
     install = args.install_server
     if not install and sys.stdin.isatty():
@@ -63,7 +63,7 @@ def ensure_hq(args):
                    check=True, stdout=sys.stderr)
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:
-        if hq_ready(args.hq_port, args.hq_token_file):
+        if server_ready(args.server_port, args.server_token_file):
             return
         time.sleep(.3)
     sys.exit("Collie Server did not become ready. Check the user service log, then rerun setup.")
@@ -79,14 +79,14 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--install-server", action="store_true",
                       help="start an existing service or install Rust Collie Server on a new host")
-    mode.add_argument("--skip-server-check", dest="skip_hq_check", action="store_true", help="skip the host check for manual terminal-only setup")
-    mode.add_argument("--include-server", dest="include_hq", action="store_true", help="legacy only: print a secret token for private transfer")
-    p.add_argument("--server-port", dest="hq_port", type=int, default=8765)
-    p.add_argument("--server-token-file", dest="hq_token_file", type=Path, default=DEFAULT_TOKEN)
+    mode.add_argument("--skip-server-check", action="store_true", help="skip the host check for manual terminal-only setup")
+    mode.add_argument("--include-server", action="store_true", help="legacy only: print a secret token for private transfer")
+    p.add_argument("--server-port", type=int, default=8765)
+    p.add_argument("--server-token-file", type=Path, default=DEFAULT_TOKEN)
     p.add_argument("--qr", action="store_true", help="display the non-secret setup code as a QR in the terminal")
     a = p.parse_args()
     if a.qr:
-        if a.include_hq:
+        if a.include_server:
             p.error("QR setup cannot include private Collie Server credentials.")
         try:
             import segno
@@ -95,7 +95,7 @@ def main():
     host = a.host or netbird_host()
     if not host or not re.fullmatch(r"[a-zA-Z0-9._:][a-zA-Z0-9._:-]{0,252}", host):
         p.error("Pass --host with the SSH address reachable from your phone.")
-    if not 0 < a.port <= 65535 or not 0 < a.hq_port <= 65535:
+    if not 0 < a.port <= 65535 or not 0 < a.server_port <= 65535:
         p.error("Use ports from 1 to 65535.")
     if not a.name.strip() or a.name != a.name.strip() or len(a.name) > 32 or not a.name.isprintable():
         p.error("Choose a server name of 1 to 32 characters.")
@@ -114,15 +114,15 @@ def main():
         p.error("Expected a single Ed25519 SSH host public key.")
     data = dict(name=a.name, host=host, user=pwd.getpwuid(os.getuid()).pw_name,
                 port=a.port, socket=str(path), fingerprint=key.split()[1])
-    if not a.include_hq and (a.hq_port != 8765 or a.hq_token_file != DEFAULT_TOKEN):
+    if not a.include_server and (a.server_port != 8765 or a.server_token_file != DEFAULT_TOKEN):
         p.error("Automatic setup uses the standard Collie Server port and token. For a custom configuration use manual settings.")
-    ensure_hq(a)
-    if a.include_hq:
-        token = a.hq_token_file.read_text().strip()
+    ensure_server(a)
+    if a.include_server:
+        token = a.server_token_file.read_text().strip()
         if not re.fullmatch("[0-9a-fA-F]{64}", token):
             p.error("Invalid Collie Server token file.")
         print("Private setup code contains the Collie Server token. Keep out of chat and logs.", file=sys.stderr)
-        data.update(hq_port=a.hq_port, hq_token=token)
+        data.update(hq_port=a.server_port, hq_token=token)
     code = "collie-v1:" + json.dumps(data, separators=(",", ":"))
     if a.qr:
         segno.make_qr(code, error="m").terminal(compact=True)

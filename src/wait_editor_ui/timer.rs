@@ -1,4 +1,4 @@
-use collie::hq::Wait;
+use collie::server_api::Wait;
 use rune::TextEdit;
 
 #[derive(Default)]

@@ -12,7 +12,7 @@ from contextlib import closing
 binary = Path(sys.argv[1]).resolve()
 scripts = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(scripts))
-host = runpy.run_path(str(scripts / "hq-host.py"))
+host = runpy.run_path(str(scripts / "reference/host.py"))
 other = "deadbeef-0000-4000-8000-000000000000"
 
 

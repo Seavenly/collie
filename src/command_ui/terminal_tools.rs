@@ -213,7 +213,7 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
         .map(|entry| entry.id.clone());
     let rename = (agent.is_some() || online).then(|| {
         let (key, caption, ready) = if agent.is_some() {
-            ("rename-agent", "Rename task…", s.hq_worker.is_some())
+            ("rename-agent", "Rename task…", s.server_worker.is_some())
         } else {
             ("rename-terminal", "Rename terminal…", online)
         };
@@ -249,17 +249,17 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
         )
         .h(height)
     });
-    let park = (s.hq_expected() && online).then(|| {
+    let park = (s.server_expected() && online).then(|| {
         let caption = wait_title(s, target);
         let target = target.clone();
         with_availability(
             menu_item("park-task", caption, false, move |s, tx| {
-                if s.hq_worker.is_some() && task_is_current(s, &target, agent.as_deref()) {
+                if s.server_worker.is_some() && task_is_current(s, &target, agent.as_deref()) {
                     s.edit_wait(target.clone(), tx);
                 }
             })
             .h(height),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         )
     });
     let restart = s
@@ -283,7 +283,7 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
                     }
                     let Some(entry) = s.active_terminal_agent(&target)
                         .filter(|a| a.deferred_restart == token) else { return };
-                    let Some(worker) = &s.hq_worker else { return };
+                    let Some(worker) = &s.server_worker else { return };
                     let result = worker.schedule_restart(entry);
                     reset(s);
                     let message = match result {
@@ -296,7 +296,7 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
                 })
                 .help(help)
                 .h(height),
-                s.hq_worker.is_some(),
+                s.server_worker.is_some(),
             )
         });
     [rename, reference, park, restart]
@@ -326,7 +326,7 @@ fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
                 }
             })
             .h(height),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         ));
     }
     let _ = (s, target, height);

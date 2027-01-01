@@ -44,7 +44,7 @@ fn fetch<T: Send + 'static>(
     let (send, receive) = mpsc::channel();
     let failure = "Couldn’t read this conversation. Check the connection, server version and local transcript.";
     std::thread::Builder::new()
-        .name("hq-chat".into())
+        .name("server-chat".into())
         .spawn(move || {
             let _permit = options.watch;
             let wait = _permit.is_some();
@@ -79,7 +79,7 @@ fn exchange<R: serde::de::DeserializeOwned, T: Send + 'static>(
     finish: impl FnOnce(R) -> Result<T> + Send + 'static,
 ) -> Result<Pending<T>> {
     let (send, receive) = mpsc::channel();
-    std::thread::Builder::new().name("hq-model".into()).spawn(move || {
+    std::thread::Builder::new().name("server-model".into()).spawn(move || {
         let run = || -> Result<T> {
             let response = match body {
                 Some(body) => client.agent.post(url).config().timeout_global(Some(timeout))

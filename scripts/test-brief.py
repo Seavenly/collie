@@ -21,11 +21,12 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import fixture_login
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_brief
 import hq_brief_document
 import hq_today
 
-HOST = Path(__file__).with_name("hq-host.py").resolve()
+HOST = Path(__file__).parent.joinpath("reference", "host.py").resolve()
 
 
 def fixture(root, automatic):

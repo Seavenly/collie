@@ -61,13 +61,13 @@ change and the evidence used to verify it.
   Test rejection, malformed input, early close and Ping/Pong with a fake
   socket. Run disposable Rex preview and catalog typing checks.
 - [x] **I2. Centralize passive workspace polling.** In
-  `src/hq/workspaces.rs`, share subscription ownership, data-saver cadence,
+  `src/server_api/workspaces.rs`, share subscription ownership, data-saver cadence,
   retry, timeout and dirty-flag handling between `src/review.rs` and
   `src/today.rs`. Have a reader accept paused, timed or subscribed mode,
   indicate when to read and record outcomes. Leave visit cancellation,
   historical dates and write receipts in Today. Leave mutations and
   validator resets in Review. Check timers, hiding, outage and recovery
-  in `src/hq/attention_tests.rs` plus the subscription queue tests.
+  in `src/server_api/attention_tests.rs` plus the subscription queue tests.
 - [x] **I3. Share bounded image decoding.** Give `src/worker/download.rs`,
   `src/terminal/clipboard_image.rs` and `src/chat/markup.rs` named decode
   policies. Generate the 160-pixel thumbnail directly, skipping the

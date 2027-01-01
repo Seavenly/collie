@@ -286,7 +286,7 @@ def capture_current(binary, destination):
             "git-find.png": "command-git-search-125.png",
             "close.png": "command-close-assessment-125.png",
         }),
-        ("hq-sessions", ".", {"COLLIE_TEST_COMMAND_WIDTH": "approval"}, {
+        ("server-sessions", ".", {"COLLIE_TEST_COMMAND_WIDTH": "approval"}, {
             "approval.png": "approval/command-compact-requests-125.png",
         }),
         ("review", ".", {
@@ -322,7 +322,7 @@ def capture_current(binary, destination):
         ("review", ".", {"COLLIE_TEST_AGENT_ACTIONS": "1"}, {
             "entry-removal.png": "agent-review-removal.png",
         }),
-        ("hq-diff-context", ".", {}, {
+        ("server-diff-context", ".", {}, {
             "empty-queue.png": "context-empty-queue.png",
         }),
         ("review", ".", {"COLLIE_TEST_NOTIFICATION_ROUTE": "1"}, {
@@ -357,7 +357,7 @@ def capture_current(binary, destination):
     }
     scripts = Path(__file__).resolve().parent
     # Each fixture appends its own directory and socket name to TMPDIR.
-    # Resolved: macOS keeps /tmp behind a link, and Git and HQ report the real folder.
+    # Resolved: macOS keeps /tmp behind a link, and Git and Collie Server report the real folder.
     with tempfile.TemporaryDirectory(dir=Path("/tmp").resolve(), prefix="cb-") as root:
         captures = {}
         for index, (name, argument, flags, names) in enumerate(fixtures):

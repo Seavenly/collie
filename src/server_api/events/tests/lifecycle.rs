@@ -248,7 +248,7 @@ fn only_a_confirmed_stream_gets_one_fast_reconnect() -> Result<()> {
     let empty = r#"{"questions":[],"waits":[],"reports":[]}"#;
     for confirmed in [true, false] {
         let (client, listener) = server();
-        let worker = crate::hq::Worker::with_client(client, || {}, |_| {})?;
+        let worker = crate::server_api::Worker::with_client(client, || {}, |_| {})?;
         let bootstrap = || -> Result<()> {
             let mut http = receive(&listener, "GET /v1/attention?scope=live", None);
             write!(

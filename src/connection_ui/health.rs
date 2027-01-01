@@ -8,7 +8,7 @@ use crate::{
     State, servers, theme,
     ui::{color, controls, divider, font, label},
 };
-use collie::hq::{
+use collie::server_api::{
     health::{Failure, Response},
     usage::Source,
 };
@@ -56,7 +56,7 @@ fn request(s: &mut State, tx: &mut Tx, full: bool) {
         h.queued = true;
         return;
     }
-    let Some(worker) = s.hq_worker.as_ref().filter(|w| enabled && w.has_server(id)) else {
+    let Some(worker) = s.server_worker.as_ref().filter(|w| enabled && w.has_server(id)) else {
         h.error = Some("Connect Collie Server to view health.");
         h.next = None;
         return;
@@ -98,7 +98,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let h = &mut s.connection_details.health;
     if h.source
         .as_ref()
-        .is_some_and(|src| s.hq_worker.as_ref().is_none_or(|w| !src.current(w, id)))
+        .is_some_and(|src| s.server_worker.as_ref().is_none_or(|w| !src.current(w, id)))
     {
         *h = View {
             range: h.range,

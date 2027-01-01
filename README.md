@@ -990,7 +990,7 @@ current meanwhile.
 On a Linux systemd host or a Mac running Rex, run the installer under the
 same user as Rex. Back up the state directory including the token first.
 Existing databases must already use schema 11. Check older workspaces on
-a backup with `python3 scripts/test-hq-schema.py --check-copy FILE` first.
+a backup with `python3 scripts/test-server-schema.py --check-copy FILE` first.
 Keep the service and shell state directory settings in sync if you use
 `COLLIE_SERVER_STATE` or `XDG_STATE_HOME`.
 
@@ -1514,7 +1514,7 @@ question tool or `collie ask` made it, and for a reply's cards the turn they
 were read from (and the brief, with its model). `collie dismissals` lists
 the latest, with `--source brief` or `--source reply` to narrow them and
 `--json` for data, so you or an agent can see where briefs ask too much and
-tune their prompt (`SYSTEM` in `scripts/hq_turn_briefs.py`). Collie Server keeps the last
+tune their prompt in `server/src/terminal/hooks/briefs/prompt.txt`. Collie Server keeps the last
 300, on this machine. In **All** scope,
 **Catch up** shows other live tasks with updates. Updates follow their
 Claude or Codex conversation through archive and resume. Use
@@ -1688,7 +1688,7 @@ The provider makes the final decision when you resume from **Archive**.
 If verification fails, keep the terminal open while checking the provider's
 history. A trusted Rex restart command alone cannot establish conversation
 continuity. Collie never runs the command from a restart record.
-Update `hq-host.py` on each host for transcript checks. Older hosts can
+Update Collie Server on each host for transcript checks. Older hosts can
 continue to serve terminals and the normal archive workflow.
 
 ### Link to a patch
@@ -2068,7 +2068,7 @@ COLLIE_SOCKET=/absolute/path/server.sock ./target/debug/collie-desktop --proof a
 python3 scripts/test-permission-guard.py
 
 # Disposable Rex server with both provider launch contracts and the Collie UI.
-python3 scripts/test-hq-sessions.py ./target/debug/collie-desktop
+python3 scripts/test-server-sessions.py ./target/debug/collie-desktop
 
 # Installed Codex against an isolated local model fixture.
 python3 scripts/test-codex-questions.py

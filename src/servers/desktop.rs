@@ -12,7 +12,7 @@ pub(super) fn attach(
     s: &mut State,
     id: &str,
     config: &Config,
-    checked: Option<HqForward>,
+    checked: Option<ServerForward>,
 ) -> Result<()> {
     let profile = config.ssh_profile()?;
     let identity = identity()?;
@@ -28,9 +28,9 @@ pub(super) fn attach(
     if let Some((forward, reader)) = reader(config, profile, identity, Some(wake), checked)? {
         live.forward = Some(forward);
         if id.is_empty() {
-            s.servers.home_hq = Some(reader);
+            s.servers.home_server = Some(reader);
         } else {
-            live.hq = Some(reader);
+            live.reader = Some(reader);
         }
     }
     Ok(())
@@ -39,11 +39,11 @@ pub(super) fn attach(
 pub(super) fn prepare_reader(
     s: &State,
     config: &Config,
-    checked: Option<HqForward>,
+    checked: Option<ServerForward>,
 ) -> Result<Replacement> {
     let (forward, reader) = if config.host.is_empty() {
         (None, local_reader(s, config)?)
-    } else if config.hq_port.is_empty() {
+    } else if config.server_port.is_empty() {
         (None, None)
     } else {
         reader(
@@ -58,7 +58,7 @@ pub(super) fn prepare_reader(
     Ok(Replacement { forward, reader })
 }
 
-pub(super) fn restore(s: &mut State, id: &str, config: &Config) -> Result<Option<hq::Worker>> {
+pub(super) fn restore(s: &mut State, id: &str, config: &Config) -> Result<Option<server_api::Worker>> {
     let Some((forward, reader)) = reader(
         config,
         config.ssh_profile()?,
@@ -82,17 +82,17 @@ fn reader(
     profile: SshProfile,
     identity: Identity,
     wake: Option<Waker>,
-    checked: Option<HqForward>,
-) -> Result<Option<(HqForward, hq::Worker)>> {
-    if config.hq_port.is_empty() {
+    checked: Option<ServerForward>,
+) -> Result<Option<(ServerForward, server_api::Worker)>> {
+    if config.server_port.is_empty() {
         return Ok(None);
     }
     let wake = wake.context("Client is starting")?;
     let forward = match checked {
         Some(forward) => forward,
-        None => HqForward::start(profile, identity, config.hq_port.parse()?)?,
+        None => ServerForward::start(profile, identity, config.server_port.parse()?)?,
     };
-    let worker = hq::Worker::start(&forward.origin, Path::new(&config.token_file), move || {
+    let worker = server_api::Worker::start(&forward.origin, Path::new(&config.token_file), move || {
         wake()
     })?;
     Ok(Some((forward, worker)))
@@ -102,7 +102,7 @@ fn reader(
 // never replace credentials belonging to the currently connected server.
 pub(super) fn stage_token(root: &Path, cfg: &mut Config) -> Result<tempfile::TempPath> {
     ensure!(
-        cfg.hq_token.len() == 64 && cfg.hq_token.bytes().all(|c| c.is_ascii_hexdigit()),
+        cfg.server_token.len() == 64 && cfg.server_token.bytes().all(|c| c.is_ascii_hexdigit()),
         "Expected a 64-character token"
     );
     std::fs::create_dir_all(root)?;
@@ -111,14 +111,14 @@ pub(super) fn stage_token(root: &Path, cfg: &mut Config) -> Result<tempfile::Tem
         .suffix(".token")
         .rand_bytes(24)
         .tempfile_in(root)?;
-    file.write_all(cfg.hq_token.as_bytes())?;
+    file.write_all(cfg.server_token.as_bytes())?;
     file.as_file().sync_all()?;
     cfg.token_file = file
         .path()
         .to_str()
         .context("Invalid credential path")?
         .into();
-    cfg.hq_token.clear();
+    cfg.server_token.clear();
     Ok(file.into_temp_path())
 }
 
@@ -165,14 +165,14 @@ mod tests {
     fn discarded_credentials_do_not_replace_saved_secrets() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut config = Config {
-            hq_token: "a".repeat(64),
+            server_token: "a".repeat(64),
             ..Default::default()
         };
         let saved = stage_token(dir.path(), &mut config)?.keep()?;
         assert!(!serde_json::to_string(&config)?.contains(&"a".repeat(64)));
-        config.hq_token = "b".repeat(64);
+        config.server_token = "b".repeat(64);
         let pending = stage_token(dir.path(), &mut config)?;
-        assert!(config.hq_token.is_empty());
+        assert!(config.server_token.is_empty());
         drop(pending);
         assert!(!Path::new(&config.token_file).exists());
         assert_eq!(std::fs::read_to_string(saved)?, "a".repeat(64));
@@ -184,13 +184,13 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let mut cfg = Config {
             fingerprint: "pinned".into(),
-            hq_token: "a".repeat(64),
+            server_token: "a".repeat(64),
             ..Default::default()
         };
         let managed = stage_token(dir.path(), &mut cfg)?.keep()?;
         let mut manual = cfg.clone();
         manual.fingerprint.clear();
-        manual.hq_token = "b".repeat(64);
+        manual.server_token = "b".repeat(64);
         let user = stage_token(dir.path(), &mut manual)?.keep()?;
         let old = Registry {
             servers: vec![
@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the disposable OpenSSH, Rex and HQ fixture"]
+    #[ignore = "requires the disposable OpenSSH, Rex and Collie Server fixture"]
     fn pinned_profile_survives_restart() -> Result<()> {
         use std::time::{Duration, Instant};
         let spec: serde_json::Value =
@@ -230,7 +230,7 @@ mod tests {
             socket: profile.socket,
             port: profile.port.to_string(),
             fingerprint: profile.fingerprint,
-            hq_port: spec["hq"]["port"].as_u64().context("Port")?.to_string(),
+            server_port: spec["hq"]["port"].as_u64().context("Port")?.to_string(),
             ..Default::default()
         };
         let start = || {
@@ -242,10 +242,10 @@ mod tests {
         };
         let ready = |s: &State, id: &str| -> Result<()> {
             let stop = Instant::now() + Duration::from_secs(10);
-            let hq = s.servers.live[id].hq.as_ref().context("Missing feed")?;
+            let server_api = s.servers.live[id].reader.as_ref().context("Missing feed")?;
             let mut attention = false;
             while Instant::now() < stop {
-                if let Some(update) = hq.take_update() {
+                if let Some(update) = server_api.take_update() {
                     attention = !update.map_err(anyhow::Error::msg)?.questions.is_empty();
                 }
                 if attention
@@ -267,14 +267,14 @@ mod tests {
         let (verified, token) = check_server(&s, &config)?
             .recv_timeout(Duration::from_secs(15))??
             .context("No verified token")?;
-        config.hq_token = token.clone();
+        config.server_token = token.clone();
         let origin = verified.origin.clone();
         save_checked(&mut s, None, config, Style::default(), Some(verified))?;
         let id = s.servers.saved.servers[0].id.clone();
         ensure!(s.servers.live[&id].forward.as_ref().unwrap().origin == origin);
         ready(&s, &id)?;
         if let Some(state) = std::env::var_os("COLLIE_LIVE_SERVER_FIXTURE") {
-            let live = s.servers.live[&id].hq.as_ref().unwrap();
+            let live = s.servers.live[&id].reader.as_ref().unwrap();
             let today = live.today(|| {})?;
             today.read(1, None)?;
             let review = live.review(|| {})?;
@@ -334,7 +334,7 @@ mod tests {
                     "session:00000000-0000-0000-0000-000000000001",
                 )
                 .env("REX_BLOCK", "block:00000000-0000-0000-0000-000000000002")
-                .args(["scripts/hq-host.py", "ask", "External change"])
+                .args(["scripts/reference/host.py", "ask", "External change"])
                 .stdout(std::process::Stdio::null())
                 .status()?;
             ensure!(status.success());
@@ -364,20 +364,20 @@ mod tests {
         let catalog = |s: &State| s.worker.as_ref().unwrap().alert_catalog_for(&id).unwrap();
         let original = catalog(&restored);
         let mut edit = saved_config(&restored, &id)?;
-        edit.hq_port.clear();
+        edit.server_port.clear();
         edit.token_file.clear();
         save_with_style(&mut restored, Some(&id), edit, Style::default())?;
         ensure!(
             original.same_channel(&catalog(&restored)),
             "Removing Collie Server restarted Rex"
         );
-        ensure!(restored.servers.live[&id].hq.is_none());
+        ensure!(restored.servers.live[&id].reader.is_none());
         ensure!(restored.servers.live[&id].forward.is_none());
         ensure!(!Path::new(&file).exists());
 
         let mut edit = saved_config(&restored, &id)?;
-        edit.hq_port = spec["hq"]["port"].as_u64().unwrap().to_string();
-        edit.hq_token = token.clone();
+        edit.server_port = spec["hq"]["port"].as_u64().unwrap().to_string();
+        edit.server_token = token.clone();
         save_with_style(&mut restored, Some(&id), edit.clone(), Style::default())?;
         ready(&restored, &id)?;
         ensure!(

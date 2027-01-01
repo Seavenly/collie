@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from types import SimpleNamespace
 
-host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")), run_name="hq_host")
 LIVE = "/v1/attention?scope=live"
 TOKEN = "a" * 64
 QUESTION = "b" * 32

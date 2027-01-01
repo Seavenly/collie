@@ -144,9 +144,9 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let link = fragment("new")?;
     rt.update(|s, tx| {
-        let worker = s.hq_worker.take();
+        let worker = s.server_worker.take();
         let during_outage = open_patch_link(s, &report, link, tx);
-        s.hq_worker = worker;
+        s.server_worker = worker;
         assert_eq!(during_outage, Err(PatchLinkError::Disconnected));
         assert!(open_patch_link(s, &foreign, link, tx).is_err());
         assert!(open_patch_link(s, &forged_id, link, tx).is_err());
@@ -2050,7 +2050,7 @@ fn prove_report_relocation(
             && crate::reports::published(s, &report.target).is_none()
             && crate::ui::terminal_for(s, &target).is_some()
     })
-    .context("HQ must publish the same report for the relocated task")?;
+    .context("Collie Server must publish the same report for the relocated task")?;
     ensure!(rt.state.snapshot.selected.as_ref() == Some(&report.target));
     rt.key(app_chord('['));
     step(rt);
@@ -2765,13 +2765,13 @@ fn prove_linked_rail_refresh(rt: &mut Runtime<State>) -> Result<()> {
 fn during_catalog_reconnect(s: &mut State, probe: impl FnOnce(&mut State) -> bool) -> bool {
     use collie::worker::Connection;
 
-    let worker = s.hq_worker.take();
+    let worker = s.server_worker.take();
     let connection = std::mem::replace(&mut s.snapshot.connection, Connection::Connecting);
     let sessions = std::mem::take(&mut s.snapshot.sessions);
     let retained = probe(s);
     s.snapshot.sessions = sessions;
     s.snapshot.connection = connection;
-    s.hq_worker = worker;
+    s.server_worker = worker;
     retained
 }
 
@@ -3268,7 +3268,7 @@ fn prove_report_browser_chain(
         launches = std::mem::take(&mut s.attention.review_launches);
         launch_receipt = s.review.launch_receipt.take();
     });
-    // Render the missing companion before the next live HQ poll can replace the fixture snapshot.
+    // Render the missing companion before the next live Collie Server poll can replace the fixture snapshot.
     rt.frame(1.0 / 60.0);
     ensure!(
         rt.find("compact-review-agent").is_none()

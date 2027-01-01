@@ -72,7 +72,7 @@ matching server build and disposable provider fixtures.
 
 ```sh
 COLLIE_TEST_REMOVE_SPACE=1 COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server" \
-  python3 scripts/test-hq-sessions.py target/debug/collie-desktop
+  python3 scripts/test-server-sessions.py target/debug/collie-desktop
 ```
 
 With the same server build, verify provisioning on empty and populated hosts,
@@ -81,7 +81,7 @@ reuse of both `default` and `Default`, and stable ownership after renaming and r
 ```sh
 for mode in fresh existing reuse legacy; do
   COLLIE_TEST_DEFAULT_SPACE="$mode" COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server" \
-    python3 scripts/test-hq-sessions.py
+    python3 scripts/test-server-sessions.py
 done
 ```
 
@@ -182,7 +182,7 @@ when Collie Server probes them. Apply restarts the conversation. The fixture
 checks that the provider resumed with the chosen model and effort flags, that
 the choice was saved, and that the Claude draft moved to the new terminal.
 When the host has managed Claude settings that disable the probe, inspect
-`claude/model-unavailable.png` instead. `python3 scripts/test-hq-sessions.py`
+`claude/model-unavailable.png` instead. `python3 scripts/test-server-sessions.py`
 also checks the catalog, a refused effort level and the relaunch flags for
 both providers. On an idle live task, choose another model, select Apply and
 check that the restarted provider reports that model before you send another
@@ -286,7 +286,7 @@ opens the same path on the active agent’s Rex host.
 The live check uses disposable Rex and Collie Server instances, synthetic
 provider records and a recording process. Check both providers for history,
 image decode, a historical subagent result and a jump back more than
-300 messages. The live fixture temporarily detaches the HQ worker while
+300 messages. The live fixture temporarily detaches the Collie Server worker while
 opening a result, returning to Latest and paging backward. Retry must reach
 the intended page each time. A failed Latest must preserve the current
 passage. Save a message, return to Latest and check that Saved displays
@@ -362,7 +362,7 @@ choose 1:1 to inspect the original image. Escape returns to Fit.
 The Android 16 x86_64 emulator accepted the 0.2.208 update over 0.2.207
 after the emulator system server recovered from a restart. The launch
 test cleared the test app’s data and used a private Rex session with
-synthetic HQ responses. At density 160, switching from 412 × 800 to
+synthetic Collie Server responses. At density 160, switching from 412 × 800 to
 932 × 650 sent 49 × 32 and 83 × 18 directly to the shell. The previous
 build briefly sent 105 × 18 in between. Tapping Details gave 51 × 18.
 Usage made one request and displayed the sample account with 62% left.
@@ -395,12 +395,12 @@ sizes, with no physical hinge or vendor keyboard.
   narrow source notes with the keyboard, and Undo with Return. After
   undoing a triage change the restored item must regain keyboard focus.
 - Use `COLLIE_TEST_ARCHIVE_RESUME_FOCUS=phone` with
-  `python3 scripts/test-hq-sessions.py target/debug/collie-desktop`. Repeat with
+  `python3 scripts/test-server-sessions.py target/debug/collie-desktop`. Repeat with
   `1`, `archive`, `finder` and `find`. All five modes passed with both
   providers in isolated Linux process and network namespaces. Running
   this on a host with unrelated Codex processes can correctly prevent
   resume. Keep the production guard enabled.
-- Run `python3 scripts/test-hq-sessions.py target/debug/collie-desktop` with
+- Run `python3 scripts/test-server-sessions.py target/debug/collie-desktop` with
   `COLLIE_TEST_DEFAULT_CONFIG=1`, with `COLLIE_TEST_ARCHIVE_CONFIG=1`, and
   with both. A conversation in the default provider directory must resume
   with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` unset, even when Rex names
@@ -420,7 +420,7 @@ foreground reads, each with one changing terminal, transferred 96,721 bytes
 instead of 376,050. Ten idle foreground checks were unchanged at 168,136.
 These are bidirectional WebSocket totals before SSH on Linux, with warm
 connections and 2.03 seconds between polls. They exclude terminal screens,
-HQ, compression and cellular overhead. The periodic full check remains
+Collie Server, compression and cellular overhead. The periodic full check remains
 necessary for changes with no event. A dropped event followed by a later
 change recovered on the next check in both scopes.
 
@@ -533,10 +533,10 @@ from Tasks to Commands and two notification searches.
 A local encrypted relay counted downstream bytes through the Android
 SSH library on Linux. Both runs used delayed SSH compression, the same
 client and 18,000 synthetic archive entries. The only difference was
-the HQ host. The initial read includes a failure on page seven followed
+the server. The initial read includes a failure on page seven followed
 by a retry. Later rows measure one change at a time.
 
-| Operation | Previous HQ | Updated HQ |
+| Operation | Previous Collie Server | Updated Collie Server |
 | --- | ---: | ---: |
 | Load and retry | 2,008,642 | 1,429,862 |
 | Rename | 1,849,780 | 46,324 |
@@ -547,7 +547,7 @@ by a retry. Later rows measure one change at a time.
 
 The 83.7% reduction applies to this sequence. Carrier traffic, uplink,
 phone CPU and battery were outside the measurement. A matching host is
-needed for page revalidation and gzip. `python3 scripts/test-hq-attention.py`
+needed for page revalidation and gzip. `python3 scripts/test-server-attention.py`
 covers authentication, older clients, compression and sparse pages.
 Worker tests reproduce an archive arriving ahead of its corresponding
 live revision, an interrupted page and a newer revision arriving during
@@ -588,7 +588,7 @@ the terminal size, focus, ownership and presence of the docked editor.
   check the selected terminal, composition, saved drafts and restart.
 - The Usage fixture renders simulated Codex and Claude accounts from
   folded Details, docked Details and Commands. It checks the authorized
-  HQ response, usage percentages and reset times.
+  Collie Server response, usage percentages and reset times.
 - The motion proof sampled 357 frames around Keys, including reversals,
   an expanded draft, the inner display and reduced motion. Finder →
   Commands held the backdrop at full strength for 14 frames. Before the
@@ -602,7 +602,7 @@ the terminal size, focus, ownership and presence of the docked editor.
   waits for the resized PTY before checking the visible match. The
   original draft survives Done and Android Back.
 - The cleanup fixture checks the full worktree path, the extra decision
-  for an uncertain task and confirmation at 256 points. The HQ checks
+  for an uncertain task and confirmation at 256 points. The Collie Server checks
   cover replaced terminals, later assignments, failed steps and recovery.
 
 ### Data and releases
@@ -653,7 +653,7 @@ check count for a minute. HTTP totals include request and response headers.
 | Review | 30 | 980,490 | 45,501 |
 | Today | 4 | 69,168 | 18,615 |
 
-These numbers exclude SSH overhead. The savings require a matching HQ
+These numbers exclude SSH overhead. The savings require a matching Collie Server
 host. Data saver also lowers passive check frequency with a legacy host.
 The local JNI checks cover unavailable counters, 64-bit byte counts and
 Activity replacement. The UI fixture displays a synthetic 400.0 KB change
@@ -673,9 +673,9 @@ uses a temporary profile and discards inherited session and test selectors.
   kept the unsent draft available for review. The terminal also accepted
   typing during delayed divider, tab order and transfer replies.
 - The Android client library passed 134 tests plus three opt-in tests
-  run separately. The integration suites recorded 85 passes for HQ
+  run separately. The integration suites recorded 85 passes for Collie Server
   sessions, 52 for Review, 27 for Today and 25 for Epic. Rune still logged
-  two debug diagnostics during keyboard navigation in the HQ suite.
+  two debug diagnostics during keyboard navigation in the Collie Server suite.
 - Three runs of 500 rounds covered 18,000 layouts at three sizes across
   four workspaces on the Linux build host. The highest p95 was 5.03 ms
   in Command. No layout exceeded 16.67 ms. Resident memory was unchanged
@@ -717,7 +717,7 @@ the checksum kept the download button in place at all three widths.
 The reflow and motion results use the shared UI with simulated input,
 a desktop renderer and isolated Rex sessions. Physical hinge changes,
 Android keyboard timing and installation of this release on a Fold
-remain unverified. The desktop installation and running HQ service
+remain unverified. The desktop installation and running Collie Server service
 were left unchanged.
 
 ## 0.2.205 - Android stability, quick switching and mobile data
@@ -728,13 +728,13 @@ were left unchanged.
   test in `ssh.rs` cancelled a real channel and hit the same panic.
   The worker now drops pending readers within the runtime.
 - After upgrading to 0.2.205, four scale changes recreated the Activity
-  in the same process with no panic. Live HQ reads resumed each time.
+  in the same process with no panic. Live Collie Server reads resumed each time.
   Run `cargo test --locked --features android-client --lib shutting_down_a_worker`
   to exercise the channel shutdown without Android.
 - Finder prioritizes the previous live task in All with no query. A real
   two-terminal sequence checked Return, tap and terminal focus. The
   closed-task test, filtering and Archive touch checks run in the gallery.
-  The full HQ session suite passed 85 checks. It emitted two Rune debug
+  The full Collie Server session suite passed 85 checks. It emitted two Rune debug
   diagnostics for commits during keyboard navigation. The 85 warnings
   about row identity in the earlier run were eliminated.
 - The gallery compares 78 renders, including a 180-point Finder, Archive
@@ -755,20 +755,20 @@ Upgrading the same emulator in place cut visible idle traffic by
 67.9% with the default settings. Each cell counts both directions
 over a separate 60-second period. All three runs resumed live reads.
 
-| x86_64 build | Visible bytes | Hidden bytes | Hidden HQ reads |
+| x86_64 build | Visible bytes | Hidden bytes | Hidden Collie Server reads |
 | --- | ---: | ---: | ---: |
 | 0.2.204 | 469,068 | 832 | 0 |
 | 0.2.205 | 150,384 | 732 | 0 |
 | 0.2.205 · Saver + alerts | 67,116 | 21,756 | 4 |
 
 The relay forwarded encrypted SSH traffic to a temporary Rex server with
-six idle terminals and a fixed HQ response. The response did not support
+six idle terminals and a fixed Collie Server response. The response did not support
 conditional reads. Activity Manager confirmed the foreground Activity for
 each window. Android showed System UI timeout dialogs under software
 emulation. We used the Activity Manager and relay counters for these
 measurements and excluded interrupted runs. The accepted
 pair used a 360×640 display override and a hardware timeout multiplier of 10.
-The checks rejected reconnects and missing HQ reads. The device had no
+The checks rejected reconnects and missing Collie Server reads. The device had no
 hardware acceleration. VPN overhead and actual workloads limit
 what these measurements can tell us about carrier usage.
 
@@ -785,19 +785,19 @@ what these measurements can tell us about carrier usage.
 - The gallery has 72 reviewed captures, including intermediate frames.
   The checks run the same poll loop as the app. They cannot establish
   physical display timing.
-- A live HQ fixture with 48 agents and one question used 290,070 HTTP bytes
+- A live Collie Server fixture with 48 agents and one question used 290,070 HTTP bytes
   over ten reads. With conditional requests it used 33,014, including
-  the first read. This requires the matching HQ host. Older hosts remain
+  the first read. This requires the matching Collie Server host. Older hosts remain
   compatible.
 
 ### Android 16 SSH relay
 
 Each cell counts bytes across both directions in a separate 60-second
 interval. The same emulator upgraded from 0.2.203 with six idle Rex
-terminals and an empty HQ fixture. Android reported the launcher resumed
+terminals and an empty Collie Server fixture. Android reported the launcher resumed
 for hidden intervals. All three runs resumed live reads afterward.
 
-| x86_64 test build | Visible | Hidden | Hidden HQ reads |
+| x86_64 test build | Visible | Hidden | Hidden Collie Server reads |
 | --- | ---: | ---: | ---: |
 | 0.2.203, default | 479,117 | 449,580 | 15 |
 | 0.2.204, default | 480,164 | 1,128 | 0 |
@@ -816,7 +816,7 @@ folding, keyboard timing and notification delivery still need a device.
 | Navigation and continuity | Same shared tabs and active indicator, immediate focus, drawer handoff and motion on workspace change. Folded, responsive and drawer proofs exercise interruptions, keyboard controls and reduced motion. | Hardware Back and focus with a real IME still need a device. |
 | Dialogs, actions and status | Shared dialog surfaces, button sizing, list rows, action feedback, type and status styles. The gallery includes press, disabled and keyboard focus at two scales across seven themes. | Controls with platform-specific responsibilities retain native integrations. |
 | State and hierarchy | Native captures for connecting, unavailable, empty, Command, Today, Review and Epic. Current workspace, active request and terminal stay visible in compact layouts. | CPU renders cannot establish actual display timing. |
-| Agent attention | Inbox, Pinned and Working filters, request search, reply preview and explicit send, guarded approvals, delegation and return summaries. Checked folded search, desktop replies and delegation fixtures. | Away changes span the current session. Older HQ installations expose counts. Detailed delegated rows require the matching HQ code and remain read-only. |
+| Agent attention | Inbox, Pinned and Working filters, request search, reply preview and explicit send, guarded approvals, delegation and return summaries. Checked folded search, desktop replies and delegation fixtures. | Away changes span the current session. Older Collie Server installations expose counts. Detailed delegated rows require the matching Collie Server code and remain read-only. |
 | Terminal and touch | Drawer cancellation, flick, composition while folding, narrow action targets, clipboard and lost-receipt recovery. Test fixtures exercise keyboard clearance, selection and reconnect without replaying stale input. | Check real selection handles, keyboard behavior, TalkBack traversal and physical posture changes on Android. |
 | Android host | JVM tests cover stale Activity callbacks, alert delivery logic, WebView navigation and update integrity. An isolated Android 16 emulator connects to six disposable Rex sessions. | Native Apple WebView, real network handoff, vendor background limits and actual device installation need their respective hosts. |
 | Performance and traffic | First shared layout, repeated layout times, Linux memory samples, large diff parsing, delayed Rex typing, catalog bytes and Android encrypted traffic. | Physical frame presentation, cellular accounting and battery draw remain open. |
@@ -869,16 +869,16 @@ from gesture, background and timing claims.
 - Run `cargo test --locked --lib` and `cargo test --locked --lib -- --ignored --test-threads=2` on a Linux host with Rex. The disposable server test verifies the size owner, empty recovery state, consent, exact file bytes, conditional reuse, changed size and missing file.
 - Run `python3 scripts/test-rex-preview.py` with OpenSSH server tools and Rex available. It creates temporary host and client keys, starts an isolated SSH daemon on loopback and serves a sample file in a disposable Rex session. Two independent instances of the shared embedded SSH client forward the same port simultaneously. The test checks the body, then stops one listener at a time and checks each port is released.
 - Run `python3 scripts/test-terminal-exit.py target/debug/collie-desktop --menu`. Inspect the compact details and text preview captures. The sample includes literal script markup.
-- Run `python3 scripts/test-hq-sessions.py`. Both providers must distinguish a missing transcript, an unrelated conversation in the expected filename and a matching transcript. Restart and archive tests use disposable conversations.
+- Run `python3 scripts/test-server-sessions.py`. Both providers must distinguish a missing transcript, an unrelated conversation in the expected filename and a matching transcript. Restart and archive tests use disposable conversations.
 - Build `rex-latency` with `cargo build --locked --no-default-features --bin rex-latency`. Run `python3 scripts/test-rex-catalog.py target/debug/rex-latency --typing --delay 22 --typing-limit 350` against the baseline and changed worker. With 48 sessions, 56 blocks and four runs each, median saved-terminal readiness moved from 382 to 273 ms and median recovery from 830 to 723 ms. Worst recovery moved from 832 to 737 ms. The idle catalog exchange stayed at 4,500 bytes before SSH. The proxy adds 22 ms in each direction. These timings measure the worker and exclude phone rendering and physical network variation.
 
 ### Android server setup
 
-- Run `python3 scripts/test-collie-setup.py` for the standalone helper’s host discovery, private HQ opt-in and invalid settings. Fixtures use a disposable host key, local Unix socket and fake NetBird and Rex command output.
+- Run `python3 scripts/test-collie-setup.py` for the standalone helper’s host discovery, private Collie Server opt-in and invalid settings. Fixtures use a disposable host key, local Unix socket and fake NetBird and Rex command output.
 - The gallery’s `COLLIE_SERVER_UI_PROOF` exercises Add server with a rejecting clipboard and a successful retry, checks that stale callbacks leave a new draft alone, and verifies valid and invalid setup pastes. The memory clipboard simulates write failures. It cannot validate the Android clipboard service.
 - On a phone, copy the public key, switch to a trusted text editor and verify the complete public line. Return to the open form, paste a trusted non-secret setup code, verify the fields, then cancel and check the registry stayed unchanged. Repeat with Save on a disposable server. Confirm that the original session remains usable.
-- Run `python3 scripts/test-rex-launch.py --android-preflight` to check automatic HQ against the isolated OpenSSH fixture. Its forced command only reads a fake token under the test directory. Test wrong SSH pin, missing Rex socket, malformed, oversized and rejected credentials, manual credentials and terminal-only access. The UI proof switches from automatic to manual and back, preserving the draft.
-- Run `python3 scripts/test-rex-launch.py target/debug/collie-desktop` on a Mac to check bundled launches. A socket in the fixture Rex state directory must reach Collie Server directly with no new Rex session. The fixture socket elsewhere must use, replace and clean up its "Collie HQ connection" forward. Run `--check-connection` in the installed app and confirm it reports the direct path.
+- Run `python3 scripts/test-rex-launch.py --android-preflight` to check automatic Collie Server against the isolated OpenSSH fixture. Its forced command only reads a fake token under the test directory. Test wrong SSH pin, missing Rex socket, malformed, oversized and rejected credentials, manual credentials and terminal-only access. The UI proof switches from automatic to manual and back, preserving the draft.
+- Run `python3 scripts/test-rex-launch.py target/debug/collie-desktop` on a Mac to check bundled launches. A socket in the fixture Rex state directory must reach Collie Server directly with no new Rex session. The fixture socket elsewhere must use, replace and clean up its "Collie Server connection" forward. Run `--check-connection` in the installed app and confirm it reports the direct path.
 - Run `python3 scripts/test-collie-setup.py` to check the helper’s authenticated loopback probe, refusal to replace an unexpected listener, explicit install behavior and Linux file installation with a stub systemd user manager.
 
 ### Android touch at non-default interface sizes
@@ -998,7 +998,7 @@ collie-build-safe python3 scripts/test-workflows.py "$server" "$cases" "$client"
 collie-build-safe python3 scripts/test-chat.py "$client" "$server" artifacts/workflows/chat
 collie-build-safe env COLLIE_DEMO=1 COLLIE_WORKFLOW_PROOF="$cases" HOME="$(mktemp -d "$HOME/.cache/collie-build/wf-home-XXXXXX")" "$client" --proof artifacts/workflows
 collie-build-safe python3 scripts/test-review.py "$client"
-collie-build-safe python3 scripts/test-hq-sessions.py "$client"
+collie-build-safe python3 scripts/test-server-sessions.py "$client"
 ```
 
 Inspect `regenerate-{action,plan,result}-{390,1100}.png`. Verify that

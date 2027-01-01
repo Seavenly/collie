@@ -24,8 +24,8 @@ workflow_skills=(workflow trail-review trail-feature trail-epic)
 git archive "$commit" -- server workflows skills/collie "${workflow_skills[@]/#/skills/}" \
   skills/collie-retro/SKILL.md skills/collie-retro-consume/SKILL.md \
   scripts/collie_state.py scripts/journal-summary.py scripts/retro-notes.py \
-  scripts/install-server.py scripts/collie_service.py scripts/collie_rex.py \
-  scripts/collie-server.service scripts/collie-command scripts/hq-host.py 'scripts/hq_*.py' \
+  scripts/install-server.py scripts/client-update.py scripts/collie_service.py scripts/collie_rex.py \
+  scripts/collie-server.service scripts/collie-command scripts/reference/host.py 'scripts/reference/hq_*.py' \
   scripts/test-install-server.py scripts/test-collie-rex.py | tar -xf - -C "$tmp/source"
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/server/target"}
@@ -65,7 +65,7 @@ printf '%s\n' "$commit" > "$tmp/$name/REVISION"
 # The legacy service, schema and installer tests are build fixtures only.
 # Ship the same installer files exercised above and keep rollback on the host.
 tar -czf "$tmp/$name.tar.gz" -C "$tmp" "$name/REVISION" "$name/collie-server" \
-  "$name/skills/collie" "$name/scripts/install-server.py" "$name/scripts/collie_service.py" \
+  "$name/skills/collie" "$name/scripts/install-server.py" "$name/scripts/client-update.py" "$name/scripts/collie_service.py" \
   "$name/scripts/collie_rex.py" \
   "$name/scripts/collie-server.service" "$name/scripts/collie-command"
 mv "$tmp/$name.tar.gz" "$out/"

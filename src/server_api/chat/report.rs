@@ -1,7 +1,7 @@
 //! A report teaser is plain text. Scripts, styles, iframes and arbitrary
 //! addresses never enter the native renderer. Images require a separate tap.
 use super::*;
-use crate::hq::Report;
+use crate::server_api::Report;
 
 #[derive(Default)]
 pub struct Teaser {

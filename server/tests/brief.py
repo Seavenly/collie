@@ -12,7 +12,7 @@ from uuid import uuid4
 
 root = Path.home()
 server = Path(sys.argv[1]).resolve()
-host = Path(__file__).resolve().parents[2] / "scripts/hq-host.py"
+host = Path(__file__).resolve().parents[2] / "scripts/reference/host.py"
 notes = root / "notes with spaces"
 day = "2026-03-09"
 source = root / "brief.tmp"

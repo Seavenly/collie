@@ -1,5 +1,5 @@
 use super::*;
-use crate::hq::attention_tests::{receive, request_with_body, respond, server};
+use crate::server_api::attention_tests::{receive, request_with_body, respond, server};
 
 fn endpoint(port: u16) -> (Worker, mpsc::Receiver<(String, Action)>) {
     let (commands, rx) = mpsc::sync_channel(4);

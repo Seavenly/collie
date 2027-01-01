@@ -5,7 +5,7 @@ use std::{
     sync::Mutex,
 };
 
-use collie::hq::Notification;
+use collie::server_api::Notification;
 use rune::{El, Tx, Waker};
 
 use crate::{State, command_ui::CommandView, ui::chrome_button};

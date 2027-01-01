@@ -8,9 +8,9 @@ pub(crate) const PROVIDER_ICON_SIZE: f32 = 16.;
 
 // 24-unit paths from Lobe Icons (claude-color.svg and openai.svg).
 // https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons
-pub(crate) fn provider_icon(provider: collie::hq::Provider) -> El {
+pub(crate) fn provider_icon(provider: collie::server_api::Provider) -> El {
     use crate::{theme, ui::color};
-    use collie::hq::Provider;
+    use collie::server_api::Provider;
     use rune::{Area, FillRule, Path};
     use std::sync::LazyLock;
 

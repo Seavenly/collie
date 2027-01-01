@@ -228,7 +228,7 @@ fn save(s: &mut State, _: &mut Tx) {
             }).map_err(|error| error.to_string())),
         Subject::Rex(target) => save_rex(target.clone(), reply),
         Subject::Agent(id) => s
-            .hq_worker
+            .server_worker
             .as_ref()
             .ok_or_else(|| "Connect to Collie Server to save the task name.".to_owned())
             .and_then(|worker| {

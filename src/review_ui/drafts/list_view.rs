@@ -621,7 +621,7 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel, touch: 
                 move |s, tx| resume_conversation(s, &anchor, archived_at, tx),
             )
             .shortcut_hint("r")
-            .disable_action_if(s.hq_worker.is_none()),
+            .disable_action_if(s.server_worker.is_none()),
         ));
     }
     controls

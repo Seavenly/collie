@@ -415,7 +415,7 @@ pub(super) fn view(s: &State, touch: bool, editing: bool, width: f32) -> El {
                     },
                     touch,
                     move |s, tx| {
-                        if let Some(worker) = &s.hq_worker {
+                        if let Some(worker) = &s.server_worker {
                             s.trails.resume_search(worker, &id, stream.as_deref());
                             tx.focus("trail-list", tx.by_keys());
                             tx.scroll_to_instant("trail-list", 0., 0.);

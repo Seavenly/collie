@@ -773,7 +773,7 @@ In Review discussions, keep the author and source link on the same line when spa
 
 Put the agent's recommended choice in the compact question when available. Spell out Questions beside its count when the linked agent's header has enough width. Opening Questions by keyboard focuses its reading viewport. Page Up, Page Down, Home, and End scroll the questions independently of the patch and terminal. Escape closes expanded details first and then returns from the questions pane to its toggle. When the last question clears, return keyboard focus to the patch or report. Keep the patch line and linked terminal selected.
 
-Park keeps validation next to its actions while the form scrolls. If HQ rejects the wait, return focus to the field or action that submitted it and keep the entered values.
+Park keeps validation next to its actions while the form scrolls. If Collie Server rejects the wait, return focus to the field or action that submitted it and keep the entered values.
 
 ## Epic
 

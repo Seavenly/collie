@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 from hq_activity import permission_hook_guard
 
 

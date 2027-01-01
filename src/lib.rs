@@ -29,7 +29,7 @@ mod android_entry {
 
 pub mod backend;
 pub mod epic;
-pub mod hq;
+pub mod server_api;
 pub mod legacy;
 #[cfg(feature = "client")]
 mod image_processing;

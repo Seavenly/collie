@@ -58,7 +58,7 @@ fn set_visible(visible: bool) {
         if visible {
             crate::worker::resume_connections();
         } else {
-            // Cold startup already starts the HQ reader. Only arm a refresh
+            // Cold startup already starts the Collie Server reader. Only arm a refresh
             // after a visible Activity actually entered the background.
             REFRESH_ON_RESUME.store(true, Ordering::Release);
         }
@@ -145,7 +145,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setMetered(
     });
 }
 
-// A restored network can also wake a backed-off HQ reader. The UI
+// A restored network can also wake a backed-off Collie Server reader. The UI
 // consumes the same coalesced flag as a foreground transition.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_collie_prototype_CollieActivity_networkAvailable(

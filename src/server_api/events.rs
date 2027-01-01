@@ -320,7 +320,7 @@ async fn run_with_interest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hq::attention_tests::{assert_idle, receive, respond, server};
+    use crate::server_api::attention_tests::{assert_idle, receive, respond, server};
     use std::io::Write;
     use tokio_tungstenite::tungstenite::{
         accept_hdr,
@@ -383,7 +383,7 @@ mod tests {
     fn epic_negotiates_and_retains_a_change_until_the_current_read_finishes() -> Result<()> {
         for supported in [false, true] {
             let (client, listener) = server();
-            let hq = crate::hq::Worker::with_client(client, || {}, |_| {})?;
+            let server_api = crate::server_api::Worker::with_client(client, || {}, |_| {})?;
             let mut http = receive(&listener, "GET /v1/attention?scope=live", None);
             write!(
                 http,
@@ -397,14 +397,14 @@ mod tests {
                 Request::SubscribeAttention { revision: None }
             );
             let (wake, signal) = std::sync::mpsc::channel();
-            let mut worker = hq.epic(move || {
+            let mut worker = server_api.epic(move || {
                 let _ = wake.send(());
             })?;
             let normal = Duration::from_secs(15);
             assert!(!worker.watch(true, false));
             assert_eq!(worker.delay(normal, true), normal);
             if !supported {
-                let today = hq.today(|| {})?;
+                let today = server_api.today(|| {})?;
                 let _watch = today.watch_engineering();
                 assert_eq!(
                     serde_json::from_str::<Request>(ws.read()?.to_text()?)?,
@@ -451,7 +451,7 @@ mod tests {
     fn engineering_requires_negotiation_and_drops_its_watch_with_the_reader() -> Result<()> {
         for supported in [false, true] {
             let (client, listener) = server();
-            let hq = crate::hq::Worker::with_client(client, || {}, |_| {})?;
+            let server_api = crate::server_api::Worker::with_client(client, || {}, |_| {})?;
             let mut http = receive(&listener, "GET /v1/attention?scope=live", None);
             write!(
                 http,
@@ -465,7 +465,7 @@ mod tests {
                 Request::SubscribeAttention { revision: None }
             );
             let (wake, signal) = std::sync::mpsc::channel();
-            let worker = hq.today(move || {
+            let worker = server_api.today(move || {
                 let _ = wake.send(());
             })?;
             let watch = worker.watch_engineering();
@@ -473,7 +473,7 @@ mod tests {
             if !supported {
                 // A known topic still works. Sending an unsupported request
                 // first would disconnect this older server.
-                let review = hq.review(|| {})?;
+                let review = server_api.review(|| {})?;
                 review.send(crate::review::Action::Watch(Some(Duration::from_secs(30))))?;
                 respond(
                     receive(&listener, "GET /v1/review", None),
@@ -524,7 +524,7 @@ mod tests {
     fn workspace_watch_revalidates_on_change_and_falls_back_on_failure() -> Result<()> {
         use crate::review::Action;
         let (client, listener) = server();
-        let hq = crate::hq::Worker::with_client(client, || {}, |_| {})?;
+        let server_api = crate::server_api::Worker::with_client(client, || {}, |_| {})?;
         let mut http = receive(&listener, "GET /v1/attention?scope=live", None);
         let empty = r#"{"questions":[],"waits":[],"reports":[]}"#;
         write!(
@@ -538,7 +538,7 @@ mod tests {
             Request::SubscribeAttention { revision: None }
         );
         ws.send(Message::text(serde_json::json!({"type":"attention","revision":"initial","snapshot":serde_json::from_str::<serde_json::Value>(empty)?}).to_string()))?;
-        let review = hq.review(|| {})?;
+        let review = server_api.review(|| {})?;
         let get = |tag| receive(&listener, "GET /v1/review", tag);
         let tag = Some("\"feed\"");
         let body = r#"{"repositories":[],"pulls":[],"registry":[],"errors":[],"refreshing":false}"#;
@@ -584,7 +584,7 @@ mod tests {
     fn stream_resumes_http_revision_and_revalidates_after_disconnect() -> Result<()> {
         let (client, listener) = server();
         let (observed, updates) = std::sync::mpsc::channel();
-        let worker = crate::hq::Worker::with_client(
+        let worker = crate::server_api::Worker::with_client(
             client,
             || {},
             move |attention| {

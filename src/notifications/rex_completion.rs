@@ -1,4 +1,4 @@
-//! Completion alerts for agent terminals that do not have HQ turn hooks.
+//! Completion alerts for agent terminals that do not have Collie Server turn hooks.
 use crate::backend::{Session, Target};
 #[cfg(any(target_os = "android", test))]
 use std::collections::{HashMap, HashSet};
@@ -193,29 +193,29 @@ mod tests {
     }
 
     #[test]
-    fn rex_completions_use_real_agent_status_and_skip_hq_duplicates() {
+    fn rex_completions_use_real_agent_status_and_skip_server_duplicates() {
         for (app, title) in [("codex", "Codex"), ("claude-code", "Claude")] {
             let mut tracker = Tracker::default();
-            let no_hq = HashSet::new();
+            let no_server = HashSet::new();
             assert!(
                 tracker
-                    .observe(&catalog(app, "done", "01"), &no_hq)
+                    .observe(&catalog(app, "done", "01"), &no_server)
                     .is_empty()
             );
             assert!(
                 tracker
-                    .observe(&catalog(app, "working", "02"), &no_hq)
+                    .observe(&catalog(app, "working", "02"), &no_server)
                     .is_empty()
             );
             let done = catalog(app, "done", "03");
-            let alerts = tracker.observe(&done, &no_hq);
+            let alerts = tracker.observe(&done, &no_server);
             assert_eq!(alerts.len(), 1);
             assert_eq!(alerts[0].1, format!("{title} finished · Build"));
             assert_eq!(
                 target(&done, &alerts[0].0).unwrap().session,
                 "session:fixture"
             );
-            assert!(tracker.observe(&done, &no_hq).is_empty());
+            assert!(tracker.observe(&done, &no_server).is_empty());
             let managed = HashSet::from([done[0].blocks[0].block_id.clone()]);
             assert!(
                 tracker
@@ -224,7 +224,7 @@ mod tests {
             );
             assert!(
                 tracker
-                    .observe(&catalog(app, "idle", "05"), &no_hq)
+                    .observe(&catalog(app, "idle", "05"), &no_server)
                     .is_empty()
             );
         }

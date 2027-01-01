@@ -3,7 +3,7 @@ use crate::ui::ActionAvailability;
 use crate::{
     Snapshot, State, Worker,
     android_credentials::Credential,
-    ssh::{HqForward, Identity, SshProfile, private_directory, CheckReply},
+    ssh::{ServerForward, Identity, SshProfile, private_directory, CheckReply},
     notifications::system::{self, BackgroundConnection, Connections},
     servers::{self, Config},
     theme,
@@ -29,9 +29,9 @@ pub(crate) struct ConnectionView {
     user: TextEdit,
     socket: TextEdit,
     fingerprint: TextEdit,
-    auto_hq: bool,
-    hq_port: TextEdit,
-    hq_token: TextEdit,
+    auto_server: bool,
+    server_port: TextEdit,
+    server_token: TextEdit,
     setup_request: Arc<()>,
     show_key: bool,
     notice: String,
@@ -42,11 +42,12 @@ struct ServerProfile {
     #[serde(flatten)]
     rex: SshProfile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    hq: Option<HqProfile>,
+    #[serde(rename = "hq")]
+    server_api: Option<ServerCredentials>,
 }
 
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-struct HqProfile {
+struct ServerCredentials {
     port: u16,
     token: String,
 }
@@ -72,9 +73,9 @@ impl Default for ConnectionView {
             user: TextEdit::new(""),
             socket: TextEdit::new(""),
             fingerprint: TextEdit::new(""),
-            auto_hq: true,
-            hq_port: TextEdit::new("8765"),
-            hq_token: TextEdit::new(""),
+            auto_server: true,
+            server_port: TextEdit::new("8765"),
+            server_token: TextEdit::new(""),
             setup_request: Default::default(),
             show_key: false,
             notice: String::new(),
@@ -115,7 +116,7 @@ fn start(
     s: &mut State,
     profile: ServerProfile,
     restore: bool,
-    checked_hq: Option<HqForward>,
+    checked_server: Option<ServerForward>,
 ) -> Result<()> {
     let cold_start = restore && s.android.profile.is_none();
 
@@ -124,7 +125,7 @@ fn start(
         .wake
         .clone()
         .context("The client is still starting")?;
-    // This excludes HQ credentials and keeps drafts isolated even if two Rex
+    // This excludes Collie Server credentials and keeps drafts isolated even if two Rex
     // endpoints report overlapping session and block identifiers.
     let scope = blake3::hash(&serde_json::to_vec(&profile.rex)?)
         .to_hex()
@@ -155,10 +156,10 @@ fn start(
         port: profile.rex.port.to_string(),
         socket: profile.rex.socket.clone(),
         fingerprint: profile.rex.fingerprint.clone(),
-        hq_port: profile
-            .hq
+        server_port: profile
+            .server_api
             .as_ref()
-            .map(|hq| hq.port.to_string())
+            .map(|server_api| server_api.port.to_string())
             .unwrap_or_default(),
         ..Config::default()
     };
@@ -177,10 +178,10 @@ fn start(
     // it can keep the old lease until every enabled endpoint is registered.
     s.android.connections = Arc::default();
     s.android.joining = true;
-    servers::join_saved(s, checked_hq);
+    servers::join_saved(s, checked_server);
     s.android.joining = false;
     sync_alerts(s);
-    if s.hq_worker.is_none() {
+    if s.server_worker.is_none() {
         s.today.open = false;
         s.review.open = false;
         s.trails.open = false;
@@ -205,8 +206,8 @@ pub(crate) fn attach(
     s: &mut State,
     id: &str,
     config: &Config,
-    checked: Option<HqForward>,
-) -> Result<Option<crate::hq::Worker>> {
+    checked: Option<ServerForward>,
+) -> Result<Option<crate::server_api::Worker>> {
     let profile = server_profile(s, id, config)?;
     let identity = s.android.identity.clone().context("SSH key unavailable")?;
     let worker = s.worker.as_ref().context("Rex unavailable")?;
@@ -214,11 +215,11 @@ pub(crate) fn attach(
     start_reader(s, id, profile, identity, catalog, checked)
 }
 
-pub(crate) fn restore_hq(
+pub(crate) fn restore_server(
     s: &mut State,
     id: &str,
     config: &Config,
-) -> Result<Option<crate::hq::Worker>> {
+) -> Result<Option<crate::server_api::Worker>> {
     let profile = server_profile(s, id, config)?;
     let identity = s.android.identity.clone().context("SSH key unavailable")?;
     let catalog = s
@@ -241,12 +242,12 @@ fn server_profile(s: &State, id: &str, config: &Config) -> Result<ServerProfile>
 fn additional_profile(config: &Config) -> Result<ServerProfile> {
     Ok(ServerProfile {
         rex: config.ssh_profile()?,
-        hq: if config.hq_port.is_empty() {
+        server_api: if config.server_port.is_empty() {
             None
         } else {
-            Some(HqProfile {
-                port: config.hq_port.parse().context("Invalid Collie Server port")?,
-                token: config.hq_token.clone(),
+            Some(ServerCredentials {
+                port: config.server_port.parse().context("Invalid Collie Server port")?,
+                token: config.server_token.clone(),
             })
         },
     })
@@ -258,8 +259,8 @@ fn start_reader(
     profile: ServerProfile,
     identity: Identity,
     catalog: tokio::sync::watch::Receiver<Arc<[crate::backend::Session]>>,
-    checked: Option<HqForward>,
-) -> Result<Option<crate::hq::Worker>> {
+    checked: Option<ServerForward>,
+) -> Result<Option<crate::server_api::Worker>> {
     let feed = prepare_reader(s, profile, identity, catalog, checked)?;
     // Retain Rex-only alerts if initial setup fails, and keep the old
     // background connection during a failed retry.
@@ -278,7 +279,7 @@ pub(crate) fn prepare_edit(
     s: &State,
     id: &str,
     config: &Config,
-    checked: Option<HqForward>,
+    checked: Option<ServerForward>,
 ) -> Result<servers::Replacement> {
     prepare_replacement(s, id, additional_profile(config)?, checked)
 }
@@ -287,7 +288,7 @@ fn prepare_replacement(
     s: &State,
     id: &str,
     profile: ServerProfile,
-    checked: Option<HqForward>,
+    checked: Option<ServerForward>,
 ) -> Result<servers::Replacement> {
     let identity = s.android.identity.clone().context("SSH key unavailable")?;
     let catalog = s.worker.as_ref().and_then(|worker| worker.alert_catalog_for(id))
@@ -297,7 +298,7 @@ fn prepare_replacement(
 }
 
 struct Feed {
-    reader: Result<Option<crate::hq::Worker>>,
+    reader: Result<Option<crate::server_api::Worker>>,
     background: BackgroundConnection,
 }
 
@@ -306,7 +307,7 @@ fn prepare_reader(
     profile: ServerProfile,
     identity: Identity,
     catalog: tokio::sync::watch::Receiver<Arc<[crate::backend::Session]>>,
-    checked: Option<HqForward>,
+    checked: Option<ServerForward>,
 ) -> Result<Feed> {
     let wake = s
         .android
@@ -318,26 +319,26 @@ fn prepare_reader(
         .to_string();
     let (generation, managed, observe) = system::attention_feed();
     let mut connection = None;
-    let result = (|| -> Result<Option<crate::hq::Worker>> {
-        let Some(hq) = &profile.hq else {
+    let result = (|| -> Result<Option<crate::server_api::Worker>> {
+        let Some(server_api) = &profile.server_api else {
             return Ok(None);
         };
         let forward = if let Some(forward) = checked {
             forward
         } else {
-            HqForward::start(profile.rex.clone(), identity.clone(), hq.port)
+            ServerForward::start(profile.rex.clone(), identity.clone(), server_api.port)
                 .context("Open the Collie Server forward")?
         };
-        let reader = crate::hq::Worker::start_with_token(
+        let reader = crate::server_api::Worker::start_with_token(
             &forward.origin,
-            &hq.token,
+            &server_api.token,
             move || wake(),
             observe,
         )?;
         connection = Some((reader.clone(), forward));
         Ok(Some(reader))
     })();
-    // A failed HQ setup must not disable this server's Rex-only alerts.
+    // A failed Collie Server setup must not disable this server's Rex-only alerts.
     let background = BackgroundConnection::start(
         connection,
         profile.rex,
@@ -371,14 +372,14 @@ impl ConnectionView {
     }
 
     fn load_form(&mut self, profile: &ServerProfile) {
-        self.auto_hq = false;
+        self.auto_server = false;
         self.host = TextEdit::new(&profile.rex.host);
         self.port = TextEdit::new(profile.rex.port.to_string());
         self.user = TextEdit::new(&profile.rex.user);
         self.socket = TextEdit::new(&profile.rex.socket);
         self.fingerprint = TextEdit::new(&profile.rex.fingerprint);
-        self.hq_port = TextEdit::new(profile.hq.as_ref().map_or(8765, |hq| hq.port).to_string());
-        self.hq_token = TextEdit::new(profile.hq.as_ref().map_or("", |hq| hq.token.as_str()));
+        self.server_port = TextEdit::new(profile.server_api.as_ref().map_or(8765, |server_api| server_api.port).to_string());
+        self.server_token = TextEdit::new(profile.server_api.as_ref().map_or("", |server_api| server_api.token.as_str()));
     }
 
     fn read_form(&self) -> Result<ServerProfile> {
@@ -411,9 +412,9 @@ impl ConnectionView {
             .profile
             .as_ref()
             .is_some_and(|previous| previous.rex == rex);
-        let token = self.hq_token.text.trim();
-        let hq = if self.auto_hq {
-            Some(HqProfile {
+        let token = self.server_token.text.trim();
+        let server_api = if self.auto_server {
+            Some(ServerCredentials {
                 port: 8765,
                 token: String::new(),
             })
@@ -429,23 +430,23 @@ impl ConnectionView {
                     || self
                         .profile
                         .as_ref()
-                        .and_then(|profile| profile.hq.as_ref())
+                        .and_then(|profile| profile.server_api.as_ref())
                         .is_none_or(|previous| previous.token != token),
                 "Enter this server’s Collie Server token or clear the saved token before switching servers"
             );
             let port = self
-                .hq_port
+                .server_port
                 .text
                 .trim()
                 .parse()
                 .context("Enter a valid Collie Server port")?;
             ensure!(port != 0, "Enter a valid Collie Server port");
-            Some(HqProfile {
+            Some(ServerCredentials {
                 token: token.to_owned(),
                 port,
             })
         };
-        Ok(ServerProfile { rex, hq })
+        Ok(ServerProfile { rex, server_api })
     }
 }
 
@@ -455,8 +456,8 @@ fn begin_check(form: &ConnectionView, profile: &ServerProfile) -> Result<CheckRe
         .clone()
         .context("The phone’s SSH key is unavailable. Reopen Collie to retry loading it.")?;
     let wake = form.wake.clone().context("The client is still starting")?;
-    let hq = profile.hq.as_ref().map(|hq| (hq.port, hq.token.clone()));
-    crate::ssh::check_async(profile.rex.clone(), identity, hq, move || wake())
+    let server_api = profile.server_api.as_ref().map(|server_api| (server_api.port, server_api.token.clone()));
+    crate::ssh::check_async(profile.rex.clone(), identity, server_api, move || wake())
 }
 
 fn connect(s: &mut State) {
@@ -498,7 +499,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut check) = s.android.pending.take() else {
         return policy_changed;
     };
-    let checked_hq = match check.reply.try_recv() {
+    let checked_server = match check.reply.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => {
             s.android.pending = Some(check);
@@ -513,10 +514,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 .is_ok_and(|current| current == check.profile),
             "Settings changed while connecting. Connect again to check them."
         );
-        let checked_hq = if let Some((forward, token)) = checked_hq? {
+        let checked_server = if let Some((forward, token)) = checked_server? {
             check
                 .profile
-                .hq
+                .server_api
                 .as_mut()
                 .context("Missing Collie Server profile")?
                 .token = token;
@@ -535,13 +536,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             // Preserve every Rex worker, including the selected terminal on
             // another server, when editing just the original server feed.
             let replacement = if enabled {
-                Some(prepare_replacement(s, "", check.profile.clone(), checked_hq)?)
+                Some(prepare_replacement(s, "", check.profile.clone(), checked_server)?)
             } else {
                 None
             };
             save_profile(&check.profile).context("Save the checked Rex connection")?;
             s.android.profile = Some(check.profile.clone());
-            let port = check.profile.hq.as_ref().map(|hq| hq.port.to_string()).unwrap_or_default();
+            let port = check.profile.server_api.as_ref().map(|server_api| server_api.port.to_string()).unwrap_or_default();
             servers::replace_home_reader(s, port, replacement);
             s.android.editing = false;
             s.android.notice.clear();
@@ -551,7 +552,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.show_command(tx);
                 s.hide_report();
             }
-            start(s, check.profile.clone(), restore, checked_hq)?;
+            start(s, check.profile.clone(), restore, checked_server)?;
         }
         s.android.load_form(&check.profile);
         crate::connection_ui::close(s);
@@ -614,13 +615,13 @@ fn paste_setup(s: &mut State, tx: &mut Tx) {
                 a.port = TextEdit::new(c.port);
                 a.socket = TextEdit::new(c.socket);
                 a.fingerprint = TextEdit::new(c.fingerprint);
-                a.auto_hq = c.hq_token.is_empty();
-                a.hq_port = TextEdit::new(if c.hq_port.is_empty() {
+                a.auto_server = c.server_token.is_empty();
+                a.server_port = TextEdit::new(if c.server_port.is_empty() {
                     "8765".to_owned()
                 } else {
-                    c.hq_port
+                    c.server_port
                 });
-                a.hq_token = TextEdit::new(c.hq_token);
+                a.server_token = TextEdit::new(c.server_token);
                 a.notice = "Check the host and fingerprint before connecting.".into();
             }
         }
@@ -733,17 +734,17 @@ pub(crate) fn view(s: &State, width: f32) -> El {
             |v| &v.fingerprint,
             |v| &mut v.fingerprint,
         ))
-        .child(crate::connection_ui::setup::hq_choice(
-            s.android.auto_hq,
+        .child(crate::connection_ui::setup::server_choice(
+            s.android.auto_server,
             |s, _| {
-                s.android.auto_hq = !s.android.auto_hq;
+                s.android.auto_server = !s.android.auto_server;
                 s.android.setup_request = Default::default();
             },
         ))
         .children(
-            (!s.android.auto_hq).then(|| note("Leave the token blank for terminal access only.")),
+            (!s.android.auto_server).then(|| note("Leave the token blank for terminal access only.")),
         )
-        .children((!s.android.auto_hq).then(|| {
+        .children((!s.android.auto_server).then(|| {
             fields()
                 .w_full()
                 .gap(8.0)
@@ -751,11 +752,11 @@ pub(crate) fn view(s: &State, width: f32) -> El {
                     s,
                     "hq-token",
                     "Collie Server token",
-                    |v| &v.hq_token,
-                    |v| &mut v.hq_token,
+                    |v| &v.server_token,
+                    |v| &mut v.server_token,
                 ))
                 .child(
-                    port(field(s, "hq-port", "Port", |v| &v.hq_port, |v| &mut v.hq_port), 76.),
+                    port(field(s, "hq-port", "Port", |v| &v.server_port, |v| &mut v.server_port), 76.),
                 )
         }))
         .child(

@@ -62,7 +62,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !due {
         return false;
     }
-    let pending = s.hq_worker.as_ref().and_then(|w| w.context_window(&c.owner, model).ok());
+    let pending = s.server_worker.as_ref().and_then(|w| w.context_window(&c.owner, model).ok());
     c.limit = Limit {
         model: model.clone(),
         retry: pending.is_none().then(|| Instant::now() + RETRY),

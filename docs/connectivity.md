@@ -260,12 +260,12 @@ python3 scripts/test-install-server.py "${CARGO_TARGET_DIR:-server/target}/relea
 python3 scripts/test-collie-setup.py
 server="$(cd "${CARGO_TARGET_DIR:-server/target}/debug" && pwd)/collie-server"
 cargo build --locked --bin collie-desktop
-COLLIE_TEST_SERVER="$server" python3 scripts/test-hq-push.py
+COLLIE_TEST_SERVER="$server" python3 scripts/test-server-push.py
 COLLIE_TEST_SERVER="$server" python3 scripts/test-usage.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop" "$(mktemp -d)"
 COLLIE_TEST_SERVER="$server" python3 scripts/test-reports.py
 COLLIE_TEST_SERVER="$server" COLLIE_TEST_BLOCK_ONLY=1 python3 scripts/test-reports.py
-COLLIE_TEST_SERVER="$server" python3 scripts/test-hq-sessions.py
-COLLIE_TEST_SERVER="$server" COLLIE_TEST_CLIPBOARD_IMAGE=1 python3 scripts/test-hq-sessions.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop"
+COLLIE_TEST_SERVER="$server" python3 scripts/test-server-sessions.py
+COLLIE_TEST_SERVER="$server" COLLIE_TEST_CLIPBOARD_IMAGE=1 python3 scripts/test-server-sessions.py "${CARGO_TARGET_DIR:-target}/debug/collie-desktop"
 COLLIE_TEST_SERVER="$server" python3 scripts/test-dismissals.py
 COLLIE_TEST_SERVER="$server" python3 scripts/test-task-cleanup.py
 COLLIE_TEST_SERVER="$server" COLLIE_TEST_TODAY_CONVERSATIONS=1 python3 scripts/test-today.py
@@ -351,7 +351,7 @@ Rust initializes empty databases at schema 11 and creates the host token
 without replacing an existing credential. Snapshot readers open SQLite
 read-only. The installer requires an existing database to be current before
 activation so rollback keeps working. Direct startup and offline commands
-upgrade older HQ schemas under one SQLite write lock. A competing hook
+upgrade older workspace schemas under one SQLite write lock. A competing hook
 rechecks the version after taking that lock. A failed upgrade rolls back
 the schema and data together.
 
@@ -467,11 +467,11 @@ zsh integration from `~/.dotfiles/config/zsh/aliases.zsh`. Set
 ```sh
 export COLLIE_TEST_SERVER="$PWD/server/target/debug/collie-server"
 python3 scripts/test-terminal-claude.py
-COLLIE_TEST_AGENT_LAUNCH=1 python3 scripts/test-hq-sessions.py
-python3 scripts/test-hq-sessions.py
+COLLIE_TEST_AGENT_LAUNCH=1 python3 scripts/test-server-sessions.py
+python3 scripts/test-server-sessions.py
 COLLIE_TEST_REVIEW_LAUNCH=1 python3 scripts/test-review.py
 python3 scripts/test-git-inspector.py
-GIT_ALLOW_PROTOCOL=file python3 scripts/test-hq-diff-context.py
+GIT_ALLOW_PROTOCOL=file python3 scripts/test-server-diff-context.py
 ```
 
 ### Archive resume and restart
@@ -549,7 +549,7 @@ Use an absolute path for the server binary.
   export COLLIE_TEST_TODAY_CONVERSATIONS=1 GIT_ALLOW_PROTOCOL=file
   export HOME="$(mktemp -d)" PYTHONDONTWRITEBYTECODE=1
   export ZDOTDIR="$HOME/login" MISE_DATA_DIR="$HOME/mise"
-  for suite in hq-sessions today task-cleanup
+  for suite in server-sessions today task-cleanup
   do
     bwrap --unshare-pid --die-with-parent --ro-bind / / \
       --tmpfs "/run/user/$(id -u)" --proc /proc --dev /dev --bind /tmp /tmp \
@@ -724,8 +724,7 @@ run one minute after its start.
 Rust scans recent raw notes for uncited files, stages the prompt in a
 private single-use ticket, and asks Rex for a new window in the last
 surviving standup session or a new session. The terminal uses the same
-Rust launch command as other agents. Only standalone legacy HQ runs the
-Python scheduler.
+Rust launch command as other agents.
 
 `brief-example` and `check-brief` work without host state. The validator
 checks the submitted JSON before publication, including duplicate fields,
@@ -836,7 +835,7 @@ They cover local execution through SQLite commit and process exit. Session
 registration, provider generation, SSH and device notification delivery
 are outside this measurement.
 
-| Event | Python HQ | Existing agent after upgrade | New agent after upgrade | Rust binary directly |
+| Event | Python reference | Existing agent after upgrade | New agent after upgrade | Rust binary directly |
 | --- | ---: | ---: | ---: | ---: |
 | Prompt | 127.65 / 135.65 | 52.99 / 56.93 | 4.04 / 4.68 | 3.25 / 4.10 |
 | Approval notice | 125.93 / 142.25 | 51.17 / 57.12 | 3.77 / 4.23 | 3.16 / 3.96 |
@@ -945,7 +944,7 @@ The second uses the real server, command-line question and answer, and
 Android notification tracking code with disposable state and an empty PATH.
 
 ```sh
-cargo test --locked --lib hq::events::tests::lifecycle
+cargo test --locked --lib server_api::events::tests::lifecycle
 COLLIE_TEST_SERVER="${CARGO_TARGET_DIR:-server/target}/release/collie-server" \
   cargo test --locked --lib native_background_question_posts_once_and_clears_on_answer -- --ignored
 ```

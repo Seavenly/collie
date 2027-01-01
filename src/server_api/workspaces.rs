@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn replacing_a_reader_preserves_subscription_and_full_queue_does_not_lose_change() {
-        let (client, _) = crate::hq::attention_tests::server();
+        let (client, _) = crate::server_api::attention_tests::server();
         let (tx, rx) = mpsc::sync_channel(1);
         let tx = Arc::new(tx);
         let listen = || client.watch(Workspace::Today, Arc::downgrade(&tx), || "event");

@@ -89,7 +89,7 @@ async fn next(ws: &mut Socket) -> Result<Event<Value>> {
 
 async fn ask(root: &Path, prompt: &str) -> Result<()> {
     let status = isolated("python3", root)
-        .arg("../scripts/hq-host.py")
+        .arg("../scripts/reference/host.py")
         .args(["ask", prompt])
         .env(
             "REX_SESSION",

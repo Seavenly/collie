@@ -46,7 +46,7 @@ pub(super) fn unavailable(s: &State, host: &str, pane: &str, touch: bool) -> El 
     }
     body.child(
         row().child(
-            crate::connection_ui::hq_servers_button(&format!("trail-servers-{pane}"))
+            crate::connection_ui::manage_servers_button(&format!("trail-servers-{pane}"))
                 .label("Open Servers to check connections"),
         ),
     )

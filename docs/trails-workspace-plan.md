@@ -82,7 +82,7 @@ Reconcile links with host-qualified identities and pinned revisions. Local Revie
 | Concern | Starting points |
 | --- | --- |
 | Workspace lifecycle and sizing | `src/ui.rs`, `src/command_ui/navigation.rs`, `src/command_ui/navigation/history.rs`, `src/epic_ui.rs` |
-| Shared commands and existing approval UI | `src/hq/flock.rs`, `src/hq/workflows.rs`, `src/workflows_ui.rs`, `src/workflows_ui/flock/` |
+| Shared commands and existing approval UI | `src/server_api/flock.rs`, `src/server_api/workflows.rs`, `src/workflows_ui.rs`, `src/workflows_ui/flock/` |
 | Read model, history and notifications | `server/src/workflows/library.rs`, `server/src/workflows/flock/activity.rs`, `src/workflows_ui/activity.rs` |
 | Actual execution and usage | `server/src/workflows/feature.rs`, `feature/build.rs`, `feature/gate.rs`, `flock/budget.rs`, `flock/provider.rs`, `epic/scheduler.rs`, `engine.rs` under `server/src/workflows/` |
 

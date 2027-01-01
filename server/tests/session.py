@@ -16,7 +16,7 @@ env = dict(HOME=str(root), COLLIE_EPIC_ROOT=str(runs), CLAUDE_CONFIG_DIR=str(roo
 
 
 def command(native, reference, raw=True, error=None):
-    program = [server] if native else [sys.executable, str(scripts / "hq-host.py")]
+    program = [server] if native else [sys.executable, str(scripts / "reference/host.py")]
     result = subprocess.run([*program, "session", reference, *(["--json"] if raw else [])],
                             env=env, text=True, capture_output=True, timeout=8)
     if error:
@@ -34,7 +34,7 @@ def compare(reference):
     return actual
 
 
-subprocess.run([sys.executable, str(scripts / "hq-host.py"), "dismissals"], env=env, check=True)
+subprocess.run([sys.executable, str(scripts / "reference/host.py"), "dismissals"], env=env, check=True)
 db = sqlite3.connect(root / "attention.sqlite3")
 first, second = "abcdef" + "0" * 26, "abcdef" + "1" * 26
 claude, codex = str(uuid4()), str(uuid4())

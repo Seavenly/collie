@@ -146,8 +146,8 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool, touch
         overview::view(
             r,
             key,
-            s.hq_worker.is_some() && matches!(s.snapshot.connection, Connection::Online(_)),
-            s.hq_worker.as_ref().and_then(|w| {
+            s.server_worker.is_some() && matches!(s.snapshot.connection, Connection::Online(_)),
+            s.server_worker.as_ref().and_then(|w| {
                 w.supports_workflows(w.primary_server()).then(|| if w.supports_flock(w.primary_server()){"Trails"}else{"Workflows"})
             }),
             touch,

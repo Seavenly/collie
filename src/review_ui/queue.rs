@@ -1284,7 +1284,7 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
         || !r.feed.pulls.is_empty()
         || !r.feed.agent_reviews.is_empty()
         || !r.feed.registry.is_empty();
-    // Keep cached rows readable during refresh. A local HQ error already
+    // Keep cached rows readable during refresh. A local Collie Server error already
     // occupies a message row and should never be described as a GitHub error.
     let initial = if loaded || r.feed_error.is_some() {
         None
@@ -1303,9 +1303,9 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
             if short_landscape && queue_width >= 360. {
                 row().w_full().gap(8.).items_center()
                     .child(Feedback::Empty.row(message).w(0.).grow(1.))
-                    .child(crate::connection_ui::hq_servers_button(key))
+                    .child(crate::connection_ui::manage_servers_button(key))
             } else {
-                crate::connection_ui::hq_unavailable(key, message)
+                crate::connection_ui::server_unavailable(key, message)
             }.key("review-queue-offline")
         })
     } else {
@@ -1823,7 +1823,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_empty_queue_waits_for_hq_before_suggesting_repository_setup() {
+    fn the_empty_queue_waits_for_server_before_suggesting_repository_setup() {
         let mut review = ReviewState::default();
         let message = |review: &ReviewState| {
             projection(review).rows.iter().find_map(|row| match row {

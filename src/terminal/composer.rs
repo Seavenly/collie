@@ -107,7 +107,7 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
             return;
         }
     }
-    if collie::hq::flock::command(draft).is_some() {
+    if collie::server_api::flock::command(draft).is_some() {
         let line = draft.to_owned();
         completion::intercept(s, tx, review, target, &line);
         return;

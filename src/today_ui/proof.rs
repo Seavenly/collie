@@ -143,7 +143,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
     rt.set_viewport((1040.0, 640.0), 1.0);
     tap(rt, "show-today")?;
     wait(rt, |s| {
-        brief_ready(s, Format::Json) && s.hq_worker.is_some()
+        brief_ready(s, Format::Json) && s.server_worker.is_some()
     })
     .context("Today did not load the conversation reference fixture")?;
     let panels = rt.elements();
@@ -216,12 +216,12 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
         tap(rt, key)?;
         if key == first {
             wait(rt, |_| gate.join("rapid-started").is_file())
-                .context("HQ did not receive the first of the two brief links")?;
+                .context("Collie Server did not receive the first of the two brief links")?;
         }
     }
     ensure!(
         rt.state.snapshot.selected == before,
-        "A pending link changed the terminal before HQ replied"
+        "A pending link changed the terminal before Collie Server replied"
     );
     std::fs::write(gate.join("rapid-released"), "")?;
     wait(rt, |s| {
@@ -323,7 +323,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
         s.snapshot.selected.as_ref() == Some(&background)
             && s.attention.agents.iter().any(|agent| {
                 agent.target == background
-                    && agent.background_phase == Some(collie::hq::BackgroundPhase::Blocked)
+                    && agent.background_phase == Some(collie::server_api::BackgroundPhase::Blocked)
             })
     })
     .context("Command did not receive the selected background job's blocked status")?;
@@ -355,7 +355,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
         before = Some(target);
     }
     tap(rt, "brief/did/0/ref/5")?;
-    wait(rt, |_| gate.join("started").is_file()).context("HQ did not receive the delayed link")?;
+    wait(rt, |_| gate.join("started").is_file()).context("Collie Server did not receive the delayed link")?;
     if keep_typing {
         command(rt, "INPUT_DURING_CONVERSATION_OPEN")?;
         wait(rt, |s| {
@@ -366,7 +366,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
                     .contains("INPUT_DURING_CONVERSATION_OPEN")
             })
         })
-        .context("The live terminal did not receive input while HQ was blocked")?;
+        .context("The live terminal did not receive input while Collie Server was blocked")?;
     } else {
         tap(rt, "today-command")?;
     }
@@ -378,7 +378,7 @@ pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> R
                 .iter()
                 .any(|agent| agent.title == "Delayed reference fixture")
     })
-    .context("HQ did not finish the authorized open after leaving Today")?;
+    .context("Collie Server did not finish the authorized open after leaving Today")?;
     ensure!(
         rt.state.today.open == keep_typing && rt.state.snapshot.selected == before,
         "The delayed brief link sent focus away from the user's current workspace and terminal"
@@ -1005,7 +1005,7 @@ fn prove_delayed_editor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }
         std::fs::write(gate.join("armed"), "")?;
         tap_brief_action(rt, "today-edit-brief")?;
-        wait(rt, |_| gate.join("started").is_file()).context("HQ did not receive edit brief")
+        wait(rt, |_| gate.join("started").is_file()).context("Collie Server did not receive edit brief")
     };
     let target = |rt: &Runtime<State>, provider| -> Result<_> {
         Ok(rt
@@ -1018,7 +1018,7 @@ fn prove_delayed_editor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .target
             .clone())
     };
-    use collie::hq::Provider;
+    use collie::server_api::Provider;
     let a = target(rt, Provider::Claude)?;
     let b = target(rt, Provider::Codex)?;
     for (first, next, provider) in [(a.clone(), b.clone(), "Codex"), (b, a, "Claude")] {
@@ -1401,7 +1401,7 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
     step(rt);
     ensure!(
         rt.find("today-toast-undo").is_some(),
-        "Losing HQ removed the inbox Undo offer before its deadline",
+        "Losing Collie Server removed the inbox Undo offer before its deadline",
     );
     // Check submission and the actual offer across the offline tap.
     let request = rt.state.today.request;
@@ -2550,14 +2550,14 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     let line = draft_item.line.context("The fixture has no inbox line")?;
     let draft_key = format!("triage/{item}/draft-task");
     let connected = rt.find(&draft_key);
-    let hq = rt.state.hq_worker.take();
+    let server_api = rt.state.server_worker.take();
     rt.update(|_, tx| tx.instant());
     step(rt);
     ensure!(
         connected.is_some() && rt.find(&draft_key) == connected,
-        "An HQ interruption should keep the selected inbox item's action row in place",
+        "A Collie Server interruption should keep the selected inbox item's action row in place",
     );
-    rt.state.hq_worker = hq;
+    rt.state.server_worker = server_api;
     rt.update(|_, tx| tx.instant());
     step(rt);
     scroll_tap(rt, &draft_key)?;
@@ -3465,7 +3465,7 @@ fn soak(rt: &mut Runtime<State>, duration: Duration) -> Result<()> {
         let idle_until = (Instant::now() + Duration::from_secs(20)).min(started + duration);
         while Instant::now() < idle_until && !rolled_over(&rt.state) {
             step(rt);
-            recovery_samples += usize::from(rt.state.hq_error.is_some());
+            recovery_samples += usize::from(rt.state.server_error.is_some());
             std::thread::sleep(Duration::from_millis(100));
         }
         if rolled_over(&rt.state) {
@@ -3532,7 +3532,7 @@ fn soak(rt: &mut Runtime<State>, duration: Duration) -> Result<()> {
         peak = peak.max(resident_kib().unwrap_or(0));
         if cycles == 1 || cycles % 10 == 0 {
             println!(
-                "Today soak {cycles} cycles in {} seconds, peak RSS {peak} KiB, {recovery_samples} HQ recovery samples",
+                "Today soak {cycles} cycles in {} seconds, peak RSS {peak} KiB, {recovery_samples} Collie Server recovery samples",
                 started.elapsed().as_secs()
             );
         }
@@ -3556,7 +3556,7 @@ fn soak(rt: &mut Runtime<State>, duration: Duration) -> Result<()> {
         return Ok(());
     }
     println!(
-        "PASS {cycles} Today, Review and terminal cycles across {} seconds. Confirmed {} live deliveries, zero Rex recoveries, {recovery_samples} HQ recovery samples, peak RSS {peak} KiB",
+        "PASS {cycles} Today, Review and terminal cycles across {} seconds. Confirmed {} live deliveries, zero Rex recoveries, {recovery_samples} Collie Server recovery samples, peak RSS {peak} KiB",
         started.elapsed().as_secs(),
         2 * cycles,
     );
@@ -3993,11 +3993,11 @@ fn prove_phone(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let hq = collie::hq::Worker::from_environment(|| {})?.context("Fixture HQ")?;
-    let worker = hq.today(|| {})?;
+    let server_api = collie::server_api::Worker::from_environment(|| {})?.context("Fixture Collie Server")?;
+    let worker = server_api.today(|| {})?;
     rt.update(|s, _| {
         s.today.worker = Some(worker);
-        s.hq_worker = Some(hq);
+        s.server_worker = Some(server_api);
     });
     rt.set_touch_controls(true);
     rt.set_viewport((390.0, 800.0), 1.0);

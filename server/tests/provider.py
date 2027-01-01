@@ -11,7 +11,7 @@ import tempfile
 from uuid import uuid4
 
 native = Path(sys.argv[1]).resolve()
-legacy = Path(__file__).resolve().parents[2] / "scripts/hq-host.py"
+legacy = Path(__file__).resolve().parents[2] / "scripts/reference/host.py"
 
 
 def exercise(home):

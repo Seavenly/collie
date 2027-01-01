@@ -1127,16 +1127,16 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let file = "src/terminal/metrics.rs";
     let file_key = format!("epic-patch-file/{file}");
     let connected = (rt.find(&file_key), rt.find("epic-open-pr"));
-    let hq = rt.state.review.worker.take();
+    let server_api = rt.state.review.worker.take();
     rt.update(|_, tx| tx.instant());
     step(rt);
     ensure!(
         connected.0.is_some()
             && connected.1.is_some()
             && connected == (rt.find(&file_key), rt.find("epic-open-pr")),
-        "An HQ interruption should keep the story's file and PR controls in place",
+        "A Collie Server interruption should keep the story's file and PR controls in place",
     );
-    rt.state.review.worker = hq;
+    rt.state.review.worker = server_api;
     rt.update(|_, tx| tx.instant());
     step(rt);
     let more = super::story::MORE_FILES;
@@ -1277,7 +1277,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let local_action = rt
         .find("epic-open-local-review")
         .context("Registered local review")?;
-    let hq = rt.state.review.worker.take();
+    let server_api = rt.state.review.worker.take();
     rt.update(|_, tx| tx.instant());
     step(rt);
     ensure!(
@@ -1294,7 +1294,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .any(|node| node.text.as_deref() == Some("Collie Server is reconnecting")),
         "The local review shortcut left Epic during a reconnect",
     );
-    rt.state.review.worker = hq;
+    rt.state.review.worker = server_api;
     rt.update(|_, tx| tx.instant());
     step(rt);
     crate::proof::return_on(rt, "epic-open-local-review")?;

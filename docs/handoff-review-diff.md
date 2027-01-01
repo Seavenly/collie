@@ -7,13 +7,13 @@ pull requests.
 
 ## Where the diff is today
 
-- The patch for a PR comes from HQ as one unified diff:
-  `Review.diff` in `scripts/hq_review.py` runs `gh pr diff <n> --repo <repo>`
+- The patch for a PR comes from Collie Server as one unified diff:
+  `Review.diff` in `scripts/reference/hq_review.py` runs `gh pr diff <n> --repo <repo>`
   (Git's three lines of context, 8 MiB cap). The app parses it into files
   (`collie::review_diff::FileDiff`, lines of `Kind` Context, Added, Removed,
   Hunk, Note).
 - Local diffs (working copy, staged, branch, committed files) come from
-  `read_patch` in `scripts/hq_git.py`, which already takes a `context` of
+  `read_patch` in `scripts/reference/hq_git.py`, which already takes a `context` of
   0 to 80 lines (`--unified`). The app asks through `Action::LocalDiff { context,
   .. }` (`src/review.rs`), and Patch options has a whole-patch toggle for it,
   `PatchContext` (`src/review_ui/local.rs`: Git default, 12 or 40 lines).
@@ -41,13 +41,13 @@ rows also lost their age. Code: `src/command_ui/inspector.rs` and
 `inspector/{attention,standing,recent}.rs`, `src/ui/question_details.rs`,
 `src/command_ui/pulls.rs` (`footer_link`), `src/command_ui/task_row.rs`.
 
-`test-review.py` passes (bar the known tuicr cwd assert). `test-hq-sessions.py`,
+`test-review.py` passes (bar the known tuicr cwd assert). `test-server-sessions.py`,
 which holds most Command proofs, had not run for a while; it now gets through 68
 proofs. Finish it:
 
 - Its next failure: `claude resumed under Rex's different provider
   configuration` (`record["config"] == env[config_key]` in
-  `scripts/test-hq-sessions.py`). Likely the same Rex drift as the fixes already
+  `scripts/test-server-sessions.py`). Likely the same Rex drift as the fixes already
   made there (Rex now starts shells through `login`, and macOS reports temporary
   folders under `/private`); check before assuming.
 - Keep going until the suite passes. Where a proof expected the old layout
@@ -78,13 +78,13 @@ Expanding is per gap and per file, and lasts while the patch is open.
 Recommended approach, agreed with the owner: work from a local copy of the
 PR's latest commits rather than GitHub's diff.
 
-- HQ fetches the PR's head into a local clone of its repository
+- Collie Server fetches the PR's head into a local clone of its repository
   (`git fetch origin pull/<n>/head:<ref>`, or into a bare cache), and makes the
   PR's diff with `git diff <merge-base>...<head>` through the same code path as
-  local diffs, so `context` already works. Find the clone through HQ's
-  repository index (`scripts/hq_repos.py`) or `review.json`'s repositories;
+  local diffs, so `context` already works. Find the clone through Collie Server's
+  repository index (`scripts/reference/hq_repos.py`) or `review.json`'s repositories;
   when there's no clone, keep `gh pr diff` and offer no expansion.
-- For a gap, HQ returns the file's lines at the head commit (`git show
+- For a gap, Collie Server returns the file's lines at the head commit (`git show
   <head>:<path>`, or the base side for removed-only gaps), bounded; the app
   splices them in as context rows. A coarser first step is a per-file
   `--unified=N` re-read, but a per-gap request expands one gap without moving
@@ -94,7 +94,7 @@ PR's latest commits rather than GitHub's diff.
 - Line numbers, drafts, threads and highlights key on old/new line numbers;
   check they still land on the right lines after rows are spliced in.
 
-Rough size: a day. HQ fetch and diff source, a gap row in `line_row`, the
+Rough size: a day. Collie Server fetch and diff source, a gap row in `line_row`, the
 expand state, and proofs.
 
 ## 2. Scroll through every file in one view
@@ -160,11 +160,11 @@ python3 scripts/test-review.py target/debug/collie-desktop artifacts/review
   script's fake `gh`.
 - Known failures that aren't yours: `test-review.py`'s last assertion compares
   a fake tuicr's `/private/var/...` working directory with `/var/...` on macOS
-  (`same_dir` in `test-hq-sessions.py` shows the fix); `test-terminal-exit.py
+  (`same_dir` in `test-server-sessions.py` shows the fix); `test-terminal-exit.py
   --exit` is flaky.
 - The proofs draw with a CPU renderer: avoid rotations other than quarter turns
   (it refuses them), and note element paths escape `/` as `%2F`.
-- `scripts/test-hq-*.py`-style Python tests cover HQ; add one for the new diff
+- `scripts/test-server-*.py`-style Python tests cover Collie Server; add one for the new diff
   source and gap reads.
 
 ## Conventions

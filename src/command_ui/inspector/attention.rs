@@ -3,7 +3,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use collie::{
     backend::{Block, Target},
-    hq::{Agent, Question, Wait},
+    server_api::{Agent, Question, Wait},
 };
 use rune::{Anim, El, GrowthSpec, Key, KeyEvent, Tx, col, el, row, text};
 
@@ -361,7 +361,7 @@ fn resolve(s: &mut State, tx: &mut Tx, id: &str) {
     if crate::decisions::select(s, tx, id) {
         return;
     }
-    let Some(worker) = &s.hq_worker else {
+    let Some(worker) = &s.server_worker else {
         return;
     };
     let items = questions(s);
@@ -418,7 +418,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx, id: &str) -> bool {
         Key::Text(text) if text == "y" => {
             if !tx.key_repeat() {
                 let server = collie::server_id::server_of(id);
-                if s.hq_worker
+                if s.server_worker
                     .as_ref()
                     .and_then(|w| w.reference_host(server))
                     .is_some()
@@ -611,7 +611,7 @@ fn question_card(
             .px(5.0),
         );
     }
-    if question.review.is_some() && s.hq_expected() {
+    if question.review.is_some() && s.server_expected() {
         let question_id = id.clone();
         has_actions = true;
         actions = actions.child(with_availability(
@@ -649,7 +649,7 @@ fn question_card(
                         if crate::reports::report_agent(s, &target) == Some(&owner)
                             && crate::reports::published(s, &target)
                                 .is_some_and(|report| report.id == report_id)
-                            && s.hq_worker.is_some()
+                            && s.server_worker.is_some()
                         {
                             s.show_task(&target, tx);
                             crate::local_html::show_linked_report(s, &target, &report_id);
@@ -753,7 +753,7 @@ fn question_card(
             })
             .h(target_size(touch, 20.0))
             .px(5.0),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         ));
     }
     let actions = has_actions.then(|| actions.key(format!("question-actions/{id}")));
@@ -1031,7 +1031,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64, touch: bool) -> El {
             ))
             .wrap(),
         );
-        if s.hq_expected() {
+        if s.server_expected() {
             controls = controls.child(with_availability(
                 chrome_button(
                     &format!("wait-review/{}", wait.id),
@@ -1096,7 +1096,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64, touch: bool) -> El {
             .press_on_return()
             .h(target_size(touch, 25.0))
             .px(6.0),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         ));
     }
     entry = entry.child(controls);
@@ -1191,7 +1191,7 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>, touch: bool) -> El {
         panel = panel.children(active.take());
     }
     if !s.attention_loaded
-        && let Some(error) = &s.hq_error
+        && let Some(error) = &s.server_error
     {
         panel = panel.child(label(error).wrap());
     } else if questions.is_empty() && wait_positions.is_empty() && !has_activity {

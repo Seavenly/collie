@@ -226,7 +226,7 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
     commands.push(command(
         "connection",
         "Servers",
-        "connection details server profile rex hq grid size reconnect version diagnostics",
+        "connection details server profile rex grid size reconnect version diagnostics",
         crate::connection_ui::open,
     ));
     commands.push(command(
@@ -290,7 +290,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
-    if s.hq_worker.as_ref().is_some_and(|w| w.supports_workflows(w.primary_server())) {
+    if s.server_worker.as_ref().is_some_and(|w| w.supports_workflows(w.primary_server())) {
         commands.push(command(
             "workflows",
             "New trail",
@@ -347,7 +347,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             crate::notifications::open_search,
         ));
     }
-    if s.hq_worker.is_some()
+    if s.server_worker.is_some()
         && visit.archive.as_ref().is_some_and(|(id, archived_at)| {
             crate::notifications::undo_identity(s) == Some((id, *archived_at))
         })
@@ -432,7 +432,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
                     tx.focus_when_shown("open-html-file", tx.by_keys());
                 },
             ));
-            if s.hq_worker.is_some()
+            if s.server_worker.is_some()
                 && s.snapshot
                     .selected
                     .as_ref()
@@ -824,7 +824,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             "shell tab space",
             State::begin_shell_launch,
         ));
-        if s.hq_worker.is_some() {
+        if s.server_worker.is_some() {
             commands.push(command(
                 "new-agent",
                 "New agent…",
@@ -847,7 +847,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
                     },
                 ));
             }
-            if shell && s.hq_worker.is_some() {
+            if shell && s.server_worker.is_some() {
                 commands.push(command(
                     "park-task",
                     super::terminal_tools::wait_title(s, target),
@@ -889,7 +889,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             ));
         }
         if split::has_controls(s) {
-            if s.hq_worker.is_some() {
+            if s.server_worker.is_some() {
                 commands.push(command(
                     "new-agent-split",
                     "New agent in a split…",
@@ -965,7 +965,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
                 |s, tx| pane_sizes::toggle(s, Pane::Inspector, tx),
             ),
         ]);
-        if s.hq_expected() {
+        if s.server_expected() {
             use super::inspector::Panel;
             commands.extend([
                 command(

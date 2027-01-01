@@ -521,7 +521,7 @@ fn ssh_alerts_reuse_attached_rex() -> Result<()> {
     };
     for id in ["", "other"] {
         let catalog = worker.attach_ssh(id, profile.clone(), identity.clone())?;
-        // HQ retries must subscribe to the original Rex catalog, even when repeated.
+        // Collie Server retries must subscribe to the original Rex catalog, even when repeated.
         for _ in 0..2 {
             let retry = worker.alert_catalog_for(id).context("Missing alert catalog")?;
             assert!(catalog.same_channel(&retry));

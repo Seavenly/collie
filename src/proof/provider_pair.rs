@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use collie::{
     backend::Target,
-    hq::{AgentPhase, Provider},
+    server_api::{AgentPhase, Provider},
 };
 use rune::{Key, Runtime};
 use serde::Deserialize;
@@ -23,7 +23,7 @@ struct ProviderFixture {
 struct Fixture {
     claude: ProviderFixture,
     codex: ProviderFixture,
-    hq_restart: Option<PathBuf>,
+    server_restart: Option<PathBuf>,
     #[serde(default)]
     compact: bool,
 }
@@ -68,7 +68,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     step(rt);
     open_sessions(rt)?;
     screenshot(rt, &dir.join("claude-codex-live-requests.png"))?;
-    if let Some(root) = fixture.hq_restart {
+    if let Some(root) = fixture.server_restart {
         let epoch = rt.state.snapshot.connection_epoch;
         let terminal = rt
             .state
@@ -88,17 +88,17 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                     .is_some_and(|frame| frame.target == terminal)
         };
         std::fs::write(root.join("hq-restart-ready"), b"ready")?;
-        wait(rt, |s| s.hq_error.is_some() && same_requests(s)).context(
-            "An HQ restart must preserve both cached provider requests and the live terminal",
+        wait(rt, |s| s.server_error.is_some() && same_requests(s)).context(
+            "A Collie Server restart must preserve both cached provider requests and the live terminal",
         )?;
         screenshot(rt, &dir.join("claude-codex-hq-recovering.png"))?;
         std::fs::write(root.join("hq-restart-offline"), b"offline")?;
         wait(rt, |s| {
-            s.hq_error.is_none() && s.last_attention_read() > last_read && same_requests(s)
+            s.server_error.is_none() && s.last_attention_read() > last_read && same_requests(s)
         })
-        .context("Both exact provider requests should survive HQ reopening on the same socket")?;
+        .context("Both exact provider requests should survive Collie Server reopening on the same socket")?;
         println!(
-            "PASS a real HQ restart preserves both pending provider requests and their exact terminals"
+            "PASS a real Collie Server restart preserves both pending provider requests and their exact terminals"
         );
     }
     answer(
@@ -121,7 +121,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     let entries = rt.elements();
     ensure!(
         unread_reply(&entries, &claude.target.block),
-        "The Claude terminal should show its own unread reply under Done. Rex reports: {:?}, HQ closed requests: {:?}",
+        "The Claude terminal should show its own unread reply under Done. Rex reports: {:?}, Collie Server closed requests: {:?}",
         crate::ui::terminal_for(&rt.state, &claude.target).map(|block| &block.statuses),
         rt.state.active_terminal_agent(&claude.target).map(|agent| &agent.closed_requests),
     );
@@ -149,7 +149,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                     .any(|request| request.id == approval_id)
         })
     })
-    .context("HQ did not record the finished Codex turn and closed approval")?;
+    .context("Collie Server did not record the finished Codex turn and closed approval")?;
     open_sessions(rt)?;
     let entries = rt.elements();
     let signal = format!("task-attention/{}", codex.target.block);

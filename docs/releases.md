@@ -32,8 +32,24 @@ specific signed-catalog package, verifies the exact bytes and revision,
 and uses a detached worker. Status and the last installer log are under
 `~/.local/lib/collie/server/updates`. A lost client connection does not
 authorize another installation. Check the current operation before retrying.
+
 For a custom port, unsupported service manager, unexpected executable or
-restricted SSH account use the manual instructions.
+restricted SSH account without an update handler, use the manual instructions.
+
+### Restricted SSH update handlers
+
+A host that restricts phone access with a forced command can use the helper
+at `~/.local/lib/collie/server/current/client-update.py`. The installer hashes
+it together with the server and launcher. Resolve `current` once per request
+and use the same release for the check and detached worker. A switch or
+rollback selects the corresponding helper for the next request.
+
+Keep the forced command, key restrictions, signature verification and action
+validation in place. Ignore executable input from the client. Keep the
+previously reviewed local helper for rollback to releases that predate the
+bundled file. After a switch, check the running version through the phone
+connection as well as locally. A stale handler can report an unavailable
+server even when authenticated requests succeed.
 
 ## Download and verify
 

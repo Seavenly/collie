@@ -831,7 +831,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         return prove_sidebar(&mut rt, dir, &rows);
     }
     if let Some(gate) = std::env::var_os("COLLIE_SERVER_READ_PROOF") {
-        return prove_hq_reads(&mut rt, dir, Path::new(&gate));
+        return prove_server_reads(&mut rt, dir, Path::new(&gate));
     }
     if std::env::var_os("COLLIE_BUNDLE_PROOF").is_some() {
         wait(&mut rt, |s| {
@@ -841,7 +841,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                     .is_some_and(|tunnel| tunnel.generation > 0)
                 && s.epic.worker.is_some()
         })
-        .context("Bundled HQ connection")?;
+        .context("Bundled Collie Server connection")?;
         screenshot(&mut rt, &dir.join("bundled-command.png"))?;
         wait(&mut rt, |s| {
             s.snapshot
@@ -870,7 +870,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                     .find(|item| item.key.as_deref() == Some(key.as_str()))
                     .map(|item| item.rect)
                     .with_context(|| {
-                        format!("HQ status changed the Command layout: {key} is missing")
+                        format!("Collie Server status changed the Command layout: {key} is missing")
                     })
             })
             .collect()
@@ -892,21 +892,21 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                     })
             });
             std::fs::write(release, b"finish\n")?;
-            observed.context("A pending HQ write blocked a new question or live terminal input")?;
+            observed.context("A pending Collie Server write blocked a new question or live terminal input")?;
             wait(&mut rt, |s| {
                 s.attention.questions.iter().all(|item| item.id != later)
             })?;
             println!(
-                "PASS a pending HQ action leaves incoming questions and the original Rex terminal live"
+                "PASS a pending Collie Server action leaves incoming questions and the original Rex terminal live"
             );
         }
         let until = Instant::now() + Duration::from_secs(6);
         loop {
             step(&mut rt);
             ensure!(
-                rt.state.hq_error.is_none(),
-                "HQ reported a connection outage after rejecting one action: {:?}",
-                rt.state.hq_error,
+                rt.state.server_error.is_none(),
+                "Collie Server reported a connection outage after rejecting one action: {:?}",
+                rt.state.server_error,
             );
             if rt.elements().iter().any(|item| {
                 item.key.as_deref() == Some("navigation-feedback")
@@ -937,21 +937,21 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         );
         screenshot(&mut rt, &dir.join("hq-rejected-action.png"))?;
         println!(
-            "PASS a rejected HQ action keeps the healthy connection and shows the action error"
+            "PASS a rejected Collie Server action keeps the healthy connection and shows the action error"
         );
         select_inspector_panel(&mut rt, "inspector-pulls")?;
         ensure!(
             rt.find("inspector-pr-scroll").is_some(),
-            "Could not open the PR inspector before interrupting HQ"
+            "Could not open the PR inspector before interrupting Collie Server"
         );
         std::fs::write(dir.join("hq-forward-ready"), b"ready\n")?;
         wait(&mut rt, |s| {
-            s.hq_error.is_some()
-                && s.hq_worker.is_none()
+            s.server_error.is_some()
+                && s.server_worker.is_none()
                 && s.last_attention_read().is_some()
                 && matches!(s.snapshot.connection, Connection::Online(_))
         })
-        .context("The test should observe a cached HQ outage while Rex is online")?;
+        .context("The test should observe a cached Collie Server outage while Rex is online")?;
         ensure!(
             [
                 "show-today",
@@ -968,7 +968,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                     .elements()
                     .iter()
                     .any(|item| item.text.as_deref() == Some("Retrying sync")),
-            "Losing HQ hid destinations, changed the inspector panel, or failed to explain the partial connection"
+            "Losing Collie Server hid destinations, changed the inspector panel, or failed to explain the partial connection"
         );
         let click_without_poll = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
             let (x, y) = rt.find(key).with_context(|| format!("Missing {key}"))?;
@@ -980,7 +980,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         click_without_poll(&mut rt, "inspector-panel-picker")?;
         click_without_poll(&mut rt, "inspector-option/inspector-activity")?;
         ensure!(
-            rt.state.hq_worker.is_none(),
+            rt.state.server_worker.is_none(),
             "The outage wasn't visible while measuring Command"
         );
         let recovering = positions(&rt)?;
@@ -989,14 +989,14 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .iter()
                 .zip(&connected)
                 .all(|(a, b)| { a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.5) }),
-            "HQ recovery moved Command controls or questions: {connected:?} → {recovering:?}"
+            "Collie Server recovery moved Command controls or questions: {connected:?} → {recovering:?}"
         );
         capture_presented(&mut rt, &dir.join("hq-recovering-command.png"))?;
         click_without_poll(&mut rt, "sidebar-new")?;
         click_without_poll(&mut rt, "new-agent")?;
         ensure!(
             !rt.state.launch.open,
-            "An unavailable HQ allowed agent launch"
+            "An unavailable Collie Server allowed agent launch"
         );
         rt.key(Key::Escape.into());
         rt.frame(1.0 / 60.0);
@@ -1004,12 +1004,12 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         click_without_poll(&mut rt, "activity-task-prs")?;
         ensure!(
             rt.find("inspector-pr-scroll").is_some(),
-            "A cached linked PR should still open its inspector during HQ recovery"
+            "A cached linked PR should still open its inspector during Collie Server recovery"
         );
         click_without_poll(&mut rt, "terminal-link-pr")?;
         ensure!(
             rt.state.link_draft.is_none(),
-            "An unavailable HQ accepted a new link draft"
+            "An unavailable Collie Server accepted a new link draft"
         );
         tap(&mut rt, "terminal")?;
         rt.paste("INPUT_DURING_HQ_RECOVERY");
@@ -1021,19 +1021,19 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .is_some_and(|frame| frame.contents().contains("INPUT_DURING_HQ_RECOVERY"))
         })?;
         println!(
-            "PASS an HQ-only interruption keeps the workspace destinations, cached age, and live terminal input"
+            "PASS a Collie Server-only interruption keeps the workspace destinations, cached age, and live terminal input"
         );
         wait(&mut rt, |s| {
-            s.hq_worker.is_some()
-                && s.hq_error.is_none()
+            s.server_worker.is_some()
+                && s.server_error.is_none()
                 && s.rex_forward
                     .as_ref()
                     .is_some_and(|tunnel| tunnel.generation >= 2)
         })
-        .context("Bundle did not recreate its interrupted HQ forward")?;
+        .context("Bundle did not recreate its interrupted Collie Server forward")?;
         ensure!(
             rt.state.snapshot.selected == terminal && rt.state.snapshot.connection_epoch == epoch,
-            "Restarting the HQ forward moved or reconnected the live terminal"
+            "Restarting the Collie Server forward moved or reconnected the live terminal"
         );
         tap(&mut rt, "terminal")?;
         rt.paste("TERMINAL_AFTER_HQ_FORWARD");
@@ -1045,7 +1045,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 .is_some_and(|frame| frame.contents().contains("TERMINAL_AFTER_HQ_FORWARD"))
         })?;
         println!(
-            "PASS: a bundled launch replaced its interrupted HQ forward and kept its live Rex terminal usable"
+            "PASS: a bundled launch replaced its interrupted Collie Server forward and kept its live Rex terminal usable"
         );
         return Ok(());
     }
@@ -1180,18 +1180,18 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     }
     if std::env::var_os("COLLIE_LAUNCH_PREFERENCE_PROOF").is_some() {
         wait(&mut rt, |s| {
-            s.snapshot.frame.is_some() && s.hq_worker.is_some()
+            s.snapshot.frame.is_some() && s.server_worker.is_some()
         })?;
         tap_sidebar_new(&mut rt, "new-agent")?;
         ensure!(
-            rt.state.launch.provider == collie::hq::Provider::Codex,
+            rt.state.launch.provider == collie::server_api::Provider::Codex,
             "A new process should default to the last successfully launched provider",
         );
         tap(&mut rt, "choose-claude")?;
         tap(&mut rt, "launch-cancel")?;
         tap_sidebar_new(&mut rt, "new-agent")?;
         ensure!(
-            rt.state.launch.provider == collie::hq::Provider::Codex,
+            rt.state.launch.provider == collie::server_api::Provider::Codex,
             "Canceling a draft should keep the most recent successful provider",
         );
         println!(
@@ -1241,7 +1241,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(questions) = std::env::var("COLLIE_SERVER_PROOF_QUESTIONS") {
         let (first, second) = questions
             .split_once(',')
-            .context("Supply two HQ question IDs")?;
+            .context("Supply two Collie Server question IDs")?;
         return prove_attention(&mut rt, dir, first, second);
     }
     wait(&mut rt, |s| s.snapshot.catalog_loaded).context("Read the workspace catalog")?;
@@ -1489,7 +1489,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         println!(
             "PASS: create, type in and close a second terminal; restore the first without stale frames"
         );
-        if rt.state.hq_worker.is_some() {
+        if rt.state.server_worker.is_some() {
             prove_wait(&mut rt, dir, &target)?;
         }
         tap_terminal_action(&mut rt, "close-terminal")?;
@@ -1911,8 +1911,8 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
 }
 
 fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let worker = collie::hq::Worker::from_environment(|| {})?.context("Usage fixture needs HQ")?;
-    rt.update(move |s, _| s.hq_worker = Some(worker));
+    let worker = collie::server_api::Worker::from_environment(|| {})?.context("Usage fixture needs Collie Server")?;
+    rt.update(move |s, _| s.server_worker = Some(worker));
     rt.set_viewport((412.0, 800.0), 1.0);
     step(rt);
     tap(rt, "mobile-details")?;
@@ -1948,10 +1948,10 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(Instant::now() < deadline, "Usage did not render Codex and its history");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // A terminal may reconnect underneath a still-valid HQ dialog.
+    // A terminal may reconnect underneath a still-valid Collie Server dialog.
     rt.update(|s, _| s.snapshot.connection_epoch += 1);
     step(rt);
-    ensure!(rt.find("usage-close").is_some(), "Rex recovery dismissed HQ usage");
+    ensure!(rt.find("usage-close").is_some(), "Rex recovery dismissed Collie Server usage");
     screenshot(rt, &dir.join("folded-agent-usage.png"))?;
     let loaded = rt.presented("usage-close").context("Usage close action")?.0;
     // The dialog is centered and sized to its accounts, so the first reading
@@ -2090,12 +2090,12 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::End.into());
     step(rt);
     screenshot(rt, &dir.join("desktop-agent-usage-end.png"))?;
-    // A new HQ connection can have different provider accounts under the
+    // A new Collie Server connection can have different provider accounts under the
     // same server ID. Do not accept a late reading from the previous one.
-    let replacement = collie::hq::Worker::from_environment(|| {})?.context("Replacement HQ")?;
-    rt.update(move |s, _| s.hq_worker = Some(replacement));
+    let replacement = collie::server_api::Worker::from_environment(|| {})?.context("Replacement Collie Server")?;
+    rt.update(move |s, _| s.server_worker = Some(replacement));
     step(rt);
-    ensure!(rt.state.usage.is_none(), "Old account dialog survived an HQ replacement");
+    ensure!(rt.state.usage.is_none(), "Old account dialog survived a Collie Server replacement");
     println!("PASS Agent usage opens from folded and docked Details and the desktop command palette");
     Ok(())
 }
@@ -2131,10 +2131,10 @@ fn prove_document_header(mut state: State, dir: &Path) -> Result<()> {
 }
 
 fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| s.last_server_read = Some(0));
     let counts = rt.state.attention.today_counts.clone();
     rt.update(|s, _| {
-        s.attention.today_counts = Some(collie::hq::TodayCounts {
+        s.attention.today_counts = Some(collie::server_api::TodayCounts {
             slice: 117, brief: 99, open: 1, fyi: 0, error: None,
         });
     });
@@ -2170,7 +2170,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let reports = rt.state.attention.reports.clone();
     rt.update(|s, _| {
         crate::servers::demo(s);
-        s.attention.reports.push(collie::hq::Report {
+        s.attention.reports.push(collie::server_api::Report {
             id: "1".repeat(48), modified: None, revision: None,
             target: s.snapshot.selected.clone().unwrap(),
         });
@@ -2202,7 +2202,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.window_focus(false);
     step(rt);
     rt.update(|s, _| {
-        s.attention.questions.push(collie::hq::Question {
+        s.attention.questions.push(collie::server_api::Question {
             asynchronous: false,
             id: "other-task".into(),
             target: collie::backend::Target {
@@ -2626,8 +2626,8 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let last_hq_read = rt.state.last_hq_read;
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    let last_server_read = rt.state.last_server_read;
+    rt.update(|s, _| s.last_server_read = Some(0));
     rt.set_viewport((256.0, 360.0), 1.0);
     rt.set_keyboard_inset(180.0);
     capture(rt, &dir.join("command-256-keyboard.png"))?;
@@ -2757,7 +2757,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((256.0, 680.0), 1.0);
     let counts = rt.state.attention.today_counts.clone();
     rt.update(|s, _| {
-        s.attention.today_counts = Some(collie::hq::TodayCounts {
+        s.attention.today_counts = Some(collie::server_api::TodayCounts {
             slice: 117,
             brief: 99,
             open: 1,
@@ -2808,12 +2808,12 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     laptop_scale(rt, false);
     // Keep the reset confirmation out of later scenes regardless of CPU speed.
     rt.update(|s, _| {
-        s.last_hq_read = last_hq_read;
+        s.last_server_read = last_server_read;
         crate::command_ui::navigation::clear_size_confirmation(s);
     });
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
-    let alert = collie::hq::Notification {
+    let alert = collie::server_api::Notification {
         id: toast_id.into(),
         target: None,
         agent: None,
@@ -2892,7 +2892,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let template = s.attention.notifications[0].clone();
         for index in 1..=3 {
             let id = format!("landscape-alert/{index}");
-            s.attention.notifications.push(collie::hq::Notification {
+            s.attention.notifications.push(collie::server_api::Notification {
                 id: id.clone(),
                 ..template.clone()
             });
@@ -3034,7 +3034,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if rt.state.compact_drawer.is_some() {
         tap(rt, "close-compact-drawer")?;
     }
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| s.last_server_read = Some(0));
     step(rt);
     tap(rt, "mobile-details")?;
     capture(rt, &dir.join("command-phone-details.png"))?;
@@ -3144,7 +3144,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(rt.state.compact_drawer.is_none());
     rt.set_viewport((390.0, 800.0), 1.0);
-    rt.update(|s, _| s.last_hq_read = None);
+    rt.update(|s, _| s.last_server_read = None);
     step(rt);
     ensure!(rt.find("compact-drawer").is_none());
     rt.touch(1, rune::TouchPhase::Started, 8.0, 220.0, 0.0);
@@ -3293,7 +3293,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     tap(rt, "close-compact-drawer")?;
 
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| s.last_server_read = Some(0));
     step(rt);
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Landscape draft".into()));
@@ -3373,7 +3373,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(0.0);
     rt.update(|s, _| {
         s.compact_drafts.clear();
-        s.last_hq_read = None;
+        s.last_server_read = None;
     });
     step(rt);
 
@@ -3385,7 +3385,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("mobile-sessions").is_none());
     ensure!(rt.find("command-workspace").is_some());
     rt.set_touch_controls(true);
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| s.last_server_read = Some(0));
     capture(rt, &dir.join("command-unfolded-touch.png"))?;
     // An idle shell must not consume a row above an agent on the inner display.
     let original = rt.state.snapshot.clone();
@@ -3523,7 +3523,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(0.0);
     rt.set_viewport((840.0, 720.0), 1.0);
     rt.set_touch_controls(false);
-    rt.update(|s, _| s.last_hq_read = None);
+    rt.update(|s, _| s.last_server_read = None);
     step(rt);
     let (bounds, _) = rt.presented("space-filter").context("Desktop space picker")?;
     ensure!(bounds[3] < 44.0, "Mouse mode should keep the denser session list");
@@ -3728,7 +3728,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(focused(rt, "data-saver"), "Data usage must open at its switch");
     tap(rt, "close-shortcuts")?;
     rt.update(|s, _| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.attention.notifications.push(alert);
     });
     step(rt);
@@ -3763,7 +3763,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(500.0);
     step(rt);
     rt.update(|s, _| {
-        s.last_hq_read = None;
+        s.last_server_read = None;
         s.attention.notifications.retain(|event| event.id != toast_id);
     });
     open_diagnostics(rt)?;
@@ -4047,7 +4047,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, _| crate::command_ui::navigation::clear_size_confirmation(s));
     rt.set_viewport((390.0, 800.0), 1.0);
     rt.update(|s, tx| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.show_review(tx);
     });
     for _ in 0..16 {
@@ -4111,7 +4111,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     capture(rt, &dir.join("review-queue-link-offline.png"))?;
     ensure!(focused(rt, "review-search") && rt.find("review-open-reference").is_some(),
-        "Opening a PR without HQ discarded the pasted reference");
+        "Opening a PR without Collie Server discarded the pasted reference");
     visible_controls(rt, &["review-queue-servers", "review-search-clear"])?;
     tap(rt, "review-search-clear")?;
     ensure!(rt.find("review-search-clear").is_none() && focused(rt, "review-search"));
@@ -4216,7 +4216,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Android Back should dismiss Sessions ({sessions_back}) and Details ({details_back}) and leave the Review queue ({review_back})"
     );
     rt.update(|s, tx| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.show_epic(tx);
     });
     for _ in 0..16 {
@@ -6058,10 +6058,10 @@ fn prove_control_recovery(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()> {
+fn prove_server_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()> {
     wait(rt, |s| {
         s.attention_loaded
-            && s.hq_error.is_none()
+            && s.server_error.is_none()
             && s.snapshot
                 .frame
                 .as_ref()
@@ -6072,7 +6072,7 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
         .snapshot
         .selected
         .clone()
-        .context("HQ timing fixture terminal")?;
+        .context("Collie Server timing fixture terminal")?;
     let epoch = rt.state.snapshot.connection_epoch;
     let status = |rt: &Runtime<State>| {
         rt.elements()
@@ -6161,27 +6161,27 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
         loop {
             step(rt);
             ensure!(
-                status(rt).starts_with("Connected.") && rt.state.hq_error.is_none(),
-                "One failed HQ poll changed the visible connection state: {:?}",
-                rt.state.hq_error
+                status(rt).starts_with("Connected.") && rt.state.server_error.is_none(),
+                "One failed Collie Server poll changed the visible connection state: {:?}",
+                rt.state.server_error
             );
             ensure!(
                 controls(rt) == connected,
-                "One HQ poll moved the workspace controls"
+                "One Collie Server poll moved the workspace controls"
             );
             if std::fs::read_to_string(gate)? == "recovered" {
                 break;
             }
             ensure!(
                 Instant::now() < deadline,
-                "The fixture did not serve a failing HQ read and a healthy read"
+                "The fixture did not serve a failing Collie Server read and a healthy read"
             );
             std::thread::sleep(Duration::from_millis(25));
         }
     }
     screenshot(rt, &dir.join("hq-after-single-miss.png"))?;
     std::fs::write(gate, "sustained")?;
-    wait(rt, |s| s.hq_error.is_some())?;
+    wait(rt, |s| s.server_error.is_some())?;
     ensure!(status(rt).starts_with("Retrying sync.") && controls(rt) == connected);
     command(rt, "HQ_POLL_OUTAGE_INPUT")?;
     wait(rt, |s| {
@@ -6191,14 +6191,14 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
     })?;
     screenshot(rt, &dir.join("hq-sustained-outage.png"))?;
     std::fs::write(gate, "ready")?;
-    wait(rt, |s| s.hq_error.is_none())?;
+    wait(rt, |s| s.server_error.is_none())?;
     ensure!(
         status(rt).starts_with("Connected.")
             && rt.state.snapshot.connection_epoch == epoch
             && rt.state.snapshot.selected.as_ref() == Some(&terminal)
     );
     println!(
-        "PASS three isolated HQ read failures kept Command stable, a sustained outage was visible, and Rex input stayed live"
+        "PASS three isolated Collie Server read failures kept Command stable, a sustained outage was visible, and Rex input stayed live"
     );
     Ok(())
 }
@@ -6212,7 +6212,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
             step(rt);
             ensure!(
                 rt.state.worker.as_ref().is_none_or(|w| w.server_status("").is_none())
-                    && rt.state.hq_worker.is_none()
+                    && rt.state.server_worker.is_none()
                     && rt.state.rex_forward.is_none(),
                 "Invalid settings opened a connection"
             );
@@ -6234,7 +6234,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     };
     let original_epoch = if mode == "restore-token" {
         wait(rt, terminal_ready)?;
-        ensure!(rt.state.hq_worker.is_none(), "Missing token started the feed");
+        ensure!(rt.state.server_worker.is_none(), "Missing token started the feed");
         let epoch = rt.state.snapshot.connection_epoch;
         tap(rt, "connection-details")?;
         tap(rt, "server-settings/")?;
@@ -6251,9 +6251,9 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     let ready = |s: &State| {
         terminal_ready(s)
             && if mode == "terminal-only" {
-                s.hq_worker.is_none()
+                s.server_worker.is_none()
             } else {
-                s.hq_worker.is_some() && s.hq_error.is_none() && s.attention_loaded
+                s.server_worker.is_some() && s.server_error.is_none() && s.attention_loaded
             }
     };
     let expected_peer = std::env::var("COLLIE_BUNDLE_SSH_EXPECT_SPLIT").ok();
@@ -6312,7 +6312,7 @@ fn prove_ssh_bundle(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
             }
             ensure!(
                 Instant::now() < deadline,
-                "An embedded SSH bundle did not reconnect to the same live terminal and HQ"
+                "An embedded SSH bundle did not reconnect to the same live terminal and Collie Server"
             );
             std::thread::sleep(Duration::from_millis(25));
         }
@@ -6367,7 +6367,7 @@ fn prove_forwarded_report(s: &State, target: &collie::backend::Target, id: &str)
         "The SSH report lost its exact task binding"
     );
     let Source::Published { url, .. } = Source::current(s, target, id) else {
-        anyhow::bail!("The SSH report did not resolve through HQ");
+        anyhow::bail!("The SSH report did not resolve through Collie Server");
     };
     let address: ureq::http::Uri = url.parse()?;
     ensure!(
@@ -6481,7 +6481,7 @@ fn prove_ssh_peer_after_drop(
     Ok(())
 }
 
-fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Result<()> {
+fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, workspace_enabled: bool) -> Result<()> {
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     let before = rt
@@ -6491,7 +6491,7 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
         .clone()
         .context("No terminal to identify")?;
     let geometry = rt.state.terminal_size;
-    if !hq {
+    if !workspace_enabled {
         ensure!(
             rt.elements()
                 .iter()
@@ -6507,7 +6507,7 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
     );
     tap(rt, "connection-copy")?;
     let copied = clipboard.text().context("No copied connection details")?;
-    let expected = if hq {
+    let expected = if workspace_enabled {
         "Collie Server: Connected"
     } else {
         "Collie Server: Terminal only"
@@ -6521,12 +6521,12 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
             && copied.contains(expected)
             && copied.contains(&before.block)
             && copied.contains(&before.session),
-        "The details did not identify the actual SSH host, HQ, and selected Rex terminal"
+        "The details did not identify the actual SSH host, Collie Server, and selected Rex terminal"
     );
-    if hq {
+    if workspace_enabled {
         ensure!(
             copied.contains("Attention: Last read"),
-            "Connection details did not show the last successful HQ attention read"
+            "Connection details did not show the last successful Collie Server attention read"
         );
     }
     ensure!(
@@ -6642,7 +6642,7 @@ fn prove_agent_delegation(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         move |s: &State| {
             s.attention.agents.iter().any(|agent| {
                 agent.target == *target
-                    && agent.phase == collie::hq::AgentPhase::Working
+                    && agent.phase == collie::server_api::AgentPhase::Working
                     && agent.delegation.as_ref().map(|d| (d.started, d.returned)) == expected
             })
         }
@@ -6715,9 +6715,9 @@ fn prove_agent_delegation(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
 }
 
 fn prove_agent_activity(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Result<()> {
-    use collie::hq::AgentPhase;
+    use collie::server_api::AgentPhase;
 
-    fn agent<'a>(state: &'a State, id: &str) -> Option<&'a collie::hq::Agent> {
+    fn agent<'a>(state: &'a State, id: &str) -> Option<&'a collie::server_api::Agent> {
         state.attention.agents.iter().find(|agent| agent.id == id)
     }
 
@@ -6807,7 +6807,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     if let Ok(mode) = std::env::var("COLLIE_TEST_INSPECTOR_REOPEN") {
         if mode == "terminal-only" {
             expect_element(rt, "inspector-activity-scroll")?;
-            ensure!(rt.find("inspector-git").is_none(), "Git tab requires HQ");
+            ensure!(rt.find("inspector-git").is_none(), "Git tab requires Collie Server");
         } else {
             expect_element(rt, "inspector-git-scroll")?;
         }
@@ -7380,8 +7380,8 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     })?;
     expect_element(rt, "git-compare")?;
     ensure!(
-        rt.state.hq_expected() && rt.find("command-agents-pane").is_none(),
-        "An HQ-enabled sidebar with only shells should leave room for Spaces"
+        rt.state.server_expected() && rt.find("command-agents-pane").is_none(),
+        "A Collie Server-enabled sidebar with only shells should leave room for Spaces"
     );
     println!(
         "PASS Git opens the exact untracked working-copy line and keeps its original Rex terminal available"
@@ -7696,7 +7696,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
 }
 
 fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Result<()> {
-    wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())?;
+    wait(rt, |s| s.snapshot.frame.is_some() && s.server_worker.is_some())?;
     let found = |rt: &Runtime<State>, label: &str| {
         rt.elements()
             .iter()
@@ -8223,7 +8223,7 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
         id: id.clone(),
     };
     let loaded = Source::current(&rt.state, owner, id);
-    let worker = rt.state.hq_worker.take();
+    let worker = rt.state.server_worker.take();
     let disconnected = Source::current(&rt.state, owner, id);
     ensure!(
         disconnected == Source::Offline
@@ -8246,7 +8246,7 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
         "The verified preview should survive rebuilding the same Rex catalog, with Review links unavailable"
     );
     rt.state.snapshot.connection = previous;
-    rt.state.hq_worker = worker;
+    rt.state.server_worker = worker;
     let cached = rt.state.snapshot.cached_sessions.replace(catalog.clone());
     let catalog_loaded = std::mem::replace(&mut rt.state.snapshot.catalog_loaded, false);
     let online_before_catalog = Source::current(&rt.state, owner, id);
@@ -8297,16 +8297,16 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
         "A task without a report must never present another task’s document",
     );
     prove_terminal_report_link(rt, dir, &documents[0].1, false)?;
-    let worker = rt.state.hq_worker.take();
+    let worker = rt.state.server_worker.take();
     let offline = Source::current(&rt.state, &documents[0].0, &documents[0].1);
     ensure!(
         !binding.keeps_loaded(&rt.state, &loaded, &offline),
         "Switching tasks left the preceding task's cached report usable"
     );
-    rt.state.hq_worker = worker;
+    rt.state.server_worker = worker;
     ensure!(
         offline == Source::Offline,
-        "A lost HQ connection must invalidate the open report URL"
+        "A lost Collie Server connection must invalidate the open report URL"
     );
     println!(
         "PASS report ownership and freshness stay with two exact Rex tasks and a task without a report"
@@ -8673,7 +8673,7 @@ fn prove_terminal_file_link(
 fn prove_branch_picker_scale(rt: &mut Runtime<State>, dir: &Path, target: &str) -> Result<()> {
     let target: collie::backend::Target = serde_json::from_str(target)?;
     wait(rt, |s| {
-        s.hq_worker.is_some() && ui::terminal_for(s, &target).is_some()
+        s.server_worker.is_some() && ui::terminal_for(s, &target).is_some()
     })?;
     rt.update(|s, tx| s.show_task(&target, tx));
     if !rt.state.command.inspector() {
@@ -8784,7 +8784,7 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         count: usize,
     }
     let fixture: Fixture = serde_json::from_str(fixture)?;
-    wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())?;
+    wait(rt, |s| s.snapshot.frame.is_some() && s.server_worker.is_some())?;
     let original = rt.state.snapshot.selected.clone();
     tap_sidebar_option(rt, "show-repos")?;
     let first = format!("repo-picker-result/{}", fixture.first);
@@ -8975,7 +8975,7 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
 }
 
 fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result<()> {
-    wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())?;
+    wait(rt, |s| s.snapshot.frame.is_some() && s.server_worker.is_some())?;
     let original = rt
         .state
         .snapshot
@@ -8999,7 +8999,7 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
             .any(|element| { element.focused && element.key.as_deref() == Some("show-repos") }),
         "Opening Sidebar options from the keyboard should focus Browse repositories"
     );
-    // The repository fixture connects to HQ, so the agent sidebar and
+    // The repository fixture connects to Collie Server, so the agent sidebar and
     // its grouping choice are available even before the first agent starts.
     visible_controls(rt, &["show-repos", "group-agents"])?;
     screenshot(rt, &dir.join("command-sidebar-options-125.png"))?;
@@ -9175,7 +9175,7 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
 }
 
 fn prove_concurrent_repository_pin(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()> {
-    wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())?;
+    wait(rt, |s| s.snapshot.frame.is_some() && s.server_worker.is_some())?;
     let target = rt.state.snapshot.selected.clone();
     let repo = std::fs::read_to_string(dir.join("repository"))?;
     let key = format!("repo-picker-pin/{repo}");
@@ -9286,7 +9286,7 @@ fn prove_empty_workspace(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("command-empty-125.png"))?;
     visible_controls(rt, &[crate::terminal::EMPTY_WORKSPACE_ACTION]).with_context(|| {
         format!(
-            "Rex terminal-only empty workspace. Spaces {}, blocks {}, cached={}, HQ={}",
+            "Rex terminal-only empty workspace. Spaces {}, blocks {}, cached={}, Collie Server={}",
             rt.state.snapshot.sessions.len(),
             rt.state
                 .snapshot
@@ -9295,7 +9295,7 @@ fn prove_empty_workspace(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .map(|space| space.blocks.len())
                 .sum::<usize>(),
             rt.state.snapshot.cached_sessions.is_some(),
-            rt.state.hq_expected(),
+            rt.state.server_expected(),
         )
     })?;
     ensure!(
@@ -9329,11 +9329,11 @@ fn prove_empty_workspace(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 fn prove_close_last(rt: &mut Runtime<State>) -> Result<()> {
-    rt.update(|s, _| s.hq_error = Some("Fixture HQ connection is unavailable".into()));
+    rt.update(|s, _| s.server_error = Some("Fixture Collie Server connection is unavailable".into()));
     step(rt);
     ensure!(
         rt.find("sidebar-new").is_some(),
-        "The isolated fixture should offer the HQ New menu"
+        "The isolated fixture should offer the Collie Server New menu"
     );
     tap_terminal_action(rt, "close-terminal")?;
     tap(rt, "confirm-close")?;
@@ -10267,7 +10267,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         ("approval", "Approval", "Approval requested"),
     ] {
         rt.update(|s, _| {
-            s.attention.questions.push(collie::hq::Question {
+            s.attention.questions.push(collie::server_api::Question {
                 asynchronous: false,
                 id: format!("split-fixture-{kind}"),
                 agent: None,
@@ -11367,7 +11367,7 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
             && s.attention
                 .agents
                 .iter()
-                .filter(|a| a.phase == collie::hq::AgentPhase::Working)
+                .filter(|a| a.phase == collie::server_api::AgentPhase::Working)
                 .count()
                 >= 30
     })?;
@@ -11494,8 +11494,8 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
         measure_terminal_render(rt)?;
     }
     for (title, provider) in [
-        ("Sidebar task 20", collie::hq::Provider::Claude),
-        ("Sidebar task 21", collie::hq::Provider::Codex),
+        ("Sidebar task 20", collie::server_api::Provider::Claude),
+        ("Sidebar task 21", collie::server_api::Provider::Codex),
     ] {
         let target = rt
             .state
@@ -12006,7 +12006,7 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::PageUp.into());
     step(rt);
     ensure!(search_highlight(rt, "palette-query", "palette-results")? == next_result);
-    if !rt.state.hq_expected() {
+    if !rt.state.server_expected() {
         ensure!(
             rt.find("palette-command/new-agent").is_none(),
             "Terminal-only profiles cannot launch tracked agents"
@@ -12422,7 +12422,7 @@ fn prove_finder(
     );
     rt.key(app_chord('\\'));
     step(rt);
-    if rt.state.hq_expected() {
+    if rt.state.server_expected() {
         ensure!(
             focused(rt, "inspector-activity"),
             "Focus shortcut did not reach the active inspector pane"
@@ -14164,7 +14164,7 @@ fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
         .is_some_and(|frame| frame.columns == s.terminal_size.0))?;
     println!("PASS foreground fit expands the shared grid once and leaves background clients alone");
     rt.update(|s, tx| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.show_epic(tx);
         assert!(s.epic.open);
         assert!(!s.fit_on_focus(tx), "Epic should leave the shared terminal size alone");
@@ -15901,7 +15901,7 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         step(rt);
         tap(rt, "terminal")?;
         let image = filename.ends_with(".png");
-        ensure!(rt.state.hq_worker.is_none(), "Test the Rex-only attachment path");
+        ensure!(rt.state.server_worker.is_none(), "Test the Rex-only attachment path");
         let action = if image { "terminal-attach-image" } else { "terminal-attach-file" };
         tap(rt, "compact-terminal-input")?;
         rt.ime(rune::Ime::Commit("Explain this".into()));
@@ -16260,7 +16260,7 @@ fn prove_first_shell(rt: &mut Runtime<State>, cwd: &str) -> Result<()> {
 }
 
 fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
-    use collie::hq::Provider;
+    use collie::server_api::Provider;
 
     let ctrl_t = rune::KeyEvent {
         key: Key::Command('t'),
@@ -16268,7 +16268,7 @@ fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<
     };
     let mut select_all = app_chord('a');
     select_all.mods.shift = false;
-    wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())
+    wait(rt, |s| s.snapshot.frame.is_some() && s.server_worker.is_some())
         .context("Missing live task before opening the terminal composer")?;
     let origin = rt
         .state
@@ -16685,7 +16685,7 @@ fn prove_launch_focus(rt: &mut Runtime<State>, fixture: &str) -> Result<()> {
 }
 
 fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
-    use collie::{backend::Target, hq::Provider};
+    use collie::{backend::Target, server_api::Provider};
 
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -16697,7 +16697,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
     }
     let fixture: Fixture = serde_json::from_str(fixture)?;
     wait(rt, |s| {
-        s.hq_worker.is_some() && ui::terminal_for(s, &fixture.anchor).is_some()
+        s.server_worker.is_some() && ui::terminal_for(s, &fixture.anchor).is_some()
     })?;
     tap(rt, "show-shortcuts")?;
     tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
@@ -16780,7 +16780,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
             "An unavailable split endpoint changed the original pane"
         );
         println!(
-            "PASS older HQ reports the split launch requirement without opening a new terminal"
+            "PASS older Collie Server reports the split launch requirement without opening a new terminal"
         );
         return Ok(());
     }
@@ -16894,7 +16894,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
 }
 
 fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
-    use collie::hq::Provider;
+    use collie::server_api::Provider;
     for (provider, button_key) in [
         (Provider::Claude, "choose-claude"),
         (Provider::Codex, "choose-codex"),
@@ -17049,10 +17049,10 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
             screenshot(rt, &dir.join("launch-failed.png"))?;
             return Err(error).with_context(|| {
                 format!(
-                    "Starting {} from Collie (launch error: {:?}, HQ error: {:?}, terminal: {:?})",
+                    "Starting {} from Collie (launch error: {:?}, Collie Server error: {:?}, terminal: {:?})",
                     provider.name(),
                     rt.state.launch.error,
-                    rt.state.hq_error,
+                    rt.state.server_error,
                     rt.state
                         .snapshot
                         .frame
@@ -17989,7 +17989,7 @@ fn prove_archive_resume_focus(rt: &mut Runtime<State>, dir: &Path, fixture: &str
         select_inspector_panel(rt, "inspector-archive")?;
         tap(rt, &format!("agent-resume/{}", fixture.agent))?;
     }
-    wait(rt, |_| fixture.ready.is_file()).context("Archive Resume did not reach HQ")?;
+    wait(rt, |_| fixture.ready.is_file()).context("Archive Resume did not reach Collie Server")?;
     if fixture.from_finder {
         tap(rt, "show-finder")?;
         rt.paste("next finder search");
@@ -18538,7 +18538,7 @@ fn prove_attention_during_archive(
     struct Saved {
         id: String,
         title: String,
-        provider: collie::hq::Provider,
+        provider: collie::server_api::Provider,
         archived_at: u64,
     }
     #[derive(serde::Deserialize)]
@@ -18576,7 +18576,7 @@ fn prove_attention_during_archive(
     wait(rt, |s| {
         s.attention.questions.iter().any(|q| q.id == second)
             && s.archive.agents.is_empty()
-            && s.hq_error.is_none()
+            && s.server_error.is_none()
     })
     .context("A new question was blocked by the archive reader")?;
     open_question_card(rt, &second)?;
@@ -18604,20 +18604,20 @@ fn prove_attention_during_archive(
     );
     let mut initial_worker = None;
     rt.update(|s, _| {
-        initial_worker = s.hq_worker.take();
-        s.hq_error = Some("Fixture HQ not reachable".into());
+        initial_worker = s.server_worker.take();
+        s.server_error = Some("Fixture Collie Server not reachable".into());
     });
     step(rt);
     ensure!(
         status(rt, "Archive unavailable") && !status(rt, "Loading archived conversations…"),
         "Archive failed to distinguish an unavailable first snapshot from a slow one"
     );
-    ensure!(status(rt, "Fixture HQ not reachable"), "Archive failure reason was hidden");
+    ensure!(status(rt, "Fixture Collie Server not reachable"), "Archive failure reason was hidden");
     visible_controls(rt, &["archive-servers"])?;
     screenshot(rt, &dir.join("archive-unavailable.png"))?;
     rt.update(|s, _| {
-        s.hq_worker = initial_worker.take();
-        s.hq_error = None;
+        s.server_worker = initial_worker.take();
+        s.server_error = None;
     });
     step(rt);
     std::fs::write(&fixture.release, b"")?;
@@ -18668,7 +18668,7 @@ fn prove_attention_during_archive(
         .archive
         .agents
         .iter()
-        .find(|agent| agent.archive_hidden && agent.provider == collie::hq::Provider::Claude)
+        .find(|agent| agent.archive_hidden && agent.provider == collie::server_api::Provider::Claude)
         .context("Hidden Claude row")?
         .id
         .clone();
@@ -18745,23 +18745,23 @@ fn prove_attention_during_archive(
     let positions = |rt: &Runtime<State>| [rt.find("archive-search"), rt.find(&row)];
     rt.frame(0.35);
     let before_recovery = positions(rt);
-    let mut hq_worker = None;
+    let mut server_worker = None;
     rt.update(|s, _| {
-        hq_worker = s.hq_worker.take();
-        s.hq_error = Some("Fixture HQ forward paused".into());
+        server_worker = s.server_worker.take();
+        s.server_error = Some("Fixture Collie Server forward paused".into());
         s.archive_error = Some("Fixture archive page timed out".into());
     });
     step(rt);
     rt.frame(0.35);
     ensure!(
         positions(rt) == before_recovery && rt.state.snapshot.selected.is_some(),
-        "HQ recovery moved the cached archive result under the reader's cursor"
+        "Collie Server recovery moved the cached archive result under the reader's cursor"
     );
     ensure!(
         rt.elements()
             .iter()
             .any(|node| node.focused && node.key.as_deref() == Some("archive-search")),
-        "HQ recovery moved keyboard focus out of archive search"
+        "Collie Server recovery moved keyboard focus out of archive search"
     );
     let actions = [
         format!("agent-resume/{}", codex.id),
@@ -18773,7 +18773,7 @@ fn prove_attention_during_archive(
             .all(|action| rt.elements().iter().any(|node| {
                 node.key.as_deref() == Some(action.as_str()) && node.opacity < 0.9
             })),
-        "Archive showed active Resume or Rename controls while HQ was unavailable"
+        "Archive showed active Resume or Rename controls while Collie Server was unavailable"
     );
     let selected = rt.state.snapshot.selected.clone();
     rt.key(Key::Enter.into());
@@ -18803,8 +18803,8 @@ fn prove_attention_during_archive(
     );
     tap(rt, "connection-close")?;
     rt.update(|s, tx| {
-        s.hq_worker = hq_worker.take();
-        s.hq_error = None;
+        s.server_worker = server_worker.take();
+        s.server_error = None;
         s.archive_error = None;
         tx.focus("archive-search", true);
     });
@@ -19409,9 +19409,9 @@ fn prove_notification_scale(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> 
     // Send a real host action without the dialog's local dismissal handler.
     let external_dismiss = |rt: &Runtime<State>, id: &str| {
         rt.state
-            .hq_worker
+            .server_worker
             .as_ref()
-            .context("Connected HQ")?
+            .context("Connected Collie Server")?
             .dismiss(Some(id))
     };
     external_dismiss(rt, previous)?;
@@ -19657,7 +19657,7 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
         s.show_command(tx);
         navigation::prepare_workspace_restore(s, true);
 
-        // Replay a native tap after Rex is ready but before HQ includes the event.
+        // Replay a native tap after Rex is ready but before Collie Server includes the event.
         let index = s
             .attention
             .notifications
@@ -19677,7 +19677,7 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
         rt.state.notification_activation.is_some()
             && !rt.state.show_notifications
             && !rt.state.epic.open,
-        "A native alert should hold the saved workspace while its event arrives from HQ"
+        "A native alert should hold the saved workspace while its event arrives from Collie Server"
     );
     rt.update(|s, tx| {
         s.launch.open = true;
@@ -19709,7 +19709,7 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
             && !s.show_notifications
             && s.snapshot.selected.as_ref() == Some(&expected)
     })
-    .context("The queued native alert did not select Claude's terminal when HQ caught up")?;
+    .context("The queued native alert did not select Claude's terminal when Collie Server caught up")?;
     ensure!(
         rt.find(&format!("wait-card/{claude}")).is_some(),
         "The native alert should reveal the exact wait in Activity"
@@ -20136,7 +20136,7 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     return_on(rt, "wait-mode-pr")?;
     return_on(rt, "wait-for-approval")?;
     ensure!(
-        rt.state.wait_condition == collie::hq::PrCondition::Approval
+        rt.state.wait_condition == collie::server_api::PrCondition::Approval
             && rt.state.wait_pending.is_none()
     );
     screenshot(rt, &dir.join("park-pr.png"))?;
@@ -20617,9 +20617,9 @@ fn prove_wait(rt: &mut Runtime<State>, dir: &Path, target: &collie::backend::Tar
             })
     })?;
     rt.state
-        .hq_worker
+        .server_worker
         .as_ref()
-        .context("HQ worker missing")?
+        .context("Collie Server worker missing")?
         .save_wait_until(
             target.clone(),
             rt.state
@@ -20629,7 +20629,7 @@ fn prove_wait(rt: &mut Runtime<State>, dir: &Path, target: &collie::backend::Tar
                 .find(|agent| &agent.target == target && agent.archived_at.is_none())
                 .map(|agent| agent.id.clone()),
             "Check after the timer".into(),
-            crate::hq::WaitUntil::Seconds(1),
+            crate::server_api::WaitUntil::Seconds(1),
         )?;
     wait(rt, |s| {
         s.attention
@@ -20828,7 +20828,7 @@ fn prove_wait(rt: &mut Runtime<State>, dir: &Path, target: &collie::backend::Tar
             && s.snapshot.selected.as_ref() == Some(target)
     })?;
     println!(
-        "PASS the wait dialog clears the exact saved wait after HQ confirms and preserves the live terminal"
+        "PASS the wait dialog clears the exact saved wait after Collie Server confirms and preserves the live terminal"
     );
     tap_terminal_action(rt, "park-task")?;
     tap(rt, "wait-mode-manual")?;
@@ -20836,16 +20836,16 @@ fn prove_wait(rt: &mut Runtime<State>, dir: &Path, target: &collie::backend::Tar
     step(rt);
     let state = &rt.state;
     state
-        .hq_worker
+        .server_worker
         .as_ref()
-        .context("HQ worker missing")?
+        .context("Collie Server worker missing")?
         .save_wait_until(
             target.clone(),
             state
                 .active_terminal_agent(target)
                 .map(|agent| agent.id.clone()),
             "Wait changed by the agent".into(),
-            crate::hq::WaitUntil::Manual,
+            crate::server_api::WaitUntil::Manual,
         )?;
     wait(rt, |s| {
         s.attention
@@ -22681,7 +22681,7 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
     wait(rt, |s| {
         s.attention.questions.iter().all(|item| &item.id != codex)
     })
-    .context("X from the Codex question did not resolve it on HQ")?;
+    .context("X from the Codex question did not resolve it on Collie Server")?;
     ensure!(
         focused(rt).as_deref() == Some(card(claude).as_str()),
         "Resolving an ask should move focus to the next oldest question"

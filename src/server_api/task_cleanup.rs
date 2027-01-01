@@ -273,7 +273,7 @@ pub(super) fn request<C: Send + 'static, T: Send + 'static>(
 ) -> Result<Pending<T>> {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
-        .name("hq-task-cleanup".into())
+        .name("server-task-cleanup".into())
         .spawn(move || {
             let _ = send.send(read(client).map_err(|error| format!("{error:#}")));
         })?;

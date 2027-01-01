@@ -66,7 +66,7 @@ enum Stage {
 
 impl State {
     pub(super) fn resume_agent(&mut self, id: &str, archived_at: u64) {
-        if let Some(worker) = &self.hq_worker {
+        if let Some(worker) = &self.server_worker {
             match worker.resume_in(id, archived_at, self.command.resume_space(id)) {
                 Ok(reply) => self.follow_archive_resume(reply),
                 Err(error) => self.notice = error.to_string(),
@@ -90,7 +90,7 @@ impl State {
         archived_at: u64,
         tx: &mut Tx,
     ) -> bool {
-        let Some(worker) = &self.hq_worker else {
+        let Some(worker) = &self.server_worker else {
             navigation::set_feedback(
                 self,
                 "Reconnect Collie Server before resuming the conversation.".into(),
@@ -127,7 +127,7 @@ impl State {
             || crate::command_ui::workspace_overlay_open(self)
             || !pending.destination.is_current(self, tx)
         {
-            // HQ may finish reopening the conversation. The user has moved on.
+            // Collie Server may finish reopening the conversation. The user has moved on.
             return false;
         }
         if let Stage::Requesting(reply) = &mut pending.stage {

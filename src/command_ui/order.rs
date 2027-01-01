@@ -112,7 +112,7 @@ pub(crate) fn reconcile(s: &mut State) {
     known.extend(s.attention.agents.iter().map(|agent| agent.id.as_str()));
 
     let prior = &s.command.preferences.task_order;
-    // Only a complete catalog and HQ read can prove that an owner's task is gone.
+    // Only a complete catalog and Collie Server read can prove that an owner's task is gone.
     // Keep inactive keys in their existing positions until that host returns.
     if crate::servers::multiple(s) {
         let statuses = s
@@ -127,13 +127,13 @@ pub(crate) fn reconcile(s: &mut State) {
                     && m.catalog_error.is_none()
                     && matches!(m.connection, collie::worker::Connection::Online(_))
             });
-            let hq_ready = !server.hq
-                || s.hq_worker.as_ref().is_some_and(|h| {
+            let server_ready = !server.workspace_enabled
+                || s.server_worker.as_ref().is_some_and(|h| {
                     h.last_read_for(&server.id).is_some()
                         && h.error_for(&server.id).is_none()
                         && h.archive_ready_for(&server.id)
                 });
-            if !ready || !hq_ready {
+            if !ready || !server_ready {
                 known.extend(
                     prior
                         .iter()
@@ -162,7 +162,7 @@ pub(crate) fn reconcile(s: &mut State) {
             .all()
             .filter(|tab| tab.group.is_some())
             .map(|tab| tab.order_id()),
-        s.hq_expected() && (!s.attention_loaded || s.archive_loading()),
+        s.server_expected() && (!s.attention_loaded || s.archive_loading()),
     );
     let pins = kept_pins(&s.command.preferences.pinned_tasks, &aliases, &next);
     let reordered = next != *prior;
@@ -174,7 +174,7 @@ pub(crate) fn reconcile(s: &mut State) {
     }
 }
 
-/// Pins follow a terminal once HQ names its conversation, as its place in the order
+/// Pins follow a terminal once Collie Server names its conversation, as its place in the order
 /// does, and go when the order forgets the task.
 fn kept_pins(pins: &[String], aliases: &HashMap<&str, &str>, order: &[String]) -> Vec<String> {
     let order: HashSet<_> = order.iter().map(String::as_str).collect();
@@ -200,7 +200,7 @@ fn ordered_tasks<'a>(
         .map(String::as_str)
         .filter_map(|old| {
             let key = aliases.get(old).copied().unwrap_or(old);
-            // A freshly opened terminal can briefly appear before HQ identifies
+            // A freshly opened terminal can briefly appear before Collie Server identifies
             // its conversation. Its provisional slot must not replace a saved one.
             if key != old && prior_keys.contains(key) {
                 return None;
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn starting_before_hq_preserves_orders_it_hasnt_verified_yet() {
+    fn starting_before_server_preserves_orders_it_hasnt_verified_yet() {
         let previous = ["block:legacy", "claude", "codex"].map(str::to_owned);
         let order = ordered_tasks(
             &previous,

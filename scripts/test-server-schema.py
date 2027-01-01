@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 from unittest.mock import patch
 
-host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")), run_name="hq_host")
 
 
 def verify_warm(root):

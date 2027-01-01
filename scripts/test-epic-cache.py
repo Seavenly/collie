@@ -9,6 +9,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_epic  # noqa: E402
 from hq_epic_sources import AcliJira, Cache  # noqa: E402
 

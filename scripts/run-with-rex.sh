@@ -49,24 +49,24 @@ fi
 "$client" --server "$socket" forward open --session "$session" --no-open \
   --bind 127.0.0.1 --port "$local_port" "$remote_port" >"$scratch/forward.log" &
 forward=$!
-hq_url=''
+server_url=''
 for ((i=0;i<40;i++)); do
   kill -0 "$forward" 2>/dev/null || { echo "Rex could not forward the server port." >&2; exit 69; }
   if IFS= read -r endpoint <"$scratch/forward.log" &&
      [[ "$endpoint" =~ ^http://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})/?$ && "${BASH_REMATCH[2]}" -le 65535 ]]; then
-    hq_url="http://127.0.0.1:${BASH_REMATCH[2]}"
+    server_url="http://127.0.0.1:${BASH_REMATCH[2]}"
     break
   fi
   sleep .25
 done
-if [[ -z "$hq_url" ]]; then
+if [[ -z "$server_url" ]]; then
   echo "Rex did not report a local server port:" >&2
   head -c 500 "$scratch/forward.log" >&2
   exit 69
 fi
-export COLLIE_SERVER_URL="$hq_url"
+export COLLIE_SERVER_URL="$server_url"
 if [[ ${1-} == --forward-only ]]; then
-  printf '%s\n' "$hq_url"
+  printf '%s\n' "$server_url"
   # The desktop holds this pipe open while using the forward. Stop if either
   # side disappears so Collie can establish another forward on a fresh port.
   # Read the parent's lifetime pipe without a timeout. macOS Bash 3.2

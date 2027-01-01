@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_review as review  # noqa: E402
 
 WATCHED = "sample/alpha"

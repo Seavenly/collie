@@ -46,7 +46,7 @@ pub(super) fn report_button(s: &State, target: &Target, folded: bool) -> El {
         .label("Open task report")
         .help("Open the selected task’s report")
         .press_on_return(),
-        cfg!(collie_webview) && s.hq_worker.is_some(),
+        cfg!(collie_webview) && s.server_worker.is_some(),
     )
 }
 

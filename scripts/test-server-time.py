@@ -4,6 +4,9 @@
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 from hq_time import parse
 
 ZONE = ZoneInfo("America/New_York")

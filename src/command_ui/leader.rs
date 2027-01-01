@@ -318,7 +318,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             s.show_review_diff(tx);
             "review_patch"
         }
-        b'I' if s.hq_worker.is_some() => {
+        b'I' if s.server_worker.is_some() => {
             s.open_notifications(tx);
             "notifications"
         }
@@ -436,11 +436,11 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             crate::catch_up::open(s, tx);
             "catch_up"
         }
-        b'c' if s.hq_worker.is_some() && terminal == Terminal::Main => {
+        b'c' if s.server_worker.is_some() && terminal == Terminal::Main => {
             s.begin_launch(tx);
             "new_agent"
         }
-        b'A' if s.hq_worker.is_some() && terminal == Terminal::Main && split::has_controls(s) => {
+        b'A' if s.server_worker.is_some() && terminal == Terminal::Main && split::has_controls(s) => {
             s.begin_split_launch(tx);
             "new_agent_split"
         }
@@ -468,7 +468,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             }
             "task_cleanup"
         }
-        b'w' if s.hq_worker.is_some() && terminal == Terminal::Main => {
+        b'w' if s.server_worker.is_some() && terminal == Terminal::Main => {
             if let Some(target) = s.snapshot.selected.clone() {
                 s.edit_wait(target, tx);
             }
@@ -587,7 +587,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
     let main = terminal == Terminal::Main;
     let command_view = !(s.today.open || s.review.open || s.trails.open || s.epic.open);
     let splits = main && split::has_controls(s);
-    let hq = s.hq_worker.is_some();
+    let workspace_enabled = s.server_worker.is_some();
     #[cfg(collie_webview)]
     let report = s.review.open && s.can_toggle_review_report();
     #[cfg(collie_webview)]
@@ -628,13 +628,13 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         (s.review.worker.is_some() && !in_report, "R", "Open Review"),
         (s.epic.worker.is_some(), "E", "Open Epic"),
         (report && !in_report, "V", "Open the task report"),
-        (hq, "Shift-I", "Open notifications"),
+        (workspace_enabled, "Shift-I", "Open notifications"),
         (true, "Ctrl-L", "Last view"),
         (true, "Ctrl-P", "Last space"),
     ]));
     let act = pick(&[
-        (hq && main, "C", "Start an agent"),
-        (hq && splits, "Shift-A", "Start an agent in a split"),
+        (workspace_enabled && main, "C", "Start an agent"),
+        (workspace_enabled && splits, "Shift-A", "Start an agent in a split"),
         (main, "Shift-C", "New terminal"),
         (splits, "% / \"", "Split right or down"),
         (main, "Z", "Zoom the pane"),
@@ -644,11 +644,11 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
             ",",
             "Rename the task or tab",
         ),
-        (hq && main, "W", "Set or edit a wait"),
+        (workspace_enabled && main, "W", "Set or edit a wait"),
         (main, "X", "Close the task"),
         (main, "Shift-X", "Preview task cleanup"),
         (
-            hq && main && !s.today.open,
+            workspace_enabled && main && !s.today.open,
             "B",
             "Review a local branch in tuicr",
         ),

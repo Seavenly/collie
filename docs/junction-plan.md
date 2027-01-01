@@ -19,7 +19,7 @@ Remove the mock's Stories tab, story search, backlog counts, scope editor and pr
 - `server/src/workflows/epic.rs`, `epic/store.rs`, `scheduler.rs` and `tracker.rs` already handle unfinished work, reconciliation and drift. Keep the existing unique unfinished Epic per key in the host store and repository mismatch guard. An existing preview can return an existing run. Opening it alone does not imply resume.
 - `server/src/epics.rs` already projects controller evidence alongside older sources. Trace the selected source through `src/epic.rs` and `src/epic_ui/`. Preserve legacy Epic records without fabricating run IDs.
 - `server/src/workflows/trails.rs` and `trails/{nodes,read}.rs` index runs and execution nodes transactionally. Preserve stable node keys, paging, revision checks and report links. An index version change must never authorize an action.
-- `src/hq/trails.rs`, `src/trails_ui.rs` and `src/trails_ui/` carry parent and child references, selection, evidence and map/list layouts. Extend them. Follow DESIGN.md and the existing Trails workspace plan except where this plan explicitly revises grouping and execution layout.
+- `src/server_api/trails.rs`, `src/trails_ui.rs` and `src/trails_ui/` carry parent and child references, selection, evidence and map/list layouts. Extend them. Follow DESIGN.md and the existing Trails workspace plan except where this plan explicitly revises grouping and execution layout.
 - `server/src/workflows/feature/review.rs` owns review cycles inside a Feature. A cycle is focusable execution within that Feature until it has its own durable run. Never claim a second execution or count its usage twice.
 
 ## Identity and composition

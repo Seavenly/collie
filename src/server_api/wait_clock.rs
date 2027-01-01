@@ -38,7 +38,7 @@ impl Worker {
         let (requests, incoming) = mpsc::channel();
         let (send, updates) = mpsc::channel();
         std::thread::Builder::new()
-            .name("hq-wait-clock".into())
+            .name("server-wait-clock".into())
             .spawn(move || {
                 while let Ok(mut request) = incoming.recv() {
                     for latest in incoming.try_iter() {
@@ -84,7 +84,7 @@ impl Client {
             .header("Authorization", &self.authorization)
             .send_json(body)
             .context("Could not check the Rex host's clock")?;
-        // A desktop can connect to an HQ version that accepts waits without previews.
+        // A desktop can connect to a Collie Server version that accepts waits without previews.
         match response.status().as_u16() {
             404 => Ok(None),
             409 => {

@@ -87,7 +87,7 @@ fn items(
     if s.compact_layout || cfg!(target_os = "android") {
         menu = menu.item(PopupItem::new("select-text", "Select text"));
     }
-    if !s.review.open || super::clipboard_image::hq_available(s, target) {
+    if !s.review.open || super::clipboard_image::server_available(s, target) {
         menu = menu.item(PopupItem::new("attach-image", "Attach image…"));
     }
     menu = menu.item(PopupItem::new("find", "Find output"));

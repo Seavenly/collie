@@ -15,10 +15,11 @@ from uuid import uuid4
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
-host = runpy.run_path(str(SCRIPTS / "hq-host.py"), run_name="hq_host")
+host = runpy.run_path(str(SCRIPTS / "reference/host.py"), run_name="hq_host")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_created_pulls  # noqa: E402
 
-SESSION_HOOK = [sys.executable, str(SCRIPTS / "hq-host.py")]
+SESSION_HOOK = [sys.executable, str(SCRIPTS / "reference/host.py")]
 
 
 def commands(provider, event):

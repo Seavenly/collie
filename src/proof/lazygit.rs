@@ -50,7 +50,7 @@ fn prefix(rt: &mut Runtime<State>) {
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
     let fixture: Fixture = serde_json::from_str(fixture)?;
     wait(rt, |s| {
-        s.hq_worker.is_some() && ui::terminal_for(s, &fixture.anchor).is_some()
+        s.server_worker.is_some() && ui::terminal_for(s, &fixture.anchor).is_some()
     })?;
     tap(rt, &format!("block/{}", fixture.anchor.block))?;
     wait(rt, |s| live(s, &fixture.anchor))?;

@@ -1,7 +1,7 @@
 //! Match only alerts in the phone's foreground snapshot. Keep unmatched IDs
 //! for later session switches and for attention arriving after a cold start.
 use super::{center, completion, rex_completion};
-use collie::{backend::Target, hq::Attention};
+use collie::{backend::Target, server_api::Attention};
 
 pub(super) fn take_viewed(
     active: &mut Vec<String>,

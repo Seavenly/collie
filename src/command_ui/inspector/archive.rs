@@ -6,7 +6,7 @@ use std::{
 };
 
 use collie::{
-    hq::{Agent, Provider, archive::Archive},
+    server_api::{Agent, Provider, archive::Archive},
     worker::Connection,
 };
 use rune::{
@@ -108,7 +108,7 @@ fn toggle_hidden(s: &mut State, tx: &mut Tx) {
 }
 
 fn set_hidden(s: &mut State, tx: &mut Tx, id: &str, at: u64, hidden: bool) {
-    let Some(worker) = &s.hq_worker else {
+    let Some(worker) = &s.server_worker else {
         return;
     };
     match worker.set_archive_visibility(id, hidden, at) {
@@ -149,7 +149,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         };
         if !tx.key_repeat() {
-            if s.hq_worker.is_none() {
+            if s.server_worker.is_none() {
                 navigation::set_feedback(
                     s,
                     "Archive actions are available when Collie Server reconnects.".into(),
@@ -308,7 +308,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
                 )
                 .press_on_return()
                 .h(target_size(touch, 24.0)),
-                s.hq_worker.is_some()
+                s.server_worker.is_some()
                     && (history || matches!(s.snapshot.connection, Connection::Online(_))),
             )),
         );
@@ -341,7 +341,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
             })
             .h(target_size(touch, 26.0))
             .min_w(target_size(touch, 0.0)),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         )
     };
     if hidden {
@@ -350,7 +350,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     let id = agent.id.clone();
     let name_id = id.clone();
     let read_id = id.clone();
-    let online = s.hq_worker.is_some();
+    let online = s.server_worker.is_some();
     card.child(
         row()
             .key(format!("archive-actions/{id}"))
@@ -400,7 +400,7 @@ fn has_snapshot(s: &State) -> bool {
 }
 
 fn load_error(s: &State) -> Option<&str> {
-    s.archive_error.as_deref().or(s.hq_error.as_deref())
+    s.archive_error.as_deref().or(s.server_error.as_deref())
 }
 
 pub(super) fn header_action(s: &State, width: f32, height: f32, touch: bool) -> Option<El> {
@@ -408,7 +408,7 @@ pub(super) fn header_action(s: &State, width: f32, height: f32, touch: bool) -> 
         return None;
     }
     if !has_snapshot(s) {
-        return load_error(s).map(|_| crate::connection_ui::hq_servers_button("archive-servers"));
+        return load_error(s).map(|_| crate::connection_ui::manage_servers_button("archive-servers"));
     }
     let archive = &s.command.inspector.archive;
     let caption = match (archive.hidden, archive.provider) {
@@ -525,7 +525,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
                 .press_on_return()
                 .h(target_size(touch, 25.0))
                 .min_w(target_size(touch, 0.0)),
-                s.hq_worker.is_some(),
+                s.server_worker.is_some(),
             )),
         );
     }
@@ -563,7 +563,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
                 .child(label("Archive unavailable").role("status").color(color(theme::WORKING)))
                 .child(label(error).wrap_anywhere())
                 .children((!short).then(|| {
-                    row().child(crate::connection_ui::hq_servers_button("archive-servers"))
+                    row().child(crate::connection_ui::manage_servers_button("archive-servers"))
                 }))
         } else {
             status.child(label("Loading archived conversations…").role("status").wrap())

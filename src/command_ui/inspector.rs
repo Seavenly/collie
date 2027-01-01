@@ -102,7 +102,7 @@ impl Panel {
     }
 
     fn available(self, s: &State) -> bool {
-        self == Self::Activity || s.hq_expected()
+        self == Self::Activity || s.server_expected()
     }
 
     pub(super) fn open(self, s: &mut State, tx: &mut Tx) {
@@ -182,7 +182,7 @@ pub(crate) fn take_focus_trigger(s: &mut State) -> Option<&'static str> {
 pub(crate) fn panel_options(s: &State, touch: bool) -> Option<El> {
     if !s.command.inspector.picker_open
         || !Pane::Inspector.visible(s)
-        || !s.hq_expected()
+        || !s.server_expected()
         || !super::inspector_available(s)
     {
         return None;
@@ -326,19 +326,19 @@ pub(super) fn footer_keys(s: &State) -> Vec<&'static str> {
     if cfg!(collie_webview) && crate::reports::published(s, &tab.id()).is_some() {
         keys.push(REPORT_LINK);
     }
-    if s.hq_expected()
+    if s.server_expected()
         && let Some(agent) = tab.agent
         && pages::any(s, agent)
     {
         keys.push(pages::PAGES);
     }
-    if s.hq_expected()
+    if s.server_expected()
         && tab.block.terminal()
         && let Some(agent) = tab.agent
     {
         keys.push(super::pulls::footer_key(s, agent));
     }
-    if s.hq_expected() && tab.agent.is_some() {
+    if s.server_expected() && tab.agent.is_some() {
         keys.push(links::LINK);
     }
     if tab.provider.is_some() {
@@ -370,22 +370,22 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool, touch: bool) -> El {
             })
             .label(&accessible)
             .help(update.as_deref().unwrap_or("Open the task report")),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         ));
     }
-    if s.hq_expected()
+    if s.server_expected()
         && let Some(agent) = tab.agent
     {
         links.extend(pages::footer_link(s, agent));
     }
-    if s.hq_expected()
+    if s.server_expected()
         && online
         && tab.block.terminal()
         && let Some(agent) = tab.agent
     {
         links.push(super::pulls::footer_link(s, agent));
     }
-    if s.hq_expected()
+    if s.server_expected()
         && let Some(agent) = tab.agent
     {
         links.push(self::links::footer_link(s, agent));
@@ -395,7 +395,7 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool, touch: bool) -> El {
     let details_open = tab.provider.is_none() || s.command.inspector.terminal_details
         .as_ref()
         .filter(|(owner, _)| owner == &target)
-        .map_or_else(|| !s.hq_expected() && links.is_empty(), |(_, open)| *open);
+        .map_or_else(|| !s.server_expected() && links.is_empty(), |(_, open)| *open);
     if tab.provider.is_some() {
         let owner = target.clone();
         links.push(
@@ -444,12 +444,12 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool, touch: bool) -> El {
         .children(recent::closed_requests(s, now))
         .children(
             tab.agent
-                .filter(|_| s.hq_expected())
+                .filter(|_| s.server_expected())
                 .and_then(|agent| pages::body(s, agent, touch)),
         )
         .children(
             tab.agent
-                .filter(|_| s.hq_expected())
+                .filter(|_| s.server_expected())
                 .and_then(|agent| self::links::body(s, agent, touch)),
         )
         .children(details_open.then(|| terminal_details(tab, online, touch)))
@@ -471,7 +471,7 @@ fn activity(
     touch: bool,
 ) -> El {
     let mut inspector = col().w_full().padding(12.0).pt(14.0).gap(18.0);
-    if s.hq_expected() {
+    if s.server_expected() {
         inspector = inspector.child(attention::view(s, catalog, touch));
     }
     let Some(tab) = tab else {
@@ -687,9 +687,9 @@ fn working_directory(path: &str, touch: bool) -> El {
 
 pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, height: f32, touch: bool) -> El {
     let active = active(s);
-    let hq = s.hq_expected();
-    let picking = hq && s.command.inspector.picker_open;
-    let activity_header = hq && active == Panel::Activity;
+    let workspace_enabled = s.server_expected();
+    let picking = workspace_enabled && s.command.inspector.picker_open;
+    let activity_header = workspace_enabled && active == Panel::Activity;
     let narrow_touch = touch && width < 250.0;
     let mut header = row()
         .key("inspector-header")
@@ -701,7 +701,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
         .gap(4.0)
         .items_center()
         .fill(color(theme::CHROME));
-    if hq {
+    if workspace_enabled {
         let mut choices = row()
             .grow(1.0)
             .min_w(0.0)
@@ -794,7 +794,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
                 .child(label("Details").grow(1.0).min_w(0.0))
                 .child(crate::usage_ui::button(s))
         }))
-        .children((hq || !touch).then_some(header))
+        .children((workspace_enabled || !touch).then_some(header))
         .child(divider().key("inspector-rule"));
     if active == Panel::Archive {
         return pane.child(archive::view(s, height, touch));
@@ -805,7 +805,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
     let tab = (active == Panel::Activity)
         .then(|| catalog.all().find(|tab| tab.is_current(s)))
         .flatten();
-    let scoped = hq && s.command.preferences.attention_this_task && tab.is_some();
+    let scoped = workspace_enabled && s.command.preferences.attention_this_task && tab.is_some();
     let (key, content) = match active {
         Panel::Pulls => (super::pulls::SCROLL, super::pulls::view(s, touch)),
         Panel::Git => (super::worktrees::SCROLL, super::worktrees::view(s, catalog, touch)),
@@ -820,7 +820,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
         "Return focus to the terminal"
     };
     let focused = s.heading_focus == Some(crate::journal::Panel::Inspector);
-    let hints = if focused && active == Panel::Activity && hq {
+    let hints = if focused && active == Panel::Activity && workspace_enabled {
         s.command.inspector.activity_hint.hints(s, escape)
     } else if focused && active == Panel::Pulls && (!touch || s.command.inspector.pulls_keyboard) {
         crate::ui::key_hints(
@@ -931,7 +931,7 @@ pub(crate) fn browsing_archive(s: &State) -> bool {
         && super::showing_shell_workspace(s)
 }
 
-pub(crate) fn sync_wait_focus(s: &State, next: &[collie::hq::Wait], tx: &mut rune::Tx) {
+pub(crate) fn sync_wait_focus(s: &State, next: &[collie::server_api::Wait], tx: &mut rune::Tx) {
     if s.command.preferences.attention_this_task || active(s) != Panel::Activity {
         return;
     }
@@ -1067,7 +1067,7 @@ pub(crate) fn terminal_requests(s: &State, target: &Target, narrow: bool) -> Opt
     };
     let (target, owner, request) = (target.clone(), agent.id.clone(), first.id.clone());
     let open = move |s: &mut State, tx: &mut rune::Tx| {
-        if s.hq_worker.is_some()
+        if s.server_worker.is_some()
             && s.snapshot.selected.as_ref() == Some(&target)
             && s.attention.agents.iter().any(|agent| {
                 agent.id == owner && agent.target == target && agent.archived_at.is_none()
@@ -1086,13 +1086,13 @@ pub(crate) fn terminal_requests(s: &State, target: &Target, narrow: bool) -> Opt
             .px(if narrow { 3.0 } else { 7.0 })
             .label(description)
             .help("Open the oldest pending request for this conversation"),
-        s.hq_worker.is_some(),
+        s.server_worker.is_some(),
     ))
 }
 
 pub(crate) fn show_git(s: &mut State, tx: &mut rune::Tx, target: &Target, focus: &str) {
     s.show_task(target, tx);
-    if s.snapshot.selected.as_ref() == Some(target) && s.hq_worker.is_some() {
+    if s.snapshot.selected.as_ref() == Some(target) && s.server_worker.is_some() {
         super::pane_sizes::show(s, super::pane_sizes::Pane::Inspector);
         s.command.inspector.panel = Panel::Git;
         tx.focus_when_shown(focus, false);

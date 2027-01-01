@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use collie::hq::{Question, QuestionDetails};
+use collie::server_api::{Question, QuestionDetails};
 use rune::{El, col, row, text};
 
 use super::{color, font, label};

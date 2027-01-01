@@ -152,7 +152,7 @@ fn finish(s: &mut State, tx: &mut Tx) {
     else {
         return;
     };
-    let Some(worker) = s.hq_worker.as_ref() else {
+    let Some(worker) = s.server_worker.as_ref() else {
         return;
     };
     let destination = worker.image_destination();
@@ -374,7 +374,7 @@ pub(crate) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
                 touch,
                 finish,
             )
-            .disabled(busy || e.marks.is_empty() || s.hq_worker.is_none()),
+            .disabled(busy || e.marks.is_empty() || s.server_worker.is_none()),
         )
         .child(controls::close_button("markup-close", touch, |s, _| {
             s.markup = None

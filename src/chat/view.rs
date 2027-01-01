@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 fn terminal_hint(s: &State) -> Option<&'static str> {
     let c = s.chat.as_ref()?;
-    if !active(s) || s.hq_error.is_some() {
+    if !active(s) || s.server_error.is_some() {
         return None;
     }
     if c.launching {
@@ -360,7 +360,7 @@ fn sent_stamp(sent: &str) -> El {
 fn message(
     c: &Chat,
     e: &Entry,
-    agent: &hq::Agent,
+    agent: &server_api::Agent,
     touch: bool,
     view: &ConversationView,
     sent: Option<&str>,
@@ -564,7 +564,7 @@ const CARD_OPTIONS_WIDTH: f32 = 560.;
 /// A pending request as a card the width of the transcript column, on top of the composer.
 /// Tapping the question opens it. A decision with one short set of options also shows them as
 /// buttons, each opening the decision with that option chosen.
-fn request_card(q: &collie::hq::Question, title: &str, width: f32, touch: bool) -> El {
+fn request_card(q: &collie::server_api::Question, title: &str, width: f32, touch: bool) -> El {
     let question = q.kind == "question";
     let id = q.id.clone();
     let open = chrome_button("chat-request", "", false, move |s, tx| open_request(s, &id, tx))

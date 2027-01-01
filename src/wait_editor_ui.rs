@@ -1,5 +1,5 @@
 use crate::ui::ActionAvailability;
-use collie::hq::PrCondition;
+use collie::server_api::PrCondition;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
@@ -413,7 +413,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .max_lines(if short { 1 } else { 3 })
             .help_when_truncated(error)
     });
-    let can_write = s.wait_pending.is_none() && s.hq_worker.is_some() && terminal.is_some();
+    let can_write = s.wait_pending.is_none() && s.server_worker.is_some() && terminal.is_some();
     let writing = s.wait_pending.as_ref().map(|pending| pending.write);
     let primary_height = if touch { 44.0 } else { 30.0 };
     let actions = row()

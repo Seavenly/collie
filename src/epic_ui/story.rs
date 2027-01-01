@@ -14,7 +14,7 @@ use crate::{
 use collie::{
     backend::Target,
     epic::{ChangedFile, Model, Pull, Status, Story},
-    hq::Question,
+    server_api::Question,
     review::pull_url,
     review_diff::escaped_path,
 };
@@ -195,7 +195,7 @@ pub(super) fn view(
             .child(label(&run.id).key("epic-story-run").truncate());
     }
     if let Some(worker) = s.epic.worker.as_ref()
-        && s.hq_worker
+        && s.server_worker
             .as_ref()
             .is_some_and(|w| w.supports_flock(worker.server()))
     {

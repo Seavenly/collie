@@ -408,7 +408,7 @@ fn preview_recovery(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result
 }
 
 pub(super) fn long_map(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result<()> {
-    use collie::hq::trails::Node;
+    use collie::server_api::trails::Node;
     let original = rt.state.trails.trace.as_ref().unwrap();
     let count = original.nodes.len();
     let original = original.run.clone();

@@ -191,9 +191,9 @@ async fn authenticated(
     .context("SSH timed out. Check NetBird and the server address.")?
 }
 
-// Only an explicit connection check may request the current SSH user's HQ token.
+// Only an explicit connection check may request the current SSH user's Collie Server token.
 // Neither the command nor its path can be supplied by a setup code.
-async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
+async fn read_server_token(ssh: &SshConnection) -> Result<String> {
     use russh::ChannelMsg;
     let mut channel = ssh.handle.channel_open_session().await?;
     channel
@@ -227,20 +227,20 @@ async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
     Ok(token.to_owned())
 }
 
-pub(crate) type CheckReply = std::sync::mpsc::Receiver<Result<Option<(HqForward, String)>>>;
+pub(crate) type CheckReply = std::sync::mpsc::Receiver<Result<Option<(ServerForward, String)>>>;
 
 pub(crate) fn check_async(
     profile: SshProfile,
     identity: Identity,
-    hq: Option<(u16, String)>,
+    server_api: Option<(u16, String)>,
     wake: impl FnOnce() + Send + 'static,
 ) -> Result<CheckReply> {
     let (send, reply) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("collie-connection-check".into())
         .spawn(move || {
-            let hq = hq.as_ref().map(|(port, token)| (*port, token.as_str()));
-            let result = verify_connection(&profile, &identity, hq);
+            let server_api = server_api.as_ref().map(|(port, token)| (*port, token.as_str()));
+            let result = verify_connection(&profile, &identity, server_api);
             if send.send(result).is_ok() {
                 wake();
             }
@@ -251,8 +251,8 @@ pub(crate) fn check_async(
 pub(crate) fn verify_connection(
     profile: &SshProfile,
     identity: &Identity,
-    hq: Option<(u16, &str)>,
-) -> Result<Option<(HqForward, String)>> {
+    server_api: Option<(u16, &str)>,
+) -> Result<Option<(ServerForward, String)>> {
     let credentials = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -263,11 +263,11 @@ pub(crate) fn verify_connection(
             crate::backend::Backend::connect_endpoint(&Endpoint::Ssh(ssh.clone()))
                 .await
                 .context("Check the Rex socket")?;
-            let Some((port, token)) = hq else {
+            let Some((port, token)) = server_api else {
                 return Ok::<_, anyhow::Error>(None)
             };
             let token = if token.is_empty() {
-                tokio::time::timeout(Duration::from_secs(6), read_hq_token(&ssh))
+                tokio::time::timeout(Duration::from_secs(6), read_server_token(&ssh))
                     .await
                     .context("Collie Server credential check timed out")?
                     .context("Couldn’t read the Collie Server token over SSH. Run collie-setup.py on the host or enter the token manually.")?
@@ -279,27 +279,27 @@ pub(crate) fn verify_connection(
     let Some((port, token)) = credentials else {
         return Ok(None);
     };
-    let forward = HqForward::start(profile.clone(), identity.clone(), port)
+    let forward = ServerForward::start(profile.clone(), identity.clone(), port)
         .context("Open the Collie Server forward")?;
-    crate::hq::check_forwarded_attention(&forward.origin, &token).context(
+    crate::server_api::check_forwarded_attention(&forward.origin, &token).context(
         "Collie Server did not respond with valid credentials. Check the service and port on this server.",
     )?;
     Ok(Some((forward, token)))
 }
 
-pub(crate) struct HqForward {
+pub(crate) struct ServerForward {
     pub origin: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
-impl HqForward {
+impl ServerForward {
     pub fn start(profile: SshProfile, identity: Identity, port: u16) -> Result<Self> {
         Self::start_with_idle(
             profile,
             identity,
             port,
             Duration::from_secs(45),
-            &traffic::HQ,
+            &traffic::SERVER,
         )
     }
 
@@ -326,7 +326,7 @@ impl HqForward {
                     };
                     tokio::select! {
                         _ = stopped => {}
-                        _ = forward_hq(listener, profile, identity, port, idle, bytes) => {}
+                        _ = forward_server(listener, profile, identity, port, idle, bytes) => {}
                     }
                 });
             })?;
@@ -337,7 +337,7 @@ impl HqForward {
     }
 }
 
-impl Drop for HqForward {
+impl Drop for ServerForward {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -345,7 +345,7 @@ impl Drop for HqForward {
     }
 }
 
-async fn forward_hq(
+async fn forward_server(
     listener: tokio::net::TcpListener,
     profile: SshProfile,
     identity: Identity,
@@ -354,7 +354,7 @@ async fn forward_hq(
     bytes: &'static Counter,
 ) {
     let mut channels = tokio::task::JoinSet::new();
-    let tunnel = Arc::new(HqTunnel {
+    let tunnel = Arc::new(ServerTunnel {
         profile,
         identity,
         port,
@@ -366,7 +366,7 @@ async fn forward_hq(
     // have finished. A completely unused listener has no periodic timer.
     let mut armed = false;
     let diagnostic = async {
-        if std::ptr::eq(bytes, &traffic::HQ) && let Ok(local) = listener.local_addr() {
+        if std::ptr::eq(bytes, &traffic::SERVER) && let Ok(local) = listener.local_addr() {
             handoff::observe_server(&tunnel.profile, local).await;
         }
         std::future::pending::<()>().await;
@@ -397,12 +397,12 @@ async fn forward_hq(
     }
 }
 
-struct HqTunnel {
+struct ServerTunnel {
     profile: SshProfile,
     identity: Identity,
     port: u16,
     bytes: &'static Counter,
-    connection: tokio::sync::Mutex<HqConnection>,
+    connection: tokio::sync::Mutex<ServerConnection>,
 }
 
 // Probe authenticated transports on resume and invalidate failed
@@ -416,12 +416,12 @@ pub(crate) fn resume_transports() {
 }
 
 #[derive(Default)]
-struct HqConnection {
+struct ServerConnection {
     ssh: Option<SshConnection>,
     retry_after: Option<(u64, tokio::time::Instant)>,
 }
 
-impl HqTunnel {
+impl ServerTunnel {
     async fn connection(&self) -> Option<SshConnection> {
         let mut connection = self.connection.lock().await;
         if let Some(ssh) = &connection.ssh
@@ -484,13 +484,13 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    struct HqServer {
+    struct TestSshServer {
         authenticated: Arc<AtomicUsize>,
         first: bool,
         forwarded: usize,
     }
 
-    impl server::Server for HqServer {
+    impl server::Server for TestSshServer {
         type Handler = Self;
 
         fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self {
@@ -502,7 +502,7 @@ mod tests {
         }
     }
 
-    impl server::Handler for HqServer {
+    impl server::Handler for TestSshServer {
         type Error = russh::Error;
 
         async fn auth_publickey(
@@ -574,7 +574,7 @@ mod tests {
                 keys: vec![key],
                 ..Default::default()
             });
-            let mut server = HqServer {
+            let mut server = TestSshServer {
                 authenticated: Arc::new(AtomicUsize::new(1)),
                 first: false,
                 forwarded: 0,
@@ -627,7 +627,7 @@ mod tests {
             },
             ..server::Config::default()
         });
-        let mut server = HqServer {
+        let mut server = TestSshServer {
             authenticated: Arc::new(AtomicUsize::new(1)),
             first: false,
             forwarded: 0,
@@ -655,7 +655,7 @@ mod tests {
         });
         // A private meter keeps concurrent integration tests out of the sample.
         static METER: Counter = Counter::new();
-        let forward = HqForward::start_with_idle(
+        let forward = ServerForward::start_with_idle(
             profile,
             Identity::generate()?,
             8765,
@@ -717,7 +717,7 @@ mod tests {
         };
         // Skip the fixture's deliberately stalled first connection.
         let authenticated = Arc::new(AtomicUsize::new(1));
-        let mut server = HqServer {
+        let mut server = TestSshServer {
             authenticated: authenticated.clone(),
             first: false,
             forwarded: 0,
@@ -728,7 +728,7 @@ mod tests {
         });
         let task = tokio::spawn(async move { server.run_on_socket(config, &listener).await });
         let idle = Duration::from_millis(100);
-        let forward = HqForward::start_with_idle(
+        let forward = ServerForward::start_with_idle(
             profile,
             Identity::generate()?,
             18766,
@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hq_reopens_stalled_channels_on_one_replacement_connection() -> Result<()> {
+    async fn server_reopens_stalled_channels_on_one_replacement_connection() -> Result<()> {
         let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let fingerprint = host_key
             .public_key()
@@ -783,7 +783,7 @@ mod tests {
             fingerprint,
         };
         let authenticated = Arc::new(AtomicUsize::new(0));
-        let mut server = HqServer {
+        let mut server = TestSshServer {
             authenticated: Arc::clone(&authenticated),
             first: false,
             forwarded: 0,
@@ -793,7 +793,7 @@ mod tests {
             ..server::Config::default()
         });
         let task = tokio::spawn(async move { server.run_on_socket(config, &listener).await });
-        let forward = HqForward::start(profile, Identity::generate()?, 8765)?;
+        let forward = ServerForward::start(profile, Identity::generate()?, 8765)?;
         let origin = forward.origin.trim_start_matches("http://");
         let exchange = |message: [u8; 4]| async move {
             let mut stream = tokio::net::TcpStream::connect(origin).await?;
@@ -824,17 +824,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the disposable OpenSSH, Rex and HQ fixture"]
-    fn settings_preflight_checks_pin_socket_and_hq_before_accepting_a_profile() -> Result<()> {
+    #[ignore = "requires the disposable OpenSSH, Rex and Collie Server fixture"]
+    fn settings_preflight_checks_pin_socket_and_server_before_accepting_a_profile() -> Result<()> {
         let settings: serde_json::Value =
             serde_json::from_slice(&std::fs::read(std::env::var("COLLIE_PHONE_PROFILE")?)?)?;
         let profile: SshProfile = serde_json::from_value(settings.clone())?;
         let encoded = std::fs::read_to_string(std::env::var("COLLIE_SSH_PROOF_KEY")?)?;
         let identity = Identity(Arc::new(russh::keys::decode_secret_key(&encoded, None)?));
-        let port = settings["hq"]["port"].as_u64().context("Fixture HQ port")? as u16;
+        let port = settings["hq"]["port"].as_u64().context("Fixture Collie Server port")? as u16;
         let token = settings["hq"]["token"]
             .as_str()
-            .context("Fixture HQ token")?;
+            .context("Fixture Collie Server token")?;
 
         let mut candidate = profile.clone();
         candidate.fingerprint = std::env::var("COLLIE_SSH_PROOF_WRONG_PIN")?;
@@ -849,8 +849,8 @@ mod tests {
 
         let failure = verify_connection(&profile, &identity, Some((port, &"0".repeat(64))))
             .err()
-            .context("Accepted a rejected HQ token")?;
-        // HQ hides protected routes when the bearer token is rejected.
+            .context("Accepted a rejected Collie Server token")?;
+        // Collie Server hides protected routes when the bearer token is rejected.
         assert!(
             failure.chain().any(|cause| {
                 matches!(
@@ -863,18 +863,18 @@ mod tests {
 
         assert!(verify_connection(&profile, &identity, None)?.is_none());
         let (forward, _) = verify_connection(&profile, &identity, Some((port, token)))?
-            .context("Missing checked HQ forward")?;
-        crate::hq::check_forwarded_attention(&forward.origin, token)?;
+            .context("Missing checked Collie Server forward")?;
+        crate::server_api::check_forwarded_attention(&forward.origin, token)?;
         let (automatic, fetched) = verify_connection(&profile, &identity, Some((port, "")))?
-            .context("Missing automatic HQ")?;
+            .context("Missing automatic Collie Server")?;
         ensure!(fetched == token);
-        crate::hq::check_forwarded_attention(&automatic.origin, &fetched)?;
+        crate::server_api::check_forwarded_attention(&automatic.origin, &fetched)?;
         let path = std::env::var("COLLIE_TEST_HQ_CREDENTIAL")?;
         for bad in ["", "unexpected", &"a".repeat(200), &"b".repeat(64)] {
             std::fs::write(&path, bad)?;
             let error = verify_connection(&profile, &identity, Some((port, "")))
                 .err()
-                .context("Accepted invalid automatic HQ")?;
+                .context("Accepted invalid automatic Collie Server")?;
             ensure!(bad.is_empty() || !format!("{error:#}").contains(bad));
         }
         Ok(())

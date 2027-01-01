@@ -140,7 +140,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 && let Some(first) = page.stories.first()
                 && first.id > r.cursor
             {
-                // HQ moved to the adjacent page after the final removal.
+                // Collie Server moved to the adjacent page after the final removal.
                 r.cursor = first.id;
             }
             if page.running && r.section == Section::Edition && r.cursor == 0 {
@@ -270,7 +270,7 @@ fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
             .gap(5.)
             .child(
                 primary_button(&key("prepare"), "Review task", move |s, tx| {
-                    if s.launch.open || s.hq_worker.is_none() {
+                    if s.launch.open || s.server_worker.is_none() {
                         return;
                     }
                     s.begin_launch_from(None, tx);
@@ -281,7 +281,7 @@ fn recommendation(s: &State, story: &Story, height: f32, checkout: &str) -> El {
                 })
                 .h(height)
                 .px(7.)
-                .disable_action_if(s.hq_worker.is_none())
+                .disable_action_if(s.server_worker.is_none())
                 .help(
                     "Edit the suggested task and choose where to run it before starting an agent",
                 ),
@@ -412,7 +412,7 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
                     )))
                     .child(
                         chrome_button(&key("discuss"), "Discuss", false, move |s, tx| {
-                            if s.launch.open || s.hq_worker.is_none() {
+                            if s.launch.open || s.server_worker.is_none() {
                                 return;
                             }
                             s.begin_launch_from(None, tx);
@@ -422,7 +422,7 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
                         })
                         .px(5.0)
                         .h(height)
-                        .disable_action_if(s.hq_worker.is_none()),
+                        .disable_action_if(s.server_worker.is_none()),
                     ),
             )
             .child(
@@ -550,7 +550,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
     // Keep recovery in view without jumping the reader back to the top.
     let error_strip = r.error.as_ref().map(|error| {
         if s.today.worker.is_none() {
-            return crate::connection_ui::hq_unavailable(
+            return crate::connection_ui::server_unavailable(
                 "engineering/servers", "Connect to Collie Server to load the engineering brief.",
             ).key("engineering/error");
         }

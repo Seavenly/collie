@@ -15,7 +15,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     rt.set_viewport((360.0, 780.0), 1.0);
     rt.update(|s, _| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.attention_loaded = true;
         s.snapshot.selected = Some(previous.clone());
         navigation::observe(s);
@@ -238,7 +238,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, _| {
         s.archive_loaded = None;
         s.attention_loaded = false;
-        s.archive_error = Some("The server could not load the archive. Check the HQ connection.".into());
+        s.archive_error = Some("The server could not load the archive. Check the Collie Server connection.".into());
     });
     rt.set_viewport((195., 780.), 1.);
     rt.set_keyboard_inset(500.);

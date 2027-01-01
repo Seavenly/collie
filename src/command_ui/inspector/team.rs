@@ -1,6 +1,6 @@
 //! Delegation is scoped to the current root turn. A child has no independent
 //! terminal in Rex, so the individual rows are deliberately read-only.
-use collie::hq::Provider;
+use collie::server_api::Provider;
 use rune::{El, col, row, text};
 
 use crate::{

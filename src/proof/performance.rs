@@ -139,11 +139,11 @@ pub(super) fn states(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     rt.update(|s, _| {
         s.snapshot = saved;
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
     });
     rt.set_viewport((1360., 840.), 1.);
     // Follow normal entry points. Flipping workspace flags directly skipped
-    // loading, focus transfer and the no-HQ explanation in Today.
+    // loading, focus transfer and the no-Collie Server explanation in Today.
     for name in ["command", "today", "review", "epic"] {
         rt.update(|s, tx| match name {
             "today" => s.show_today(tx),

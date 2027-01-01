@@ -1,6 +1,6 @@
 use collie::{
     backend::Target,
-    hq::{Agent, BranchPulls},
+    server_api::{Agent, BranchPulls},
     review::pull_reference,
     worker::Connection,
 };
@@ -68,7 +68,7 @@ pub(crate) fn editing(s: &State) -> bool {
         || s.trails.open || s.epic.open
         || s.show_notifications
         || !crate::command_ui::pane_sizes::Pane::Inspector.visible(s)
-        || s.hq_worker.is_none()
+        || s.server_worker.is_none()
         || s.review.worker.is_none()
         || !matches!(s.snapshot.connection, Connection::Online(_))
     {
@@ -105,7 +105,7 @@ fn lookup(s: &mut State, _: &mut Tx) {
     if !editing(s) {
         return;
     }
-    let (Some(draft), Some(worker)) = (&mut s.link_draft, &s.hq_worker) else {
+    let (Some(draft), Some(worker)) = (&mut s.link_draft, &s.server_worker) else {
         return;
     };
     if draft.lookup.is_some() || draft.save.is_some() {
@@ -126,7 +126,7 @@ fn save(s: &mut State, _: &mut Tx) {
     if !editing(s) {
         return;
     }
-    let (Some(draft), Some(worker)) = (&mut s.link_draft, &s.hq_worker) else {
+    let (Some(draft), Some(worker)) = (&mut s.link_draft, &s.server_worker) else {
         return;
     };
     if draft.save.is_some() || draft.value.text.trim().is_empty() {
@@ -157,7 +157,7 @@ fn ready<T>(pending: &mut Option<Reply<T>>) -> Option<Result<T, String>> {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    if s.hq_worker.is_some()
+    if s.server_worker.is_some()
         && matches!(s.snapshot.connection, Connection::Online(_))
         && s.link_draft
             .as_ref()
@@ -248,7 +248,7 @@ pub(crate) fn view(s: &State, agent: &Agent, find_branch: bool, touch: bool) -> 
         )
         .press_on_return()
         .h(target_size(touch, 26.0)),
-        edit.map_or_else(|| s.hq_worker.is_some(), |draft| draft.save.is_none()),
+        edit.map_or_else(|| s.server_worker.is_some(), |draft| draft.save.is_none()),
     );
     let mut panel = col().key("terminal-pr-editor").w_full().gap(6.0);
     let actions = row().w_full().items_center().flex_wrap().min_w(0.).gap(6.);
@@ -315,7 +315,7 @@ pub(crate) fn view(s: &State, agent: &Agent, find_branch: bool, touch: bool) -> 
                 )
                 .h(target_size(touch, 30.0))
                 .min_w(target_size(touch, 0.0)),
-                s.hq_worker.is_some() && !saving && !draft.value.text.trim().is_empty(),
+                s.server_worker.is_some() && !saving && !draft.value.text.trim().is_empty(),
             )),
     );
     if let Some(error) = &draft.error {
@@ -345,7 +345,7 @@ pub(crate) fn view(s: &State, agent: &Agent, find_branch: bool, touch: bool) -> 
                     )
                     .press_on_return()
                     .h(target_size(touch, 26.0)),
-                    s.hq_worker.is_some() && !saving && draft.lookup.is_none(),
+                    s.server_worker.is_some() && !saving && draft.lookup.is_none(),
                 ))
                 .child(toggle),
         ),

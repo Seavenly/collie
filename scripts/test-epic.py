@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import parse_qs, urlsplit
 
 import fixture_login
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 from hq_epic import Workspace, derive
 from hq_epic_sources import GitHub, Jira, brief_pull
 from hq_review import Review, agent_rows
@@ -474,7 +475,7 @@ else:
     subprocess.run(["tuicr-reviews", "add", "--worktree", str(worktree), "--base", "fixture-base",
                     "--branch", "fixture-review", "--summary", "Epic local review fixture"],
                    env=env, check=True, stdout=subprocess.DEVNULL)
-    host_script = Path(__file__).with_name("hq-host.py").resolve()
+    host_script = Path(__file__).parent.joinpath("reference", "host.py").resolve()
     native = os.environ.get("COLLIE_TEST_SERVER")
     serve = [native] if native else [sys.executable, str(host_script)]
     transport_test = binary and os.environ.get("COLLIE_TEST_EPIC_TRANSPORT")
@@ -716,7 +717,7 @@ else:
                 time.sleep(.04)
 
         def bind(provider, conversation, target, title):
-            subprocess.run([sys.executable, str(Path(__file__).with_name("hq-host.py")), f"{provider}-hook"],
+            subprocess.run([sys.executable, str(Path(__file__).parent.joinpath("reference", "host.py")), f"{provider}-hook"],
                            env=dict(env, REX_SESSION=target["session"], REX_BLOCK=target["block"]),
                            input=json.dumps({"hook_event_name":"SessionStart", "source":"startup",
                                              "session_id": conversation, "session_title": title, "cwd": str(root)}),

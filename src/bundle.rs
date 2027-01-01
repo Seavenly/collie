@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use collie::{hq, protocol::Control};
+use collie::{server_api, protocol::Control};
 use rune::{Tx, Waker};
 use serde::Deserialize;
 
@@ -17,7 +17,8 @@ use serde::Deserialize;
 pub struct Bundle {
     pub demo: bool,
     pub socket: Option<String>,
-    hq: Option<Hq>,
+    #[serde(rename = "hq")]
+    server_api: Option<ServerEndpoint>,
     #[serde(default, deserialize_with = "pinned_profile")]
     pub(crate) collie_ssh: Option<crate::servers::Config>,
     #[serde(skip)]
@@ -34,7 +35,7 @@ fn pinned_profile<'de, D: serde::Deserializer<'de>>(
 
 fn public_profile(code: &str) -> Result<crate::servers::Config> {
     let config = crate::connection_ui::setup::parse(code)?;
-    ensure!(config.hq_token.is_empty(), "Use a public Collie setup code without --include-server");
+    ensure!(config.server_token.is_empty(), "Use a public Collie setup code without --include-server");
     Ok(config)
 }
 
@@ -55,14 +56,14 @@ pub(crate) fn package_profile() -> Result<()> {
 }
 
 #[derive(Clone, Deserialize)]
-struct Hq {
+struct ServerEndpoint {
     token: PathBuf,
     client: Option<PathBuf>,
     port: u16,
 }
 
 struct Forward {
-    hq: (String, PathBuf),
+    server_api: (String, PathBuf),
     exit: mpsc::Receiver<()>,
     // Closing this pipe ends the helper and cleans up its Rex session.
     // A direct connection has no helper and keeps the exit channel open instead.
@@ -90,7 +91,7 @@ impl RexForward {
     pub fn new(bundle: Bundle, wake: Waker) -> Option<Self> {
         // Only local Rex bundles use the CLI to forward Collie Server.
         bundle.socket.as_ref()?;
-        bundle.hq.as_ref()?;
+        bundle.server_api.as_ref()?;
         Some(Self {
             bundle,
             wake,
@@ -103,8 +104,8 @@ impl RexForward {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn hq_endpoint(&self) -> Option<(&str, &Path)> {
-        let (origin, token) = &self.forward.as_ref()?.hq;
+    pub fn server_endpoint(&self) -> Option<(&str, &Path)> {
+        let (origin, token) = &self.forward.as_ref()?.server_api;
         Some((origin, token))
     }
 
@@ -150,7 +151,7 @@ impl RexForward {
                 self.starting = None;
                 update = Some(match result {
                     Ok(forward) => {
-                        let ready = Update::Ready(forward.hq.clone());
+                        let ready = Update::Ready(forward.server_api.clone());
                         self.forward = Some(forward);
                         self.generation = self.generation.wrapping_add(1);
                         ready
@@ -183,8 +184,8 @@ impl RexForward {
 }
 
 impl Bundle {
-    pub fn hq_port(&self) -> Option<u16> {
-        self.hq.as_ref().map(|hq| hq.port)
+    pub fn server_port(&self) -> Option<u16> {
+        self.server_api.as_ref().map(|server_api| server_api.port)
     }
 
     pub fn check_connection() -> Result<()> {
@@ -212,14 +213,14 @@ impl Bundle {
             "Rex connected ({}, API {})",
             control.version, control.api_revision
         );
-        if bundle.hq.is_none() {
+        if bundle.server_api.is_none() {
             println!("Terminal only. Package with --server-token to check Collie Server and tracked agents.");
         } else {
             let forward = bundle.connect(|| {})
                 .context("Could not open the Collie Server forward")?;
-            let (origin, token) = &forward.hq;
+            let (origin, token) = &forward.server_api;
             let attention =
-                hq::check_attention(origin, token).context("Collie Server connection check failed")?;
+                server_api::check_attention(origin, token).context("Collie Server connection check failed")?;
             println!(
                 "Collie Server reached {}.",
                 if forward.lifetime.is_err() { "directly on this machine" } else { "through a Rex forward" }
@@ -229,17 +230,17 @@ impl Bundle {
         Ok(())
     }
 
-    fn print_attention(attention: &hq::Attention) {
+    fn print_attention(attention: &server_api::Attention) {
         let live = attention
             .agents
             .iter()
             .filter(|agent| agent.archived_at.is_none() && !agent.background_viewer);
         let claude = live
             .clone()
-            .filter(|agent| agent.provider == hq::Provider::Claude)
+            .filter(|agent| agent.provider == server_api::Provider::Claude)
             .count();
         let codex = live
-            .filter(|agent| agent.provider == hq::Provider::Codex)
+            .filter(|agent| agent.provider == server_api::Provider::Codex)
             .count();
         println!("Collie Server connected. Tracked conversations: {claude} Claude, {codex} Codex.");
     }
@@ -256,11 +257,11 @@ impl Bundle {
             println!("Rex connected ({}, API {})", control.version, control.api_revision);
             Ok::<_, anyhow::Error>(())
         })?;
-        if config.hq_port.is_empty() {
+        if config.server_port.is_empty() {
             println!("Terminal only. Use --server-token to check Collie Server.");
         } else {
-            let forward = crate::ssh::HqForward::start(profile, identity, config.hq_port.parse()?)?;
-            let attention = hq::check_attention(&forward.origin, Path::new(&config.token_file))
+            let forward = crate::ssh::ServerForward::start(profile, identity, config.server_port.parse()?)?;
+            let attention = server_api::check_attention(&forward.origin, Path::new(&config.token_file))
                 .context("Collie Server connection check failed")?;
             Self::print_attention(&attention);
         }
@@ -275,9 +276,9 @@ impl Bundle {
             .context("Cannot open Collie SSH setup file")?
             .take(4097)
             .read_to_string(&mut code)?;
-        let hq = std::env::var_os("COLLIE_SOURCE_SERVER_PORT")
-            .map(|port| -> Result<Hq> {
-                Ok(Hq {
+        let server_api = std::env::var_os("COLLIE_SOURCE_SERVER_PORT")
+            .map(|port| -> Result<ServerEndpoint> {
+                Ok(ServerEndpoint {
                     client: None,
                     token: std::env::var_os("COLLIE_SERVER_TOKEN_FILE")
                         .context("Missing Collie Server token file")?.into(),
@@ -289,7 +290,7 @@ impl Bundle {
             demo: false,
             socket: None,
             collie_ssh: Some(public_profile(&code)?),
-            hq,
+            server_api,
             resources: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
         }
         .validated()
@@ -327,10 +328,10 @@ impl Bundle {
             "Choose one connection in the Collie app settings"
         );
         if let Some(config) = &mut self.collie_ssh {
-            if let Some(hq) = &self.hq {
-                ensure!(hq.client.is_none(), "Collie SSH does not use a Rex CLI");
-                config.hq_port = hq.port.to_string();
-                config.token_file = hq.token.to_str().context("Invalid token path")?.into();
+            if let Some(server_api) = &self.server_api {
+                ensure!(server_api.client.is_none(), "Collie SSH does not use a Rex CLI");
+                config.server_port = server_api.port.to_string();
+                config.token_file = server_api.token.to_str().context("Invalid token path")?.into();
             }
             config.validate()?;
         }
@@ -342,11 +343,11 @@ impl Bundle {
             .socket
             .as_ref()
             .context("The Collie app has no Rex socket.")?;
-        let hq = self
-            .hq
+        let server_api = self
+            .server_api
             .as_ref()
             .context("The Collie app has no Collie Server configuration.")?;
-        let client = hq
+        let client = server_api
             .client
             .as_ref()
             .context("The Collie app has no Rex CLI path.")?;
@@ -356,7 +357,7 @@ impl Bundle {
         if same_machine(socket) {
             let (keep, exit) = mpsc::sync_channel(1);
             return Ok(Forward {
-                hq: (format!("http://127.0.0.1:{}", hq.port), hq.token.clone()),
+                server_api: (format!("http://127.0.0.1:{}", server_api.port), server_api.token.clone()),
                 exit,
                 lifetime: Err(keep),
             });
@@ -365,8 +366,8 @@ impl Bundle {
         command
             .arg("--forward-only")
             .env("COLLIE_CLIENT", client)
-            .env("COLLIE_SERVER_TOKEN_FILE", &hq.token)
-            .env("COLLIE_SERVER_PORT", hq.port.to_string());
+            .env("COLLIE_SERVER_TOKEN_FILE", &server_api.token)
+            .env("COLLIE_SERVER_PORT", server_api.port.to_string());
         let mut helper = command
             .env("COLLIE_SOCKET", socket)
             .stdin(Stdio::piped())
@@ -398,7 +399,7 @@ impl Bundle {
             "Rex cannot forward Collie Server. Connect to the host in Rex before opening Collie."
         );
         Ok(Forward {
-            hq: (origin.to_owned(), hq.token.clone()),
+            server_api: (origin.to_owned(), server_api.token.clone()),
             exit,
             lifetime: Ok(lifetime),
         })

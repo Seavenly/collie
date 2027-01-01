@@ -121,7 +121,13 @@ def check_launcher(release):
 
 
 def stage(folder, binary):
-    files = {"collie-server": binary.read_bytes(), "collie": (SCRIPTS / "collie-command").read_bytes()}
+    # Restricted SSH installations can select the helper from the same
+    # immutable release as the server, including after an atomic rollback.
+    files = {
+        "collie-server": binary.read_bytes(),
+        "collie": (SCRIPTS / "collie-command").read_bytes(),
+        "client-update.py": (SCRIPTS / "client-update.py").read_bytes(),
+    }
     release = folder / release_id(files)
     if release.exists():
         verify_release(release)
@@ -130,7 +136,7 @@ def stage(folder, binary):
             for name, body in files.items():
                 target = Path(tmp) / name
                 target.write_bytes(body)
-                target.chmod(0o700)
+                target.chmod(0o600 if name == "client-update.py" else 0o700)
             os.rename(tmp, release)
     check_launcher(release)
     return release, smoke(release)
@@ -284,7 +290,7 @@ class Installer:
         file = (self.previous_state() or self.state) / "attention.sqlite3"
         if file.exists() and schema(file) != version:
             raise RuntimeError("Database version differs from the selected release. Check a copy with "
-                               "test-hq-schema.py --check-copy and migrate the existing host before switching.")
+                               "test-server-schema.py --check-copy and migrate the existing host before switching.")
 
     def install(self, binary):
         release, version = stage(self.releases, binary)

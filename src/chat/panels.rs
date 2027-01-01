@@ -75,7 +75,7 @@ pub(super) fn preview(c: &Chat, e: &Entry) -> String {
     }
 }
 
-pub(super) fn content(s: &State, c: &Chat, a: &hq::Agent, touch: bool) -> El {
+pub(super) fn content(s: &State, c: &Chat, a: &server_api::Agent, touch: bool) -> El {
     let h = controls::target_size(touch, 32.);
     let mut items = col()
         .w_full()

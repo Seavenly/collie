@@ -1,4 +1,4 @@
-//! Keep Rex and HQ wire identifiers local. Only the combined client catalog
+//! Keep Rex and Collie Server wire identifiers local. Only the combined client catalog
 //! carries a namespace. The original connection keeps its existing keys,
 //! even when a different host supplies Today or Review.
 const PREFIX: &str = "~rx.";

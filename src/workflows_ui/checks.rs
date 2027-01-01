@@ -44,9 +44,9 @@ pub(crate) fn live_proof(
     use crate::proof::{screenshot, step, tap, wait};
     use anyhow::{Context, ensure};
     let worker =
-        collie::hq::Worker::from_environment(|| {})?.context("Proof needs disposable HQ")?;
+        collie::server_api::Worker::from_environment(|| {})?.context("Proof needs disposable Collie Server")?;
     rt.update(move |s, tx| {
-        s.hq_worker = Some(worker);
+        s.server_worker = Some(worker);
         open(s, tx);
     });
     let ready = |s: &State| {
@@ -138,13 +138,13 @@ pub(crate) fn live_proof(
     let id = rt.state.workflows.as_ref().unwrap().detail["id"].clone();
     tap(rt, "flow-close")?;
     rt.update(|s, _| {
-        s.hq_worker = None;
+        s.server_worker = None;
         s.snapshot.connection_epoch += 1;
     });
     std::thread::sleep(Duration::from_secs(3));
-    let worker = collie::hq::Worker::from_environment(|| {})?.unwrap();
+    let worker = collie::server_api::Worker::from_environment(|| {})?.unwrap();
     rt.update(move |s, tx| {
-        s.hq_worker = Some(worker);
+        s.server_worker = Some(worker);
         open(s, tx);
     });
     wait(rt, ready)?;
@@ -212,7 +212,7 @@ pub(crate) fn live_proof(
             .as_ref()
             .is_some_and(|t| t.run.id == id && !t.nodes.is_empty())
     })?;
-    let worker = rt.state.hq_worker.as_ref().unwrap();
+    let worker = rt.state.server_worker.as_ref().unwrap();
     let rich = worker.supports_trails(worker.primary_server());
     ensure!(
         rt.state.trails.trace.as_ref().unwrap().legacy != rich,
@@ -375,15 +375,15 @@ pub(crate) fn flock_proof(
     use anyhow::{Context, ensure};
     let plans: V = serde_json::from_str(input)?;
     activity::verify_notices();
-    let worker = collie::hq::Worker::from_environment(|| {})?.context("Missing test HQ")?;
+    let worker = collie::server_api::Worker::from_environment(|| {})?.context("Missing test Collie Server")?;
     if let Some(second) = plans["secondary"].as_str() {
         return hosts::verify(rt, dir, worker, second);
     }
     rt.update(move |s, _| {
-        s.hq_worker = Some(worker);
+        s.server_worker = Some(worker);
     });
     wait(rt, |s| {
-        s.hq_worker
+        s.server_worker
             .as_ref()
             .is_some_and(|w| w.supports_flock(w.primary_server()))
     })
@@ -544,7 +544,7 @@ pub(crate) fn flock_proof(
         response(rt, "complete")?;
         capture(rt, "wave-child")?;
         tap(rt, "flow-close")?;
-        let reader = rt.state.hq_worker.as_ref().unwrap().epic(|| {})?;
+        let reader = rt.state.server_worker.as_ref().unwrap().epic(|| {})?;
         rt.update(move |s, tx| {
             s.epic.replace_reader(Some(reader));
             s.show_epic_at("DEMO-10", tx);
@@ -656,7 +656,7 @@ pub(crate) fn flock_proof(
         let id = rt.state.workflows.as_ref().unwrap().native.data["id"].clone();
         tap(rt, "flow-close")?;
         let request =
-            collie::hq::flock::parse("/trail-epic demo-10 --finish", "/another-checkout")?;
+            collie::server_api::flock::parse("/trail-epic demo-10 --finish", "/another-checkout")?;
         rt.update(move |s, tx| launch(s, tx, "task", "/another-checkout", request));
         response(rt, "waiting")?;
         ensure!(rt.state.workflows.as_ref().unwrap().native.data["id"] == id);
@@ -838,7 +838,7 @@ pub(crate) fn flock_proof(
         return capture(rt, "posted");
     }
     tap(rt, "flow-close")?;
-    let help = collie::hq::flock::parse("/trails help", "")?;
+    let help = collie::server_api::flock::parse("/trails help", "")?;
     rt.update(move |s, tx| launch(s, tx, "task", "", help));
     wait(rt, ready)?;
     capture(rt, "help-review")?;

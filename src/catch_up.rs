@@ -8,7 +8,7 @@ use crate::{
 };
 use collie::{
     backend::Target,
-    hq::{Agent, StandingSource, TaskNoteKind},
+    server_api::{Agent, StandingSource, TaskNoteKind},
 };
 use rune::{El, ScrollSpec, Tx, col, text};
 
@@ -90,7 +90,7 @@ fn section(title: &str, body: &str) -> El {
 
 fn content(s: &State, agent: &Agent) -> El {
     let mut body = col().w_full().gap(16.).padding(16.);
-    if s.hq_error.is_some() {
+    if s.server_error.is_some() {
         body = body.child(
             controls::Feedback::Warning.row("Showing saved information. Updates may be delayed."),
         );
@@ -105,9 +105,9 @@ fn content(s: &State, agent: &Agent) -> El {
         if agent.phase_changed_at.is_some_and(|v| v > at) {
             updates.push(
                 match agent.phase {
-                    collie::hq::AgentPhase::Working => "Agent working",
-                    collie::hq::AgentPhase::Done => "Turn finished",
-                    collie::hq::AgentPhase::Idle => "Agent idle",
+                    collie::server_api::AgentPhase::Working => "Agent working",
+                    collie::server_api::AgentPhase::Done => "Turn finished",
+                    collie::server_api::AgentPhase::Idle => "Agent idle",
                 }
                 .into(),
             );
@@ -354,7 +354,7 @@ pub(super) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     let body = match agent {
         Some(agent) => content(s, agent),
         None => controls::Feedback::Empty
-            .row(if !s.attention_loaded && s.hq_error.is_some() {
+            .row(if !s.attention_loaded && s.server_error.is_some() {
                 "Session information is unavailable. Check the server connection."
             } else if dialog.owner.is_some() {
                 "The active session changed. Reopen Catch up for the current session."

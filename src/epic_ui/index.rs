@@ -440,7 +440,7 @@ pub(super) fn view(
     } else if s.epic.index.is_some() || s.epic.index_error.is_none() {
         use crate::ui::controls::Feedback;
         let message = if s.epic.index.is_none() && s.epic.worker.is_none() {
-            crate::connection_ui::hq_unavailable("epic-index-servers", "Connect to Collie Server to see runs.")
+            crate::connection_ui::server_unavailable("epic-index-servers", "Connect to Collie Server to see runs.")
                 .key("epic-index-offline")
         } else if s.epic.index.is_none() {
             Feedback::Loading.row("Reading runs…")

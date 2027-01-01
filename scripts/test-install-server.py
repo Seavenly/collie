@@ -78,9 +78,9 @@ class LocalService(Systemd):
 
 
 def legacy_host(path):
-    """Install hq-host.py as the legacy installer did, with a pinned interpreter.
+    """Install the Python reference as the legacy installer did, with a pinned interpreter.
     Under the restricted PATH, /usr/bin/env python3 is 3.9 on macOS."""
-    body = (SCRIPTS / "hq-host.py").read_text().split("\n", 1)[1]
+    body = (SCRIPTS / "reference/host.py").read_text().split("\n", 1)[1]
     path.write_text(f"#!{sys.executable}\n{body}")
 
 
@@ -119,7 +119,7 @@ class TestInstall(unittest.TestCase):
             work = self.home / str(index)
             work.mkdir()
             env = dict(self.manager.env, RUNE_REX_HQ_STATE="old state", **overrides)
-            for body, command in (("before", [sys.executable, SCRIPTS / "hq-host.py"]), ("after", [binary])):
+            for body, command in (("before", [sys.executable, SCRIPTS / "reference/host.py"]), ("after", [binary])):
                 subprocess.run([*command, "ask", body], env=env, cwd=work,
                                capture_output=True, check=True, timeout=5)
             db = work / (overrides.get("RUNE_HQ_STATE") or "old state") / "attention.sqlite3"
@@ -164,13 +164,13 @@ class TestInstall(unittest.TestCase):
 
     def test_legacy_loopback_bind_without_dns(self):
         with patch.dict("os.environ", self.manager.env, clear=True):
-            host = runpy.run_path(str(SCRIPTS / "hq-host.py"))
+            host = runpy.run_path(str(SCRIPTS / "reference/host.py"))
         with patch("socket.getfqdn", side_effect=AssertionError("Unexpected reverse lookup")):
             with host["Server"](("127.0.0.1", 0), host["Handler"]) as server:
                 self.assertEqual((server.server_name, server.server_port), server.socket.getsockname())
 
     def test_legacy_upgrade(self):
-        for file in SCRIPTS.glob("hq_*.py"):
+        for file in (SCRIPTS / "reference").glob("hq_*.py"):
             shutil.copy(file, self.manager.bin)
         legacy_host(self.paths["hq"])
         self.paths["hq"].chmod(0o755)
@@ -298,7 +298,7 @@ class TestInstall(unittest.TestCase):
     def test_installed_commands_use_native_dispatch(self):
         self.switch()
         release = self.paths["current"].resolve()
-        self.assertEqual({f.name for f in release.iterdir()}, {"collie-server", "collie"})
+        self.assertEqual({f.name for f in release.iterdir()}, {"collie-server", "collie", "client-update.py"})
         self.assertIn("8765", self.command("server", "serve", "--help"))
         self.assertEqual(json.loads(self.command("server", "brief-example", "--date", "2026-03-09"))["date"],
                          "2026-03-09")
@@ -453,12 +453,15 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(self.install.current(self.paths), original)
         self.assertIsNone(self.manager.process)
 
-    def upgrade(self):
+    def upgrade(self, component="collie-command"):
         # Vary the launcher without invalidating the Mac executable signature.
         folder = self.home / "next package"
         folder.mkdir()
-        body = (SCRIPTS / "collie-command").read_bytes()
-        (folder / "collie-command").write_bytes(body + b"\n# update fixture\n")
+        for name in ("collie-command", "client-update.py"):
+            body = (SCRIPTS / name).read_bytes()
+            if name == component:
+                body += b"\n# update fixture\n"
+            (folder / name).write_bytes(body)
         with patch.dict(Installer.install.__globals__, SCRIPTS=folder):
             self.install.install(binary)
 
@@ -469,6 +472,16 @@ class TestInstall(unittest.TestCase):
         self.assertNotEqual(self.paths["current"].resolve(), first)
         self.switch(rollback=True)
         self.assertEqual(self.paths["current"].resolve(), first)
+
+    def test_restricted_updater_tracks_release_and_rollback(self):
+        self.switch()
+        helper = self.paths["current"] / "client-update.py"
+        original = (SCRIPTS / helper.name).read_bytes()
+        self.assertEqual(helper.read_bytes(), original)
+        self.upgrade(helper.name)
+        self.assertEqual(helper.read_bytes(), original + b"\n# update fixture\n")
+        self.switch(rollback=True)
+        self.assertEqual(helper.read_bytes(), original)
 
     def test_schema_guard(self):
         self.state.mkdir(parents=True)

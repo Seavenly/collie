@@ -128,7 +128,7 @@ pub(super) fn open_lazygit(s: &mut State, tx: &mut Tx) {
     if s.command.worktree.lazygit.is_some() {
         return;
     }
-    let Some(worker) = s.hq_worker.as_ref() else {
+    let Some(worker) = s.server_worker.as_ref() else {
         navigation::set_terminal_feedback(s, "Opening lazygit requires Collie Server", tx);
         return;
     };

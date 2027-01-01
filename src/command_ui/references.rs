@@ -1,4 +1,4 @@
-//! Route only against authenticated, connected HQ members. A URL never adds a server.
+//! Route only against authenticated, connected Collie Server members. A URL never adds a server.
 use super::{Catalog, navigation};
 use crate::State;
 use anyhow::{Context, Result, ensure};
@@ -7,7 +7,7 @@ use collie_protocol::reference::{Entity, Reference};
 use rune::Tx;
 
 pub(crate) fn url(s: &State, server: &str, entity: Entity) -> Option<String> {
-    let worker = s.hq_worker.as_ref()?;
+    let worker = s.server_worker.as_ref()?;
     let host = worker.reference_host(server)?;
     // Copy the durable identity even if the host is briefly unreachable.
     // Resolution checks connection state and uniqueness before navigation.
@@ -38,7 +38,7 @@ pub(crate) fn open(s: &mut State, url: &str, tx: &mut Tx) -> bool {
 
 fn route(s: &mut State, reference: Reference, url: &str, tx: &mut Tx) -> Result<()> {
     let server = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .context("Connect Collie Server to open this reference.")?
         .reference_server(reference.host)?

@@ -2,7 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, VecDeque};
 #[derive(Default)]
 struct Feed {
-    source: Option<collie::hq::usage::Source>,
+    source: Option<collie::server_api::usage::Source>,
     waiting: usize,
     stream: Option<String>,
     cursor: Option<i64>,
@@ -89,7 +89,7 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
     if changed_host {
         s.flow_watch.reconnect(s.snapshot.connection_epoch)
     }
-    let Some(worker) = &s.hq_worker else {
+    let Some(worker) = &s.server_worker else {
         let changed = changed_host || !s.flow_watch.notices.is_empty() || s.trails.waiting > 0;
         s.trails.waiting = 0;
         s.flow_watch.notices.clear();
@@ -101,7 +101,7 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
     let now = crate::ui::unix_time();
     let mut hosts = crate::servers::list(s)
         .into_iter()
-        .filter(|v| v.enabled && v.hq)
+        .filter(|v| v.enabled && v.workspace_enabled)
         .map(|v| v.id)
         .collect::<Vec<_>>();
     if hosts.is_empty() {
@@ -209,7 +209,7 @@ pub(crate) fn watch(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {
-    if s.hq_worker.is_none()
+    if s.server_worker.is_none()
         || s.workflows.is_some()
         || !s.notice.is_empty()
         || s.compact_drawer.is_some()

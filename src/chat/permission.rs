@@ -9,11 +9,11 @@ use rune::{El, col, row, text};
 
 #[derive(Default)]
 pub(super) struct Bridge {
-    pending: Option<hq::chat::Pending<Option<hq::chat::Permission>>>,
+    pending: Option<server_api::chat::Pending<Option<server_api::chat::Permission>>>,
     question: Option<String>,
     pub(super) posting: bool,
     due: Option<Instant>,
-    pub prompt: Option<hq::chat::Permission>,
+    pub prompt: Option<server_api::chat::Permission>,
     pub error: Option<String>,
 }
 
@@ -66,7 +66,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return posting || b.prompt != prev || b.error != old_error;
     }
     if b.due.is_none_or(|d| Instant::now() >= d) {
-        b.pending = s.hq_worker.as_ref().and_then(|w| {
+        b.pending = s.server_worker.as_ref().and_then(|w| {
             w.chat_permission(&c.owner, b.question.as_deref(), "watch")
                 .ok()
         });
@@ -75,7 +75,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
-fn answer(s: &mut State, tx: &mut Tx, expected: &hq::chat::Permission, action: &'static str) {
+fn answer(s: &mut State, tx: &mut Tx, expected: &server_api::chat::Permission, action: &'static str) {
     if !ready(s) || blocking(s).is_none_or(|q| q.id != expected.question || q.kind != "approval") {
         return;
     }
@@ -84,7 +84,7 @@ fn answer(s: &mut State, tx: &mut Tx, expected: &hq::chat::Permission, action: &
     if b.posting || !c.visit.permissions || b.prompt.as_ref() != Some(expected) {
         return;
     }
-    b.pending = s.hq_worker.as_ref().and_then(|w| {
+    b.pending = s.server_worker.as_ref().and_then(|w| {
         w.chat_permission(&c.owner, Some(&expected.question), action)
             .ok()
     });
@@ -95,7 +95,7 @@ fn answer(s: &mut State, tx: &mut Tx, expected: &hq::chat::Permission, action: &
     }
 }
 
-pub(super) fn card(c: &Chat, q: &hq::Question, h: f32) -> Option<El> {
+pub(super) fn card(c: &Chat, q: &server_api::Question, h: f32) -> Option<El> {
     let p = c.bridge.prompt.as_ref().filter(|p| p.question == q.id)?;
     let mut actions = row().w_full().flex_wrap().gap(5.);
     for (caption, action) in [

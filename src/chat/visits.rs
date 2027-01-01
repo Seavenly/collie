@@ -213,7 +213,7 @@ pub(super) fn open_launch(s: &mut State, owner: String, tx: &mut Tx) {
     tx.focus_when_shown("compact-terminal-input", false);
 }
 
-pub(super) fn open(s: &mut State, a: hq::Agent, remember: bool, latest: bool, tx: &mut Tx) {
+pub(super) fn open(s: &mut State, a: server_api::Agent, remember: bool, latest: bool, tx: &mut Tx) {
     let archive = a.archived_at.is_some();
     let mut visit = s.command.chat_visit(&a.id);
     if remember && !archive {
@@ -312,7 +312,7 @@ pub(crate) fn route(s: &mut State, tx: &mut Tx) -> bool {
         .or_else(|| Some((s.command.chat_scope(), s.snapshot.selected.clone()?, launch.clone()?)));
     // Adopt the registered owner in place. Keep the first send and its
     // receipt until the provider confirms it. Never submit it a second time.
-    if let Some(a) = agent(s).filter(|a| a.provider == hq::Provider::Codex)
+    if let Some(a) = agent(s).filter(|a| a.provider == server_api::Provider::Codex)
         && let Some(c) = s.chat.as_ref().filter(|c| c.launching)
         && c.scope == s.command.chat_scope()
         && c.target.as_ref() == Some(&a.target)

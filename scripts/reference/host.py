@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Store agent attention and serve selected reports from the Rex machine."""
+"""Frozen Python reference for compatibility tests and schema export."""
 import argparse
 import fcntl
 import gzip
@@ -46,6 +46,9 @@ for _name in [name for name in os.environ if name.startswith(("RUNE_REX_", "RUNE
         else _name.replace("RUNE_HQ_", "COLLIE_SERVER_", 1),
         os.environ[_name])
 
+# runpy callers need the same sibling imports as standalone test processes.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hq_activity
 import hq_archive
 import hq_legacy

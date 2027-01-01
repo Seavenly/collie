@@ -55,7 +55,7 @@ fn prove_sidebar_age_alignment(
         for agent in &mut s.attention.agents {
             if &agent.target == claude || &agent.target == codex {
                 snapshots.push(agent.clone());
-                agent.phase = collie::hq::AgentPhase::Working;
+                agent.phase = collie::server_api::AgentPhase::Working;
                 agent.phase_changed_at = Some(crate::ui::unix_time().saturating_sub(120));
                 agent.review_pr = (&agent.target == claude).then(|| CLAUDE.to_owned());
             }
@@ -170,7 +170,7 @@ fn prove_forced_refresh(rt: &mut Runtime<State>) -> Result<()> {
     std::fs::write(&fixed, "")?;
     rt.key(Key::Text("g".into()).into());
     wait(rt, |s| checks(s) == Some((0, false)))
-        .context("The PR rail Refresh key should bypass HQ’s details cache")?;
+        .context("The PR rail Refresh key should bypass Collie Server’s details cache")?;
 
     std::fs::write(&failed, "")?;
     rt.key(Key::Text("g".into()).into());
@@ -246,7 +246,7 @@ fn prove_wait_by_branch(rt: &mut Runtime<State>, dir: &Path, target: &Target) ->
     tap(rt, key)?;
     ensure!(
         rt.state.wait_pr.text == "sample/alpha#7"
-            && rt.state.wait_condition == crate::hq::PrCondition::Change,
+            && rt.state.wait_condition == crate::server_api::PrCondition::Change,
         "A branch suggestion should select the exact PR and an any-change wait"
     );
     screenshot(rt, &dir.join("park-by-branch.png"))?;

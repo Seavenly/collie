@@ -2,7 +2,7 @@
 //! execute an action by scanning transcript events, draft restores or replies.
 use super::*;
 use collie::{
-    hq::task_cleanup::Pending,
+    server_api::task_cleanup::Pending,
     server_id::{local, server_of},
 };
 use collie_protocol::{
@@ -149,7 +149,7 @@ pub(crate) fn prepare(s: &State, target: &Target, text: &str) -> Option<Action> 
         return None;
     }
     let server = server_of(&chat.owner);
-    let worker = s.hq_worker.as_ref()?;
+    let worker = s.server_worker.as_ref()?;
     let host = worker.reference_host(server)?;
     // Do not infer "both" from an older transcript page or while a more
     // recent user submission still has no corresponding transcript entry.
@@ -178,7 +178,7 @@ impl Action {
             Err(_) => return Err("Connection lost. Check Trails before retrying.".into()),
         };
         if self.query["action"] == "feature_chat_targets" {
-            let worker = s.hq_worker.as_ref().ok_or("Disconnected")?;
+            let worker = s.server_worker.as_ref().ok_or("Disconnected")?;
             if self.started.elapsed() > Duration::from_secs(30)
                 || worker.reference_host(&self.server).as_deref() != self.query["host"].as_str()
             {

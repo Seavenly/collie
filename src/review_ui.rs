@@ -66,7 +66,7 @@ use crate::{
 };
 use collie::{
     backend::Target,
-    hq::{Agent, ReviewDepth, ReviewLaunch},
+    server_api::{Agent, ReviewDepth, ReviewLaunch},
     review::{
         Action, AgentReview, Feed, FeedSource, Focus, Lane, Overview, PinnedRange, Pull, Snooze,
         Thread, TuicrSource, Update, Worker, pull_url,
@@ -670,9 +670,9 @@ impl ReviewState {
         self.syntax.poll(active)
     }
 
-    pub(crate) fn refresh_members(&mut self, hq: &collie::hq::Worker) {
+    pub(crate) fn refresh_members(&mut self, server_api: &collie::server_api::Worker) {
         if let Some(reader) = &self.worker {
-            reader.refresh_members(hq);
+            reader.refresh_members(server_api);
         }
     }
 
@@ -1786,7 +1786,7 @@ impl State {
         }
         if self.review.pending
             || !self.attention_loaded
-            || self.hq_error.is_some()
+            || self.server_error.is_some()
             || !self.snapshot.catalog_loaded
             || self.snapshot.catalog_error.is_some()
             || !matches!(self.snapshot.connection, Connection::Online(_))
@@ -1830,7 +1830,7 @@ impl State {
         let resume = self.terminal_interaction_revision == *interaction
             && !self.html.opening_report_or_document();
         if resume && (!self.attention_loaded
-            || self.hq_error.is_some()
+            || self.server_error.is_some()
             || !self.snapshot.catalog_loaded
             || self.snapshot.catalog_error.is_some()
             || !matches!(self.snapshot.connection, Connection::Online(_)))
@@ -3044,7 +3044,7 @@ impl State {
         let Some(pr) = self.review.selection_key().map(str::to_owned) else {
             return false;
         };
-        if self.hq_worker.is_none()
+        if self.server_worker.is_none()
             || !matches!(self.snapshot.connection, Connection::Online(_))
             || (depth == ReviewDepth::Feedback && !self.review.has_new_feedback(&pr))
         {

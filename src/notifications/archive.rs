@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use collie::{backend::Target, hq::Agent};
+use collie::{backend::Target, server_api::Agent};
 use rune::{El, Tx, row, text};
 
 use crate::{
@@ -86,7 +86,7 @@ pub(crate) fn undo_identity(s: &State) -> Option<(&str, u64)> {
 }
 
 pub(crate) fn undo_archive(s: &mut State, tx: &mut Tx) {
-    let (Some((id, archived_at)), Some(worker)) = (undo_identity(s), &s.hq_worker) else {
+    let (Some((id, archived_at)), Some(worker)) = (undo_identity(s), &s.server_worker) else {
         tx.live_only();
         return;
     };

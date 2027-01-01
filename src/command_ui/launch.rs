@@ -1,6 +1,6 @@
 use crate::ui::ActionAvailability;
 use collie::{
-    hq::{Provider, ReviewDepth},
+    server_api::{Provider, ReviewDepth},
     worker::Connection,
 };
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
@@ -369,7 +369,7 @@ pub(crate) fn unavailable(s: &State) -> Option<&'static str> {
         if !matches!(s.snapshot.connection, Connection::Online(_)) {
             return Some("Rex offline");
         }
-    } else if !s.hq_worker.as_ref().is_some_and(|h| h.has_server(&draft.server)) {
+    } else if !s.server_worker.as_ref().is_some_and(|h| h.has_server(&draft.server)) {
         return Some("Needs server");
     }
     None

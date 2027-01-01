@@ -1,4 +1,4 @@
-//! Run with COLLIE_TEST_ARCHIVE_RESUME_FOCUS=phone in test-hq-sessions.py.
+//! Run with COLLIE_TEST_ARCHIVE_RESUME_FOCUS=phone in test-server-sessions.py.
 use super::*;
 
 fn touch(rt: &mut Runtime<State>, key: &str, time: f64) -> Result<()> {
@@ -186,7 +186,7 @@ pub(super) fn run(
     screenshot(rt, &dir.join("reopen.png"))?;
     reachable(rt, &[&row])?;
     touch(rt, &row, 10.)?;
-    wait(rt, |_| ready.is_file()).context("Resume did not reach HQ")?;
+    wait(rt, |_| ready.is_file()).context("Resume did not reach Collie Server")?;
     std::fs::write(release, b"continue")?;
     wait(rt, |s| {
         s.attention.agents.iter().any(|a| {

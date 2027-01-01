@@ -3,13 +3,13 @@ use super::*;
 
 pub(super) fn review_destination(rt: &mut rune::Runtime<State>, dir: &Path) -> anyhow::Result<()> {
     let before = crate::trails_ui::resume(&rt.state);
-    let worker = rt.state.hq_worker.clone().context("Missing HQ")?;
+    let worker = rt.state.server_worker.clone().context("Missing Collie Server")?;
     ensure!(rt.find("trail-pr").is_none());
     tap(rt, "trail-Review-servers")?;
     tap(rt, "connection-close")?;
     ensure!(crate::trails_ui::resume(&rt.state)["location"] == before["location"]);
     let other =
-        collie::hq::Worker::combine(vec![("mac".into(), worker.clone())], "mac")?.review(|| {})?;
+        collie::server_api::Worker::combine(vec![("mac".into(), worker.clone())], "mac")?.review(|| {})?;
     rt.update(move |s, _| s.review.replace_reader(Some(other)));
     step(rt);
     visible_controls(rt, &["trail-Review-servers"])?;

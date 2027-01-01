@@ -1,6 +1,6 @@
-use collie::hq::Agent;
+use collie::server_api::Agent;
 #[cfg(any(target_os = "android", test))]
-use collie::hq::AgentPhase;
+use collie::server_api::AgentPhase;
 
 pub(super) fn agent_id(id: &str) -> Option<&str> {
     let (agent, revision) = crate::server_id::local(id)

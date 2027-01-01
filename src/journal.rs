@@ -11,7 +11,7 @@ use std::{
 
 use collie::{
     backend::Target,
-    hq::{AgentPhase, Provider},
+    server_api::{AgentPhase, Provider},
     worker::Connection,
 };
 use rune::Tx;
@@ -670,9 +670,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.journal.observer.seen(&agent.id, now);
     }
     if matches!(s.snapshot.connection, Connection::Online(_))
-        && s.hq_worker.is_some()
+        && s.server_worker.is_some()
         && s.attention_loaded
-        && s.hq_error.is_none()
+        && s.server_error.is_none()
         && s.journal
             .sampled
             .is_none_or(|last| now.duration_since(last) >= WAIT_SAMPLE)

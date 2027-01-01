@@ -378,7 +378,7 @@ fn triage_item(s: &State, item: &Item, entry: Option<&InboxEntry>, compact: bool
                 )
                 .press_on_return()
                 .h(action_height)
-                .disable_action_if(s.hq_worker.is_none()),
+                .disable_action_if(s.server_worker.is_none()),
             );
         }
         let source = if !compact && (metadata.is_some() || source_line.is_some()) {
@@ -1076,8 +1076,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool, scroll_footer: bool, show
     } else {
         use crate::ui::controls::Feedback;
         let status = if s.today.worker.is_none() {
-            if single_reading || s.today.engineering.open || s.today.source.is_some() || !s.today.hq_unavailable() {
-                crate::connection_ui::hq_unavailable("today-triage-servers", "Connect to Collie Server to read your inbox.")
+            if single_reading || s.today.engineering.open || s.today.source.is_some() || !s.today.server_unavailable() {
+                crate::connection_ui::server_unavailable("today-triage-servers", "Connect to Collie Server to read your inbox.")
             } else {
                 Feedback::Empty.row("Your inbox will appear when Collie Server connects.")
             }

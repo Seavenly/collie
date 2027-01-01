@@ -43,7 +43,7 @@ fn connection(s: &State, workspace: &str, host: &str, primary: Option<&str>) -> 
         .gap(6.)
         .child(label(message).wrap_anywhere())
         .child(
-            row().child(crate::connection_ui::hq_servers_button(&format!(
+            row().child(crate::connection_ui::manage_servers_button(&format!(
                 "trail-{workspace}-servers"
             ))),
         )

@@ -140,7 +140,7 @@ impl WorkspaceResume {
             {
                 return true;
             }
-            return s.hq_expected() && !crate::trails_ui::available(s);
+            return s.server_expected() && !crate::trails_ui::available(s);
         }
         if crate::servers::multiple(s) {
             let owner = match self {
@@ -155,13 +155,13 @@ impl WorkspaceResume {
             return crate::local_html::waiting_for_command_bookmark(s, target);
         }
         matches!(self, Self::Review { git: Some(_), .. })
-            && s.hq_expected()
+            && s.server_expected()
             && (!matches!(s.snapshot.connection, Connection::Online(_))
                 || !s.snapshot.catalog_loaded
                 || s.snapshot.catalog_error.is_some()
                 || s.review.worker.is_none()
                 || !s.attention_loaded
-                || s.hq_error.is_some())
+                || s.server_error.is_some())
     }
 }
 
@@ -1099,7 +1099,7 @@ pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
         None
     };
     let terminal = s.snapshot.frame.as_ref().map(|_| "terminal");
-    let inspector = (s.command.inspector() && s.hq_expected()).then(|| inspector::active_tab(s));
+    let inspector = (s.command.inspector() && s.server_expected()).then(|| inspector::active_tab(s));
     let focused = tx.focused().unwrap_or_default();
     let focused = crate::terminal::search::focus_origin(s, focused).unwrap_or(focused);
     let next = if sidebar::includes_focus(focused) {

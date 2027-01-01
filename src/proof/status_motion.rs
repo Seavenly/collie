@@ -3,7 +3,7 @@ use super::*;
 use crate::command_ui::navigation;
 
 pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
-    state.last_hq_read = Some(0);
+    state.last_server_read = Some(0);
     Arc::make_mut(&mut state.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
     let mut issues = Vec::new();
     let size = (360.0, 780.0);
@@ -674,9 +674,9 @@ fn search_alerts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_system_reduced_motion(true);
     rt.set_viewport((360., 760.), 1.);
     rt.update(|s, _| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.attention.notifications = (0..60)
-            .map(|i| collie::hq::Notification {
+            .map(|i| collie::server_api::Notification {
                 id: format!("n{i}"),
                 target: None,
                 agent: None,
@@ -886,9 +886,9 @@ fn search_alerts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 fn terminal_info(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_system_reduced_motion(true);
     rt.set_viewport((412., 800.), 1.);
-    rt.update(|s, _| s.last_hq_read = None);
+    rt.update(|s, _| s.last_server_read = None);
     step(rt);
-    ensure!(!rt.state.hq_expected());
+    ensure!(!rt.state.server_expected());
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     tap(rt, "mobile-details")?;
@@ -958,7 +958,7 @@ fn terminal_info(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "show-agent-usage")?;
     visible_controls(rt, &["usage-close", "usage-connection"])?;
     android_back(rt);
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| s.last_server_read = Some(0));
     step(rt);
     println!(
         "PASS terminal-only connection keeps Usage visible through a fold and offers a connection check"
@@ -974,7 +974,7 @@ fn task_resources(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let url = "https://example.org/fold/layout";
     let path = "/workspace/review/mobile-layout.html";
     rt.update(|s, _| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.attention.agents.push(
             serde_json::from_value(json!({
                 "id":"editor", "provider":"claude", "title":"Fold design review",
@@ -982,13 +982,13 @@ fn task_resources(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             }))
             .unwrap(),
         );
-        s.attention.task_links.push(collie::hq::TaskLink {
+        s.attention.task_links.push(collie::server_api::TaskLink {
             id: "doc".into(),
             agent: "editor".into(),
             title: "Mobile layout notes".into(),
             url: url.into(),
         });
-        s.attention.task_pages.push(collie::hq::TaskPage {
+        s.attention.task_pages.push(collie::server_api::TaskPage {
             agent: "editor".into(),
             path: path.into(),
             seen: 0,

@@ -138,7 +138,7 @@ pub(super) fn group(batch: &[&Entry], open: bool, touch: bool) -> El {
 #[derive(Default)]
 pub(super) struct Detail {
     key: Option<(u64, u32)>,
-    pending: Option<hq::chat::Pending<String>>,
+    pending: Option<server_api::chat::Pending<String>>,
     full: Option<String>,
     page: usize,
     failed: bool,
@@ -183,7 +183,7 @@ fn load_detail(s: &mut State, key: (u64, u32), tx: &mut Tx) {
     if c.detail.key == Some(key) && (c.detail.pending.is_some() || c.detail.full.is_some()) {
         return;
     }
-    let pending = s.hq_worker.as_ref().and_then(|w|
+    let pending = s.server_worker.as_ref().and_then(|w|
         w.chat_detail(&c.owner, &c.generation, key.0, key.1).ok());
     c.detail = Detail {
         key: Some(key),

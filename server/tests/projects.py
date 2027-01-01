@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import time
 
-sys.path.insert(0, "../scripts")
+sys.path.insert(0, "../scripts/reference")
 import hq_repos
 
 home = Path.home()

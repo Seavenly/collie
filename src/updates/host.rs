@@ -45,7 +45,7 @@ impl Host {
     pub fn from_config(s: &State, cfg: &servers::Config) -> Result<Self> {
         ensure!(!s.demo, "Demo mode");
         ensure!(
-            cfg.hq_port.is_empty() || cfg.hq_port == "8765",
+            cfg.server_port.is_empty() || cfg.server_port == "8765",
             "Custom server port. Update manually."
         );
         #[cfg(not(target_os = "android"))]
@@ -100,9 +100,9 @@ impl Host {
 #[cfg(not(target_os = "android"))]
 fn local_server(cfg: &servers::Config, direct: bool) -> bool {
     !cfg.socket.is_empty()
-        && (cfg.hq_url == "http://127.0.0.1:8765"
-            || cfg.hq_url == "http://localhost:8765"
-            || (cfg.hq_url.is_empty() && direct))
+        && (cfg.server_url == "http://127.0.0.1:8765"
+            || cfg.server_url == "http://localhost:8765"
+            || (cfg.server_url.is_empty() && direct))
 }
 
 #[cfg(all(test, not(target_os = "android")))]
@@ -114,18 +114,18 @@ mod tests {
         // The installed Mac app: Rex socket and port from the bundle, no URL.
         let bundled = servers::Config {
             socket: "/rex/server.sock".into(),
-            hq_port: "8765".into(),
+            server_port: "8765".into(),
             ..Default::default()
         };
         assert!(!local_server(&bundled, false), "A forwarded socket may lead to another host");
         assert!(local_server(&bundled, true));
         let from_source = servers::Config {
-            hq_url: "http://127.0.0.1:8765".into(),
+            server_url: "http://127.0.0.1:8765".into(),
             ..bundled.clone()
         };
         assert!(local_server(&from_source, false));
         let elsewhere = servers::Config {
-            hq_url: "http://127.0.0.1:41234".into(),
+            server_url: "http://127.0.0.1:41234".into(),
             ..bundled.clone()
         };
         assert!(!local_server(&elsewhere, true));

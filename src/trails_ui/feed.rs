@@ -1,5 +1,5 @@
 use super::*;
-use collie::hq::Worker;
+use collie::server_api::Worker;
 use std::sync::mpsc::TryRecvError;
 
 #[derive(Default)]
@@ -62,12 +62,12 @@ pub(super) struct Suspended {
     pages: Vec<i64>,
     pub probe: Read,
     changed: bool,
-    source: Option<collie::hq::usage::Source>,
+    source: Option<collie::server_api::usage::Source>,
 }
 
 #[derive(Default)]
 pub(super) struct Feed {
-    source: Option<collie::hq::usage::Source>,
+    source: Option<collie::server_api::usage::Source>,
     pub read: Read,
     pub runs: Vec<Run>,
     pub pages: Vec<i64>,
@@ -105,7 +105,7 @@ impl Feed {
 fn hosts(s: &State, w: &Worker) -> Vec<String> {
     let mut hosts = crate::servers::list(s)
         .into_iter()
-        .filter(|h| h.enabled && h.hq)
+        .filter(|h| h.enabled && h.workspace_enabled)
         .map(|h| h.id)
         .collect::<Vec<_>>();
     if hosts.is_empty() {
@@ -115,7 +115,7 @@ fn hosts(s: &State, w: &Worker) -> Vec<String> {
     hosts
 }
 pub(crate) fn available(s: &State) -> bool {
-    s.hq_worker
+    s.server_worker
         .as_ref()
         .is_some_and(|w| w.supports_workflows(w.primary_server()) || !hosts(s, w).is_empty())
 }
@@ -704,7 +704,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    let w = s.hq_worker.as_ref();
+    let w = s.server_worker.as_ref();
     let mut hosts = w.map(|w| hosts(s, w)).unwrap_or_default();
     let t = &mut s.trails;
     let mut changed = t.stages.poll();
@@ -813,7 +813,7 @@ pub(super) fn evidence(s: &mut State, tx: &mut Tx) {
     };
     t.reset_node(Some(key.clone()));
     t.paused = true;
-    if let (Some(w), Some(a)) = (&s.hq_worker, &t.location.address)
+    if let (Some(w), Some(a)) = (&s.server_worker, &t.location.address)
         && t.feeds
             .get(&a.host)
             .and_then(|f| f.source.as_ref())

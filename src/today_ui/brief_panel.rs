@@ -470,8 +470,8 @@ pub(super) fn view(s: &State, width: f32, touch: bool, show_hints: bool) -> El {
     let displayed = displayed(&s.today);
     let mut content = col().w_full().gap(5.0).py(3.0);
     if let Some(error) = &s.today.error {
-        let feedback = if s.today.hq_unavailable() {
-            crate::connection_ui::hq_unavailable("today-brief-servers", error)
+        let feedback = if s.today.server_unavailable() {
+            crate::connection_ui::server_unavailable("today-brief-servers", error)
         } else {
             crate::ui::controls::Feedback::Error.row(error)
         };

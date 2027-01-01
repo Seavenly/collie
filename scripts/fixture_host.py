@@ -1,21 +1,21 @@
-"""Run disposable HQ services with isolated provider processes."""
+"""Run disposable reference server services with isolated provider processes."""
 import sys
 
 
 def fixture_host(repo, root):
-    """Give both the disposable HQ and its resume-ticket child the same provider fixtures."""
-    source = repo / "hq-host.py"
+    """Give both the disposable reference server and its resume-ticket child the same provider fixtures."""
+    source = repo / "reference/host.py"
     if not sys.platform.startswith("linux"):
         return source
     # The real host correctly fences unreadable Codex and Claude processes,
     # including the editor running this test under the same account. Only our
     # scripts represent providers in the fixture. Keep live, outside-Rex and
     # unidentified fixture processes in the real duplicate detection path.
-    wrapper = root / "hq-host.py"
+    wrapper = root / "host.py"
     wrapper.write_text(f"""
 import os, sys
 from pathlib import Path
-sys.path.insert(0, {str(repo)!r})
+sys.path.insert(0, {str(source.parent)!r})
 import hq_conversations
 
 provider_process = hq_conversations.provider_process

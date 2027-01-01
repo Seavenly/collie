@@ -681,7 +681,7 @@ impl Backend {
         }
     }
 
-    /// HQ has already archived tracked panes. Only standalone Rex connections
+    /// Collie Server has already archived tracked panes. Only standalone Rex connections
     /// supply plain shells here. Never use session.destroy to close live panes.
     pub(crate) async fn remove_space(&mut self, session: &str, mut shells: Vec<String>) -> Result<()> {
         if !self.list_sessions().await?.iter().any(|item| item.session_id == session) {

@@ -9,7 +9,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
     backend::Target,
-    hq::{Client, Provider, SnapshotValidator, decode},
+    server_api::{Client, Provider, SnapshotValidator, decode},
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -225,7 +225,7 @@ pub enum Update {
 pub struct Worker {
     client: Client,
     wake: Arc<dyn Fn() + Send + Sync>,
-    watch: Option<crate::hq::workspaces::Subscription>,
+    watch: Option<crate::server_api::workspaces::Subscription>,
     list: mpsc::SyncSender<()>,
     detail: mpsc::Sender<Read>,
     updates: mpsc::Receiver<Update>,

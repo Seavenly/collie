@@ -143,12 +143,12 @@ async fn trial(shared: bool, nodelay: bool) -> Result<()> {
     let rex = authenticated(&profile, &identity, &METER).await?;
     let mut terminal = rex.open().await?;
     let connected = started.elapsed();
-    let hq = if shared {
+    let server_api = if shared {
         rex.clone()
     } else {
         authenticated(&profile, &identity, &METER).await?
     };
-    let mut download = hq.preview(8765, "127.0.0.1:1234".parse()?).await?;
+    let mut download = server_api.preview(8765, "127.0.0.1:1234".parse()?).await?;
     let setup_bytes = METER.total() - before;
     download.write_u8(1).await?;
     let mut buffer = [0; 16384];

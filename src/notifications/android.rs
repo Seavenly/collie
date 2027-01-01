@@ -1,4 +1,4 @@
-//! Android system alerts for Rex and Collie HQ.
+//! Android system alerts for Rex and Collie Server.
 #![allow(unsafe_code)]
 
 use super::background_lease::{Access, Lease};
@@ -10,8 +10,8 @@ use crate::{
         catalog::{Read, Reader},
     },
     command_ui::CommandView,
-    hq::{Attention, Worker},
-    ssh::{HqForward, Identity, SshProfile},
+    server_api::{Attention, Worker},
+    ssh::{ServerForward, Identity, SshProfile},
     ui::chrome_button,
 };
 use jni::{
@@ -57,7 +57,7 @@ pub(crate) type Connections = BTreeMap<String, Arc<BackgroundConnection>>;
 pub(crate) struct BackgroundConnection {
     generation: u64,
     scope: String,
-    _hq: Option<(Worker, HqForward)>,
+    _server: Option<(Worker, ServerForward)>,
     _stop: tokio::sync::oneshot::Sender<()>,
 }
 
@@ -67,7 +67,7 @@ type ManagedAgents = Arc<Mutex<HashSet<String>>>;
 
 impl BackgroundConnection {
     pub(crate) fn start(
-        hq: Option<(Worker, HqForward)>,
+        server_api: Option<(Worker, ServerForward)>,
         profile: SshProfile,
         identity: Identity,
         generation: u64,
@@ -92,7 +92,7 @@ impl BackgroundConnection {
         Ok(Self {
             generation,
             scope,
-            _hq: hq,
+            _server: server_api,
             _stop: stop,
         })
     }
@@ -216,7 +216,7 @@ fn register_devices(
         if scope != &connection.scope {
             return None;
         }
-        connection._hq.as_ref()?.0.register_push(body).ok()
+        connection._server.as_ref()?.0.register_push(body).ok()
     };
     let mut results = json!({});
     for (id, item) in registrations {
@@ -399,7 +399,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieAlertService_networkAvail
     if let Some(connections) = connections {
         crate::worker::resume_connections();
         for connection in connections.values() {
-            if let Some((worker, _)) = &connection._hq {
+            if let Some((worker, _)) = &connection._server {
                 worker.resume_attention();
             }
         }
@@ -674,9 +674,9 @@ pub(crate) fn attention_feed() -> (u64, ManagedAgents, impl FnMut(&Attention) + 
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     let mut tracker = super::live_alerts::Tracker::default();
     let managed = ManagedAgents::default();
-    let hq_agents = managed.clone();
+    let server_agents = managed.clone();
     let observe = move |attention: &Attention| {
-        *hq_agents.lock().unwrap() = attention
+        *server_agents.lock().unwrap() = attention
             .agents
             .iter()
             .filter(|agent| agent.archived_at.is_none() && agent.phase_revision != 0)
@@ -718,7 +718,7 @@ pub(crate) fn configure(s: &State, connections: &Arc<Connections>) {
         .map(|(id, c)| {
             (
                 id,
-                json!({"generation":c.generation,"scope":c.scope,"hq":c._hq.is_some(),
+                json!({"generation":c.generation,"scope":c.scope,"hq":c._server.is_some(),
                     "label":crate::servers::alert_label(s, id)}),
             )
         })
@@ -777,7 +777,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 // Recheck on resume, a session switch, or fresh attention data. A cold start
-// can restore the terminal before HQ supplies its agent and request mappings.
+// can restore the terminal before Collie Server supplies its agent and request mappings.
 pub(crate) fn clear_viewed(s: &mut State) {
     if s.desktop_alerts.active_events.is_empty()
         || s.window_focused != Some(true)

@@ -14,7 +14,7 @@ import tempfile
 from time import perf_counter
 from uuid import uuid4
 
-HOST = Path(__file__).with_name("hq-host.py").resolve()
+HOST = Path(__file__).parent.joinpath("reference", "host.py").resolve()
 
 
 def run(root, program, trials):
@@ -65,7 +65,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("Use at least one trial.")
-    for name, command in (("Python HQ", [sys.executable, HOST]), ("Collie Server", [args.server.resolve()])):
+    for name, command in (("Python reference", [sys.executable, HOST]), ("Collie Server", [args.server.resolve()])):
         print(name)
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp), command, args.trials)
@@ -80,7 +80,7 @@ if __name__ == "__main__":
         current.symlink_to(release)
         entry.symlink_to(current / "collie")
         shutil.copy(args.server, release / "collie-server")
-        shutil.copy(HOST.with_name("collie-command"), release / "collie")
+        shutil.copy(HOST.parents[1] / "collie-command", release / "collie")
         run(root, [entry], args.trials)
         print("Newly launched agent")
         settings = json.loads(subprocess.check_output(

@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::hq::{Client, decode};
+use crate::server_api::{Client, decode};
 
 #[derive(Deserialize)]
 pub struct Listing {

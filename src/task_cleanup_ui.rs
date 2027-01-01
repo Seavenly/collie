@@ -6,7 +6,7 @@ use std::{
 
 use collie::{
     backend::Target,
-    hq::task_cleanup::{
+    server_api::task_cleanup::{
         Address, ArchiveRecord, Confirmation, HistoryEntry, Kind, Pending, Plan, Progress, Run,
         Status, Step,
     },
@@ -104,7 +104,7 @@ pub(crate) fn open_history(s: &mut State, id: &str, at: u64, tx: &mut Tx) {
     open_saved(s, id, agent.target.clone(), at, None, tx);
 }
 
-pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent, touch: bool) -> Option<El> {
+pub(crate) fn recovery_button(s: &State, agent: &collie::server_api::Agent, touch: bool) -> Option<El> {
     let entry = agent.cleanup_recovery.clone()?;
     if agent.archived_at == Some(entry.archived_at) && agent.archive_has_cleanup {
         return None;
@@ -118,7 +118,7 @@ pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent, touch: bool)
             move |s, tx| open_recovery(s, &id, &entry, tx),
         )
         .h(crate::ui::controls::target_size(touch, 24.0)),
-        s.hq_worker.is_some(),
+        s.server_worker.is_some(),
     ))
 }
 
@@ -147,7 +147,7 @@ fn open_saved(
     attempt: Option<&str>,
     tx: &mut Tx,
 ) {
-    let Some(worker) = &s.hq_worker else {
+    let Some(worker) = &s.server_worker else {
         return;
     };
     if s.task_cleanup.is_some() {
@@ -173,7 +173,7 @@ fn open_saved(
 }
 
 fn visit_history(s: &mut State, entry: &HistoryEntry, tx: &mut Tx) {
-    let (Some(worker), Some(dialog)) = (&s.hq_worker, &mut s.task_cleanup) else {
+    let (Some(worker), Some(dialog)) = (&s.server_worker, &mut s.task_cleanup) else {
         return;
     };
     if !matches!(dialog.phase, Phase::History(None)) {
@@ -217,7 +217,7 @@ pub(super) fn open(s: &mut State, target: &Target, tx: &mut Tx) {
     if s.task_cleanup.is_some() {
         return;
     }
-    if !matches!(s.snapshot.connection, Connection::Online(_)) || s.hq_worker.is_none() {
+    if !matches!(s.snapshot.connection, Connection::Online(_)) || s.server_worker.is_none() {
         crate::command_ui::navigation::set_feedback(
             s,
             "Task cleanup needs the Rex and Collie Server connections.".into(),
@@ -272,7 +272,7 @@ pub(crate) fn open_archived(s: &mut State, id: &str, at: u64, tx: &mut Tx) {
 }
 
 fn request_preview(s: &mut State, address: Address, return_focus: Option<String>, tx: &mut Tx) {
-    let Some(worker) = &s.hq_worker else {
+    let Some(worker) = &s.server_worker else {
         return;
     };
     let (phase, error) = match worker.cleanup_preview(address.clone()) {
@@ -338,7 +338,7 @@ fn can_recheck(s: &State, dialog: &Dialog) -> bool {
             .newer
             .as_ref()
             .is_none_or(|entry| entry.archived_at != at)
-        && s.hq_worker.is_some()
+        && s.server_worker.is_some()
         && current_target(s, dialog)
         && dialog
             .address
@@ -376,7 +376,7 @@ fn start(s: &mut State, tx: &mut Tx) {
     let Some(dialog) = &mut s.task_cleanup else {
         return;
     };
-    let (Some(worker), Some(plan)) = (&s.hq_worker, &dialog.plan) else {
+    let (Some(worker), Some(plan)) = (&s.server_worker, &dialog.plan) else {
         return;
     };
     if !dialog.can_confirm() {
@@ -418,7 +418,7 @@ fn refresh(s: &mut State, tx: &mut Tx) {
         .task_cleanup
         .as_ref()
         .is_some_and(|dialog| current_target(s, dialog));
-    let (Some(dialog), Some(worker)) = (&mut s.task_cleanup, &s.hq_worker) else {
+    let (Some(dialog), Some(worker)) = (&mut s.task_cleanup, &s.server_worker) else {
         return;
     };
     if !matches!(dialog.phase, Phase::Review) || !current {
@@ -505,7 +505,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             if reading.is_none() && now >= *next {
                 match s
-                    .hq_worker
+                    .server_worker
                     .as_ref()
                     .map(|worker| worker.cleanup_progress(id.clone()))
                 {
@@ -666,7 +666,7 @@ fn open_worktree_folder(s: &mut State, folder: &str, tx: &mut Tx) {
     let Some(dialog) = &s.task_cleanup else {
         return;
     };
-    if s.hq_worker.is_none()
+    if s.server_worker.is_none()
         || !matches!(s.snapshot.connection, Connection::Online(_))
         || dialog.epoch != s.snapshot.connection_epoch
         || !Path::new(folder).is_absolute()
@@ -945,7 +945,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         heading = heading.child(results);
     }
     let online = matches!(s.snapshot.connection, Connection::Online(_))
-        && s.hq_worker.is_some()
+        && s.server_worker.is_some()
         && dialog.epoch == s.snapshot.connection_epoch;
     if let Some(index) = decision {
         steps = steps.child(step_decision(dialog.plan.as_ref()?.steps.get(index)?));
@@ -1044,7 +1044,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             .children(
                 (matches!(dialog.phase, Phase::Review)
                     && dialog.error.is_some()
-                    && s.hq_worker.is_some()
+                    && s.server_worker.is_some()
                     && current_target(s, dialog))
                 .then(|| primary_button("cleanup-refresh", "Check again", refresh).h(primary_height)),
             )

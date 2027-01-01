@@ -87,12 +87,12 @@ fn status(s: &State) -> (&'static str, &'static str) {
             ("Loading spaces", "working")
         }
         Connection::Online(_) if servers::multiple(s) => ("Connected", "done"),
-        Connection::Online(_) if !s.hq_expected() => ("Terminal only", "done"),
-        Connection::Online(_) if s.hq_error.is_some() => ("Retrying sync", "working"),
+        Connection::Online(_) if !s.server_expected() => ("Terminal only", "done"),
+        Connection::Online(_) if s.server_error.is_some() => ("Retrying sync", "working"),
         Connection::Online(_)
-            if s.hq_worker
+            if s.server_worker
                 .as_ref()
-                .and_then(collie::hq::Worker::last_read)
+                .and_then(collie::server_api::Worker::last_read)
                 .is_none() =>
         {
             ("Starting sync", "working")
@@ -102,17 +102,17 @@ fn status(s: &State) -> (&'static str, &'static str) {
     }
 }
 
-/// HQ follows the primary server even while the terminal is on another host.
-pub(crate) fn hq_unavailable(key: &str, message: &str) -> El {
+/// Collie Server follows the primary server even while the terminal is on another host.
+pub(crate) fn server_unavailable(key: &str, message: &str) -> El {
     col()
         .w_full()
         .min_w(0.)
         .gap(4.)
         .child(crate::ui::controls::Feedback::Empty.row(message))
-        .child(row().child(hq_servers_button(key)))
+        .child(row().child(manage_servers_button(key)))
 }
 
-pub(crate) fn hq_servers_button(key: &str) -> El {
+pub(crate) fn manage_servers_button(key: &str) -> El {
     crate::ui::chrome_button(key, "Servers", false, open)
         .h(44.)
         .label("Open Servers to check the primary Collie Server connection")
@@ -287,7 +287,7 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         (server_caption(summary), tone, help)
     } else {
         let (state, tone) = status(s);
-        let help = hq_read_detail(s, &servers::active(s))
+        let help = server_read_detail(s, &servers::active(s))
             .map_or_else(|| state.to_owned(), |detail| format!("{state} · {detail}"));
         (state.to_owned(), tone, help)
     };
@@ -381,7 +381,7 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
         if let Some(name) = servers::name(s, server_id) {
             fields.push(("Rex server", name.into()));
         }
-        if let Some(primary) = servers::list(s).iter().find(|item| item.primary && item.hq) {
+        if let Some(primary) = servers::list(s).iter().find(|item| item.primary && item.workspace_enabled) {
             fields.push(("Today & Review", primary.name.clone()));
         }
     }
@@ -474,8 +474,8 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
         }
     }
     if !s.demo {
-        let hq = if servers::multiple(s) {
-            match &s.hq_worker {
+        let server_api = if servers::multiple(s) {
+            match &s.server_worker {
                 Some(worker) if worker.has_server(server_id) => {
                     worker.error_for(server_id).unwrap_or_else(|| {
                         if worker.last_read_for(server_id).is_some() {
@@ -487,29 +487,29 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
                 }
                 _ if servers::list(s)
                     .iter()
-                    .any(|item| item.id == server_id && item.hq) =>
+                    .any(|item| item.id == server_id && item.workspace_enabled) =>
                 {
                     "Unavailable".into()
                 }
                 _ => "Terminal only".into(),
             }
-        } else if let Some(error) = &s.hq_error {
+        } else if let Some(error) = &s.server_error {
             error.clone()
-        } else if s.hq_worker.is_some() && s.attention_loaded {
+        } else if s.server_worker.is_some() && s.attention_loaded {
             "Connected".into()
-        } else if s.hq_worker.is_some()
+        } else if s.server_worker.is_some()
             || s.rex_forward.is_some()
         {
             "Connecting".into()
         } else {
             "Terminal only".into()
         };
-        fields.push(("Collie Server", hq));
-        if let Some(read) = hq_read_detail(s, server_id) {
+        fields.push(("Collie Server", server_api));
+        if let Some(read) = server_read_detail(s, server_id) {
             fields.push(("Attention", read));
         }
         let archive_error = if servers::multiple(s) {
-            s.hq_worker
+            s.server_worker
                 .as_ref()
                 .and_then(|worker| worker.archive_error_for(server_id))
         } else {
@@ -550,15 +550,15 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
     fields
 }
 
-fn hq_read_detail(s: &State, server_id: &str) -> Option<String> {
+fn server_read_detail(s: &State, server_id: &str) -> Option<String> {
     let (read, stale) = if servers::multiple(s) {
-        let worker = s.hq_worker.as_ref()?;
+        let worker = s.server_worker.as_ref()?;
         (
             worker.last_read_for(server_id)?,
             worker.error_for(server_id).is_some(),
         )
     } else {
-        (s.last_attention_read()?, s.hq_error.is_some())
+        (s.last_attention_read()?, s.server_error.is_some())
     };
     let age = relative_age(read, unix_time())?;
     let status = if stale {
@@ -667,7 +667,7 @@ fn diagnostics(s: &State, id: &str, width: f32) -> El {
                     };
                     facts = facts.child(crate::ui::primary_button("save-handoff", caption, move |s, tx| {
                         if matches!(handoff::receipt(&profile), Some("Saving…" | "Saved to server")) { return; }
-                        handoff::save(&profile, s.hq_worker.clone(), server.clone());
+                        handoff::save(&profile, s.server_worker.clone(), server.clone());
                         s.connection_details.next_sample = Some(std::time::Instant::now());
                         tx.wake_after(std::time::Duration::from_secs(1));
                     }).h(44.).w_full())

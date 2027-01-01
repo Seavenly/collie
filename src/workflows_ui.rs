@@ -24,7 +24,7 @@ use crate::{
         divider, font, form_field, form_overlay, label, primary_button,
     },
 };
-use collie::hq::task_cleanup::Pending;
+use collie::server_api::task_cleanup::Pending;
 use rune::{El, ScrollSpec, TextEdit, Tx, auto_grow, col, row, text, text_input};
 use serde_json::{Value as V, json};
 use std::{
@@ -55,7 +55,7 @@ pub(super) struct Dialog {
     host: String,
     owner: Option<String>,
     epoch: u64,
-    source: Option<collie::hq::usage::Source>,
+    source: Option<collie::server_api::usage::Source>,
     stream: Option<String>,
     pending: Option<Pending<V>>,
     error: Option<String>,
@@ -202,7 +202,7 @@ impl Dialog {
     fn connection_changed(
         &self,
         epoch: u64,
-        worker: Option<&collie::hq::Worker>,
+        worker: Option<&collie::server_api::Worker>,
         trails: &crate::trails_ui::Trails,
     ) -> bool {
         !matches!(self.origin, Origin::PickHost)
@@ -385,14 +385,14 @@ fn send(s: &mut State, tx: &mut Tx, q: V) {
         return;
     }
     d.error = None;
-    if d.connection_changed(s.snapshot.connection_epoch, s.hq_worker.as_ref(), &s.trails)
-        || s.hq_worker.is_none()
+    if d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails)
+        || s.server_worker.is_none()
     {
         d.error = Some("Connection changed. Reopen Workflows.".into());
         return;
     }
     d.reading = value(&q["action"]).ends_with("inspect") && q["since"].is_number();
-    match s.hq_worker.as_ref().unwrap().workflow(&d.host, q) {
+    match s.server_worker.as_ref().unwrap().workflow(&d.host, q) {
         Ok(rx) => {
             d.pending = Some(rx);
             tx.wake_after(Duration::from_millis(80))
@@ -578,13 +578,13 @@ fn show(s: &mut State, tx: &mut Tx, agent: Option<&str>, host: Option<&str>) {
     d.origin = Origin::Workspace(tx.focused().map(str::to_owned));
     d.host = host
         .or_else(|| agent.map(collie::server_id::server_of))
-        .or_else(|| s.hq_worker.as_ref().map(|w| w.primary_server()))
+        .or_else(|| s.server_worker.as_ref().map(|w| w.primary_server()))
         .unwrap_or("")
         .to_owned();
-    d.source = s.hq_worker.as_ref().and_then(|w| w.usage_source(&d.host));
+    d.source = s.server_worker.as_ref().and_then(|w| w.usage_source(&d.host));
     d.stream = s.trails.history_stream(&d.host).map(str::to_owned);
     d.native.enabled = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .is_some_and(|w| w.supports_flock(&d.host));
     d.native.parity = d.native.enabled;
@@ -632,7 +632,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_secs_f64(ready - tx.clock()));
         }
     }
-    if d.connection_changed(s.snapshot.connection_epoch, s.hq_worker.as_ref(), &s.trails) {
+    if d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails) {
         d.pending = None;
         d.picker = None;
         if let Some(e) = &mut d.editor {

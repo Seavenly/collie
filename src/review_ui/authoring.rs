@@ -1,5 +1,5 @@
 use collie::{
-    hq::{Agent, AuthoringAgent},
+    server_api::{Agent, AuthoringAgent},
     worker::Connection,
 };
 use rune::{El, Key, ScrollSpec, Tx, col, el, row};
@@ -55,7 +55,7 @@ fn live<'a>(s: &'a State, member: &AuthoringAgent) -> Option<&'a Agent> {
 }
 
 pub(super) fn begin(s: &mut State) -> bool {
-    let (Some(worker), Some(Selection::Pull(key))) = (&s.hq_worker, &s.review.selection) else {
+    let (Some(worker), Some(Selection::Pull(key))) = (&s.server_worker, &s.review.selection) else {
         return false;
     };
     if !matches!(s.snapshot.connection, Connection::Online(_)) {

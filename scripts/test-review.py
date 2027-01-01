@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import fixture_login
 from fixture_host import fixture_host
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 from hq_review import read_command
 from hq_wait import Pull as WatchedPull, reference as wait_reference, result as wait_result
 from terminal_mouse_fixture import write_receiver
@@ -962,7 +963,7 @@ hq_review.Review.saved_review = hold_local_review(hq_review.Review.saved_review)
 sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name='__main__')
 """, host[1]]
-        env["PYTHONPATH"] = str(Path(__file__).resolve().parent)
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parent / "reference")
     service = None
     url = None
 
@@ -2746,7 +2747,7 @@ def verify_wait_rules(work):
 
     # A wait that fired while its PR was open clears once the PR merges or closes; a wait for the
     # merge itself stays ready.
-    hq = runpy.run_path(str(Path(__file__).resolve().parent / "hq-host.py"), run_name="hq_waits")
+    hq = runpy.run_path(str(Path(__file__).resolve().parent / "reference/host.py"), run_name="hq_waits")
     from hq_wait import Monitor
     with tempfile.TemporaryDirectory() as state, hq["open_db"](Path(state)) as db:
         for identifier, block, condition in (("approved", "block:b", "approval"),

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     backend::Target,
-    hq::{Client, decode},
+    server_api::{Client, decode},
     review_diff::escaped_path,
 };
 

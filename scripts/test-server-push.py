@@ -1,4 +1,4 @@
-"""Offline tests against a disposable HQ database, without any Google credentials."""
+"""Offline tests against a disposable server database, without any Google credentials."""
 import base64
 import json
 from http.client import HTTPConnection
@@ -14,10 +14,12 @@ import unittest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.exceptions import InvalidTag
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_activity
 import hq_push
 
-open_db = runpy.run_path(str(Path(__file__).with_name("hq-host.py")))["open_db"]
+open_db = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")))["open_db"]
 
 
 class PushTests(unittest.TestCase):
@@ -67,7 +69,9 @@ class PushTests(unittest.TestCase):
                         response = connection.getresponse()
                         self.assertEqual(response.status, status)
                         if status == 200:
-                            self.assertEqual(json.load(response), {"registered": True})
+                            self.assertEqual(json.load(response), {
+                                "registered": True, "mode": "direct", "registrar": False,
+                            })
                         else:
                             self.assertEqual(len(self.push.devices(self.now)), 1)
                     finally:

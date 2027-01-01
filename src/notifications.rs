@@ -3,7 +3,7 @@ use crate::{
     State, theme,
     ui::{chrome_button, color, dot, font, label},
 };
-use collie::hq::Notification;
+use collie::server_api::Notification;
 use rune::{Cx, El, Key, LineCap, Path, ScrollSpec, Shape, Tx, canvas, col, el, row, text};
 
 #[cfg(all(target_os = "android", collie_webview))]
@@ -47,7 +47,7 @@ pub(crate) fn channel_settings(s: &State) -> Option<El> {
 }
 
 #[cfg(any(collie_webview, test))]
-pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
+pub(crate) fn system_alert(event: &collie::server_api::Notification) -> bool {
     event.dismissed.is_none()
         && ((event.source == "agent" && event.question.is_some())
             || (event.source == "wait" && event.target.is_some()))
@@ -95,7 +95,7 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
     let configuring = false;
     let from_rex = rex_completion::block_id(&id).is_some();
     let owner = crate::server_id::server_of(&id);
-    let (online, hq_error) = if crate::servers::multiple(s)
+    let (online, server_error) = if crate::servers::multiple(s)
         && let Some(worker) = &s.worker
     {
         let online = worker.server_statuses().iter().any(|server| {
@@ -103,20 +103,20 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
         });
         (
             online,
-            s.hq_worker
+            s.server_worker
                 .as_ref()
-                .is_none_or(|hq| !hq.has_server(owner) || hq.error_for(owner).is_some()),
+                .is_none_or(|server_api| !server_api.has_server(owner) || server_api.error_for(owner).is_some()),
         )
     } else {
         (
             matches!(s.snapshot.connection, crate::worker::Connection::Online(_)),
-            s.hq_error.is_some(),
+            s.server_error.is_some(),
         )
     };
     let blocked = configuring
         || crate::command_ui::workspace_dialog_open(s)
         || crate::review_ui::drafts::open(s)
-        || (!from_rex && (!s.attention_loaded || hq_error))
+        || (!from_rex && (!s.attention_loaded || server_error))
         || !online;
     if blocked {
         s.notification_activation = Some((id, expires));
@@ -148,7 +148,7 @@ pub(crate) fn available(s: &State) -> bool {
     let rex_alerts = s.android.rex_profile().is_some();
     #[cfg(not(target_os = "android"))]
     let rex_alerts = false;
-    s.hq_expected() || rex_alerts
+    s.server_expected() || rex_alerts
 }
 
 pub(crate) fn open_search(s: &mut State, tx: &mut Tx) {
@@ -423,7 +423,7 @@ fn composer_height(cx: &Cx<State>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::system_alert;
-    use collie::{backend::Target, hq::Notification};
+    use collie::{backend::Target, server_api::Notification};
 
     #[test]
     fn event_activation_preserves_valid_server_ids_only() {

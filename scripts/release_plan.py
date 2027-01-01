@@ -15,7 +15,7 @@ def affected(path):
     file = PurePosixPath(path)
     if path.startswith(("skills/", "workflows/")):
         return ("server",)
-    if (path.startswith(("docs/", "server/tests/", "android/tests/", "src/bin/", "scripts/test-"))
+    if (path.startswith(("docs/", "scripts/reference/", "server/tests/", "android/tests/", "src/bin/", "scripts/test-"))
             or file.suffix == ".md" or "tests" in file.parts or "proof" in file.parts
             or file.name in ("tests.rs", "proof.rs") or file.name.endswith("_tests.rs")
             or path in ("scripts/release-frames.json", "scripts/component-gallery.py",
@@ -23,11 +23,11 @@ def affected(path):
                         "scripts/cut_release.py", "scripts/release_plan.py", "scripts/release.sh",
                         "scripts/retry_release.py", "scripts/hosted_release.py", ".gitignore")):
         return ()
-    if path.startswith("server/protocol/") or path == "assets/release-public.pem":
+    if path.startswith("server/protocol/") or path in ("assets/release-public.pem", "scripts/client-update.py"):
         return COMPONENTS
     if path == "scripts/collie-command":
         return ("desktop", "server")
-    if (path.startswith(("server/", "scripts/hq_", "scripts/hq-", "scripts/collie-server."))
+    if (path.startswith(("server/", "scripts/collie_state.py", "scripts/collie-server."))
             or path in ("scripts/install-server.py", "scripts/collie_service.py", "scripts/collie_rex.py",
                          "scripts/test-collie-rex.py", "scripts/package-server.sh")):
         return ("server",)
@@ -41,7 +41,7 @@ def affected(path):
         return ("desktop",)
     if (path.startswith(("src/", "assets/", "native/", "scripts/patches/"))
             or path in ("Cargo.toml", "Cargo.lock", "build.rs", "scripts/bootstrap.sh",
-                        "scripts/prepare-rune-touch.sh", "scripts/client-update.py")):
+                        "scripts/prepare-rune-touch.sh")):
         return CLIENTS
     return COMPONENTS
 

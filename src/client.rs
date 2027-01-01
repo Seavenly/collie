@@ -81,7 +81,7 @@ pub struct State {
     terminal_interaction_revision: u64,
     selecting: Option<SelectionVisit>,
     focused_input: Option<(u64, u64)>,
-    hq_worker: Option<hq::Worker>,
+    server_worker: Option<server_api::Worker>,
     bundle: Option<bundle::Bundle>,
     #[cfg(not(target_os = "android"))]
     bundle_error: Option<String>,
@@ -90,8 +90,8 @@ pub struct State {
     local_rex_error: Option<String>,
     updates: updates::Updates,
     connection_details: connection_ui::View,
-    attention: hq::Attention,
-    archive: Arc<hq::archive::Archive>,
+    attention: server_api::Attention,
+    archive: Arc<server_api::archive::Archive>,
     archive_loaded: Option<String>,
     archive_error: Option<String>,
     journal: journal::Journal,
@@ -101,8 +101,8 @@ pub struct State {
     epic: epic_ui::EpicView,
     trails: trails_ui::Trails,
     trails_origin: Option<command_ui::navigation::Layout>,
-    hq_error: Option<String>,
-    last_hq_read: Option<u64>,
+    server_error: Option<String>,
+    last_server_read: Option<u64>,
     pending_terminal: Option<PendingTerminal>,
     pending_resume: Option<archive_resume_ui::PendingResume>,
     pending_shell: Option<PendingShell>,
@@ -145,7 +145,7 @@ pub struct State {
     wait_clock: wait_clock_ui::View,
     wait_pr: TextEdit,
     wait_mode: WaitMode,
-    wait_condition: hq::PrCondition,
+    wait_condition: server_api::PrCondition,
     wait_pending: Option<PendingWait>,
     wait_error: Option<String>,
     show_notifications: bool,
@@ -225,7 +225,7 @@ struct CloseConfirmation {
 }
 
 impl CloseConfirmation {
-    fn same_owner(&self, agent: Option<&hq::Agent>) -> bool {
+    fn same_owner(&self, agent: Option<&server_api::Agent>) -> bool {
         self.owner
             .as_ref()
             .map(|(id, viewer)| (id.as_str(), *viewer))
@@ -259,7 +259,7 @@ struct CloseFocus {
 struct PendingTerminal {
     target: Target,
     started: std::time::Instant,
-    review: Option<hq::ReviewLaunch>,
+    review: Option<server_api::ReviewLaunch>,
     reused: bool,
     focus_origin: Option<command_ui::navigation::FocusOrigin>,
 }
@@ -276,7 +276,7 @@ struct LaunchDraft {
     pending: bool,
     focus_origin: Option<command_ui::navigation::FocusOrigin>,
     submit_focus: Option<(String, bool)>,
-    provider: hq::Provider,
+    provider: server_api::Provider,
     shell: bool,
     title: TextEdit,
     cwd: TextEdit,
@@ -289,7 +289,7 @@ struct LaunchDraft {
     split: Option<LaunchSplit>,
     repo: Option<(String, String)>,
     review: Option<String>,
-    review_depth: hq::ReviewDepth,
+    review_depth: server_api::ReviewDepth,
     reuse_review: bool,
     error: Option<String>,
 }
@@ -345,7 +345,7 @@ impl Default for LaunchDraft {
             pending: false,
             focus_origin: None,
             submit_focus: None,
-            provider: hq::Provider::Claude,
+            provider: server_api::Provider::Claude,
             shell: false,
             title: TextEdit::new(""),
             cwd: TextEdit::new(""),
@@ -358,7 +358,7 @@ impl Default for LaunchDraft {
             split: None,
             repo: None,
             review: None,
-            review_depth: hq::ReviewDepth::default(),
+            review_depth: server_api::ReviewDepth::default(),
             reuse_review: false,
             error: None,
         }
@@ -694,7 +694,7 @@ impl State {
         self.create_shell(ShellPlace::NewSpace(None), None);
     }
 
-    fn active_terminal_agent(&self, target: &Target) -> Option<&hq::Agent> {
+    fn active_terminal_agent(&self, target: &Target) -> Option<&server_api::Agent> {
         self.attention
             .agents
             .iter()
@@ -755,7 +755,7 @@ impl State {
         let epoch = self.snapshot.connection_epoch;
         let owner = self.active_terminal_agent(target);
         let undo = owner
-            .filter(|_| self.hq_worker.is_some())
+            .filter(|_| self.server_worker.is_some())
             .map(|agent| notifications::ArchiveUndo::new(agent, epoch));
         let focus = (self.snapshot.selected.as_ref() == Some(target)).then(|| CloseFocus {
             target: target.clone(),
@@ -763,9 +763,9 @@ impl State {
             selection: self.selection_request,
             today: self.today.open,
         });
-        if self.hq_worker.as_ref().map_or(self.attention.exact_terminal_close,
+        if self.server_worker.as_ref().map_or(self.attention.exact_terminal_close,
             |h| h.exact_terminal_close_for(server_id::server_of(&target.session))) {
-            if let Some(worker) = &self.hq_worker {
+            if let Some(worker) = &self.server_worker {
                 let native_undo = owner.is_none() && self.native_close_for(target);
                 match worker.close_terminal(target, owner, native_undo) {
                     Ok(reply) => {
@@ -807,11 +807,11 @@ impl State {
             self.snapshot.native_window_ops
         };
         let expected = if servers::multiple(self) {
-            servers::list(self).iter().any(|m| m.id == id && m.hq)
+            servers::list(self).iter().any(|m| m.id == id && m.workspace_enabled)
         } else {
-            self.hq_expected()
+            self.server_expected()
         };
-        capable && (!expected || self.hq_worker.as_ref().is_some_and(|h|
+        capable && (!expected || self.server_worker.as_ref().is_some_and(|h|
             h.exact_terminal_close_for(id) && h.terminal_close_preflight_for(id)))
     }
 
@@ -967,7 +967,7 @@ impl State {
     fn exact_shell_directory(&self, cwd: Option<String>) -> ShellDirectory {
         ShellDirectory::Exact {
             cwd,
-            check: self.hq_worker.as_ref().and_then(|hq| hq.folder_check_for(&servers::active(self))),
+            check: self.server_worker.as_ref().and_then(|server_api| server_api.folder_check_for(&servers::active(self))),
         }
     }
 
@@ -1128,7 +1128,7 @@ impl State {
     fn ack_agent_activity(&self, target: &Target) {
         let (true, Some(worker)) = (
             self.snapshot.selected.as_ref() == Some(target),
-            &self.hq_worker,
+            &self.server_worker,
         ) else {
             return;
         };
@@ -1137,7 +1137,7 @@ impl State {
                 && agent.archived_at.is_none()
         }) {
             let trail = agent.visible_result().map(|r| r.token.as_str());
-            let done = agent.phase == hq::AgentPhase::Done;
+            let done = agent.phase == server_api::AgentPhase::Done;
             if done || trail.is_some() {
                 let revision = if done { agent.phase_revision } else { 0 };
                 let _ = worker.agent_seen(&agent.id, revision, trail);
@@ -1295,8 +1295,8 @@ impl State {
         if tx.touch_tap() || cfg!(target_os = "android") {
             let choice = match (self.launch.shell, self.launch.provider) {
                 (true, _) => "choose-shell",
-                (_, hq::Provider::Claude) => "choose-claude",
-                (_, hq::Provider::Codex) => "choose-codex",
+                (_, server_api::Provider::Claude) => "choose-claude",
+                (_, server_api::Provider::Codex) => "choose-codex",
             };
             tx.focus(choice, false);
             return;
@@ -1339,7 +1339,7 @@ impl State {
             self.submit_shell_launch(split_anchor, tx);
             return;
         }
-        let Some(worker) = &self.hq_worker else {
+        let Some(worker) = &self.server_worker else {
             return;
         };
         let title = self.launch.title.text.trim();
@@ -1368,7 +1368,7 @@ impl State {
                     == Some(cwd.as_str()))
             .then(|| "Notes".into())
         });
-        match worker.launch_on(&self.launch.server, hq::Launch {
+        match worker.launch_on(&self.launch.server, server_api::Launch {
             provider: self.launch.provider,
             session,
             split_anchor,
@@ -1507,7 +1507,7 @@ impl State {
     }
 
     fn return_from_wait(&mut self, id: &str, target: &Target, tx: &mut Tx) {
-        if let Some(worker) = &self.hq_worker {
+        if let Some(worker) = &self.server_worker {
             match worker.clear_wait(id) {
                 Ok(()) if ui::terminal_for(self, target).is_some() => {
                     self.open_terminal(target, tx)
@@ -1543,12 +1543,12 @@ impl State {
                     tx.focus("wait-pr", false);
                     return;
                 }
-                hq::WaitUntil::Pull {
+                server_api::WaitUntil::Pull {
                     pr: pr.to_owned(),
                     condition: self.wait_condition,
                 }
             }
-            WaitMode::Timer if self.wait_time.keeps_deadline() => hq::WaitUntil::KeepTime,
+            WaitMode::Timer if self.wait_time.keeps_deadline() => server_api::WaitUntil::KeepTime,
             WaitMode::Timer => match wait_clock_ui::input(self.wait_time.text()) {
                 Ok(when) => when,
                 Err(error) => {
@@ -1557,9 +1557,9 @@ impl State {
                     return;
                 }
             },
-            WaitMode::Manual => hq::WaitUntil::Manual,
+            WaitMode::Manual => server_api::WaitUntil::Manual,
         };
-        if let Some(worker) = &self.hq_worker {
+        if let Some(worker) = &self.server_worker {
             match worker.save_wait_from_editor(
                 target,
                 self.wait_agent.clone(),
@@ -1584,7 +1584,7 @@ impl State {
         let (Some(target), Some(id), Some(worker)) = (
             self.wait_target.as_ref(),
             self.wait_edit_id.as_deref(),
-            self.hq_worker.as_ref(),
+            self.server_worker.as_ref(),
         ) else {
             return;
         };
@@ -1607,7 +1607,7 @@ impl State {
     }
 
     fn dismiss_notification(&mut self, id: Option<&str>, tx: &mut Tx) -> bool {
-        let Some(worker) = &self.hq_worker else {
+        let Some(worker) = &self.server_worker else {
             return false;
         };
         match worker.dismiss(id) {
@@ -1619,7 +1619,7 @@ impl State {
         }
     }
 
-    fn tracked_agent(&self, id: &str) -> Option<&hq::Agent> {
+    fn tracked_agent(&self, id: &str) -> Option<&server_api::Agent> {
         self.attention
             .agents
             .iter()
@@ -1630,10 +1630,10 @@ impl State {
     fn archive_loading(&self) -> bool {
         (self.attention.archive_version.is_some()
             && self.archive_loaded != self.attention.archive_version)
-            || (servers::multiple(self) && self.hq_worker.as_ref().is_some_and(hq::Worker::archive_loading))
+            || (servers::multiple(self) && self.server_worker.as_ref().is_some_and(server_api::Worker::archive_loading))
     }
 
-    fn update_attention(&mut self, mut attention: hq::Attention, tx: &mut Tx) {
+    fn update_attention(&mut self, mut attention: server_api::Attention, tx: &mut Tx) {
         if self.attention_loaded {
             notifications::sync_focus(self, &attention.notifications, tx);
             command_ui::inspector::sync_wait_focus(self, &attention.waits, tx);
@@ -1716,18 +1716,18 @@ impl State {
         review_ui::sync_question_focus(self, tx);
     }
 
-    fn hq_expected(&self) -> bool {
-        self.hq_worker.is_some()
-            || self.hq_error.is_some()
-            || self.last_hq_read.is_some()
+    fn server_expected(&self) -> bool {
+        self.server_worker.is_some()
+            || self.server_error.is_some()
+            || self.last_server_read.is_some()
             || self.rex_forward.is_some()
     }
 
     fn last_attention_read(&self) -> Option<u64> {
-        self.hq_worker
+        self.server_worker
             .as_ref()
-            .and_then(hq::Worker::last_read)
-            .or(self.last_hq_read)
+            .and_then(server_api::Worker::last_read)
+            .or(self.last_server_read)
     }
 
     fn close_notifications(&mut self, tx: &mut Tx) {
@@ -1794,7 +1794,7 @@ fn init() -> State {
         terminal_interaction_revision: 0,
         selecting: None,
         focused_input: None,
-        hq_worker: None,
+        server_worker: None,
         bundle,
         #[cfg(not(target_os = "android"))]
         bundle_error: (!notice.is_empty()).then(|| notice.clone()),
@@ -1803,14 +1803,14 @@ fn init() -> State {
         local_rex_error: None,
         updates: Default::default(),
         connection_details: connection_ui::View::default(),
-        attention: hq::Attention::default(),
+        attention: server_api::Attention::default(),
         archive: Arc::default(),
         archive_loaded: None,
         archive_error: None,
         command: command_ui::CommandView::default(),
         review: review_ui::ReviewState::default(),
-        hq_error: None,
-        last_hq_read: None,
+        server_error: None,
+        last_server_read: None,
         pending_terminal: None,
         pending_resume: None,
         pending_shell: None,
@@ -1852,7 +1852,7 @@ fn init() -> State {
         wait_clock: wait_clock_ui::View::default(),
         wait_pr: TextEdit::new(""),
         wait_mode: WaitMode::Timer,
-        wait_condition: hq::PrCondition::default(),
+        wait_condition: server_api::PrCondition::default(),
         wait_pending: None,
         wait_error: None,
         show_notifications: false,
@@ -1970,9 +1970,9 @@ fn setup_desktop_connection(s: &mut State, waker: Waker) {
     let socket = configured_socket
         .clone()
         .or_else(|| s.bundle.as_ref()?.socket.clone());
-    let use_bundle_hq =
+    let use_bundle_server =
         configured_socket.is_none() && collie::legacy::var_os("COLLIE_SERVER_URL").is_none();
-    if use_bundle_hq && let Some(bundle) = s.bundle.clone() {
+    if use_bundle_server && let Some(bundle) = s.bundle.clone() {
         s.rex_forward = bundle::RexForward::new(bundle, waker.clone());
     }
     match socket {
@@ -1981,9 +1981,9 @@ fn setup_desktop_connection(s: &mut State, waker: Waker) {
             "No server configured. Choose Collie SSH or set COLLIE_SOCKET to a local Rex socket.".into(),
         ),
     }
-    if !use_bundle_hq {
-        let hq_wake = waker.clone();
-        setup_hq(s, hq::Worker::from_environment(move || hq_wake()), waker);
+    if !use_bundle_server {
+        let server_wake = waker.clone();
+        setup_server(s, server_api::Worker::from_environment(move || server_wake()), waker);
     }
 }
 
@@ -2000,28 +2000,28 @@ fn start_rex(s: &mut State, socket: String, wake: Waker) {
     }
 }
 
-fn setup_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Waker) {
+fn setup_server(s: &mut State, result: anyhow::Result<Option<server_api::Worker>>, waker: Waker) {
     match result {
-        Ok(worker) => servers::home_hq(s, worker, waker),
-        Err(error) => servers::home_hq_error(s, error.to_string()),
+        Ok(worker) => servers::home_server(s, worker, waker),
+        Err(error) => servers::home_server_error(s, error.to_string()),
     }
 }
 
-fn install_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Waker) {
+fn install_server(s: &mut State, result: anyhow::Result<Option<server_api::Worker>>, waker: Waker) {
     match result {
         Ok(worker) => {
-            if let Some(hq) = &worker && hq.has_server(hq.primary_server()) {
+            if let Some(server_api) = &worker && server_api.has_server(server_api.primary_server()) {
                 let review_waker = waker.clone();
-                match hq.review(move || review_waker()) {
+                match server_api.review(move || review_waker()) {
                     Ok(review) => s.review.replace_reader(Some(review)),
-                    Err(error) => s.hq_error = Some(error.to_string()),
+                    Err(error) => s.server_error = Some(error.to_string()),
                 }
                 let epic_waker = waker.clone();
-                if let Ok(epic) = hq.epic(move || epic_waker()) {
+                if let Ok(epic) = server_api.epic(move || epic_waker()) {
                     s.epic.replace_reader(Some(epic));
                 }
                 let today_waker = waker.clone();
-                match hq.today(move || today_waker()) {
+                match server_api.today(move || today_waker()) {
                     Ok(today) => {
                         s.today.replace_worker(Some(today));
                         if s.today.open {
@@ -2031,10 +2031,10 @@ fn install_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: 
                     Err(error) => s.today.error = Some(error.to_string()),
                 }
             }
-            s.hq_worker = worker;
+            s.server_worker = worker;
             servers::sync_readers(s);
         }
-        Err(error) => s.hq_error = Some(error.to_string()),
+        Err(error) => s.server_error = Some(error.to_string()),
     }
 }
 
@@ -2052,19 +2052,19 @@ fn poll_rex_forward(s: &mut State, tx: &mut Tx) -> bool {
             let wake = tunnel.wake.clone();
             tunnel.retry_now();
             let attention_wake = wake.clone();
-            let worker = hq::Worker::start(&origin, &token, move || attention_wake());
+            let worker = server_api::Worker::start(&origin, &token, move || attention_wake());
             if worker.is_err() {
                 tunnel.failed();
                 tx.wake_after(std::time::Duration::from_secs(1));
             }
-            setup_hq(s, worker.map(Some), wake);
+            setup_server(s, worker.map(Some), wake);
         }
         bundle::Update::Unavailable(message) => {
-            s.last_hq_read = s
-                .hq_worker
+            s.last_server_read = s
+                .server_worker
                 .as_ref()
-                .and_then(hq::Worker::last_read)
-                .or(s.last_hq_read);
+                .and_then(server_api::Worker::last_read)
+                .or(s.last_server_read);
             servers::interrupt_home_forward(s, message);
             if servers::multiple(s) {
                 return true;
@@ -2074,7 +2074,7 @@ fn poll_rex_forward(s: &mut State, tx: &mut Tx) -> bool {
             }
             s.wait_clock.set_reader(None);
             s.wait_branch.interrupted();
-            s.command.stop_hq_readers();
+            s.command.stop_server_readers();
             s.review.replace_reader(None);
             s.epic.replace_reader(None);
             s.today.replace_worker(None);
@@ -2292,19 +2292,19 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= poll_rex_forward(s, tx);
     #[cfg(not(target_os = "android"))]
     { changed |= connection_ui::poll_check(s, tx); }
-    if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
+    if let Some(update) = s.server_worker.as_ref().and_then(server_api::Worker::take_update) {
         match update {
             Ok(attention) => {
                 s.update_attention(attention, tx);
                 reorder = true;
-                s.hq_error = None;
+                s.server_error = None;
             }
-            Err(error) => s.hq_error = Some(error),
+            Err(error) => s.server_error = Some(error),
         }
         changed = true;
     }
     if let Some(update) = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .and_then(|worker| worker.take_archive_for(s.attention.archive_version.as_deref()))
     {
@@ -2322,7 +2322,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    if let Some(error) = s.hq_worker.as_ref().and_then(hq::Worker::take_action_error) {
+    if let Some(error) = s.server_worker.as_ref().and_then(server_api::Worker::take_action_error) {
         command_ui::navigation::set_feedback(s, error, tx);
         changed = true;
     }
@@ -2357,7 +2357,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= wait_editor_ui::poll_branch(s);
     changed |= command_ui::pulls::link_editor::poll(s, tx);
     changed |= command_ui::inspector::links::poll(s);
-    if let Some(result) = s.hq_worker.as_ref().and_then(hq::Worker::take_wait_result)
+    if let Some(result) = s.server_worker.as_ref().and_then(server_api::Worker::take_wait_result)
         && let Some(pending) = s.wait_pending.take()
     {
         match result {
@@ -2373,12 +2373,12 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     for result in s
-        .hq_worker
+        .server_worker
         .as_ref()
-        .map_or_else(Vec::new, hq::Worker::take_opened)
+        .map_or_else(Vec::new, server_api::Worker::take_opened)
     {
         match result {
-            Ok(hq::OpenedTarget { target, reused }) => {
+            Ok(server_api::OpenedTarget { target, reused }) => {
                 s.finish_launch_visit(true);
                 let launch = std::mem::take(&mut s.launch);
                 command_ui::CommandView::remember_launch_provider(s, launch.provider);
@@ -2389,7 +2389,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
                         &target.session,
                     );
                 }
-                let review = launch.review.map(|key| hq::ReviewLaunch {
+                let review = launch.review.map(|key| server_api::ReviewLaunch {
                     key,
                     provider: launch.provider,
                     target: target.clone(),

@@ -33,7 +33,7 @@ edits and existing profiles intact.
   subscriptions use versioned WebSockets. HTTP handles actions, initial reads
   and fallback. Native Rex clients still work. Desktop uses a local Rex socket or
   pinned Collie SSH. Preserve prior installations for rollback. Builds after
-  server 0.1.3 preview 1 use the native CLI and hooks without the HQ worker.
+  server 0.1.3 preview 1 use the native CLI and hooks without the Collie Server worker.
 - Android 0.2.255 passed the foreground completion and background tap-through
   checks on a phone. The 0.2.253 speculative SSH login was removed after
   four unsuccessful phone handoffs. Network transition delays remain.
@@ -87,7 +87,7 @@ health before making changes. Preserve that host's token and credentials.
 Follow [Install Collie Server](../README.md#install-collie-server). Back up
 the state, commands, service files and overrides privately. Use SQLite online
 backup for each live database, including push if present, and verify integrity.
-For an existing HQ installation require schema 11 before switching. If older,
+For an existing Collie Server installation require schema 11 before switching. If older,
 follow the documented legacy upgrade first. Stop on a newer schema, an
 unknown state location or a missing backup. Never copy dev state to mgmt.
 

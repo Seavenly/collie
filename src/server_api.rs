@@ -165,7 +165,7 @@ pub struct TaskLink {
     /// The conversation it is kept with.
     pub agent: String,
     pub url: String,
-    /// Its label, or a name HQ gives it from the URL ("Slack thread · Dec 1").
+    /// Its label, or a name Collie Server gives it from the URL ("Slack thread · Dec 1").
     pub title: String,
 }
 
@@ -246,7 +246,7 @@ pub struct Agent {
     pub archive_cleaning: bool,
     #[serde(default)]
     pub background_viewer: bool,
-    /// Launched before HQ's hooks last changed, so it lacks the newer ones until it restarts.
+    /// Launched before Collie Server's hooks last changed, so it lacks the newer ones until it restarts.
     #[serde(default)]
     pub outdated: bool,
     #[serde(default)]
@@ -509,7 +509,7 @@ pub struct Wait {
     pub ready: bool,
     pub pr: Option<String>,
     pub condition: Option<PrCondition>,
-    /// HQ wrote the note itself, for a PR wait given none: "Approval on #42".
+    /// Collie Server wrote the note itself, for a PR wait given none: "Approval on #42".
     #[serde(default)]
     pub default_note: bool,
     pub result: Option<String>,
@@ -607,7 +607,7 @@ enum Action {
         baseline: WaitBaseline,
         note: String,
         until: WaitUntil,
-        /// The link it waits on; empty clears it. None leaves HQ to find one in the note.
+        /// The link it waits on; empty clears it. None leaves Collie Server to find one in the note.
         link: Option<String>,
     },
     ClearWait {
@@ -913,7 +913,7 @@ impl Worker {
                 }
             })?;
         std::thread::Builder::new()
-            .name("hq-attention".into())
+            .name("server-attention".into())
             .spawn(move || {
                 let mut previous = None;
                 let mut misses = 0u8;
@@ -926,7 +926,7 @@ impl Worker {
                             .as_secs();
                         attention_read.store(now, Ordering::Relaxed);
                     }
-                    // Once HQ is ready, a single missed read can clear on the next poll.
+                    // Once Collie Server is ready, a single missed read can clear on the next poll.
                     misses = if healthy { 0 } else { misses.saturating_add(1) };
                     let visible = misses != 1 || !matches!(previous, Some(Ok(_)));
                     if visible
@@ -937,7 +937,7 @@ impl Worker {
                             observe(attention);
                         }
                         previous = Some(result.clone());
-                        shared.lock().expect("HQ update lock").publish(result);
+                        shared.lock().expect("Collie Server update lock").publish(result);
                         attention_wake();
                     }
                     // A 304 is a successful heartbeat. Retry an unfinished archive
@@ -953,7 +953,7 @@ impl Worker {
             })?;
         let action_client = client.clone();
         std::thread::Builder::new()
-            .name("hq-actions".into())
+            .name("server-actions".into())
             .spawn(move || {
                 while let Ok((server, action)) = receiver.recv() {
                     let launched = matches!(action, Action::Launch(_));
@@ -978,16 +978,16 @@ impl Worker {
                         let result = result
                             .and_then(|target| target.context("Collie Server omitted the terminal"))
                             .map_err(|error| error.to_string());
-                        opened_target.lock().expect("HQ open lock").push(result);
+                        opened_target.lock().expect("Collie Server open lock").push(result);
                         wake();
                     } else if writing_wait {
-                        *wait_written.lock().expect("HQ wait lock") =
+                        *wait_written.lock().expect("Collie Server wait lock") =
                             Some(result.map(|_| ()).map_err(|error| error.to_string()));
                         wake();
                     } else if replying {
                         wake();
                     } else if let Err(error) = result {
-                        *failed_action.lock().expect("HQ action error lock") =
+                        *failed_action.lock().expect("Collie Server action error lock") =
                             Some(format!("{error:#}"));
                         wake();
                     }
@@ -1550,7 +1550,7 @@ impl ImageDestination {
                 && file
                     .file_name()
                     .and_then(|name| name.to_str())
-                    // HQ names them collie-image-; an HQ from before the rename, rune-image-.
+                    // Collie Server names them collie-image-; a Collie Server from before the rename, rune-image-.
                     .and_then(|name| {
                         if let Some(ext) = ext {
                             return name

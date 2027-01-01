@@ -15,7 +15,7 @@ use std::{
 use collie::{
     backend::Target,
     epic::{self, Model, Status, Story, Update},
-    hq::{Agent, Question},
+    server_api::{Agent, Question},
     review::pull_url,
 };
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
@@ -230,7 +230,7 @@ impl State {
         story: Option<String>,
         tx: &mut Tx,
     ) {
-        if !self.hq_expected() {
+        if !self.server_expected() {
             return;
         }
         self.epic.unpin();
@@ -301,7 +301,7 @@ impl State {
     }
 
     fn open_epic(&mut self, key: Option<&str>, opening: Opening, tx: &mut Tx) {
-        if !self.hq_expected() {
+        if !self.server_expected() {
             return;
         }
         self.epic.panels_open = false;
@@ -1502,7 +1502,7 @@ fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: boo
                 )
                 .children(model.flock.as_ref().and_then(|run| {
                     let host = s.epic.worker.as_ref()?.server().to_owned();
-                    if !s.hq_worker.as_ref()?.supports_flock(&host) {
+                    if !s.server_worker.as_ref()?.supports_flock(&host) {
                         return None;
                     }
                     let run = run.clone();
@@ -1662,7 +1662,7 @@ fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El 
         } else if s.epic.index.is_some() && s.epic.entries().is_empty() {
             Feedback::Empty.row("Epic looks for recent Trails and epic-flow runs on this host.")
         } else if s.epic.worker.is_none() {
-            crate::connection_ui::hq_unavailable("epic-graph-servers", "Connect to Collie Server to view the epic graph.")
+            crate::connection_ui::server_unavailable("epic-graph-servers", "Connect to Collie Server to view the epic graph.")
                 .key("epic-graph-offline")
         } else {
             Feedback::Loading.row("Reading epic evidence…")

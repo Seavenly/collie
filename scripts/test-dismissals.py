@@ -11,7 +11,8 @@ import tempfile
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
-host = runpy.run_path(str(SCRIPTS / "hq-host.py"), run_name="hq_host")
+host = runpy.run_path(str(SCRIPTS / "reference/host.py"), run_name="hq_host")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_dismissals  # noqa: E402
 
 AGENT = "a" * 32
@@ -71,14 +72,14 @@ def main():
         print("PASS a dismissed reply card keeps the turn it was read from, and a brief's card its brief")
 
         env = dict(os.environ, COLLIE_SERVER_STATE=str(root), XDG_CONFIG_HOME=str(root / "config"))
-        output = subprocess.run([sys.executable, str(SCRIPTS / "hq-host.py"), "dismissals", "--source", "reply"],
+        output = subprocess.run([sys.executable, str(SCRIPTS / "reference/host.py"), "dismissals", "--source", "reply"],
                                 env=env, capture_output=True, text=True, check=True).stdout
         assert "## Tell me if you want it migrated?" in output and "reply · Cache tidy" in output, output
         assert "Which region?" not in output and "kept the old key format" in output
         if server := os.environ.get("COLLIE_TEST_SERVER"):
             for flags in ([], ["--source", "reply"], ["--limit", "1"], ["--source", "approval"], ["--json"]):
                 cmd = ["dismissals", *flags]
-                expected = subprocess.check_output([sys.executable, SCRIPTS / "hq-host.py", *cmd], env=env, text=True)
+                expected = subprocess.check_output([sys.executable, SCRIPTS / "reference/host.py", *cmd], env=env, text=True)
                 actual = subprocess.check_output([server, *cmd], env=dict(env, PATH="/missing"), text=True)
                 if "--json" in flags:
                     assert json.loads(actual) == json.loads(expected)

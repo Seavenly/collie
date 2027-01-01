@@ -59,7 +59,7 @@ impl Polling {
     }
 
     // Slow frequent reads more than quiet ones. Even a large queue or
-    // brief on a legacy HQ host gets a check at least every 30 seconds
+    // brief on a legacy Collie Server host gets a check at least every 30 seconds
     // while visible. Never accelerate an interval that was already longer.
     pub(crate) fn workspace(self, normal: Duration) -> Duration {
         if self.saver {

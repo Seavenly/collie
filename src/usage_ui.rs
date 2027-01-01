@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use collie::hq::usage::{
+use collie::server_api::usage::{
     Account, Amount, Kinds, ModelUse, Provider, Snapshot, Source, TaskUse, Window,
 };
 use rune::{Align, El, GridTrack, ScrollSpec, Tx, col, el, row, text};
@@ -28,7 +28,7 @@ const PROVIDERS: [Provider; 2] = [Provider::Codex, Provider::Claude];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Scope {
-    /// Every host with HQ, added together.
+    /// Every host with Collie Server, added together.
     All,
     /// One host. The only host is "".
     Host(String),
@@ -122,7 +122,7 @@ pub(super) fn watch(s: &mut State, tx: &mut Tx) -> bool {
         if now < s.usage_watch.next {
             return false;
         }
-        let Some(worker) = s.hq_worker.clone() else {
+        let Some(worker) = s.server_worker.clone() else {
             return false;
         };
         let hosts = scope_hosts(s, &Scope::All);
@@ -154,8 +154,8 @@ pub(super) fn watch(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
-fn hq_hosts(s: &State) -> Vec<servers::Server> {
-    servers::list(s).into_iter().filter(|server| server.hq).collect()
+fn server_hosts(s: &State) -> Vec<servers::Server> {
+    servers::list(s).into_iter().filter(|server| server.workspace_enabled).collect()
 }
 
 fn select_scope(s: &mut State, scope: Scope, tx: &mut Tx) {
@@ -232,15 +232,15 @@ fn tab_key(scope: &Scope) -> String {
     }
 }
 
-/// The hosts a scope reads: every connected HQ host, or the one chosen.
+/// The hosts a scope reads: every connected Collie Server host, or the one chosen.
 fn scope_hosts(s: &State, scope: &Scope) -> Vec<String> {
     match scope {
         Scope::Host(id) => vec![id.clone()],
-        Scope::All => hq_hosts(s)
+        Scope::All => server_hosts(s)
             .into_iter()
             .filter(|server| {
                 server.enabled
-                    && s.hq_worker
+                    && s.server_worker
                         .as_ref()
                         .is_some_and(|worker| worker.has_server(&server.id))
             })
@@ -255,7 +255,7 @@ fn load_usage(s: &mut State, tx: &mut Tx, refresh: bool) {
     };
     let ids = scope_hosts(s, &scope);
     let enabled: Vec<bool> = ids.iter().map(|id| servers::is_enabled(s, id)).collect();
-    let worker = s.hq_worker.clone();
+    let worker = s.server_worker.clone();
     let Some(dialog) = &mut s.usage else { return };
     dialog.message = None;
     dialog.next_read = Some(unix_time() + WATCH);
@@ -360,7 +360,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let stale = dialog.hosts.iter().any(|host| {
         host.source
             .as_ref()
-            .is_some_and(|source| s.hq_worker.as_ref().is_none_or(|hq| !source.current(hq, &host.id)))
+            .is_some_and(|source| s.server_worker.as_ref().is_none_or(|server_api| !source.current(server_api, &host.id)))
     });
     if stale {
         close(s, tx);
@@ -672,7 +672,7 @@ struct Overview {
     account_days: BTreeMap<String, u64>,
     spend: BTreeMap<String, Spend>,
     /// The month's spend reading, for months the live meters no longer show.
-    month_spend: Option<collie::hq::usage::MonthSpend>,
+    month_spend: Option<collie::server_api::usage::MonthSpend>,
     history: bool,
 }
 
@@ -701,7 +701,7 @@ fn gather(snapshots: &[(String, &Snapshot)], provider: Provider, month: &str) ->
     struct CombinedAccount {
         tokens: Option<u64>,
         days: BTreeMap<String, (Option<u64>, u64)>,
-        spend: BTreeMap<String, collie::hq::usage::MonthSpend>,
+        spend: BTreeMap<String, collie::server_api::usage::MonthSpend>,
     }
     let mut accounts: BTreeMap<String, CombinedAccount> = BTreeMap::new();
     let mut models: Vec<ModelUse> = Vec::new();
@@ -1709,7 +1709,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         narrow: !side_by_side,
     };
     let tabs = servers::multiple(s).then(|| {
-        let hosts = hq_hosts(s);
+        let hosts = server_hosts(s);
         let mut entries: Vec<(Scope, String)> = vec![(Scope::All, "All hosts".into())];
         entries.extend(hosts.into_iter().map(|server| (Scope::Host(server.id), server.name)));
         let keys: Vec<_> = entries.iter().map(|(scope, _)| tab_key(scope)).collect();
@@ -1847,7 +1847,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     }
     let connected = |id: &str| {
         servers::is_enabled(s, id)
-            && s.hq_worker.as_ref().is_some_and(|worker| worker.has_server(id))
+            && s.server_worker.as_ref().is_some_and(|worker| worker.has_server(id))
     };
     let can_refresh = match &dialog.scope {
         Scope::All => !scope_hosts(s, &Scope::All).is_empty(),
@@ -1856,7 +1856,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     if !can_refresh {
         let id = match &dialog.scope {
             Scope::Host(id) => id.clone(),
-            Scope::All => hq_hosts(s).first().map(|server| server.id.clone()).unwrap_or_default(),
+            Scope::All => server_hosts(s).first().map(|server| server.id.clone()).unwrap_or_default(),
         };
         let name = servers::name(s, &id).unwrap_or_default().to_owned();
         content = content.child(
@@ -1917,7 +1917,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use collie::hq::usage::{AccountHistory, Day, History, MonthSpend, ProviderHistory};
+    use collie::server_api::usage::{AccountHistory, Day, History, MonthSpend, ProviderHistory};
 
     fn account(key: &str, captured_at: u64) -> Account {
         Account {

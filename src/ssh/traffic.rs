@@ -17,7 +17,7 @@ use tokio::{
 };
 
 pub(super) static REX: Counter = Counter::new();
-pub(super) static HQ: Counter = Counter::new();
+pub(super) static SERVER: Counter = Counter::new();
 pub(super) static UPDATES: Counter = Counter::new();
 
 // Read each cell once so both breakdowns always describe the same bytes,
@@ -69,7 +69,7 @@ fn sample(services: [&Counter; 3]) -> ([u64; 3], [u64; 3]) {
 
 #[cfg(all(target_os = "android", collie_webview))]
 pub(crate) fn totals() -> ([u64; 3], [u64; 3]) {
-    sample([&REX, &HQ, &UPDATES])
+    sample([&REX, &SERVER, &UPDATES])
 }
 
 // Interrupt the transport itself on timeout. A queued SSH disconnect
@@ -262,14 +262,14 @@ mod tests {
 
     #[test]
     fn network_switches_preserve_service_totals_without_guessing() {
-        let [rex, hq, updates] = [const { Counter::new() }; 3];
+        let [rex, server_api, updates] = [const { Counter::new() }; 3];
         rex.add(300, Some(true));
         rex.add(100, Some(false));
-        hq.add(40, None);
+        server_api.add(40, None);
         updates.add(500, Some(false));
         updates.add(20, None);
         assert_eq!(
-            sample([&rex, &hq, &updates]),
+            sample([&rex, &server_api, &updates]),
             ([400, 40, 520], [300, 600, 60])
         );
     }

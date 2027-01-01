@@ -67,7 +67,7 @@ pub(crate) fn export(profile: &SshProfile) -> String {
     selected(key(profile)).map_or_else(String::new, |run| json(&run))
 }
 
-pub(crate) fn save(profile: &SshProfile, worker: Option<crate::hq::Worker>, server: String) {
+pub(crate) fn save(profile: &SshProfile, worker: Option<crate::server_api::Worker>, server: String) {
     let Some(run) = selected(key(profile)) else {
         return;
     };

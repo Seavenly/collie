@@ -33,7 +33,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         let config = servers::Config {
             name: "Office".into(),
             socket,
-            hq_url: std::env::var("COLLIE_SECOND_HQ_URL")?,
+            server_url: std::env::var("COLLIE_SECOND_HQ_URL")?,
             token_file: std::env::var("COLLIE_SECOND_HQ_TOKEN_FILE")?,
             ..Default::default()
         };
@@ -495,8 +495,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         let selected = rt.state.snapshot.selected.clone();
         ensure!(owner.is_empty() == (count == 1));
         ensure!(
-            rt.state.hq_expected(),
-            "Lost HQ startup error during initial catalog setup"
+            rt.state.server_expected(),
+            "Lost Collie Server startup error during initial catalog setup"
         );
         let healthy_rex = |s: &State| {
             s.snapshot.connection_epoch == epoch
@@ -510,16 +510,16 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         tap(rt, "server-retry")?;
         ensure!(
             healthy_rex(&rt.state),
-            "Retry of unavailable HQ disconnected a healthy Rex terminal"
+            "Retry of unavailable Collie Server disconnected a healthy Rex terminal"
         );
         let path = PathBuf::from(std::env::var(token)?);
         // A well-formed stale credential starts a reader but gets HTTP 401.
         std::fs::write(&path, "0".repeat(64))?;
         tap(rt, "server-retry")?;
         wait(rt, |s| {
-            s.hq_worker.as_ref().is_some_and(|hq| hq.error_for(&owner).is_some())
+            s.server_worker.as_ref().is_some_and(|server_api| server_api.error_for(&owner).is_some())
         })?;
-        ensure!(healthy_rex(&rt.state), "Rejected HQ token interrupted Rex");
+        ensure!(healthy_rex(&rt.state), "Rejected Collie Server token interrupted Rex");
         std::fs::remove_file(&path)?;
         std::fs::hard_link(path.with_extension("held"), path)?;
         tap(rt, "server-retry")?;
@@ -528,7 +528,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
         })?;
         ensure!(
             healthy_rex(&rt.state) && rt.find("server-retry").is_none(),
-            "Restoring the HQ token must preserve the active terminal and clear Retry"
+            "Restoring the Collie Server token must preserve the active terminal and clear Retry"
         );
         tap(rt, "connection-close")?;
         if !owner.is_empty() {
@@ -539,7 +539,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
                 .to_string_lossy()
                 .into_owned();
             servers::save(&mut rt.state, Some(&owner), edited.clone())?;
-            ensure!(healthy_rex(&rt.state), "Changing only HQ restarted Rex");
+            ensure!(healthy_rex(&rt.state), "Changing only Collie Server restarted Rex");
             wait(rt, |s| {
                 s.attention.agents.len() == count && servers::ready(s, &owner)
             })?;
@@ -547,7 +547,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
             missing.token_file.push_str(".missing");
             ensure!(
                 servers::save(&mut rt.state, Some(&owner), missing).is_err(),
-                "Invalid token path replaced working HQ settings"
+                "Invalid token path replaced working Collie Server settings"
             );
             ensure!(servers::config(&rt.state, &owner)? == edited && healthy_rex(&rt.state));
             servers::save(&mut rt.state, Some(&owner), original)?;
@@ -590,7 +590,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()
             crate::command_ui::order::saved_pin(&rt.state, &pin),
             "lost disconnected pin"
         );
-        ensure!(!rt.state.hq_worker.as_ref().unwrap().has_server(&owner));
+        ensure!(!rt.state.server_worker.as_ref().unwrap().has_server(&owner));
     } else if phase == "disconnected" {
         wait(rt, |s| shows(s, "FIRST"))?;
         let owner = servers::list(&rt.state)[1].id.clone();

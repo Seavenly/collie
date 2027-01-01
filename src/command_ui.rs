@@ -7,7 +7,7 @@ use std::{
 
 use collie::{
     backend::{Block, ProgramStatus, Session, Target, Window},
-    hq::{self, Provider},
+    server_api::{self, Provider},
     review::Pull,
 };
 use rune::{El, KeyEvent, Tx, col, el, row, text};
@@ -181,13 +181,13 @@ impl CommandView {
         self.prefix.is_some()
     }
 
-    pub(crate) fn start_hq_readers(&mut self, hq: Option<&hq::Worker>, server: &str, wake: rune::Waker) {
+    pub(crate) fn start_server_readers(&mut self, server_api: Option<&server_api::Worker>, server: &str, wake: rune::Waker) {
         let repo_wake = wake.clone();
-        self.repositories.bind(server, hq.and_then(|h| h.repos_for(server, move || repo_wake()).ok()));
-        self.worktree.set_reader(hq.and_then(|h| h.worktree_for(server, move || wake()).ok()));
+        self.repositories.bind(server, server_api.and_then(|h| h.repos_for(server, move || repo_wake()).ok()));
+        self.worktree.set_reader(server_api.and_then(|h| h.worktree_for(server, move || wake()).ok()));
     }
 
-    pub(crate) fn stop_hq_readers(&mut self) {
+    pub(crate) fn stop_server_readers(&mut self) {
         self.repositories.worker = None;
         self.worktree.set_reader(None);
         self.inspector.disconnect();
@@ -666,11 +666,11 @@ impl CommandView {
         self.shortcuts.is_some()
     }
 
-    pub(crate) fn launch_provider(&self) -> hq::Provider {
+    pub(crate) fn launch_provider(&self) -> server_api::Provider {
         self.preferences.launch_provider
     }
 
-    pub(crate) fn remember_launch_provider(s: &mut State, provider: hq::Provider) {
+    pub(crate) fn remember_launch_provider(s: &mut State, provider: server_api::Provider) {
         if s.command.launch_provider() != provider {
             Self::change(s, move |prefs| prefs.launch_provider = provider);
         }
@@ -965,16 +965,16 @@ impl AgentBadge {
 
 #[derive(Clone, Copy, Default)]
 struct Questions<'a> {
-    terminal_request: Option<&'a hq::Question>,
-    oldest: Option<&'a hq::Question>,
-    oldest_question: Option<&'a hq::Question>,
-    latest_approval: Option<&'a hq::Question>,
+    terminal_request: Option<&'a server_api::Question>,
+    oldest: Option<&'a server_api::Question>,
+    oldest_question: Option<&'a server_api::Question>,
+    latest_approval: Option<&'a server_api::Question>,
     questions: usize,
     approvals: usize,
 }
 
 impl<'a> Questions<'a> {
-    fn add(&mut self, question: &'a hq::Question) {
+    fn add(&mut self, question: &'a server_api::Question) {
         if !question.asynchronous
             && question.decision().is_none()
             && self.terminal_request.is_none_or(|old| question.created < old.created)
@@ -1016,16 +1016,16 @@ struct LinkedPulls<'a> {
     marks: [Option<PullMark<'a>>; 4],
 }
 
-/// Whether a wait's note only names a PR wait that the row's PR marks already show: HQ's
+/// Whether a wait's note only names a PR wait that the row's PR marks already show: Collie Server's
 /// own note, such as "Approval on #42", for a PR with a mark. The row then says nothing
 /// under its title, as for a task waiting on its open pull requests, and the mark's
 /// description says what the task waits for.
 const READY: &str = "Ready to return";
 
 /// What a finished wait was for, so returning to the task needn't start from scratch:
-/// "Ready · Rollout sign-off", with a link it keeps shown by name. A PR wait HQ named itself
+/// "Ready · Rollout sign-off", with a link it keeps shown by name. A PR wait Collie Server named itself
 /// stays "Ready to return": the PR's mark on the row says how it stands.
-fn ready_reason<'a>(s: &'a State, agent: Option<&hq::Agent>, wait: &'a hq::Wait) -> Cow<'a, str> {
+fn ready_reason<'a>(s: &'a State, agent: Option<&server_api::Agent>, wait: &'a server_api::Wait) -> Cow<'a, str> {
     let note = wait.note.trim();
     let said = (!wait.default_note && !note.is_empty())
         .then(|| inspector::links::note_text(s, agent.map(|agent| agent.id.as_str()), note));
@@ -1038,16 +1038,16 @@ fn ready_reason<'a>(s: &'a State, agent: Option<&hq::Agent>, wait: &'a hq::Wait)
 /// An agent still in the turn in which it set its wait is polling for it, as Codex does
 /// inside a turn, so the task waits rather than works. Claude ends the turn instead and
 /// reaches the same Waiting row. A new turn, such as your next message, is work again.
-fn polling(agent: Option<&hq::Agent>, wait: Option<&hq::Wait>) -> bool {
+fn polling(agent: Option<&server_api::Agent>, wait: Option<&server_api::Wait>) -> bool {
     let (Some(agent), Some(wait)) = (agent, wait) else {
         return false;
     };
-    agent.phase == hq::AgentPhase::Working
+    agent.phase == server_api::AgentPhase::Working
         && !wait.ready
         && wait.set_at.zip(agent.phase_changed_at).is_some_and(|(set, turn)| set >= turn)
 }
 
-fn restates_marks(wait: &hq::Wait, pulls: &LinkedPulls<'_>) -> bool {
+fn restates_marks(wait: &server_api::Wait, pulls: &LinkedPulls<'_>) -> bool {
     wait.default_note
         && wait.watch_error.is_none()
         && wait
@@ -1095,12 +1095,12 @@ impl<'a> LinkedPulls<'a> {
 struct Tab<'a> {
     space: &'a Session,
     block: &'a Block,
-    agent: Option<&'a hq::Agent>,
+    agent: Option<&'a server_api::Agent>,
     provider: Option<Provider>,
     group: Option<Group>,
     /// The line under the title, such as why it waits or what a finished wait was for.
     reason: Cow<'a, str>,
-    wait: Option<&'a hq::Wait>,
+    wait: Option<&'a server_api::Wait>,
     /// What runs in the background while the agent's own turn is over.
     background: Option<Background<'a>>,
     questions: Questions<'a>,
@@ -1167,7 +1167,7 @@ impl Tab<'_> {
         match self.group {
             Some(Group::Settled) => "Idle",
             // What the Done heading says, for a row read on its own.
-            Some(Group::Done) if self.agent.is_some_and(|a| a.phase == hq::AgentPhase::Done) => {
+            Some(Group::Done) if self.agent.is_some_and(|a| a.phase == server_api::AgentPhase::Done) => {
                 "New reply"
             }
             Some(group) => group.name(),
@@ -1287,7 +1287,7 @@ impl<'a> Catalog<'a> {
                     .or_else(|| pending_review.map(|launch| launch.provider))
                     .or_else(|| reported_provider(block));
                 let activity = task_activity(block, agent);
-                let phase = agent.map_or(hq::AgentPhase::Idle, |agent| agent.phase);
+                let phase = agent.map_or(server_api::AgentPhase::Idle, |agent| agent.phase);
                 let background = agent.and_then(|agent| agent.background_phase);
                 let background_work = background_work(block, agent);
                 let watching = match background_work {
@@ -1296,8 +1296,8 @@ impl<'a> Catalog<'a> {
                 };
                 // Decisions and async prompts can span turns. Keep their cue, but let
                 // the active turn drive the status unless the terminal needs input.
-                let active_turn = phase == hq::AgentPhase::Working
-                    || background == Some(hq::BackgroundPhase::Working);
+                let active_turn = phase == server_api::AgentPhase::Working
+                    || background == Some(server_api::BackgroundPhase::Working);
                 let request = if active_turn {
                     questions.terminal_request
                 } else {
@@ -1310,7 +1310,7 @@ impl<'a> Catalog<'a> {
                         "Open question"
                     };
                     (Some(Group::NeedsYou), reason)
-                } else if background == Some(hq::BackgroundPhase::Blocked) {
+                } else if background == Some(server_api::BackgroundPhase::Blocked) {
                     (Some(Group::NeedsYou), "Claude needs input")
                 } else if matches!(activity, "error" | "blocked") {
                     let reason = if activity == "error" {
@@ -1325,7 +1325,7 @@ impl<'a> Catalog<'a> {
                     (Some(Group::NeedsYou), reason)
                 } else if agent.is_some_and(|a| a.trail_issue.is_some()) {
                     (Some(Group::NeedsYou), "")
-                } else if let Some(result) = agent.and_then(hq::Agent::visible_result) {
+                } else if let Some(result) = agent.and_then(server_api::Agent::visible_result) {
                     (Some(if result.needs_attention { Group::NeedsYou } else { Group::Done }), "")
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
@@ -1337,12 +1337,12 @@ impl<'a> Catalog<'a> {
                         Group::Working
                     };
                     (Some(group), "")
-                } else if background == Some(hq::BackgroundPhase::Working) {
+                } else if background == Some(server_api::BackgroundPhase::Working) {
                     (Some(Group::Working), "Working in background")
-                } else if background != Some(hq::BackgroundPhase::Idle)
+                } else if background != Some(server_api::BackgroundPhase::Idle)
                     && watching.is_none()
                     && !polling(agent, wait)
-                    && (phase == hq::AgentPhase::Working
+                    && (phase == server_api::AgentPhase::Working
                         || (activity == "working"
                             && !block
                                 .statuses
@@ -1366,13 +1366,13 @@ impl<'a> Catalog<'a> {
                     (Some(Group::Waiting), reason)
                 } else if let Some(watch) = watching {
                     (Some(Group::Waiting), watch)
-                } else if background == Some(hq::BackgroundPhase::Idle) {
+                } else if background == Some(server_api::BackgroundPhase::Idle) {
                     (Some(Group::Waiting), "Background idle")
-                } else if phase == hq::AgentPhase::Done {
+                } else if phase == server_api::AgentPhase::Done {
                     // Done already means an unread reply, so the row has no line saying so.
                     (Some(Group::Done), "")
                 } else {
-                    // Rex keeps a terminal "done" after its reply has been read. HQ
+                    // Rex keeps a terminal "done" after its reply has been read. Collie Server
                     // knows whether it has: a tracked agent is Done only while its
                     // phase says the reply is unread (above). Once read, it waits on
                     // its open pull requests or settles, as in Herdr.
@@ -1633,7 +1633,7 @@ fn delegated_task(id: &str) -> Option<Delegated> {
 
 /// Collie runs can outlive a turn on either provider. Claude can also
 /// report its own background agents and shells after a turn ends.
-fn background_work<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option<Background<'a>> {
+fn background_work<'a>(block: &'a Block, agent: Option<&'a server_api::Agent>) -> Option<Background<'a>> {
     let agent = agent?;
     if let Some(workflow) = &agent.workflow {
         if workflow.awaiting_approval() {
@@ -1646,7 +1646,7 @@ fn background_work<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option
         });
     }
     if agent.provider != Provider::Claude
-        || agent.phase == hq::AgentPhase::Working
+        || agent.phase == server_api::AgentPhase::Working
         || agent.starting
         || agent.background_phase.is_some()
     {
@@ -1703,8 +1703,8 @@ fn background_work<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option
     Some(Background::Shells { title })
 }
 
-fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
-    // HQ can close a request before Rex refreshes the catalog.
+fn task_activity<'a>(block: &'a Block, agent: Option<&server_api::Agent>) -> &'a str {
+    // Collie Server can close a request before Rex refreshes the catalog.
     block.activity_matching(|status| !agent.is_some_and(|agent| closed_request_report(status, agent)))
 }
 
@@ -1717,11 +1717,11 @@ pub(crate) fn waiting_label(kind: &str) -> &'static str {
     }
 }
 
-pub(crate) fn resolved(status: &ProgramStatus, agent: Option<&hq::Agent>) -> bool {
+pub(crate) fn resolved(status: &ProgramStatus, agent: Option<&server_api::Agent>) -> bool {
     agent.is_some_and(|agent| closed_request_report(status, agent))
 }
 
-fn closed_request_report(status: &ProgramStatus, agent: &hq::Agent) -> bool {
+fn closed_request_report(status: &ProgramStatus, agent: &server_api::Agent) -> bool {
     if status.state != "blocked" {
         return false;
     }
@@ -2640,7 +2640,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if (event.is_command('a') || tx.key_base() == Some('a'))
-            && (s.hq_worker.is_some() || s.show_notifications)
+            && (s.server_worker.is_some() || s.show_notifications)
         {
             if !tx.key_repeat() {
                 if s.show_notifications {
@@ -2754,7 +2754,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if event.is_command('l') && s.hq_worker.is_some() {
+    if event.is_command('l') && s.server_worker.is_some() {
         if !tx.key_repeat() {
             s.begin_launch(tx);
         }
@@ -2779,7 +2779,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 mod tests {
     use super::*;
 
-    fn claude(phase: &str) -> hq::Agent {
+    fn claude(phase: &str) -> server_api::Agent {
         serde_json::from_value(serde_json::json!({
             "id": "a".repeat(32), "provider": "claude", "title": "Task",
             "session": "session:s", "block": "block:b", "starting": false, "phase": phase,
@@ -2787,7 +2787,7 @@ mod tests {
         .unwrap()
     }
 
-    fn watched<'a>(block: &'a Block, agent: Option<&'a hq::Agent>) -> Option<&'a str> {
+    fn watched<'a>(block: &'a Block, agent: Option<&'a server_api::Agent>) -> Option<&'a str> {
         match background_work(block, agent) {
             Some(Background::Shells { title }) => Some(title),
             _ => None,
@@ -2925,8 +2925,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_wait_in_hqs_words_leaves_its_mark_to_say_it() {
-        let wait = |note: &str, default_note: bool, pr: &str| -> hq::Wait {
+    fn a_pr_wait_in_server_words_leaves_its_mark_to_say_it() {
+        let wait = |note: &str, default_note: bool, pr: &str| -> server_api::Wait {
             serde_json::from_value(serde_json::json!({
                 "session": "session:s", "block": "block:b", "note": note, "until": 0,
                 "ready": false, "pr": pr, "condition": "approval", "result": null,
@@ -2968,8 +2968,8 @@ mod tests {
             &wait("Approval on #4", true, "sample/alpha#4"),
             &marked
         ));
-        // An older HQ says nothing of whose note it is, so the note stays.
-        let older: hq::Wait = serde_json::from_value(serde_json::json!({
+        // An older Collie Server says nothing of whose note it is, so the note stays.
+        let older: server_api::Wait = serde_json::from_value(serde_json::json!({
             "session": "session:s", "block": "block:b", "note": "Approval on #9", "until": 0,
             "ready": false, "pr": "sample/alpha#9", "condition": "approval", "result": null,
             "watch_error": null,
@@ -2982,7 +2982,7 @@ mod tests {
     fn only_known_closed_provider_requests_supersede_older_rex_reports() {
         let mut codex = claude("done");
         codex.provider = Provider::Codex;
-        codex.closed_requests.push(hq::ClosedRequest {
+        codex.closed_requests.push(server_api::ClosedRequest {
             id: "approval".into(),
             kind: "approval".into(),
             body: "Approve Bash".into(),
@@ -3007,7 +3007,7 @@ mod tests {
         assert!(!closed_request_report(&report, &codex));
 
         let mut claude = claude("done");
-        claude.closed_requests.push(hq::ClosedRequest {
+        claude.closed_requests.push(server_api::ClosedRequest {
             id: "question".into(),
             kind: "question".into(),
             body: "Keep the patch?".into(),

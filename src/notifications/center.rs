@@ -1,6 +1,6 @@
 use std::{collections::HashSet, rc::Rc};
 
-use collie::{backend::Target, hq::Notification};
+use collie::{backend::Target, server_api::Notification};
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::notification_dot;
@@ -219,7 +219,7 @@ enum Destination {
 
 impl Destination {
     fn available(&self, s: &State) -> bool {
-        !matches!(self, Self::Resume(..)) || s.hq_worker.is_some()
+        !matches!(self, Self::Resume(..)) || s.server_worker.is_some()
     }
 
     fn is_current_review(&self, s: &State) -> bool {
@@ -247,7 +247,7 @@ fn live_terminal<'a>(s: &'a State, event: &'a Notification) -> Option<&'a Target
 }
 
 pub(super) fn event_target<'a>(
-    attention: &'a collie::hq::Attention,
+    attention: &'a collie::server_api::Attention,
     event: &'a Notification,
 ) -> Option<&'a Target> {
     match event.agent.as_deref() {
@@ -260,7 +260,7 @@ pub(super) fn event_target<'a>(
     }
 }
 
-// A day or edition belongs to its originating HQ. An explicit PR link
+// A day or edition belongs to its originating Collie Server. An explicit PR link
 // includes enough information to open it in the primary Review workspace.
 fn needs_primary(s: &State, event: &Notification) -> bool {
     collie::server_id::server_of(&event.id) != crate::servers::primary(s)
@@ -434,7 +434,7 @@ fn follow_destination(
 ) -> bool {
     match choice {
         Destination::Resume(agent, at) => {
-            let Some(worker) = &s.hq_worker else {
+            let Some(worker) = &s.server_worker else {
                 return false;
             };
             let reply = match worker.resume_in(&agent, at, s.command.resume_space(&agent)) {
@@ -1180,7 +1180,7 @@ pub(crate) fn view(
         list = list.children(super::channel_settings(s));
     }
     let divider = divider().key("notification-divider");
-    let warning = s.hq_error.as_ref().map(|error| {
+    let warning = s.server_error.as_ref().map(|error| {
         label(error)
             .key("notification-load-error")
             .color(color(theme::ERROR_TEXT))

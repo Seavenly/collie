@@ -91,7 +91,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     crate::ui::close_expanded_terminal_draft(s, tx);
     index::panel(s, Panel::None, tx);
     tx.focus_when_shown("model-dialog", false);
-    let loading = s.hq_worker.as_ref().and_then(|w| w.models(&id).ok());
+    let loading = s.server_worker.as_ref().and_then(|w| w.models(&id).ok());
     let error = loading
         .is_none()
         .then(|| "Model choices need a connection to Collie Server.".to_owned());
@@ -271,7 +271,7 @@ fn apply(s: &mut State, tx: &mut Tx) {
     let started = if !ready {
         Err("Wait until the task is idle and connected, then apply.".to_owned())
     } else {
-        match s.hq_worker.as_ref() {
+        match s.server_worker.as_ref() {
             Some(w) => w.choose_model(&p.agent, &choice).map_err(|e| e.to_string()),
             None => Err("Model choices need a connection to Collie Server.".to_owned()),
         }

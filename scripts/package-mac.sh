@@ -77,13 +77,13 @@ def include(flag, value, optional=False):
 
 if "ssh" in data:
     sys.exit("Repackage this app with --collie-ssh or --socket.")
-demo, local, hq = (data.get(key) for key in ("demo", "socket", "hq"))
+demo, local, server = (data.get(key) for key in ("demo", "socket", "hq"))
 pinned = data.get("collie_ssh")
 if (demo is not None and not isinstance(demo, bool)
         or sum((demo is True, local is not None, pinned is not None)) != 1):
     invalid()
 if demo:
-    if hq is not None:
+    if server is not None:
         invalid()
     args.append("--demo")
 elif local is not None:
@@ -92,20 +92,20 @@ elif pinned is not None:
     if not isinstance(pinned, str):
         invalid()
     include("--collie-ssh", "-")
-if hq is not None:
-    if not isinstance(hq, dict):
+if server is not None:
+    if not isinstance(server, dict):
         invalid()
-    token = hq.get("token")
+    token = server.get("token")
     if token == str(Path.home() / ".local/state/collie-hq/token"):
         migrated = Path.home() / ".local/state/collie/server/token"
         if migrated.is_file() and not Path(token).exists():
             token = str(migrated)
     include("--server-token", token)
-    include("--rex-cli", hq.get("client"), optional=True)
-    if "port" in hq:
-        if type(hq["port"]) is not int:
+    include("--rex-cli", server.get("client"), optional=True)
+    if "port" in server:
+        if type(server["port"]) is not int:
             invalid()
-        args.extend(("--server-port", str(hq["port"])))
+        args.extend(("--server-port", str(server["port"])))
 if binary:
     include("--binary", binary)
 if output:

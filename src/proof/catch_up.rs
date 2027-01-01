@@ -134,7 +134,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s,_|{
         s.attention.decision_inbox=true;
         s.attention.questions.retain(|q|q.kind!="reply");
-        s.attention.agents[0].standing.as_mut().unwrap().source=collie::hq::StandingSource::Reply;
+        s.attention.agents[0].standing.as_mut().unwrap().source=collie::server_api::StandingSource::Reply;
         s.attention.agents.push(serde_json::from_value(json!({
             "id":"test","provider":"codex","title":"Monitoring rollout",
             "session":target.session,"block":"block:demo-alerts","starting":false
@@ -180,8 +180,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let decision = rt.state.attention.questions[0].clone();
     rt.update(|s, _| {
         let agent = &mut s.attention.agents[0];
-        agent.provider = collie::hq::Provider::Codex;
-        agent.phase = collie::hq::AgentPhase::Working;
+        agent.provider = collie::server_api::Provider::Codex;
+        agent.phase = collie::server_api::AgentPhase::Working;
         s.attention.questions[0] = serde_json::from_value(json!({
             "id":"follow-up","kind":"question","session":target.session,"block":target.block,
             "agent":"sync","body":"Which approach do you prefer?","asynchronous":true
@@ -197,11 +197,11 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     screenshot(rt, &dir.join("async-working.png"))?;
     visible_controls(rt, &[&ring, &cue])?;
-    rt.update(|s, _| s.attention.agents[0].phase = collie::hq::AgentPhase::Done);
+    rt.update(|s, _| s.attention.agents[0].phase = collie::server_api::AgentPhase::Done);
     step(rt);
     visible_controls(rt, &[&diamond, &cue])?;
     rt.update(|s, _| {
-        s.attention.agents[0].phase = collie::hq::AgentPhase::Working;
+        s.attention.agents[0].phase = collie::server_api::AgentPhase::Working;
         s.attention.questions[0].asynchronous = false;
     });
     step(rt);
@@ -209,11 +209,11 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "close-compact-drawer")?;
     laptop_scale(rt, true);
     rt.update(|s, _| s.attention.questions[0] = decision);
-    for provider in [collie::hq::Provider::Claude, collie::hq::Provider::Codex] {
+    for provider in [collie::server_api::Provider::Claude, collie::server_api::Provider::Codex] {
         rt.update(|s, _| {
             let agent = &mut s.attention.agents[0];
             agent.provider = provider;
-            agent.phase = collie::hq::AgentPhase::Working;
+            agent.phase = collie::server_api::AgentPhase::Working;
         });
         step(rt);
         for _ in 0..18 {
@@ -236,7 +236,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         step(rt);
         visible_controls(rt, &[&ring, &cue])?;
         rt.update(|s, _| {
-            s.attention.agents[0].phase = collie::hq::AgentPhase::Done;
+            s.attention.agents[0].phase = collie::server_api::AgentPhase::Done;
         });
         step(rt);
         visible_controls(rt, &[&diamond, &cue])?;
@@ -246,8 +246,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     screenshot(rt, &dir.join("decision-finished.png"))?;
     rt.update(|s, _| {
-        s.attention.agents[0].provider = collie::hq::Provider::Claude;
-        s.attention.agents[0].phase = collie::hq::AgentPhase::Idle;
+        s.attention.agents[0].provider = collie::server_api::Provider::Claude;
+        s.attention.agents[0].phase = collie::server_api::AgentPhase::Idle;
     });
     step(rt);
     tap(rt, "terminal")?;
@@ -312,7 +312,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let before = rt.state.attention.questions.clone();
     rt.update(|s,tx| {
         let local = s.attention.questions.iter_mut().find(|q| q.id=="question").unwrap();
-        local.details.as_mut().unwrap().decision.as_mut().unwrap().draft = Some(collie::hq::SavedAnswer {
+        local.details.as_mut().unwrap().decision.as_mut().unwrap().draft = Some(collie::server_api::SavedAnswer {
             token:"saved".into(), answer:"A - Early\n\nOnly alert on a sustained outage.".into(), choice:Some("A - Early".into())
         });
         crate::decisions::open(s,tx);
@@ -484,7 +484,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     rt.update(|s, _| {
         s.visits.left.insert("sync".into(), now - 180);
-        s.attention.dependencies.push(collie::hq::Dependency {
+        s.attention.dependencies.push(collie::server_api::Dependency {
             owner: "sync".into(),
             prerequisite: "test".into(),
             title: "Monitoring rollout".into(),
@@ -673,14 +673,14 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     tap(rt, "catch-up-close")?;
     if std::env::var_os("COLLIE_INBOX_KEY_PROOF").is_some() {
-        // A disconnected HQ worker enables local notification controls without
+        // A disconnected Collie Server worker enables local notification controls without
         // connecting the demo to a real workspace.
         let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
         let token = dir.join("fixture-token");
         std::fs::write(&token, "a".repeat(64))?;
-        let worker = collie::hq::Worker::start(&format!("http://{}", socket.local_addr()?), &token, || {})?;
+        let worker = collie::server_api::Worker::start(&format!("http://{}", socket.local_addr()?), &token, || {})?;
         std::fs::remove_file(token)?;
-        rt.update(move |s, _| s.hq_worker = Some(worker));
+        rt.update(move |s, _| s.server_worker = Some(worker));
         rt.set_viewport((1040., 640.), 1.);
         step(rt);
         tap(rt, "terminal")?;

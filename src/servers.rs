@@ -2,8 +2,10 @@
 //! actions change enabled state. Network errors never rewrite the registry.
 #[cfg(not(target_os = "android"))]
 pub(crate) mod desktop;
-use crate::ssh::HqForward;
-use crate::{Connection, State, Target, Waker, Worker, bundle, hq, server_id};
+#[cfg(not(target_os = "android"))]
+use crate::bundle;
+use crate::ssh::ServerForward;
+use crate::{Connection, State, Target, Waker, Worker, server_api, server_id};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -19,10 +21,13 @@ pub(crate) struct Config {
     pub port: String,
     pub socket: String,
     pub fingerprint: String,
-    pub hq_port: String,
+    #[serde(rename = "hq_port")]
+    pub server_port: String,
     #[cfg_attr(not(target_os = "android"), serde(skip))]
-    pub hq_token: String,
-    pub hq_url: String,
+    #[serde(rename = "hq_token")]
+    pub server_token: String,
+    #[serde(rename = "hq_url")]
+    pub server_url: String,
     pub token_file: String,
 }
 
@@ -94,24 +99,24 @@ pub(crate) struct Server {
     pub connected: bool,
     pub enabled: bool,
     pub primary: bool,
-    pub hq: bool,
+    pub workspace_enabled: bool,
     pub error: Option<String>,
 }
 
 #[derive(Default)]
 struct Live {
     #[cfg(not(target_os = "android"))]
-    forward: Option<HqForward>,
-    hq: Option<hq::Worker>,
+    forward: Option<ServerForward>,
+    reader: Option<server_api::Worker>,
     error: Option<String>,
 }
 
 // Prepare an independent feed before publishing the registry. If saving
 // fails, dropping it leaves both the existing feed and Rex worker intact.
 pub(crate) struct Replacement {
-    pub(crate) reader: Option<hq::Worker>,
+    pub(crate) reader: Option<server_api::Worker>,
     #[cfg(not(target_os = "android"))]
-    forward: Option<HqForward>,
+    forward: Option<ServerForward>,
     #[cfg(target_os = "android")]
     pub(crate) background: crate::notifications::system::BackgroundConnection,
 }
@@ -130,9 +135,9 @@ impl Replacement {
         }
         live.error = None;
         if id.is_empty() {
-            s.servers.home_hq = self.reader;
+            s.servers.home_server = self.reader;
         } else {
-            live.hq = self.reader;
+            live.reader = self.reader;
         }
         rebuild(s);
     }
@@ -140,7 +145,7 @@ impl Replacement {
 
 #[cfg(target_os = "android")]
 pub(crate) fn replace_home_reader(s: &mut State, port: String, replacement: Option<Replacement>) {
-    s.servers.home.hq_port = port;
+    s.servers.home.server_port = port;
     if let Some(reader) = replacement {
         reader.install(s, "");
     }
@@ -154,7 +159,7 @@ pub(crate) struct Manager {
     reader: Option<String>,
     joining: bool,
     home: Config,
-    home_hq: Option<hq::Worker>,
+    home_server: Option<server_api::Worker>,
     live: BTreeMap<String, Live>,
     wake: Option<Waker>,
     load_error: Option<String>,
@@ -180,8 +185,8 @@ impl Config {
         }
     }
 
-    fn has_hq(&self) -> bool {
-        !self.hq_url.is_empty() || !self.hq_port.is_empty()
+    fn has_server(&self) -> bool {
+        !self.server_url.is_empty() || !self.server_port.is_empty()
     }
 
     fn same_endpoint(&self, other: &Self) -> bool {
@@ -202,10 +207,10 @@ impl Config {
 
     fn validate_token(&self) -> Result<()> {
         ensure!(
-            self.hq_token.is_empty() && self.hq_port.is_empty()
-                || !self.hq_port.is_empty()
-                    && self.hq_token.len() == 64
-                    && self.hq_token.bytes().all(|c| c.is_ascii_hexdigit()),
+            self.server_token.is_empty() && self.server_port.is_empty()
+                || !self.server_port.is_empty()
+                    && self.server_token.len() == 64
+                    && self.server_token.bytes().all(|c| c.is_ascii_hexdigit()),
             "Enter the Collie Server port and 64-character token, or leave both blank"
         );
         Ok(())
@@ -226,9 +231,9 @@ impl Config {
                     .any(|c| c.is_whitespace() || c.is_control()),
             "Enter a valid SSH host"
         );
-        if !self.hq_port.is_empty() {
+        if !self.server_port.is_empty() {
             ensure!(
-                self.hq_port.parse::<u16>().unwrap_or(0) > 0,
+                self.server_port.parse::<u16>().unwrap_or(0) > 0,
                 "Enter a valid Collie Server port"
             );
         }
@@ -247,18 +252,18 @@ impl Config {
             if !self.host.is_empty() || !self.fingerprint.is_empty() || !self.user.is_empty() {
                 self.ssh_profile()?;
             }
-            ensure!(self.hq_token.is_empty(), "Use a Collie Server token file");
+            ensure!(self.server_token.is_empty(), "Use a Collie Server token file");
             ensure!(
                 if self.host.is_empty() {
-                    self.hq_port.is_empty()
+                    self.server_port.is_empty()
                 } else {
-                    self.hq_url.is_empty()
+                    self.server_url.is_empty()
                 },
                 "Use a local Collie Server URL or a remote Collie Server port"
             );
-            if !self.hq_url.is_empty() {
+            if !self.server_url.is_empty() {
                 ensure!(
-                    self.hq_url
+                    self.server_url
                         .strip_prefix("http://127.0.0.1:")
                         .and_then(|port| port.parse::<u16>().ok())
                         .is_some_and(|p| p > 0),
@@ -266,8 +271,8 @@ impl Config {
                 );
             }
             ensure!(
-                !self.has_hq() && self.token_file.is_empty()
-                    || self.has_hq() && Path::new(&self.token_file).is_absolute(),
+                !self.has_server() && self.token_file.is_empty()
+                    || self.has_server() && Path::new(&self.token_file).is_absolute(),
                 "Enter an absolute path to the Collie Server token file, or leave both fields blank"
             );
         }
@@ -421,7 +426,7 @@ pub(crate) struct Summary {
     pub warnings: Vec<String>,
 }
 
-/// Count the same saved hosts shown in Servers. A failing HQ service
+/// Count the same saved hosts shown in Servers. A failing Collie Server service
 /// still leaves its Rex terminal online.
 pub(crate) fn summary(s: &State) -> Option<Summary> {
     if !multiple(s) {
@@ -446,7 +451,7 @@ pub(crate) fn counts(s: &State) -> Option<(usize, usize)> {
 pub(crate) fn config(s: &State, id: &str) -> Result<Config> {
     let mut cfg = saved_config(s, id)?;
     cfg.name = name(s, id).unwrap_or_default().to_owned();
-    cfg.hq_token.clear();
+    cfg.server_token.clear();
     Ok(cfg)
 }
 
@@ -464,12 +469,12 @@ pub(crate) fn check_server(s: &State, config: &Config) -> Result<crate::ssh::Che
     let identity = s.android.identity.clone().context("SSH key unavailable")?;
     #[cfg(not(target_os = "android"))]
     let identity = desktop::identity()?;
-    let hq = if config.hq_port.is_empty() {
+    let server_api = if config.server_port.is_empty() {
         None
     } else {
-        Some((config.hq_port.parse().context("Invalid server port")?, config.hq_token.clone()))
+        Some((config.server_port.parse().context("Invalid server port")?, config.server_token.clone()))
     };
-    crate::ssh::check_async(config.ssh_profile()?, identity, hq, move || wake())
+    crate::ssh::check_async(config.ssh_profile()?, identity, server_api, move || wake())
 }
 
 pub(crate) fn public_key(s: &State) -> Option<String> {
@@ -503,7 +508,7 @@ pub(crate) fn list(s: &State) -> Vec<Server> {
                     && (id != active(s)
                         || matches!(s.snapshot.connection, Connection::Online(_))))
                     || member.is_some_and(|m| matches!(m.connection, Connection::Online(_))));
-            let hq = config.has_hq() || (id.is_empty() && mgr.home_hq.is_some());
+            let workspace_enabled = config.has_server() || (id.is_empty() && mgr.home_server.is_some());
             let error = if !enabled {
                 None
             } else {
@@ -524,13 +529,13 @@ pub(crate) fn list(s: &State) -> Vec<Server> {
                         })
                     })
                     .or_else(|| {
-                        s.hq_worker
+                        s.server_worker
                             .as_ref()
                             .and_then(|h| h.error_for(id).or_else(|| h.archive_error_for(id)))
                     })
                     .or_else(|| {
                         if !multiple(s) {
-                            s.hq_error.clone().or_else(|| s.archive_error.clone())
+                            s.server_error.clone().or_else(|| s.archive_error.clone())
                         } else {
                             None
                         }
@@ -543,7 +548,7 @@ pub(crate) fn list(s: &State) -> Vec<Server> {
                 connected,
                 enabled,
                 primary: id == mgr.saved.primary,
-                hq,
+                workspace_enabled,
                 error,
             }
         })
@@ -582,9 +587,9 @@ fn desktop_home(s: &State) -> Config {
     Config {
         name: "Local".into(),
         socket: socket.or_else(|| bundle?.socket.clone()).unwrap_or_default(),
-        hq_url: crate::legacy::var("COLLIE_SERVER_URL").unwrap_or_default(),
-        hq_port: bundle
-            .and_then(bundle::Bundle::hq_port)
+        server_url: crate::legacy::var("COLLIE_SERVER_URL").unwrap_or_default(),
+        server_port: bundle
+            .and_then(bundle::Bundle::server_port)
             .map(|p| p.to_string())
             .unwrap_or_default(),
         ..Default::default()
@@ -603,7 +608,7 @@ pub(crate) fn setup_desktop(s: &mut State, wake: Waker) {
     join_saved(s, None);
 }
 
-pub(crate) fn join_saved(s: &mut State, checked: Option<HqForward>) {
+pub(crate) fn join_saved(s: &mut State, checked: Option<ServerForward>) {
     s.servers.joining = true;
     if is_enabled(s, "") {
         connect(s, "", checked);
@@ -617,7 +622,7 @@ pub(crate) fn join_saved(s: &mut State, checked: Option<HqForward>) {
     rebuild(s);
 }
 
-fn connect(s: &mut State, id: &str, checked: Option<HqForward>) {
+fn connect(s: &mut State, id: &str, checked: Option<ServerForward>) {
     if s.demo {
         return;
     }
@@ -627,12 +632,12 @@ fn connect(s: &mut State, id: &str, checked: Option<HqForward>) {
 }
 
 #[cfg(not(target_os = "android"))]
-fn local_reader(s: &State, cfg: &Config) -> Result<Option<hq::Worker>> {
-    if cfg.hq_url.is_empty() {
+fn local_reader(s: &State, cfg: &Config) -> Result<Option<server_api::Worker>> {
+    if cfg.server_url.is_empty() {
         return Ok(None);
     }
     let wake = s.servers.wake.clone().context("Client is starting")?;
-    hq::Worker::start(&cfg.hq_url, Path::new(&cfg.token_file), move || wake()).map(Some)
+    server_api::Worker::start(&cfg.server_url, Path::new(&cfg.token_file), move || wake()).map(Some)
 }
 
 // Stable across tunnel port changes. Never use a display name or loopback
@@ -644,7 +649,7 @@ pub(crate) fn reading_scope(s: &State, id: &str) -> Option<String> {
         return None;
     }
     let identity = serde_json::to_vec(&(
-        id, cfg.host, cfg.port, cfg.user, cfg.fingerprint, cfg.socket, cfg.hq_port, cfg.hq_token,
+        id, cfg.host, cfg.port, cfg.user, cfg.fingerprint, cfg.socket, cfg.server_port, cfg.server_token,
     )).ok()?;
     Some(blake3::hash(&identity).to_hex().to_string())
 }
@@ -664,15 +669,15 @@ fn saved_config(s: &State, id: &str) -> Result<Config> {
     })
 }
 
-fn attach(s: &mut State, id: &str, checked: Option<HqForward>) -> Result<()> {
+fn attach(s: &mut State, id: &str, checked: Option<ServerForward>) -> Result<()> {
     let cfg = saved_config(s, id)?;
     #[cfg(target_os = "android")]
     {
-        let hq = crate::android_connection::attach(s, id, &cfg, checked)?;
+        let server_api = crate::android_connection::attach(s, id, &cfg, checked)?;
         if id.is_empty() {
-            s.servers.home_hq = hq;
+            s.servers.home_server = server_api;
         } else {
-            s.servers.live.entry(id.into()).or_default().hq = hq;
+            s.servers.live.entry(id.into()).or_default().reader = server_api;
         }
     }
     #[cfg(not(target_os = "android"))]
@@ -698,23 +703,23 @@ fn attach(s: &mut State, id: &str, checked: Option<HqForward>) -> Result<()> {
             .add_unix(id, cfg.socket.clone(), None)?;
         s.servers.live.insert(id.into(), Live::default());
         let reader = local_reader(s, &cfg)?;
-        s.servers.live.get_mut(id).unwrap().hq = reader;
+        s.servers.live.get_mut(id).unwrap().reader = reader;
     }
     Ok(())
 }
 
-pub(crate) fn home_hq_error(s: &mut State, error: String) {
+pub(crate) fn home_server_error(s: &mut State, error: String) {
     // Keep the setup failure attached to this server across group rebuilds.
     s.servers.live.entry(String::new()).or_default().error = Some(error.clone());
-    s.hq_error = Some(error);
+    s.server_error = Some(error);
 }
 
-pub(crate) fn home_hq(s: &mut State, worker: Option<hq::Worker>, wake: Waker) {
+pub(crate) fn home_server(s: &mut State, worker: Option<server_api::Worker>, wake: Waker) {
     if let Some(live) = s.servers.live.get_mut("") {
         live.error = None;
     }
     s.servers.wake = Some(wake);
-    s.servers.home_hq = worker;
+    s.servers.home_server = worker;
     if !s.servers.joining {
         rebuild(s);
     }
@@ -723,13 +728,13 @@ pub(crate) fn home_hq(s: &mut State, worker: Option<hq::Worker>, wake: Waker) {
 // A temporary loss of the local Rex forward doesn't change the workspace.
 // Keep cached attention and the current view until the same server returns.
 pub(crate) fn interrupt_home_forward(s: &mut State, message: String) {
-    s.servers.home_hq = None;
-    home_hq_error(s, message);
+    s.servers.home_server = None;
+    home_server_error(s, message);
     if multiple(s) {
         rebuild(s);
     } else {
         s.servers.reader = None;
-        s.hq_worker = None;
+        s.server_worker = None;
     }
 }
 
@@ -739,30 +744,30 @@ fn rebuild(s: &mut State) {
     };
     let mgr = &s.servers;
     let mut members = Vec::new();
-    if let Some(home) = &mgr.home_hq {
+    if let Some(home) = &mgr.home_server {
         members.push((String::new(), home.clone()));
     }
     for (id, live) in &mgr.live {
-        if let Some(hq) = &live.hq {
-            members.push((id.clone(), hq.clone()));
+        if let Some(server_api) = &live.reader {
+            members.push((id.clone(), server_api.clone()));
         }
     }
     let group = if members.is_empty() {
         Ok(None)
     } else {
-        hq::Worker::combine(members, &mgr.saved.primary).map(Some)
+        server_api::Worker::combine(members, &mgr.saved.primary).map(Some)
     };
     let next = group.as_ref().ok().and_then(Option::as_ref);
     let preserve_primary = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .zip(next)
         .is_some_and(|(old, new)| old.same_primary(new));
-    let primary_changed = s.hq_worker.as_ref().is_some_and(|old| {
+    let primary_changed = s.server_worker.as_ref().is_some_and(|old| {
         old.primary_server() != mgr.saved.primary
             || (old.has_server(old.primary_server()) && !preserve_primary)
     });
-    let setup_error = if next.is_none() && mgr.home.has_hq() {
+    let setup_error = if next.is_none() && mgr.home.has_server() {
         mgr.live.get("").and_then(|live| live.error.clone())
     } else {
         None
@@ -773,9 +778,9 @@ fn rebuild(s: &mut State) {
         s.epic = Default::default();
         s.reset_review_routes();
     }
-    s.hq_error = setup_error;
+    s.server_error = setup_error;
     s.servers.reader = None;
-    s.command.stop_hq_readers();
+    s.command.stop_server_readers();
     if !preserve_primary {
         s.review.replace_reader(None);
         s.today.replace_worker(None);
@@ -786,16 +791,16 @@ fn rebuild(s: &mut State) {
     s.archive_loaded = None;
     s.archive = Default::default();
     s.archive_error = None;
-    s.last_hq_read = None;
+    s.last_server_read = None;
     if preserve_primary && let Ok(Some(worker)) = &group {
         // A secondary reconnect must not close the primary's editor or replace
         // its in-flight approval. Update local patch destinations in place.
         s.review.refresh_members(worker);
-        s.hq_worker = Some(worker.clone());
+        s.server_worker = Some(worker.clone());
         sync_readers(s);
     } else {
-        s.hq_worker = None;
-        crate::install_hq(s, group, wake);
+        s.server_worker = None;
+        crate::install_server(s, group, wake);
     }
 }
 
@@ -816,7 +821,7 @@ fn detach(s: &mut State, id: &str) {
     #[cfg(target_os = "android")]
     crate::android_connection::detach(s, id);
     if id.is_empty() {
-        s.servers.home_hq = None;
+        s.servers.home_server = None;
         s.rex_forward = None;
         s.local_rex_error = None;
     }
@@ -862,7 +867,7 @@ pub(crate) fn activate(s: &mut State, id: &str) -> Result<()> {
 
 pub(crate) fn make_primary(s: &mut State, id: &str) -> Result<()> {
     ensure!(
-        list(s).iter().any(|e| e.id == id && e.hq),
+        list(s).iter().any(|e| e.id == id && e.workspace_enabled),
         "Configure Collie Server on this host first"
     );
     let mut next = s.servers.saved.clone();
@@ -921,7 +926,7 @@ pub(crate) fn save_checked(
     id: Option<&str>,
     mut cfg: Config,
     style: Style,
-    mut checked: Option<HqForward>,
+    mut checked: Option<ServerForward>,
 ) -> Result<()> {
     cfg.name = cfg.name.trim().into();
     ensure!(
@@ -953,7 +958,7 @@ pub(crate) fn save_checked(
         "This Rex server is already saved"
     );
     #[cfg(not(target_os = "android"))]
-    let pending = if !s.demo && !cfg.fingerprint.is_empty() && !cfg.hq_token.is_empty() {
+    let pending = if !s.demo && !cfg.fingerprint.is_empty() && !cfg.server_token.is_empty() {
         let root = path(s)?.parent().context("Missing settings folder")?.join("credentials");
         Some(desktop::stage_token(&root, &mut cfg)?)
     } else { None };
@@ -970,8 +975,8 @@ pub(crate) fn save_checked(
             old.config.same_endpoint(&cfg) && old.config.fingerprint == cfg.fingerprint,
             "Add a new server to change the Rex endpoint or host key"
         );
-        if cfg.hq_token.is_empty() && !cfg.hq_port.is_empty() && cfg.hq_port == old.config.hq_port {
-            cfg.hq_token = old.config.hq_token.clone();
+        if cfg.server_token.is_empty() && !cfg.server_port.is_empty() && cfg.server_port == old.config.server_port {
+            cfg.server_token = old.config.server_token.clone();
             #[cfg(not(target_os = "android"))]
             if !cfg.fingerprint.is_empty() && cfg.token_file.is_empty() {
                 cfg.token_file = old.config.token_file.clone();
@@ -1045,7 +1050,7 @@ pub(crate) fn demo_named(s: &mut State, local: &str, remote: &str) {
         user: "demo".into(),
         port: "22".into(),
         fingerprint: "SHA256:demo".into(),
-        hq_port: "7800".into(),
+        server_port: "7800".into(),
         ..Default::default()
     };
     s.servers.saved.styles.insert("mac".into(), Style { tint: 1, icon: 1 });
@@ -1060,7 +1065,7 @@ pub(crate) fn demo_named(s: &mut State, local: &str, remote: &str) {
             fingerprint: "SHA256:demo".into(),
             socket: "/tmp/rex.sock".into(),
             token_file: "/tmp/demo.token".into(),
-            hq_port: "7800".into(),
+            server_port: "7800".into(),
             ..Default::default()
         },
     }];
@@ -1098,12 +1103,12 @@ pub(crate) fn sync_readers(s: &mut State) {
     s.servers.reader = Some(server.clone());
     let clock_waker = wake.clone();
     s.wait_clock.set_reader(
-        s.hq_worker
+        s.server_worker
             .as_ref()
             .and_then(|h| h.wait_clock_for(&server, move || clock_waker()).ok()),
     );
     s.command
-        .start_hq_readers(s.hq_worker.as_ref(), &server, wake);
+        .start_server_readers(s.server_worker.as_ref(), &server, wake);
 }
 
 /// Probe live SSH paths, wake retries and coalesce attention refreshes. A
@@ -1119,7 +1124,7 @@ pub(crate) fn resume(s: &mut State) {
             tunnel.retry_now();
         }
     }
-    if let Some(worker) = &s.hq_worker {
+    if let Some(worker) = &s.server_worker {
         worker.resume_attention();
     }
 }
@@ -1138,44 +1143,44 @@ pub(crate) fn retry(s: &mut State, id: &str) -> Result<()> {
     restart(s, id, Restart::Retry)
 }
 
-// HQ can fail independently after the Rex terminal is already live.
-fn restore_hq(s: &mut State, id: &str) -> Result<()> {
+// Collie Server can fail independently after the Rex terminal is already live.
+fn restore_server(s: &mut State, id: &str) -> Result<()> {
     #[cfg(not(target_os = "android"))]
-    if let Some(hq) = &s.hq_worker
-        && hq.error_for(id).is_some()
+    if let Some(server_api) = &s.server_worker
+        && server_api.error_for(id).is_some()
     {
         let wake = s.servers.wake.clone().context("Client is starting")?;
-        if let Some(reader) = hq.reopen_if_changed(id, move || wake())? {
+        if let Some(reader) = server_api.reopen_if_changed(id, move || wake())? {
             return install_reader(s, id, reader);
         }
     }
-    if let Some(hq) = &s.hq_worker
-        && (hq.error_for(id).is_some() || hq.archive_error_for(id).is_some())
+    if let Some(server_api) = &s.server_worker
+        && (server_api.error_for(id).is_some() || server_api.archive_error_for(id).is_some())
     {
-        hq.retry_attention(id);
+        server_api.retry_attention(id);
     }
     let Some(live) = s.servers.live.get(id) else {
         return Ok(());
     };
-    if live.error.is_none() || live.hq.is_some() || (id.is_empty() && s.servers.home_hq.is_some()) {
+    if live.error.is_none() || live.reader.is_some() || (id.is_empty() && s.servers.home_server.is_some()) {
         return Ok(());
     }
     let config = saved_config(s, id)?;
     #[cfg(target_os = "android")]
-    let reader = crate::android_connection::restore_hq(s, id, &config)?;
+    let reader = crate::android_connection::restore_server(s, id, &config)?;
     #[cfg(not(target_os = "android"))]
     let reader = if !config.host.is_empty() {
         desktop::restore(s, id, &config)?
     } else {
         let wake = s.servers.wake.clone().context("Client is starting")?;
         if let Some((url, path)) = s.rex_forward.as_ref()
-            .filter(|_| id.is_empty()).and_then(bundle::RexForward::hq_endpoint)
+            .filter(|_| id.is_empty()).and_then(bundle::RexForward::server_endpoint)
         {
-            Some(hq::Worker::start(url, path, move || wake())?)
-        } else if config.hq_url.is_empty() {
+            Some(server_api::Worker::start(url, path, move || wake())?)
+        } else if config.server_url.is_empty() {
             None
         } else if id.is_empty() {
-            hq::Worker::from_environment(move || wake())?
+            server_api::Worker::from_environment(move || wake())?
         } else {
             local_reader(s, &config)?
         }
@@ -1186,13 +1191,13 @@ fn restore_hq(s: &mut State, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn install_reader(s: &mut State, id: &str, reader: hq::Worker) -> Result<()> {
+fn install_reader(s: &mut State, id: &str, reader: server_api::Worker) -> Result<()> {
     let live = s.servers.live.entry(id.into()).or_default();
     live.error = None;
     if id.is_empty() {
-        s.servers.home_hq = Some(reader);
+        s.servers.home_server = Some(reader);
     } else {
-        live.hq = Some(reader);
+        live.reader = Some(reader);
     }
     rebuild(s);
     Ok(())
@@ -1235,7 +1240,7 @@ fn restart(s: &mut State, id: &str, action: Restart) -> Result<()> {
         } else {
             worker.retry_server(id)?;
         }
-        restore_hq(s, id)?;
+        restore_server(s, id)?;
     }
     Ok(())
 }
@@ -1243,7 +1248,7 @@ fn restart(s: &mut State, id: &str, action: Restart) -> Result<()> {
 /// Workspace bookmarks carry a precise owner, while portable URLs can
 /// match any enabled host. Never resolve an ambiguous link by read order.
 pub(crate) fn ready(s: &State, id: &str) -> bool {
-    s.hq_worker
+    s.server_worker
         .as_ref()
         .is_some_and(|h| h.attention_ready_for(id))
         && s.worker
@@ -1260,7 +1265,7 @@ pub(crate) fn ready(s: &State, id: &str) -> bool {
 pub(crate) fn portable_links_ready(s: &State) -> bool {
     list(s)
         .iter()
-        .filter(|m| m.enabled && m.hq)
+        .filter(|m| m.enabled && m.workspace_enabled)
         .all(|m| ready(s, &m.id))
 }
 
@@ -1269,19 +1274,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn existing_profile_keys_survive_a_round_trip() {
+        let cfg: Config = serde_json::from_str(
+            r#"{"hq_port":"8765","hq_url":"http://127.0.0.1:8765"}"#,
+        ).unwrap();
+        assert_eq!(cfg.server_port, "8765");
+        assert_eq!(cfg.server_url, "http://127.0.0.1:8765");
+        let saved = serde_json::to_value(cfg).unwrap();
+        assert_eq!(saved["hq_port"], "8765");
+        assert_eq!(saved["hq_url"], "http://127.0.0.1:8765");
+    }
+
+    #[test]
     fn desktop_settings_never_serialize_a_token() {
         let cfg = Config {
-            hq_token: "a".repeat(64),
+            server_token: "a".repeat(64),
             socket: "/tmp/rex.sock".into(),
             ..Default::default()
         };
         assert!(cfg.validate().is_err());
         let json = serde_json::to_string(&cfg).unwrap();
-        assert!(!json.contains("hq_token") && !json.contains(&cfg.hq_token));
+        assert!(!json.contains("hq_token") && !json.contains(&cfg.server_token));
     }
 
     #[test]
-    fn extra_server_validates_transport_and_loopback_hq() {
+    fn extra_server_validates_transport_and_loopback_server() {
         let mut cfg = Config {
             socket: "/tmp/rex.sock".into(),
             ..Default::default()
@@ -1294,15 +1311,15 @@ mod tests {
             "http://127.0.0.1:123@host",
             "",
         ] {
-            cfg.hq_url = url.into();
+            cfg.server_url = url.into();
             assert!(cfg.validate().is_err());
         }
-        cfg.hq_url = "http://127.0.0.1:7100".into();
+        cfg.server_url = "http://127.0.0.1:7100".into();
         cfg.validate().unwrap();
         cfg.host = "office".into();
         assert!(cfg.validate().is_err());
-        cfg.hq_url.clear();
-        cfg.hq_port = "7100".into();
+        cfg.server_url.clear();
+        cfg.server_port = "7100".into();
         assert!(cfg.validate().is_err());
         cfg.user = "dev".into();
         cfg.port = "22".into();

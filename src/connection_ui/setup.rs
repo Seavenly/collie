@@ -12,10 +12,10 @@ struct Details {
     port: u16,
     socket: String,
     fingerprint: String,
-    #[serde(default)]
-    hq_port: Option<u16>,
-    #[serde(default)]
-    hq_token: Option<String>,
+    #[serde(default, rename = "hq_port")]
+    server_port: Option<u16>,
+    #[serde(default, rename = "hq_token")]
+    server_token: Option<String>,
 }
 
 pub(crate) fn parse(text: &str) -> Result<Config> {
@@ -49,7 +49,7 @@ pub(crate) fn parse(text: &str) -> Result<Config> {
         BAD
     );
     ensure!(
-        match (&d.hq_port, &d.hq_token) {
+        match (&d.server_port, &d.server_token) {
             (None, None) => true,
             (Some(p), Some(t)) =>
                 *p > 0 && t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -64,8 +64,8 @@ pub(crate) fn parse(text: &str) -> Result<Config> {
         port: d.port.to_string(),
         socket: d.socket,
         fingerprint: d.fingerprint,
-        hq_port: d.hq_port.map(|p| p.to_string()).unwrap_or_default(),
-        hq_token: d.hq_token.unwrap_or_default(),
+        server_port: d.server_port.map(|p| p.to_string()).unwrap_or_default(),
+        server_token: d.server_token.unwrap_or_default(),
         ..Config::default()
     })
 }
@@ -87,7 +87,7 @@ pub(crate) fn actions(compact: bool, paste: Option<rune::El>, copy: Option<rune:
         }))
 }
 
-pub(crate) fn hq_choice(
+pub(crate) fn server_choice(
     automatic: bool,
     toggle: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
 ) -> rune::El {

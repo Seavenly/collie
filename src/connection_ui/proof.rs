@@ -533,7 +533,7 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && config.user == "dev"
             && config.socket == "/run/rex.sock"
     );
-    ensure!(config.hq_port == "8765" && config.hq_token.is_empty());
+    ensure!(config.server_port == "8765" && config.server_token.is_empty());
     ensure!(rt.find("server-token").is_none());
     screenshot(rt, &dir.join("server-filled.png"))?;
     for width in [195., 256., 390.] {
@@ -556,7 +556,7 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .as_ref()
             .unwrap()
             .values(true)
-            .hq_port
+            .server_port
             .is_empty()
     );
     tap(rt, "setup-hq-mode")?;
@@ -569,7 +569,7 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .values(true)
             == config
     );
-    println!("PASS automatic HQ, manual terminal access and restoring automatic HQ");
+    println!("PASS automatic Collie Server, manual terminal access and restoring automatic Collie Server");
     clipboard.set_text("not a code");
     tap(rt, "server-paste")?;
     for _ in 0..5 {
@@ -698,7 +698,7 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("handoff-stopped.png"))?;
     // No service is installed in the demo. A failed upload must leave a
     // visible retry and a working copy action on a narrow screen.
-    ensure!(rt.state.hq_worker.is_none());
+    ensure!(rt.state.server_worker.is_none());
     tap(rt, "save-handoff")?;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while !rt.accessibility_json().to_string().contains("Retry save") {

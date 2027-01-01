@@ -1,8 +1,8 @@
-//! The authenticated Review connection runs independently of HQ attention.
+//! The authenticated Review connection runs independently of Collie Server attention.
 use crate::{
     backend::Target,
-    hq::workspaces::{ReadAction, ReadMode, Reader},
-    hq::Client,
+    server_api::workspaces::{ReadAction, ReadMode, Reader},
+    server_api::Client,
     review_diff::Diff,
     server_id::{local, qualify, server_of},
     worktree::{DiffScope, ReportPatch},
@@ -376,7 +376,7 @@ impl Feed {
             if status.is_some() {
                 return true;
             }
-            // Older HQ versions combined these errors using stable source prefixes.
+            // Older Collie Server versions combined these errors using stable source prefixes.
             let legacy_source = if message.starts_with("tuicr · ") {
                 FeedSource::Saved
             } else if message.starts_with("Local reviews · ") {
@@ -412,7 +412,7 @@ pub struct Overview {
     #[serde(flatten)]
     pub labels: Labels,
     pub excerpt: String,
-    /// The whole description as Markdown, without its HTML comments; an older HQ sends
+    /// The whole description as Markdown, without its HTML comments; an older Collie Server sends
     /// only `excerpt`.
     #[serde(default)]
     pub description: String,
@@ -722,9 +722,9 @@ impl<T: Send + 'static> ReadRequests<T> {
 }
 
 impl Worker {
-    pub(crate) fn refresh_members(&self, hq: &crate::hq::Worker) {
-        if self.primary == hq.primary_server() {
-            *self.owners.0.lock().expect("Review owners lock") = hq.review_members();
+    pub(crate) fn refresh_members(&self, server_api: &crate::server_api::Worker) {
+        if self.primary == server_api.primary_server() {
+            *self.owners.0.lock().expect("Review owners lock") = server_api.review_members();
         }
     }
 
@@ -752,7 +752,7 @@ impl Worker {
             .spawn(move || {
                 let mut interval = None;
                 let mut previous = None;
-                let mut validator = crate::hq::SnapshotValidator::default();
+                let mut validator = crate::server_api::SnapshotValidator::default();
                 let mut reader = Reader::new(
                     &feed_client, collie_protocol::Workspace::Review, signal, feed_actions,
                 );
@@ -1004,7 +1004,7 @@ fn checked(mut response: Response<ureq::Body>) -> Result<Response<ureq::Body>> {
 
 fn poll_feed(
     client: &Client,
-    validator: &mut crate::hq::SnapshotValidator,
+    validator: &mut crate::server_api::SnapshotValidator,
 ) -> Result<Option<Feed>> {
     validator.read(client.workspace_request("/v1/review"), |response| {
         read_feed(client, response)
@@ -1083,7 +1083,7 @@ fn fetch_overview(client: &Client, key: &str, refresh: bool) -> Result<Overview>
     let overview: Overview = checked(response)?
         .body_mut()
         .with_config()
-        // HQ bounds each reply preview, the thread count, and the raw text kept for copy.
+        // Collie Server bounds each reply preview, the thread count, and the raw text kept for copy.
         .limit(5 * 1024 * 1024)
         .read_json()?;
     ensure!(
@@ -1321,7 +1321,7 @@ fn fetch_local_diff(
 
 fn read_patch(client: &Client, response: Response<ureq::Body>) -> Result<LoadedPatch> {
     let mut response = checked(response)?;
-    // HQ hosts from before the rename to Collie send only the X-Rune names.
+    // Collie Server hosts from before the rename to Collie send only the X-Rune names.
     let header = |name: &str| {
         let headers = response.headers();
         headers

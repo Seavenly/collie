@@ -18,13 +18,13 @@ pub(super) struct Form {
     port: TextEdit,
     socket: TextEdit,
     fingerprint: TextEdit,
-    hq_port: TextEdit,
-    hq_token: TextEdit,
-    hq_url: TextEdit,
+    server_port: TextEdit,
+    server_token: TextEdit,
+    server_url: TextEdit,
     token_file: TextEdit,
     editing: bool,
     keep_token: bool,
-    auto_hq: bool,
+    auto_server: bool,
     pub(super) embedded: bool,
     pub(super) pending: Option<(Config, crate::ssh::CheckReply)>,
     copied: bool,
@@ -43,16 +43,16 @@ impl Form {
         Self {
             embedded: !editing || !cfg.fingerprint.is_empty(),
             editing,
-            auto_hq: !editing,
-            keep_token: !cfg.hq_port.is_empty(),
+            auto_server: !editing,
+            keep_token: !cfg.server_port.is_empty(),
             name: TextEdit::new(cfg.name),
             host: TextEdit::new(cfg.host),
             user: TextEdit::new(cfg.user),
             port: TextEdit::new(cfg.port),
             socket: TextEdit::new(cfg.socket),
             fingerprint: TextEdit::new(cfg.fingerprint),
-            hq_port: TextEdit::new(cfg.hq_port),
-            hq_url: TextEdit::new(cfg.hq_url),
+            server_port: TextEdit::new(cfg.server_port),
+            server_url: TextEdit::new(cfg.server_url),
             token_file: TextEdit::new(cfg.token_file),
             ..Self::default()
         }
@@ -63,7 +63,7 @@ impl Form {
     }
 
     pub(super) fn automatic(&self) -> bool {
-        self.auto_hq
+        self.auto_server
     }
 
     pub(super) fn values(&self, embedded: bool) -> Config {
@@ -78,14 +78,14 @@ impl Form {
             cfg.user = read(&self.user);
             cfg.port = read(&self.port);
             cfg.fingerprint = read(&self.fingerprint);
-            if self.auto_hq {
-                cfg.hq_port = "8765".into();
+            if self.auto_server {
+                cfg.server_port = "8765".into();
                 return cfg;
             }
-            cfg.hq_port = read(&self.hq_port);
-            cfg.hq_token = read(&self.hq_token);
+            cfg.server_port = read(&self.server_port);
+            cfg.server_token = read(&self.server_token);
         } else {
-            cfg.hq_url = read(&self.hq_url);
+            cfg.server_url = read(&self.server_url);
             cfg.token_file = read(&self.token_file);
         }
         cfg
@@ -284,14 +284,14 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
     if embedded {
         body = body
             .child(divider())
-            .child(super::setup::hq_choice(form.auto_hq, |s, _| {
+            .child(super::setup::server_choice(form.auto_server, |s, _| {
                 if let Some(f) = s.connection_details.form.as_mut() {
-                    f.auto_hq = !f.auto_hq;
+                    f.auto_server = !f.auto_server;
                     f.request = Default::default();
                     s.connection_details.error = None;
                 }
             }));
-        if form.auto_hq {
+        if form.auto_server {
             return body;
         }
     }
@@ -304,13 +304,13 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
         .children((!embedded).then(divider))
         .child(label(hint).key("manual-hq-hint").w_full().wrap_anywhere());
     if embedded {
-        body = body.child(field("server-hq-port", "Collie Server port", &form.hq_port, |f| {
-            &mut f.hq_port
+        body = body.child(field("server-hq-port", "Collie Server port", &form.server_port, |f| {
+            &mut f.server_port
         }));
     } else {
         body = body
-            .child(field("server-hq-url", "Collie Server URL", &form.hq_url, |f| {
-                &mut f.hq_url
+            .child(field("server-hq-url", "Collie Server URL", &form.server_url, |f| {
+                &mut f.server_url
             }))
             .child(
                 label("Example · http://127.0.0.1:8765")
@@ -319,8 +319,8 @@ pub(super) fn body(s: &State, rename: bool, touch: bool, compact: bool) -> El {
             );
     }
     if embedded {
-        body.child(field("server-token", "Collie Server token", &form.hq_token, |f| {
-            &mut f.hq_token
+        body.child(field("server-token", "Collie Server token", &form.server_token, |f| {
+            &mut f.server_token
         }))
     } else {
         body.child(field(
@@ -395,12 +395,12 @@ pub(super) fn paste(s: &mut State, tx: &mut rune::Tx) {
         match super::setup::parse(content.text()) {
             Err(e) => manager::error(s, e, tx),
             Ok(mut cfg) => {
-                let token = std::mem::take(&mut cfg.hq_token);
+                let token = std::mem::take(&mut cfg.server_token);
                 let style = form.style;
                 **form = Form::new(Some(cfg));
                 form.style = style;
-                form.auto_hq = token.is_empty();
-                form.hq_token = TextEdit::new(token);
+                form.auto_server = token.is_empty();
+                form.server_token = TextEdit::new(token);
                 form.editing = false;
                 form.keep_token = false;
                 let message = "Check the host and fingerprint before saving.";

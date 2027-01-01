@@ -9,7 +9,7 @@ import tempfile
 from uuid import uuid4
 
 SERVER = str(Path(sys.argv[1]).resolve())
-WORKER = str(Path(__file__).resolve().parents[2] / "scripts/hq-host.py")
+WORKER = str(Path(__file__).resolve().parents[2] / "scripts/reference/host.py")
 SESSION = f"session:{uuid4()}"
 BLOCK = f"block:{uuid4()}"
 SECOND = f"block:{uuid4()}"

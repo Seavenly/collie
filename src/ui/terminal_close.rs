@@ -69,7 +69,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                 .flatten()
                 .map(|checkout| checkout.key("terminal-close-checkout")),
         );
-    if assessable && s.hq_worker.is_some() {
+    if assessable && s.server_worker.is_some() {
         let expected = target.clone();
         body = body.child(
             row().key("terminal-close-cleanup-link").child(
@@ -89,7 +89,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             ),
         );
     }
-    let check_checkout = (assessable && s.hq_expected() && !confirm.assess).then(|| {
+    let check_checkout = (assessable && s.server_expected() && !confirm.assess).then(|| {
         let expected = target.clone();
         with_availability(
             chrome_button("inspect-close", "Check checkout", false, move |s, tx| {
@@ -102,7 +102,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             })
             .h(secondary_height)
             .press_on_return(),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         )
     });
     let footer_check = if touch {

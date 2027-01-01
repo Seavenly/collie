@@ -1,6 +1,6 @@
 //! A shortcut into the existing per-terminal draft. Never prefill a command,
 //! infer consent from an option, or resolve the request as a side effect.
-use collie::{backend::Target, hq::Question};
+use collie::{backend::Target, server_api::Question};
 use rune::{El, Tx, col, row};
 
 use super::attention::{OUTER_SCROLL, request_agent, tracks};
@@ -81,8 +81,8 @@ fn ready(s: &State, target: &Target) -> bool {
             .frame
             .as_ref()
             .is_some_and(|frame| frame.live_for(target))
-        && s.hq_error.is_none()
-        && s.hq_worker.as_ref().is_some_and(|worker| {
+        && s.server_error.is_none()
+        && s.server_worker.as_ref().is_some_and(|worker| {
             let owner = collie::server_id::server_of(&target.session);
             worker.has_server(owner) && worker.error_for(owner).is_none()
         })

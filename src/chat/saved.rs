@@ -14,7 +14,7 @@ type Mark = (u64, u32);
 pub(super) struct Saved {
     visible: HashSet<Mark>,
     pub(super) excerpts: HashMap<Mark, String>,
-    pending: Option<(Mark, hq::chat::Pending)>,
+    pending: Option<(Mark, server_api::chat::Pending)>,
     unavailable: HashSet<Mark>,
 }
 
@@ -26,7 +26,7 @@ fn excerpt(c: &Chat, entry: &Entry) -> String {
     text.chars().take(240).collect()
 }
 
-pub(super) fn poll(c: &mut Chat, worker: Option<&hq::Worker>, tx: &mut Tx) -> bool {
+pub(super) fn poll(c: &mut Chat, worker: Option<&server_api::Worker>, tx: &mut Tx) -> bool {
     if c.generation.is_empty() {
         return false;
     }

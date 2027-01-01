@@ -17,12 +17,12 @@ usage() {
   echo "       $0 --local SOCKET [-- Collie options]"
   echo "       $0 --demo [-- Collie options]"
 }
-pinned='' token='' local_socket='' demo='' hq_port=''
+pinned='' token='' local_socket='' demo='' server_port=''
 while (($#)); do
   case "$1" in
     --collie-ssh) pinned=${2:?Missing public Collie setup file}; shift 2 ;;
     --server-token) token=${2:?Missing token path}; shift 2 ;;
-    --server-port) hq_port=${2:?Missing server port}; shift 2 ;;
+    --server-port) server_port=${2:?Missing server port}; shift 2 ;;
     --local) local_socket=${2:?Missing local socket path}; shift 2 ;;
     --demo) demo=1; shift ;;
     --) shift; break ;;
@@ -39,12 +39,12 @@ unset COLLIE_SOURCE_SSH COLLIE_SOURCE_SERVER_PORT
 if [[ -n "$pinned" ]]; then
   [[ -f "$pinned" && -r "$pinned" ]] ||
     { echo "Use a readable public setup file." >&2; exit 1; }
-  [[ -z "$token" ]] || hq_port=${hq_port:-8765}
+  [[ -z "$token" ]] || server_port=${server_port:-8765}
 elif [[ -n "$token" ]]; then
   usage >&2; exit 1
 fi
-if [[ -n "$hq_port" ]]; then
-  [[ -n "$pinned" && "$hq_port" =~ ^[1-9][0-9]{0,4}$ && "$hq_port" -le 65535 ]] ||
+if [[ -n "$server_port" ]]; then
+  [[ -n "$pinned" && "$server_port" =~ ^[1-9][0-9]{0,4}$ && "$server_port" -le 65535 ]] ||
     { echo "Use --server-port with SSH and a port between 1 and 65535." >&2; exit 1; }
   token=${token:-${COLLIE_SERVER_TOKEN_FILE:-}}
   # Embedded SSH can start Rex while a missing token file is restored.
@@ -59,9 +59,9 @@ if [[ -n "$pinned" ]]; then
   # configured with a local socket or demo.
   unset COLLIE_DEMO RUNE_REX_DEMO COLLIE_SOCKET RUNE_REX_SOCKET COLLIE_SERVER_URL COLLIE_HQ_URL RUNE_REX_HQ_URL RUNE_HQ_URL
   export COLLIE_SOURCE_SSH="$pinned"
-  if [[ -n "$hq_port" ]]; then
+  if [[ -n "$server_port" ]]; then
     [[ "$token" == /* ]] || token="$PWD/$token"
-    export COLLIE_SOURCE_SERVER_PORT="$hq_port" COLLIE_SERVER_TOKEN_FILE="$token"
+    export COLLIE_SOURCE_SERVER_PORT="$server_port" COLLIE_SERVER_TOKEN_FILE="$token"
   fi
   exec "$binary" "$@"
 fi

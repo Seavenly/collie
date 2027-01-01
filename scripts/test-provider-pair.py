@@ -21,7 +21,7 @@ from codex_test_api import AppServer, respond
 
 SCRIPTS = Path(__file__).resolve().parent
 CLAUDE = runpy.run_path(str(SCRIPTS / "test-claude-review.py"))
-HOST = runpy.run_path(str(SCRIPTS / "hq-host.py"))
+HOST = runpy.run_path(str(SCRIPTS / "reference/host.py"))
 CODEX_MARKER = "COLLIE_CODEX_PAIR_RESULT"
 CODEX_PROMPT = "Use the synthetic approval command in this isolated Collie fixture."
 CODEX_APPROVAL = "Approve Bash in the Codex terminal."
@@ -217,7 +217,7 @@ def run(binary, captures, root):
             hq_errors = resources.enter_context((captures / "hq.log").open("w"))
             def start_hq(port=0):
                 server = resources.enter_context(child(
-                    [sys.executable, str(SCRIPTS / "hq-host.py"), "serve", "--port", str(port)],
+                    [sys.executable, str(SCRIPTS / "reference/host.py"), "serve", "--port", str(port)],
                     env, stdout=subprocess.PIPE, stderr=hq_errors,
                 ))
                 assert select.select([server.stdout], [], [], 8)[0], "The disposable HQ server did not start"

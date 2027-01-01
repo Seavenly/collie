@@ -20,7 +20,7 @@ if [[ -z "${COLLIE_TEST_SERVER:-}" ]]; then
     cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
     COLLIE_TEST_SERVER="${CARGO_TARGET_DIR:-server/target}/debug/collie-server"
 fi
-COLLIE_TEST_SERVER="$COLLIE_TEST_SERVER" "$python" scripts/test-hq-push.py
+COLLIE_TEST_SERVER="$COLLIE_TEST_SERVER" "$python" scripts/test-server-push.py
 for check in signing update host webview push alert-delivery; do
     echo "Checking test-android-$check.sh"
     bash "scripts/test-android-$check.sh"

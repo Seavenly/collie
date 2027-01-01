@@ -1,9 +1,9 @@
-//! A foreground transition can arrive before the next HQ snapshot. Compare both
+//! A foreground transition can arrive before the next Collie Server snapshot. Compare both
 //! the latest cached state and the first refresh with the same pre-blur baseline.
 //! Keep event identities, never a second copy of task bodies or conversation history.
 use std::collections::HashSet;
 
-use collie::hq::{AgentPhase, Attention};
+use collie::server_api::{AgentPhase, Attention};
 use rune::{El, col, row, text};
 
 use crate::{

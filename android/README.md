@@ -156,7 +156,7 @@ report link takes precedence during startup.
 Review restores an open report alongside its saved patch when the same
 companion agent still owns it.
 For a pull request opened from a report, reopening Review restores the linked
-files and hunks if HQ still associates that report's task with the pull request.
+files and hunks if Collie Server still associates that report's task with the pull request.
 For a local diff opened from a report, **Resume patch** in **Details > Git**
 restores its filters when the checkout, Git scope, and report's Rex task match.
 Android Keystore protects the saved server profile and SSH identity.
@@ -222,10 +222,10 @@ the right drawer and tap **Usage**. If **Terminal info** is the only
 section, it opens automatically. Tap it to collapse or expand the space,
 working directory and program reports.
 
-When several servers provide HQ, **All hosts** adds them together;
+When several servers provide Collie Server, **All hosts** adds them together;
 select a server in **Usage** to see its accounts alone. On a terminal-only connection or a disconnected host,
 **Server settings** opens that host directly. Back returns to its Usage
-view, where Collie checks for account data again if HQ is available.
+view, where Collie checks for account data again if Collie Server is available.
 
 You can also open **Commands** from the magnifying glass and choose
 **Agent usage** on desktop or Android. If a task search has no results,
@@ -252,7 +252,7 @@ much of the month has passed.
 
 On the Rex host, Collie Server reads Codex limits from the installed Codex app
 server on demand and caches successful reads for 45 seconds. With an
-up-to-date HQ, **Refresh** bypasses that cache. Concurrent refreshes
+up-to-date Collie Server, **Refresh** bypasses that cache. Concurrent refreshes
 share the same check. Codex reports a business allowance in credits.
 Collie prices a credit from ChatGPT's own usage estimate for the account's
 recent Codex threads, reads that price again every few hours, and never
@@ -277,7 +277,7 @@ build available through **Check for updates**.
 
 Open **Settings → Data usage → Offline reading and savings** for the copies
 on this phone. Choose an entry to read the saved version without contacting
-Rex or HQ. **Offline copy** is a read-only view. Only previously loaded
+Rex or Collie Server. **Offline copy** is a read-only view. Only previously loaded
 pages and assets are available. Open the live report or original file link
 to check for changes. **Refresh** requests a fresh document. A remote file
 download still requires approval when it changes or you force a refresh.
@@ -294,17 +294,17 @@ of this cache.
 The savings estimate adds compressed payload bytes avoided and the previous
 transfer size for successful revision checks. It includes all networks and
 excludes headers, SSH overhead and offline opens. The Android traffic meter
-measures actual traffic separately. Update HQ on each server for conditional
+measures actual traffic separately. Update Collie Server on each host for conditional
 report downloads and gzip. Older servers can still send full documents.
 
 Tap a public HTTP or HTTPS link in a terminal to open Android's browser.
-Loopback links and HQ-published reports open in Collie's Browser. The
+Loopback links and reports published by Collie Server open in Collie's Browser. The
 command palette offers **Open last terminal link** for the focused
 terminal. Use **Copy link address** for file paths on Rex.
 Link to `http://collie.localhost/report` in a terminal message to open the
 report attached to that terminal. To refer to a specific report across
 terminals, use its portable `collie://<host>/report/…` address.
-Publish an HTML overview through HQ to read it on the phone. A copied
+Publish an HTML overview through Collie Server to read it on the phone. A copied
 `collie://<host>/report/…` link can open the published report from another Android app. Older `collie://report/…` links still work.
 Review links in a report open the focused patch. Tap the current filename
 at the bottom of a compact patch to jump to another changed file. Use Android
@@ -332,7 +332,7 @@ With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
 has focus, **Ctrl+Shift+K** opens Finder, **Ctrl+Shift+PageDown** cycles
 workspaces. **Ctrl+Shift+B** opens Command, **Ctrl+Shift+Y** opens Today,
 **Ctrl+Shift+R** opens Review, and **Ctrl+Shift+E** opens Epic.
-To check the Browser without HQ,
+To check the Browser without Collie Server,
 choose **Open local HTML** in the command palette, then
 **Open example**. You can also open or share a local HTML file to **Collie**
 from Android Files, even before configuring a Rex connection.
@@ -419,7 +419,7 @@ details. **Save to server** sends the report over the selected Collie
 Server’s authenticated connection. It works with forwarding-only SSH keys.
 The Rust server replaces its last report at `handoff-latest.json` in its
 state directory. Only a **Saved to server** receipt confirms success.
-With Python HQ, older servers or a failed upload, use **Copy timings**.
+With older servers or a failed upload, use **Copy timings**.
 **Clear test** clears the phone’s in-memory result. It leaves the saved
 file in place. One recording is kept at a time.
 
@@ -497,7 +497,7 @@ It contains no token. For a different address, SSH port or label use
 `--host studio.internal --port 2222 --name Studio`. For nonstandard
 installations use `--socket` or `--host-key` with an absolute socket path or
 the server’s Ed25519 public key file. The helper needs Python 3.9+, OpenSSH
-and, for automatic discovery, NetBird and Rex on PATH. Legacy HQ needs Python 3.10+.
+and, for automatic discovery, NetBird and Rex on PATH.
 
 For a nearby phone, add `--qr` to the command on a trusted screen. The
 optional Python package `segno` draws the code locally. With uv, run
@@ -522,7 +522,7 @@ send it this request along with the phone public key.
 > whoami --json without unix://) and fingerprint (SHA256: value from
 > ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub). No secrets or Collie Server token.
 
-**Auto-connect Collie Server** (previously **Automatic HQ**) is on by default
+**Auto-connect Collie Server** is on by default
 for new connections, including codes from older helpers. After checking the pinned
 SSH host key and Rex socket, Collie reads `~/.local/state/collie/server/token`
 through that authenticated connection. It checks Collie Server through an SSH forward
@@ -548,7 +548,7 @@ configuration. **Connection details** shows diagnostics for that server.
 The app retries connections interrupted by loss of coverage. Disconnect
 unused servers to stop their background traffic. App updates work independently of which servers are connected.
 [Multi-server workflows](../README.md#connect-several-rex-servers)
-cover the unified list, task routing and primary HQ.
+cover the unified list, task routing and primary Collie Server.
 
 ## Mobile data
 
@@ -699,7 +699,7 @@ in the same app process. It ends on Clear, process restart or counter reset.
 Elapsed time includes sleep and ignores changes to the phone’s clock.
 
 The SSH breakdown shows sent and received bytes for Rex (including
-terminals), HQ (including Review, Today and reports) and app updates.
+terminals), Collie Server (including Review, Today and reports) and app updates.
 The second row divides those same bytes by Android's network classification.
 **Unknown** includes traffic while Collie is hidden or Android is still
 identifying a network after a switch. A VPN or metered Wi-Fi connection
@@ -743,7 +743,7 @@ from another workspace or the report viewer gives the focused terminal a
 new chance to fit the shared Rex grid.
 
 Android and desktop use the same Rune views, application state, design system,
-and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
+and Rex and Collie Server workflows. The Android adapter handles SSH over NetBird, secure
 storage, Android lifecycle and system Back, WebView, and system notifications.
 
 | Area | Verification |
@@ -753,29 +753,29 @@ storage, Android lifecycle and system Back, WebView, and system notifications.
 | Review, reports, and Git | Shared unit and UI tests cover report ownership, scoped patches, saved file and hunk filters, local Git bookmarks, and selection after resizing. The Android emulator fetched the published HTML. WebView callbacks, retry, and shortcut dispatch passed adapter tests with a simulated WebView. |
 | Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. The Android emulator rendered compact and wide Command and updated its live accessibility tree. |
 | Connection and settings | The disposable SSH fixture checks the host fingerprint, Rex socket, and Collie Server token. The Android emulator checked Keystore-protected storage and per-connection terminal restore after force-stop. |
-| System alerts | The Android emulator posted a background ready-wait notification and handled its exact HQ event from a cold alert intent. |
+| System alerts | The Android emulator posted a background ready-wait notification and handled its exact Collie Server event from a cold alert intent. |
 
 Version 0.2.89 passed 96 shared Rust unit tests and the full desktop Review
 fixture, including the restart checks.
 
 Version 0.2.90 passed 97 Rust unit tests. The reconnect test simulates an
-SSH connection that stops answering new channel requests. Two concurrent HQ
+SSH connection that stops answering new channel requests. Two concurrent Collie Server
 requests both recover through one replacement connection. A disposable
-OpenSSH, Rex, and HQ fixture also passed the Settings connection checks for
+OpenSSH, Rex, and Collie Server fixture also passed the Settings connection checks for
 the host fingerprint, Rex socket, Collie Server token, and a successful connection.
 
 Version 0.2.91 passed 98 Rust unit tests, the desktop Review, Today, and
 Epic fixtures, and the shared responsive renderer checks. The Review
 diff-context fixture verified that repository setup guidance appears after
-HQ confirms an empty repository list, while the loading view keeps the
+Collie Server confirms an empty repository list, while the loading view keeps the
 queue clear.
 
 The x86_64 emulator installed 0.2.91, authenticated through disposable
-OpenSSH to Rex and HQ, migrated an existing SSH key and server profile
+OpenSSH to Rex and Collie Server, migrated an existing SSH key and server profile
 into Keystore-protected storage, and persisted a terminal selection in
 the connection’s own record. Android posted a ready-wait notification
 while Collie was in the background. A cold alert intent handled that
-exact HQ event and retained the protected credentials and Rex selection.
+exact Collie Server event and retained the protected credentials and Rex selection.
 The emulator rendered Command in compact and wide layouts. One Android
 accessibility client received the wide tree on resize and the compact
 Sessions control when the window returned to its original width.
@@ -826,7 +826,7 @@ The compact layout shows a full notification and its dismiss action in a
 180-point area above the keyboard. The signed ARM64 APK passed package,
 certificate, native-symbol, and alignment checks.
 The x86_64 APK upgraded in place on the software emulator. The installed
-app connected to disposable Rex and HQ endpoints and rendered compact
+app connected to disposable Rex and Collie Server endpoints and rendered compact
 Command with Claude fixture output and its Report action. Android System UI
 timeouts interrupted the remaining touch and resize checks.
 
@@ -850,7 +850,7 @@ Activity teardown, suppression in the foreground, and dropping queued
 alerts from a previous connection. The Browser adapter fixture passed
 navigation callback, retry, and workspace shortcut checks.
 The API 34 emulator started the installed app's foreground service on a
-disposable HQ connection and kept it running when Android destroyed the
+disposable Collie Server connection and kept it running when Android destroyed the
 Activity while the task stayed in Recents. A repeat ran into Android launcher
 and system-service timeouts before Activity destruction. The device checklist
 covers matching the posted notification to its specific wait.
@@ -870,7 +870,7 @@ under an open Rune overlay. The Browser adapter fixture reproduced the issue
 and checks that the replacement becomes visible when the
 overlay closes. Rune drops queued Browser links and shortcuts when the overlay
 takes input.
-The installed x86_64 build also matched a newly generated HQ ready-wait alert
+The installed x86_64 build also matched a newly generated Collie Server ready-wait alert
 to Android's posted notification after Android destroyed the Activity on the
 API 34 emulator. Collie stayed in Recents during the check. The app opened the
 report workspace from its deep link, but an Android launcher timeout covered
@@ -882,7 +882,7 @@ uncovered page forwards the exact encoded file and line and that a covered
 page clears the fragment without opening a patch. The shared report-to-diff
 fixture also passed its focused file, hunk, and agent checks.
 On the API 34 emulator, the Android package installed and the system accepted
-the report intent. Disposable HQ passed its direct HTML check. Android's
+the report intent. Disposable Collie Server passed its direct HTML check. Android's
 launcher stalled before Collie requested the page, so the native page, patch
 tap, and return checks remain pending.
 
@@ -892,7 +892,7 @@ while resources finish loading, that pausing and resuming does not restart
 the timer, and that document commands become available after the page finishes.
 A failed main document still shows its error.
 With a minimal test launcher, the installed build requested the published
-HTML over the disposable SSH connection and HQ returned HTTP 200. The
+HTML over the disposable SSH connection and Collie Server returned HTTP 200. The
 emulator's ANR trace caught Chromium starting its first WebView on Collie's
 UI thread during a Rune frame. The live report, patch tap, and Back checks
 remain pending.
@@ -904,14 +904,14 @@ pending navigation, and the page timer starts with navigation. It also
 checks the retry after a startup failure. The packaging script verifies the
 checksums of its pinned AndroidX archives.
 On the API 34 emulator with WebView 113, the signed x86_64 build opened the
-report intent and HQ logged a successful document response from the app.
+report intent and Collie Server logged a successful document response from the app.
 The emulator showed a black frame while the report was open, so visual
 rendering, following the patch link, and returning with Back remain pending.
 On API 36 with WebView 133.0.6943.137, the same signed build rendered the
 compact report pane and its loading state. The VM's out-of-memory killer
 stopped the first run before the report content appeared. On a retry with
 more host memory available, Android recorded a native `SIGTRAP` in
-`libwebviewchromium.so` before the app requested the document from HQ. A
+`libwebviewchromium.so` before the app requested the document from Collie Server. A
 standalone Android Activity that created a stock WebView and loaded inline
 HTML reproduced the same signal at offset `0x249c840` in the same Chromium
 build. That check used no Collie, Rune, Rex, SSH, or network content. The
@@ -943,7 +943,7 @@ Version 0.2.111 saves the source workspace and report subpage with a
 report-linked PR or working-copy patch. Back and the patch's Report action
 return to that subpage, including after a new WebView is needed. The portable
 tests verify the bookmark round trip and existing file and hunk scopes.
-The Android Browser also retries one interrupted HQ report load in the
+The Android Browser also retries one interrupted Collie Server report load in the
 foreground. It keeps the requested subpage and anchor, pauses the retry when
 the Activity stops, and offers manual Retry if the second load fails.
 
@@ -974,7 +974,7 @@ controls full touch targets. In short landscape the filter shares a row with
 those controls, leaving room for results. The responsive fixture enters text
 through the IME, checks focus and the results area above a 180-point keyboard
 inset, and exercises Android Back after the keyboard hides. The compact Rex
-and HQ fixture also passed.
+and Collie Server fixture also passed.
 
 Version 0.2.117 gives the Review queue's scope and sort menu options full
 touch targets. On short layouts the menu scrolls beside its trigger, staying
@@ -1013,7 +1013,7 @@ and return to the exact companion in Command.
 Version 0.2.123 gives the draft more room beside the landscape Keys strip in
 Command and Review. Android Back collapses expanded question details before
 closing the questions pane and preserves focus in the linked composer. The
-responsive renderer and Rex/HQ fixtures verify the draft, linked terminal,
+responsive renderer and Rex/Collie Server fixtures verify the draft, linked terminal,
 and patch position through these interactions.
 
 Version 0.2.124 gives unfolded Today navigation, Brief actions, and Triage
@@ -1029,7 +1029,7 @@ and the Today return fixture passed.
 
 Version 0.2.126 remembers the last Today reading pane with the workspace
 bookmark. Back returns from the restored terminal to that pane. The
-two-process Rex/HQ fixture verified Triage, the selected date, and the
+two-process Rex/Collie Server fixture verified Triage, the selected date, and the
 terminal draft. Profiles saved before this change open Today in Brief.
 
 Version 0.2.127 keeps full touch targets for spaces, live and archived
@@ -1045,9 +1045,9 @@ adapter fixtures passed. The task launcher also keeps its focused field
 and actions visible with the landscape keyboard open. The responsive
 renderer and 105 shared Rust tests passed.
 
-Version 0.2.129 shows Claude's unread reply as soon as HQ closes the matching
+Version 0.2.129 shows Claude's unread reply as soon as Collie Server closes the matching
 question, even while Rex's catalog still shows the older status. The
-two-provider fixture passed through an HQ restart and kept Codex's separate
+two-provider fixture passed through a Collie Server restart and kept Codex's separate
 approval pending. The repository picker provides full touch targets and
 keeps the search field focused above the keyboard. The 323-repository
 fixture passed with a hinge and a short viewport.
@@ -1093,7 +1093,7 @@ Android Browser and alert fixtures passed, and Chromium verified that
 published reports restore the reading point after text reflows.
 
 The signed 0.2.135 x86_64 APK upgraded the disposable API 36 emulator,
-connected through OpenSSH to Rex and HQ, and displayed Claude's terminal
+connected through OpenSSH to Rex and Collie Server, and displayed Claude's terminal
 with its Report action. The emulator returned to the launcher during the
 composer check, before that run could verify draft persistence. The shared
 client passed the exact-terminal draft and process-reopen checks. Later
@@ -1115,7 +1115,7 @@ the renderer. A bookmark applies only to its original report and terminal.
 The API 36 emulator reproduced the missing-focused-window timeout in both
 Collie and stock Android Settings during synthetic typing. A separate run
 waited for the composer to gain focus, entered one character, and verified
-that it was saved against Claude's terminal over disposable Rex and HQ.
+that it was saved against Claude's terminal over disposable Rex and Collie Server.
 The signed upgrade from 0.2.136 to 0.2.137 kept the protected profile and SSH
 key and cold-launched the same terminal with its draft and Report action.
 
@@ -1219,10 +1219,10 @@ ANR. A screenshot-based retry reached the composer and captured black
 frames before typing, so the 0.2.148 dual-draft upgrade check remains
 open. The earlier installed single-draft checks are recorded above.
 
-The Android SSH client passed the disposable OpenSSH, Rex, and HQ
+The Android SSH client passed the disposable OpenSSH, Rex, and Collie Server
 preflight on Linux, including rejection of an incorrect host key,
-socket path, and HQ credential. The transport also reopened stalled
-HQ channels on a single replacement SSH connection.
+socket path, and Collie Server credential. The transport also reopened stalled
+Collie Server channels on a single replacement SSH connection.
 
 Version 0.2.151 wraps a loaded Browser's toolbar within its pane. The
 shared-renderer check with a simulated Browser bridge kept Open HTML,
@@ -1246,14 +1246,14 @@ verify that this recovery keeps the exact report. The authoritative catalog
 still controls when its terminal and patch links are available.
 
 Version 0.2.155 preserves the named section in a portable report link.
-A Rex and HQ fixture with a simulated Browser bridge checks opening and copying
+A Rex and Collie Server fixture with a simulated Browser bridge checks opening and copying
 headings on the main page and an appendix. The Android JVM fixture also checks
 that a section in the current document keeps that document ready.
 
 Version 0.2.156 keeps the saved Review report through a Rex catalog gap
 and restores Browser input when leaving the linked-agent picker. Heading
 jumps record the section when the report gives that heading a unique ID.
-A real Rex and HQ fixture checks the linked patch and file picker at 256
+A real Rex and Collie Server fixture checks the linked patch and file picker at 256
 and 320 points with 180 points available above the keyboard.
 
 Version 0.2.157 keeps the same report available from its linked patch
@@ -1367,7 +1367,7 @@ Version 0.2.176 buffers rows on both sides of the visible terminal. The
 folded touch replay checks that a 76-point burst of drag samples moves the
 full distance before the next terminal frame, and that reversing the drag
 also keeps pace. The alert fixtures check Rex completions for both agents,
-duplicate suppression for HQ-managed turns, and notifications with Collie
+duplicate suppression for Collie Server-managed turns, and notifications with Collie
 open or in the background.
 
 Version 0.2.177 adds the Command file picker for arbitrary attachments.
@@ -1414,7 +1414,7 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/check-android.sh
 ```
 
 Use Java 21, Kotlin and Rust on `PATH`, Android SDK platform 35 and build
-tools 35.0.0. Use the HQ Python environment for push encryption or set
+tools 35.0.0. Use a Python environment with `cryptography` for push tests or set
 `COLLIE_SERVER_PYTHON` to its interpreter. The Activity fixture runs Cargo
 offline using cached dependencies. The push registration check builds Collie
 Server and verifies removal of a legacy binding against a disposable host.
@@ -1428,7 +1428,7 @@ To run individual checks, use the following commands.
 ```sh
 ./scripts/test-android-signing.sh
 ./scripts/test-android-host.sh
-python3 scripts/test-hq-push.py
+python3 scripts/test-server-push.py
 ./scripts/test-android-push.sh
 ./scripts/test-android-alert-delivery.sh
 ./scripts/test-android-update.sh
@@ -1466,7 +1466,7 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    still type, toggle Keys, and read a line of terminal output. When another
    Rex client owns the terminal size, check that Report and New terminal
    stay reachable and Terminal actions offers Resize.
-3. Open a published HQ report from a cold start, select text to make a draft
+3. Open a published Collie Server report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
    While viewing an appendix from a local patch in Review, restart Collie.
@@ -1551,7 +1551,7 @@ pin just to make a mismatched build pass.
 Install the range-capable feed on the VM from the Collie source directory.
 The service serves only release files, install pages and archived APKs.
 Its working directory contains both Classic and current releases. Restart
-this service between downloads. It is independent of HQ.
+this service between downloads. It is independent of Collie Server.
 
 ```sh
 mkdir -p ~/.local/share/collie/android-releases

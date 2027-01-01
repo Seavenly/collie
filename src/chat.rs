@@ -33,7 +33,7 @@ mod view;
 use crate::{State, command_ui, terminal};
 use collie::{
     backend::Target,
-    hq::{self, AgentPhase},
+    server_api::{self, AgentPhase},
 };
 use collie_protocol::chat::{Entry, PENDING_GENERATION, Page};
 use rune::{TextEdit, Tx};
@@ -103,7 +103,7 @@ pub(crate) struct Chat {
     start: u64,
     end: u64,
     source_end: u64,
-    pending: Option<hq::chat::Pending<(Page, bool)>>,
+    pending: Option<server_api::chat::Pending<(Page, bool)>>,
     waiting: bool,
     fallback_until: Option<Instant>,
     due: Option<Instant>,
@@ -158,7 +158,7 @@ pub(crate) fn launching(s: &State) -> bool {
     s.chat.as_ref().is_some_and(|c| c.launching) && visible(s)
 }
 
-pub(crate) fn agent(s: &State) -> Option<&hq::Agent> {
+pub(crate) fn agent(s: &State) -> Option<&server_api::Agent> {
     let target = s.snapshot.selected.as_ref()?;
     let mut candidates = s
         .attention
@@ -169,7 +169,7 @@ pub(crate) fn agent(s: &State) -> Option<&hq::Agent> {
     (!a.starting && candidates.next().is_none()).then_some(a)
 }
 
-fn reader(s: &State) -> Option<&hq::Agent> {
+fn reader(s: &State) -> Option<&server_api::Agent> {
     if let Some(c) = s.chat.as_ref().filter(|c| c.archive) {
         return s
             .archive
@@ -220,7 +220,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             && c.visit.permissions
             && !c.bridge.posting
             && let Some(q) = blocking(s).filter(|q| q.kind == "approval")
-            && let Some(w) = &s.hq_worker
+            && let Some(w) = &s.server_worker
         {
             let _ = w.chat_permission(&c.owner, Some(&q.id), "terminal");
         }
@@ -362,7 +362,7 @@ fn read_page(s: &mut State, request: ReadPage, tx: &mut Tx) {
         && c.end == c.source_end && c.error.is_none()
         && c.fallback_until.is_none_or(|t| Instant::now() >= t)
         && s.chat_routing.wake.is_some();
-    c.pending = s.hq_worker.as_ref().and_then(|w| {
+    c.pending = s.server_worker.as_ref().and_then(|w| {
         w.transcript(&c.owner, request.cursor(c), c.waiting, s.chat_routing.wake.clone()).ok()
     });
     if c.pending.is_none() {
@@ -643,7 +643,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if c.image.is_none() && !c.search && c.panel == Panel::None {
         c.thumbnails
-            .start(s.hq_worker.as_ref(), &c.owner, &c.generation, tx);
+            .start(s.server_worker.as_ref(), &c.owner, &c.generation, tx);
     }
     if images::poll(c, tx) || c.thumbnails.poll(tx) || c.detail.poll(tx) {
         return true;
@@ -680,7 +680,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 let reopening = !c.validated && c.request == ReadPage::Next;
                 changed |= c.apply_page(page, tx);
                 for id in c.confirmed_replies.drain(..) {
-                    if let Some(worker) = &s.hq_worker
+                    if let Some(worker) = &s.server_worker
                         && s.attention.questions.iter().any(|q| {
                             q.id == id && q.asynchronous && q.kind == "question"
                                 && q.decision().is_none()
@@ -805,7 +805,7 @@ fn quote(s: &mut State, key: (u64, u32), selection: Option<&str>, tx: &mut Tx) {
     tx.focus("compact-terminal-input", false);
 }
 
-pub(crate) fn blocking(s: &State) -> Option<&hq::Question> {
+pub(crate) fn blocking(s: &State) -> Option<&server_api::Question> {
     let a = agent(s)?;
     s.attention
         .questions
@@ -831,9 +831,9 @@ pub(crate) fn guarded(s: &State) -> bool {
 
 pub(crate) fn ready(s: &State) -> bool {
     visible(s)
-        && s.hq_error.is_none()
+        && s.server_error.is_none()
         && s.snapshot.selected.as_ref().is_some_and(|t| {
-            s.hq_worker
+            s.server_worker
                 .as_ref()
                 .is_some_and(|w| w.attention_ready_for(collie::server_id::server_of(&t.session)))
         })

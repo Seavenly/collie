@@ -1,5 +1,5 @@
 use crate::ui::ActionAvailability;
-use collie::hq::{BranchPulls, PrCondition};
+use collie::server_api::{BranchPulls, PrCondition};
 use rune::{El, Tx, col};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
@@ -38,7 +38,7 @@ fn find(s: &mut State, _: &mut Tx) {
     {
         return;
     }
-    let (Some(worker), Some(agent)) = (&s.hq_worker, &s.wait_agent) else {
+    let (Some(worker), Some(agent)) = (&s.server_worker, &s.wait_agent) else {
         return;
     };
     let (sender, response) = oneshot::channel();
@@ -86,7 +86,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 false,
                 find,
             ),
-            editable && !pending && s.hq_worker.is_some(),
+            editable && !pending && s.server_worker.is_some(),
         )));
     match &s.wait_branch.result {
         Some(Ok(result)) => {

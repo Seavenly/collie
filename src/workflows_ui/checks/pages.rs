@@ -12,9 +12,9 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
             .as_ref()
             .is_some_and(|t| t.run.id == "history-139")
     })?;
-    let worker = rt.state.hq_worker.as_ref().context("Missing host")?;
+    let worker = rt.state.server_worker.as_ref().context("Missing host")?;
     let host = worker.reference_host("").context("Missing host ID")?;
-    let duplicate = collie::hq::Worker::combine(
+    let duplicate = collie::server_api::Worker::combine(
         vec![
             ("one".into(), worker.clone()),
             ("two".into(), worker.clone()),
@@ -239,7 +239,7 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
     tap(rt, "trail-node-step-75")?;
     let before = crate::trails_ui::resume(&rt.state);
     rt.update(|s, _| {
-        s.hq_worker = None;
+        s.server_worker = None;
         s.snapshot.connection_epoch += 1;
     });
     for _ in 0..12 {
@@ -256,8 +256,8 @@ pub(super) fn verify(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &st
         ensure!(focused(rt, key), "Offline pane focus missed {key}");
     }
     ensure!(rt.state.trails.trace.is_none() && rt.find("trail-actions").is_none());
-    let worker = collie::hq::Worker::from_environment(|| {})?.unwrap();
-    rt.update(move |s, _| s.hq_worker = Some(worker));
+    let worker = collie::server_api::Worker::from_environment(|| {})?.unwrap();
+    rt.update(move |s, _| s.server_worker = Some(worker));
     wait(rt, |s| s.trails.trace.is_some())?;
     let after = crate::trails_ui::resume(&rt.state);
     ensure!(
@@ -297,9 +297,9 @@ fn changed_history(rt: &mut rune::Runtime<State>, dir: &Path, replacement: &str)
     rt.key(rune::Key::Enter.into());
     crate::proof::expect_element(rt, "trail-run-history-139")?;
     tap(rt, "trail-run-history-139")?;
-    let worker = collie::hq::Worker::start(replacement, Path::new("hq/token"), || {})?;
+    let worker = collie::server_api::Worker::start(replacement, Path::new("hq/token"), || {})?;
     wait(rt, |_| worker.supports_trails(""))?;
-    rt.update(move |s, _| s.hq_worker = Some(worker));
+    rt.update(move |s, _| s.server_worker = Some(worker));
     wait(rt, |s| s.trails.trace.is_none())?;
     for _ in 0..60 {
         step(rt);

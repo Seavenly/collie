@@ -201,7 +201,7 @@ pub(super) fn unfold(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((476., 800.), 1.);
     rt.window_focus(true);
     step(rt);
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| s.last_server_read = Some(0));
     let mut failed = Vec::new();
     let mut columns = None;
     for (stage, width, height, keyboard) in [

@@ -1015,7 +1015,7 @@ pub fn local_fidelity(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     step(rt);
     tap(rt, &format!("block/{block}"))?;
     wait(rt, |s| {
-        s.hq_worker.is_some()
+        s.server_worker.is_some()
             && s.snapshot
                 .frame
                 .as_ref()
@@ -1692,7 +1692,7 @@ pub(crate) fn worktree_editor_focus(
     rt.key(Key::Text("e".into()).into());
     step(rt);
     let held = fixture.gate.join("editor-held");
-    wait(rt, |_| held.is_file()).context("Hold HQ's reply after starting the real Rex editor")?;
+    wait(rt, |_| held.is_file()).context("Hold Collie Server's reply after starting the real Rex editor")?;
     let editor: collie::backend::Target = serde_json::from_slice(&std::fs::read(held)?)?;
     let finder = std::env::var_os("COLLIE_TEST_GIT_EDITOR_FINDER").is_some();
     let expected_focus = if finder {
@@ -2616,7 +2616,7 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "command-task-title-{}.png",
             agent.provider.name().to_lowercase()
         );
-        let check_details = agent.provider == collie::hq::Provider::Claude;
+        let check_details = agent.provider == collie::server_api::Provider::Claude;
         screenshot(rt, &dir.join(proof))?;
         let trailing = ["task-questions", "task-pulls", "task-review"]
             .iter()
@@ -4142,13 +4142,13 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let mut worker = None;
     rt.update(|s, _| {
-        worker = s.hq_worker.take();
-        s.hq_error = Some("Fixture HQ forward interrupted".into());
+        worker = s.server_worker.take();
+        s.server_error = Some("Fixture Collie Server forward interrupted".into());
     });
     step(rt);
     ensure!(
         connected_resume(rt).is_some(),
-        "During HQ recovery an archived request offered the replacement terminal"
+        "During Collie Server recovery an archived request offered the replacement terminal"
     );
     let selection = rt.state.snapshot.selected.clone();
     tap(rt, &resume)?;
@@ -4158,8 +4158,8 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("archived-request-hq-recovering.png"))?;
     rt.update(|s, _| {
-        s.hq_worker = worker.take();
-        s.hq_error = None;
+        s.server_worker = worker.take();
+        s.server_error = None;
     });
     step(rt);
     tap(rt, "close-notifications")?;
@@ -4695,7 +4695,7 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         return prove_workspace_resume(rt, dir, phase);
     }
     wait(rt, |s| {
-        s.hq_worker.is_some() && s.attention_loaded && s.snapshot.frame.is_some()
+        s.server_worker.is_some() && s.attention_loaded && s.snapshot.frame.is_some()
     })?;
     if let Some(question) = mode.strip_prefix("transport:") {
         return prove_transport_recovery(rt, dir, question);
@@ -4835,10 +4835,10 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         })
         .context("Review did not show the failed database write")?;
         ensure!(
-            rt.state.hq_error.is_none()
-                && rt.state.hq_worker.is_some()
+            rt.state.server_error.is_none()
+                && rt.state.server_worker.is_some()
                 && rt.state.review_tuicr_target().is_none(),
-            "A rejected Review write should leave its HQ connection up and no terminal selected"
+            "A rejected Review write should leave its Collie Server connection up and no terminal selected"
         );
         tap_review_tool(rt, "review-tuicr")?;
         wait(rt, |s| {
@@ -10428,16 +10428,16 @@ fn prove_pinned_tuicr(rt: &mut Runtime<State>, dir: &Path, slug: &str) -> Result
     wait(rt, |_| released.is_file())?;
     let reader = rt
         .state
-        .hq_worker
+        .server_worker
         .as_ref()
-        .context("Fixture HQ worker")?
+        .context("Fixture Collie Server worker")?
         .review(|| {})?;
     rt.update(|s, _| {
         s.review.replace_reader(Some(reader));
         s.sync_review_previews();
     });
     wait(rt, |s| s.review_tuicr_target().as_ref() == Some(&old))
-        .context("Retry the same pending pinned tuicr after replacing the HQ reader")?;
+        .context("Retry the same pending pinned tuicr after replacing the Collie Server reader")?;
     ensure!(
         !rt.state.snapshot.review.tuicr_owns_size && !rt.state.snapshot.review.tuicr_interactive
     );
@@ -13184,8 +13184,8 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 /// An HTML page the task's agent wrote lists under Pages in Activity and opens in the Browser
-/// view. HQ's hooks record real pages; here the fixture page is planted in the snapshot, again
-/// whenever HQ's refresh replaces it.
+/// view. Collie Server's hooks record real pages; here the fixture page is planted in the snapshot, again
+/// whenever Collie Server's refresh replaces it.
 fn prove_task_pages(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let agent = rt
         .state
@@ -13201,7 +13201,7 @@ fn prove_task_pages(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let page = page.canonicalize()?;
     let path = page.to_string_lossy().into_owned();
     let plant = |rt: &mut Runtime<State>| {
-        let planted = collie::hq::TaskPage {
+        let planted = collie::server_api::TaskPage {
             agent: agent.id.clone(),
             path: path.clone(),
             seen: crate::ui::unix_time() * 1000,
@@ -13262,7 +13262,7 @@ fn prove_wait_link(
     rt: &mut Runtime<State>,
     dir: &Path,
     target: &Target,
-    link: &collie::hq::TaskLink,
+    link: &collie::server_api::TaskLink,
 ) -> Result<()> {
     tap(rt, "terminal-actions")?;
     crate::proof::visible_controls(rt, &["park-task"])?;
@@ -15019,7 +15019,7 @@ pub(crate) fn my_pr_feedback(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
         "The PR must have no linked agent"
     );
     rt.key(Key::Enter.into());
-    // Return first checks HQ for a live authoring agent, even on an
+    // Return first checks Collie Server for a live authoring agent, even on an
     // unlinked PR. Wait for that round trip before checking the draft.
     wait(rt, |s| s.launch.open).with_context(|| format!(
         "Feedback draft did not open after author lookup. Focused row={}, status={:?}",
@@ -15301,7 +15301,7 @@ fn prove_review_launch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             });
             step(rt);
             ensure!(
-                rt.state.launch.review_depth == collie::hq::ReviewDepth::Detailed,
+                rt.state.launch.review_depth == collie::server_api::ReviewDepth::Detailed,
                 "Shift-R in the rail did not choose the detailed review",
             );
         }
@@ -15332,11 +15332,11 @@ fn prove_review_launch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         if provider == "claude" {
             crate::proof::return_on(rt, "review-quick")?;
             ensure!(
-                rt.state.launch.review_depth == collie::hq::ReviewDepth::Quick
+                rt.state.launch.review_depth == collie::server_api::ReviewDepth::Quick
                     && !rt.state.launch.pending
             );
             crate::proof::return_on(rt, "review-walkthrough")?;
-            ensure!(rt.state.launch.review_depth == collie::hq::ReviewDepth::Walkthrough);
+            ensure!(rt.state.launch.review_depth == collie::server_api::ReviewDepth::Walkthrough);
             let checked = |rt: &Runtime<State>, key: &str| -> Result<bool> {
                 let tree = rt.accessibility_json();
                 let control = crate::proof::accessibility_node(&tree, key)
@@ -15497,7 +15497,7 @@ fn prove_launch_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         rt.state.launch.review.as_deref() == Some("sample/beta#3")
-            && rt.state.launch.review_depth == collie::hq::ReviewDepth::Walkthrough,
+            && rt.state.launch.review_depth == collie::server_api::ReviewDepth::Walkthrough,
         "Return did not offer a walkthrough for the first-time Team PR"
     );
     tap(rt, "launch-start")?;
@@ -15519,7 +15519,7 @@ fn prove_launch_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         rt.state.launch.cwd.text.is_empty()
-            && rt.state.launch.review_depth == collie::hq::ReviewDepth::Quick,
+            && rt.state.launch.review_depth == collie::server_api::ReviewDepth::Quick,
         "R must offer a quick review and resolve the checkout for the exact PR"
     );
     tap(rt, "choose-codex")?;
@@ -15596,7 +15596,7 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
             .any(|entry| entry.target == target)
             && crate::ui::terminal_for(s, &target).is_some()
     })
-    .context("A fresh client should receive the exact pending launch from HQ")?;
+    .context("A fresh client should receive the exact pending launch from Collie Server")?;
     let pr = "sample/alpha#1";
     let claude = rt
         .state
@@ -15610,7 +15610,7 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
     step(rt);
     ensure!(
         rt.state.review.launch_receipt.is_none(),
-        "The fresh client must use HQ’s receipt"
+        "The fresh client must use Collie Server’s receipt"
     );
     tap(rt, &format!("review-agent/{}", target.block))?;
     wait(rt, |s| {
@@ -15730,7 +15730,7 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
     }
     screenshot(rt, &dir.join("review-exact-companion-question.png"))?;
     println!(
-        "PASS a fresh Collie client resumes typing in the same untrusted Codex terminal after HQ restarts"
+        "PASS a fresh Collie client resumes typing in the same untrusted Codex terminal after Collie Server restarts"
     );
     Ok(())
 }
@@ -15752,7 +15752,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let pr = "sample/alpha#1";
     let set_link = |rt: &Runtime<State>, remove| {
         rt.state
-            .hq_worker
+            .server_worker
             .as_ref()
             .context("Review link worker")?
             .link_review(&codex.id, pr.to_owned(), remove)
@@ -16363,7 +16363,7 @@ pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         pull(6, "mine", false, false, false)?,
     ];
     let update = |id: &str| {
-        serde_json::from_value::<collie::hq::Notification>(serde_json::json!({
+        serde_json::from_value::<collie::server_api::Notification>(serde_json::json!({
             "id": id,
             "title": "Example update",
             "body": "",
@@ -16373,9 +16373,9 @@ pub(crate) fn tab_counts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let updates = vec![update("example-1")?, update("example-2")?];
     rt.update(move |s, _| {
-        s.last_hq_read = Some(0);
+        s.last_server_read = Some(0);
         s.attention.notifications = updates;
-        s.attention.today_counts = Some(collie::hq::TodayCounts {
+        s.attention.today_counts = Some(collie::server_api::TodayCounts {
             slice: 11,
             brief: 3,
             open: 4,

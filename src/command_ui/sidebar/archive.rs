@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use super::{pt, touch_target};
-use collie::hq::Agent;
+use collie::server_api::Agent;
 use rune::{El, GrowthSpec, Tx, col, el, row, text};
 
 use super::{AGENTS, CommandView, GROUP_ROW};
@@ -109,7 +109,7 @@ fn item(s: &State, agent: &Agent, now: u64, layout: Layout, touch: bool) -> El {
     } else {
         title.truncate()
     };
-    let available = agent.archive_ready() && s.hq_worker.is_some();
+    let available = agent.archive_ready() && s.server_worker.is_some();
     if touch || !layout.show_folder {
         let metadata = row()
             .w_full()

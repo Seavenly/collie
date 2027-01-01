@@ -9,8 +9,8 @@ import runpy
 import sys
 import time
 
-sys.path.insert(0, "../scripts")
-host = runpy.run_path("../scripts/hq-host.py")
+sys.path.insert(0, "../scripts/reference")
+host = runpy.run_path("../scripts/reference/host.py")
 root = host["workspace"]()
 address = sys.argv[1]
 token = (root / "token").read_text().strip()

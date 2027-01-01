@@ -618,7 +618,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
                 "options":[{"label":"A","text":"Both","recommended":true}]}],
                 "decision":{"revision":1,"state":"open","messages":[],"blocking":true}});
         }
-        let request: collie::hq::Question = serde_json::from_value(request)?;
+        let request: collie::server_api::Question = serde_json::from_value(request)?;
         rt.update(move |s, _| s.attention.questions.insert(0, request));
         for _ in 0..4 { step(&mut rt); }
         ensure!(rt.find("chat-request").is_some(), "Missing {kind} card");
@@ -808,7 +808,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             .contains(&(7, 0))
     );
     rt.update(|s, _| {
-        let report = hq::Report {
+        let report = server_api::Report {
             id: "a".repeat(48),
             target: target.clone(),
             revision: None,
@@ -1059,19 +1059,19 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     // Claude task that ends its turn does. A newer turn, such as a new message, is work again.
     rt.set_viewport((1380., 760.), 1.);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let poll: collie::hq::Wait = serde_json::from_value(serde_json::json!({
+    let poll: collie::server_api::Wait = serde_json::from_value(serde_json::json!({
         "id":"poll","session":target.session,"block":target.block,"note":"Activity on #7",
         "until":0,"ready":false,"pr":null,"condition":null,"result":null,"watch_error":null,
         "set_at":now}))?;
     let saved_agent = rt.state.attention.agents.iter().find(|a| a.id == "chat-demo").cloned()
         .context("Demo agent")?;
-    ensure!(saved_agent.provider == collie::hq::Provider::Codex, "The demo task should be Codex");
+    ensure!(saved_agent.provider == collie::server_api::Provider::Codex, "The demo task should be Codex");
     let shown = |rt: &rune::Runtime<State>, text: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(text));
     for (turn, waiting) in [(now - 60, true), (now + 60, false)] {
         let poll = poll.clone();
         rt.update(move |s, _| {
             let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
-            agent.phase = collie::hq::AgentPhase::Working;
+            agent.phase = collie::server_api::AgentPhase::Working;
             agent.phase_changed_at = Some(turn);
             s.attention.waits.retain(|w| w.id != "poll");
             s.attention.waits.push(poll);
@@ -1127,7 +1127,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.update(|s, _| {
         let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
         agent.workflow = None;
-        agent.provider = collie::hq::Provider::Claude;
+        agent.provider = collie::server_api::Provider::Claude;
         Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses = serde_json::from_value(
             serde_json::json!([{"app":"claude-code","state":"working","id":"wkx62ztyj",
                 "title":"Execution engine for /feature-flow"}])
@@ -1141,7 +1141,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         "Keep the Claude workflow label and progress");
     rt.update(move |s, _| {
         s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap().provider =
-            collie::hq::Provider::Codex;
+            collie::server_api::Provider::Codex;
         Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses = previous;
     });
     for (width, id, state, title) in [
@@ -1226,7 +1226,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
             let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
             agent.workflow = None;
             agent.phase = AgentPhase::Idle;
-            agent.trail_result = Some(hq::TrailResult {
+            agent.trail_result = Some(server_api::TrailResult {
                 id: "feature-demo".into(), token: "transition".into(), title: title.into(), needs_attention,
             });
         });
@@ -1242,7 +1242,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.update(|s, _| {
         let agent = s.attention.agents.iter_mut().find(|a| a.id == "chat-demo").unwrap();
         agent.workflow = None;
-        agent.trail_issue = Some(collie::hq::TrailIssue {
+        agent.trail_issue = Some(collie::server_api::TrailIssue {
             interrupted: false,
             id: "feature-demo".into(), revision: 12,
             title: "DEV-1002 · Baseline test timed out (30s)".into(),
@@ -1396,7 +1396,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         crate::decisions::close(s, tx);
         s.attention.questions.retain(|q| q.id != "chat-choice");
     });
-    let question: hq::Question = serde_json::from_value(serde_json::json!({
+    let question: server_api::Question = serde_json::from_value(serde_json::json!({
         "id":"sync-question","agent":"chat-demo","session":target.session,"block":target.block,
         "kind":"question","body":"Choose a target"
     }))?;
@@ -1423,7 +1423,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         screenshot(&mut rt, &dir.join(format!("terminal-attention-{width}.png")))?;
     }
     rt.update(|s, _| {
-        s.chat.as_mut().unwrap().bridge.prompt = Some(hq::chat::Permission {
+        s.chat.as_mut().unwrap().bridge.prompt = Some(server_api::chat::Permission {
             question: "test-permission".into(),
             tool: "Bash".into(),
             input: "{\n  \"command\": \"cargo test upload\"\n}".into(),
@@ -1449,7 +1449,7 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     rt.update(|s, tx| {
         let mut a = agent(s).unwrap().clone();
         a.archived_at = Some(42);
-        let mut archive = hq::archive::Archive::default();
+        let mut archive = server_api::archive::Archive::default();
         archive.agents.push(a);
         s.archive = Arc::new(archive);
         archived(s, "chat-demo", 42, tx);
@@ -1987,12 +1987,12 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     // crossing the threshold so a fast response cannot beat the interruption.
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| c.request != ReadPage::Earlier || c.pending.is_none()))?;
     let start = rt.state.chat.as_ref().unwrap().start;
-    let worker = rt.state.hq_worker.take();
+    let worker = rt.state.server_worker.take();
     rt.update(|_, tx| tx.scroll_to_instant(LOG, 0., 0.));
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
         c.request == ReadPage::Earlier && c.error.is_some()
     })).context("Interrupt automatic earlier page")?;
-    rt.state.hq_worker = worker;
+    rt.state.server_worker = worker;
     screenshot(rt, &dir.join("interrupted-older.png"))?;
     tap(rt, "chat-retry")?;
     wait(rt, |s| s.chat.as_ref().is_some_and(|c| {
@@ -2340,7 +2340,7 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
     ensure!(rt.state.chat.as_ref().unwrap().outbox.is_empty());
     let host = rt
         .state
-        .hq_worker
+        .server_worker
         .as_ref()
         .context("Chat host")?
         .reference_host(collie::server_id::server_of(&target.session))
@@ -2406,9 +2406,9 @@ fn interrupt_and_retry(
     rt: &mut rune::Runtime<State>, key: &str, dir: &Path, name: &str,
 ) -> Result<()> {
     let anchor = rt.state.chat.as_ref().unwrap().anchor;
-    let worker = rt.state.hq_worker.take();
+    let worker = rt.state.server_worker.take();
     tap(rt, key)?;
-    rt.state.hq_worker = worker;
+    rt.state.server_worker = worker;
     step(rt);
     ensure!(rt.find("chat-retry").is_some(), "Missing retry after interrupted {name}");
     if name == "latest" {

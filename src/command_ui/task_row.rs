@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::sidebar::pt;
 use collie::{
     backend::Target,
-    hq::{Question, Wait},
+    server_api::{Question, Wait},
 };
 use rune::{Color, El, Key, PopupItem, PopupMenu, col, el, row, text};
 
@@ -254,7 +254,7 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
     let transfer = super::tabs::actions::for_target(s, target);
     let can_split = tab.block.window_id.is_some()
         && super::tabs::actions::space_online(s, &target.session) && s.pending_shell.is_none();
-    let can_wait = ready && s.hq_worker.is_some() && s.wait_pending.is_none();
+    let can_wait = ready && s.server_worker.is_some() && s.wait_pending.is_none();
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("rename-task", "Rename task…").enabled(ready))
         .item(PopupItem::new("edit-task-wait", if tab.wait.is_some() { "Edit wait…" } else { "Set wait…" })
@@ -316,8 +316,8 @@ pub(super) fn task_menu(s: &mut State, target: &Target, epoch: u64, press: rune:
                 s.ask_terminal_close(target, tx);
             }
             Some("rename-task") => super::rename::task(s, &target, tx),
-            Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
-            Some("return-task-wait") if s.hq_worker.is_some() => {
+            Some("edit-task-wait") if s.server_worker.is_some() => s.edit_wait(target, tx),
+            Some("return-task-wait") if s.server_worker.is_some() => {
                 if let Some(id) = s.attention.waits.iter()
                     .find(|wait| wait.target == target && !wait.id.is_empty())
                     .map(|wait| wait.id.clone())
@@ -365,7 +365,7 @@ fn until_text(note: &str, wait: &Wait) -> String {
     }
 }
 
-/// A wait with a note to show, whichever group the task is in. A PR wait whose note HQ
+/// A wait with a note to show, whichever group the task is in. A PR wait whose note Collie Server
 /// wrote says nothing its PR's mark doesn't.
 fn waiting_note<'a>(tab: &Tab<'a>) -> Option<&'a Wait> {
     tab.wait
@@ -470,7 +470,7 @@ struct TrailAction<'a> {
     attention: bool,
 }
 
-fn trail_action(agent: &collie::hq::Agent) -> Option<TrailAction<'_>> {
+fn trail_action(agent: &collie::server_api::Agent) -> Option<TrailAction<'_>> {
     if let Some(issue) = &agent.trail_issue {
         return Some(TrailAction {
             id: &issue.id,
@@ -500,7 +500,7 @@ fn trail_action(agent: &collie::hq::Agent) -> Option<TrailAction<'_>> {
     })
 }
 
-fn open_trail(agent: &collie::hq::Agent, action: &TrailAction<'_>) -> impl Fn(&mut State, &mut rune::Tx) + Clone + use<> {
+fn open_trail(agent: &collie::server_api::Agent, action: &TrailAction<'_>) -> impl Fn(&mut State, &mut rune::Tx) + Clone + use<> {
     let owner = agent.id.clone();
     let id = action.id.to_owned();
     let issue = action.issue;
@@ -513,7 +513,7 @@ fn open_trail(agent: &collie::hq::Agent, action: &TrailAction<'_>) -> impl Fn(&m
     }
 }
 
-pub(crate) fn trail_button(key: &str, agent: &collie::hq::Agent) -> Option<El> {
+pub(crate) fn trail_button(key: &str, agent: &collie::server_api::Agent) -> Option<El> {
     let action = trail_action(agent)?;
     let label = action.label;
     Some(crate::ui::chrome_button(key, "", false, open_trail(agent, &action))

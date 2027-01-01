@@ -33,7 +33,7 @@ It is a documentation and code review. The upstream apps were not run on hardwar
 | Return to a session on another device | Let the existing reference carry an internal link. Shells use the same action with a session and block ID. Finder resolves IDs locally across servers. Users still choose the result. The desktop proof resolves a secondary server with a device-specific prefix. |
 | Upload while composing | Guard submit, Enter and retry in the shared composer while its target has a pending upload. Preserve the draft and let the user send when ready. A different terminal remains usable. |
 | Accelerate selection at an edge | Extend the existing gesture in local scrollback, up to five rows per 65 ms. Bound a stationary hold to ten seconds. Test selected text across the boundary and release. No additional Rex reads. |
-| Pair with a code | Let the host display the existing setup text as a QR. A phone scanner can copy it for Paste setup code. Preserve fingerprint verification, device key authorization and HQ retrieval over SSH. This is Collie's own format. |
+| Pair with a code | Let the host display the existing setup text as a QR. A phone scanner can copy it for Paste setup code. Preserve fingerprint verification, device key authorization and Collie Server retrieval over SSH. This is Collie's own format. |
 | Activity, attention and quick switching | Finder filters, pinned agents, the unified list and From agents already cover these jobs. Keep server identity in results when resolving a link. |
 | Restore, undo close and program resume | Use Archive for resumable conversations and Terminal details for restart trust. Closing a shell can destroy live process state. Offering a generic Undo would promise recovery Collie cannot guarantee. |
 | Pane management, quick terminals and scratch windows | Command splits, pinned previews, shells and panel toggles already handle side-by-side work. Avoid another window hierarchy and a second set of tab controls on narrow screens. |
@@ -46,7 +46,7 @@ It is a documentation and code review. The upstream apps were not run on hardwar
 ## Future editions
 
 Each manual Engineering brief asks for platform-specific checks and current
-Rune changes. HQ provides only validated version identifiers when available.
+Rune changes. Collie Server provides only validated version identifiers when available.
 An unknown baseline means compatibility needs verification. Checks are
 research instructions, not a guarantee that the search provider can reach
 every feed. A quiet release need not consume a story slot.

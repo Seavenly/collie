@@ -1,5 +1,5 @@
 //! Reading and opening the current Review companion's requests.
-use collie::hq::Question;
+use collie::server_api::Question;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use super::{Detail, agent, subhead};

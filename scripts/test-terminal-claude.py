@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check that a `claude` typed in a Rex terminal starts as HQ starts the sessions Collie opens,
+"""Check that a `claude` typed in a Rex terminal starts with the same hooks as a session opened in Collie,
 through the shell function the dotfiles install, `collie claude`, and a stand-in Claude that
-runs the SessionStart hook it was given, as Claude Code does, against a throwaway HQ state.
+runs the SessionStart hook it was given, as Claude Code does, against disposable server state.
 Subcommands, print runs and terminals outside Rex run as typed. Native typed commands use the terminal's
 PATH. The historical Python fixture uses the mise shim."""
 import json
@@ -49,10 +49,10 @@ def main():
             (place / "claude").write_text(FAKE_CLAUDE)
             (place / "claude").chmod(0o755)
         native = os.environ.get("COLLIE_TEST_SERVER")
-        (bin_dir / "collie").symlink_to(Path(native).resolve() if native else SCRIPTS / "hq-host.py")
+        (bin_dir / "collie").symlink_to(Path(native).resolve() if native else SCRIPTS / "reference/host.py")
         log = root / "claude.log"
         conversation = str(uuid4())
-        # This may itself run in an HQ terminal, whose variables a pass-through would keep.
+        # This may itself run in a tracked terminal, whose variables a pass-through would keep.
         base = {key: value for key, value in os.environ.items() if not key.startswith(("COLLIE_SERVER_", "COLLIE_HQ_"))}
         base.pop("MISE_DATA_DIR", None)
         env = dict(base, HOME=str(root), XDG_CONFIG_HOME=str(root), XDG_STATE_HOME=str(root),
@@ -72,7 +72,7 @@ def main():
 
         if native:
             os.environ["COLLIE_PRIVATE_NATIVE_EXE"] = str(Path(native).resolve())
-        host = runpy.run_path(str(SCRIPTS / "hq-host.py"), run_name="hq_host")
+        host = runpy.run_path(str(SCRIPTS / "reference/host.py"), run_name="hq_host")
         os.environ["COLLIE_SERVER_STATE"] = str(state)
         stamp = host["launch_stamp"]("claude")
 
@@ -80,15 +80,15 @@ def main():
         assert started["args"][0] == "--settings", started["args"]
         assert started["args"][2:] == ["--resume", "picked"], started["args"]
         assert started["launch"] == stamp and started["title"] is None, started
-        assert started["umask"] == 0o022, "Claude keeps the terminal's umask, not HQ's"
+        assert started["umask"] == 0o022, "Claude keeps the terminal's umask, not the server's"
         expected_program = (bin_dir if native else shims) / "claude"
         assert started["program"] == str(expected_program), started["program"]
         with sqlite3.connect(state / "attention.sqlite3") as db:
             row = db.execute("SELECT title, launch_stamp, archived_at FROM agent_sessions WHERE agent_id = ?",
                              (conversation,)).fetchone()
-        assert row is not None, "HQ should track the session typed in the terminal"
+        assert row is not None, "Collie should track the session typed in the terminal"
         assert row == (f"Claude · {work.name}", stamp, None), row
-        print("PASS claude typed in a Rex terminal starts with HQ's hooks and stamp, so Collie tracks it")
+        print("PASS claude typed in a Rex terminal starts with Collie's hooks and launch stamp")
 
         for arguments in (["mcp", "list"], ["-p", "hello"], ["--print=json"], ["--version"],
                           ["--bg"], ["--help"], ["--", "--version"], ["--settings", "{}"]):

@@ -66,7 +66,7 @@ def run(root, stack, binary, output):
     state = root / "hq"
     env = dict(os.environ, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket),
                COLLIE_SERVER_STATE=str(state), COLLIE_PROJECTS_DIR=str(repos), XDG_CONFIG_HOME=str(root / "config"))
-    hq = subprocess.Popen([sys.executable, str(Path(__file__).with_name("hq-host.py")), "serve", "--port", "0"],
+    hq = subprocess.Popen([sys.executable, str(Path(__file__).parent.joinpath("reference", "host.py")), "serve", "--port", "0"],
                           stdout=subprocess.PIPE, text=True, env=env)
     stack.callback(stop, hq)
     endpoint = hq.stdout.readline().split()[-1]

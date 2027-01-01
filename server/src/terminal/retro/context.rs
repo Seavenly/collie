@@ -95,10 +95,6 @@ fn journal(days: u8, profile: Option<&str>) -> Result<Value> {
     let dir = tempfile::tempdir()?;
     for (file, body) in [
         (
-            "hq_legacy.py",
-            include_str!("../../../../scripts/hq_legacy.py"),
-        ),
-        (
             "collie_state.py",
             include_str!("../../../../scripts/collie_state.py"),
         ),

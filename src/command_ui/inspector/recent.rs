@@ -1,5 +1,5 @@
 use crate::ui::ActionAvailability;
-use collie::hq::{Agent, TaskNoteKind};
+use collie::server_api::{Agent, TaskNoteKind};
 use rune::{El, Tx, col, row, text};
 
 use super::attention::{OUTER_SCROLL, card};

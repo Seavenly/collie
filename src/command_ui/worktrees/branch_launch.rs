@@ -9,7 +9,7 @@ use crate::State;
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(16);
 
 pub(super) fn start(s: &mut State, tx: &mut Tx, review: BranchReview) {
-    let Some(worker) = s.hq_worker.as_ref() else {
+    let Some(worker) = s.server_worker.as_ref() else {
         return;
     };
     let view = &mut s.command.worktree;
@@ -23,7 +23,7 @@ pub(super) fn start(s: &mut State, tx: &mut Tx, review: BranchReview) {
             view.branch_error = None;
             view.compare = None;
             view.branch_launch = Some(Launch {
-                state: LaunchState::Hq(receive),
+                state: LaunchState::ServerEndpoint(receive),
                 origin,
                 epoch: s.snapshot.connection_epoch,
                 selection: s.selection_request,
@@ -37,7 +37,7 @@ pub(super) fn start(s: &mut State, tx: &mut Tx, review: BranchReview) {
 }
 
 enum LaunchState {
-    Hq(oneshot::Receiver<Result<Target, String>>),
+    ServerEndpoint(oneshot::Receiver<Result<Target, String>>),
     Rex(Target),
 }
 
@@ -57,7 +57,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && launch.selection == s.selection_request
         && s.snapshot.selected.as_ref() == Some(&launch.origin)
         && super::inspector::showing_git(s);
-    let result = if let LaunchState::Hq(reply) = &mut launch.state {
+    let result = if let LaunchState::ServerEndpoint(reply) = &mut launch.state {
         match reply.try_recv() {
             Ok(Ok(target)) => {
                 launch.state = LaunchState::Rex(target);

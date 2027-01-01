@@ -120,7 +120,7 @@ impl CommandView {
 }
 
 pub(in crate::command_ui) fn agent_mode(s: &State, catalog: &Catalog<'_>) -> bool {
-    s.hq_expected()
+    s.server_expected()
         || !s.command.space_filter.is_empty()
         || !s.archive.visible.is_empty()
         || catalog.all().any(|tab| tab.group.is_some())

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure Collie's isolated layouts and HQ transfers or sample a running Android app."""
+"""Measure Collie's isolated layouts and server transfers or sample a running Android app."""
 
 import argparse
 import json
@@ -80,7 +80,7 @@ def feeds():
     import runpy
     import socket
 
-    fixture = runpy.run_path(str(Path(__file__).with_name("test-hq-attention.py")))
+    fixture = runpy.run_path(str(Path(__file__).with_name("test-server-attention.py")))
 
     def sample(server, path, checks, conditional):
         tag = None
@@ -119,7 +119,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--layouts", type=Path, metavar="COLLIE")
     mode.add_argument("--android", action="store_true")
-    mode.add_argument("--feeds", action="store_true", help="Count HTTP bytes in fixed local HQ snapshots")
+    mode.add_argument("--feeds", action="store_true", help="Count HTTP bytes in fixed local server snapshots")
     parser.add_argument("--rounds", type=int, default=250)
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--serial")

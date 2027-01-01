@@ -15,7 +15,7 @@ type Key = (u64, u8);
 pub(super) struct Thumbnails {
     wanted: std::collections::BTreeSet<Key>,
     cache: std::collections::VecDeque<(Key, Option<rune::Pixels>)>,
-    pending: Option<(Key, hq::chat::Pending<Content>)>,
+    pending: Option<(Key, server_api::chat::Pending<Content>)>,
 }
 
 impl Thumbnails {
@@ -28,7 +28,7 @@ impl Thumbnails {
 
     pub(super) fn start(
         &mut self,
-        worker: Option<&hq::Worker>,
+        worker: Option<&server_api::Worker>,
         owner: &str,
         generation: &str,
         tx: &mut Tx,
@@ -85,7 +85,7 @@ pub(super) struct Image {
     offset: u64,
     pub(super) index: u8,
     count: u8,
-    loading: Option<hq::chat::Pending<hq::chat::AttachmentImage>>,
+    loading: Option<server_api::chat::Pending<server_api::chat::AttachmentImage>>,
     original: Option<(Arc<[u8]>, &'static str)>,
     saving: Option<mpsc::Receiver<bool>>,
     pub(super) saved: bool,
@@ -229,7 +229,7 @@ fn open(s: &mut State, offset: u64, index: u8, count: u8, tx: &mut Tx) {
     }
     let Some(c) = &mut s.chat else { return };
     let loading = s
-        .hq_worker
+        .server_worker
         .as_ref()
         .and_then(|w| w.chat_image(&c.owner, &c.generation, offset, index).ok());
     c.image = Some(Image {

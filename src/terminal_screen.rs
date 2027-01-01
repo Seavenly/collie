@@ -330,7 +330,7 @@ pub struct WebLink {
 
 const CURRENT_TERMINAL_REPORT_URL: &str = "http://collie.localhost/report";
 
-/// IDs are local to Rex/HQ. Finder resolves them against connected servers
+/// IDs are local to Rex/Collie Server. Finder resolves them against connected servers
 /// and leaves the choice to the user, including when a server was cloned.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SessionLink<'a> {

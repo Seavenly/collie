@@ -417,7 +417,7 @@ fn start(s: &mut State, port: u16, tx: &mut Tx) {
 
 struct Check {
     agent: String,
-    pending: Option<collie::hq::task_cleanup::Pending<String>>,
+    pending: Option<collie::server_api::task_cleanup::Pending<String>>,
     status: String,
 }
 
@@ -453,7 +453,7 @@ fn inspect(s: &mut State, target: Target, link: Option<(u16, String)>, tx: &mut 
             .map(|a| Check {
                 agent: a.id.clone(),
                 pending: s
-                    .hq_worker
+                    .server_worker
                     .as_ref()
                     .and_then(|w| w.recovery_status(&a.id).ok()),
                 status: String::new(),

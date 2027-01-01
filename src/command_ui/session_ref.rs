@@ -1,7 +1,7 @@
 //! Prefer the same host-qualified URL for people and agents. Keep the
 //! original command and local session link for servers without a host tag.
 
-use collie::{backend::Target, hq::Agent};
+use collie::{backend::Target, server_api::Agent};
 use collie::{server_id::local, terminal_screen::SessionLink};
 use rune::Tx;
 

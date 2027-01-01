@@ -15,7 +15,7 @@ use crate::{
         divider, font, form_field, label, primary_button,
     },
 };
-use collie::hq::{
+use collie::server_api::{
     task_cleanup::Pending,
     trails::{Address, Node, Run, Trace},
 };
@@ -101,7 +101,7 @@ pub(crate) fn launch_hosts(s: &State) -> impl Iterator<Item = &str> {
     s.trails.feeds.keys().map(String::as_str).filter(|id| {
         s.trails.scope.includes(id)
             && !s.trails.feeds[*id].changed
-            && s.hq_worker
+            && s.server_worker
                 .as_ref()
                 .is_some_and(|w| w.supports_workflows(id) || w.supports_flock(id))
     })

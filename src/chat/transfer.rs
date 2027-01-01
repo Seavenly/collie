@@ -20,12 +20,12 @@ type Uploaded = Vec<(String, Option<Thumbnail>)>;
 pub(crate) struct Transfer {
     pub body: String,
     pub files: Vec<File>,
-    source: Option<hq::Agent>,
-    pending: Option<(String, hq::Agent, mpsc::Receiver<Result<Uploaded, String>>)>,
+    source: Option<server_api::Agent>,
+    pending: Option<(String, server_api::Agent, mpsc::Receiver<Result<Uploaded, String>>)>,
     pub error: Option<String>,
 }
 
-pub(super) fn opinion(s: &mut State, source: hq::Agent, excerpt: &str, tx: &mut Tx) {
+pub(super) fn opinion(s: &mut State, source: server_api::Agent, excerpt: &str, tx: &mut Tx) {
     let quote = excerpt
         .lines()
         .map(|l| format!("> {l}"))
@@ -43,7 +43,7 @@ pub(super) fn opinion(s: &mut State, source: hq::Agent, excerpt: &str, tx: &mut 
     tx.focus_when_shown("chat-destinations", false);
 }
 
-fn valid(s: &State, a: &hq::Agent) -> bool {
+fn valid(s: &State, a: &server_api::Agent) -> bool {
     !a.starting
         && !a.background_viewer
         && a.archived_at.is_none()
@@ -59,7 +59,7 @@ fn valid(s: &State, a: &hq::Agent) -> bool {
         })
 }
 
-fn append(s: &mut State, a: &hq::Agent, files: Uploaded, tx: &mut Tx) {
+fn append(s: &mut State, a: &server_api::Agent, files: Uploaded, tx: &mut Tx) {
     if !valid(s, a) {
         return;
     }
@@ -92,7 +92,7 @@ fn append(s: &mut State, a: &hq::Agent, files: Uploaded, tx: &mut Tx) {
     tx.announce("Added to draft", rune::LiveRegion::Polite);
 }
 
-fn choose(s: &mut State, a: &hq::Agent, tx: &mut Tx) {
+fn choose(s: &mut State, a: &server_api::Agent, tx: &mut Tx) {
     if !valid(s, a) {
         return;
     }
@@ -105,7 +105,7 @@ fn choose(s: &mut State, a: &hq::Agent, tx: &mut Tx) {
         append(s, a, vec![], tx);
         return;
     }
-    let Some(w) = &s.hq_worker else {
+    let Some(w) = &s.server_worker else {
         t.error = Some("Connect to the destination server first.".into());
         return;
     };
@@ -244,8 +244,8 @@ pub(crate) fn view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
         if let Some(src) = &t.source {
             let target = src.target.clone();
             let provider = match src.provider {
-                hq::Provider::Codex => hq::Provider::Claude,
-                hq::Provider::Claude => hq::Provider::Codex,
+                server_api::Provider::Codex => server_api::Provider::Claude,
+                server_api::Provider::Claude => server_api::Provider::Codex,
             };
             list = list.child(
                 chrome_button(

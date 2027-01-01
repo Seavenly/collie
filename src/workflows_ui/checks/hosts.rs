@@ -2,7 +2,7 @@ mod library;
 use super::*;
 use crate::proof::{focused, laptop_scale, screenshot, step, tap, visible_controls, wait};
 use anyhow::{Context, Result, ensure};
-use collie::hq::Worker;
+use collie::server_api::Worker;
 use std::path::Path;
 
 pub(super) fn verify(
@@ -21,15 +21,15 @@ pub(super) fn verify(
     let worker = pair(remote.clone())?;
     rt.update(move |s, tx| {
         crate::servers::demo(s);
-        s.hq_worker = Some(worker);
+        s.server_worker = Some(worker);
         crate::trails_ui::open(s, tx, "", None);
     });
     wait(rt, |s| {
-        s.hq_worker
+        s.server_worker
             .as_ref()
             .is_some_and(|w| w.supports_flock("") && w.supports_flock("mac"))
     })?;
-    let workers = rt.state.hq_worker.as_ref().context("Missing hosts")?;
+    let workers = rt.state.server_worker.as_ref().context("Missing hosts")?;
     for server in ["", "mac"] {
         let host = workers
             .reference_host(server)
@@ -202,7 +202,7 @@ pub(super) fn verify(
     library::verify(rt, dir)?;
     let replacement = pair(Worker::start(second, Path::new("secondary/token"), || {})?)?;
     wait(rt, |_| replacement.supports_flock("mac"))?;
-    rt.update(move |s, _| s.hq_worker = Some(replacement));
+    rt.update(move |s, _| s.server_worker = Some(replacement));
     step(rt);
     ensure!(rt.find("flow-reload").is_none() && rt.find("flock-preview").is_none());
     screenshot(rt, &dir.join("trails-replaced-host.png"))?;
@@ -229,7 +229,7 @@ pub(super) fn verify(
     let d = rt.state.workflows.as_ref().context("Missing local draft")?;
     ensure!(d.host.is_empty() && d.catalog["config"]["profiles"]["Work"].is_object());
     let original = pair(remote)?;
-    rt.update(move |s, _| s.hq_worker = Some(original));
+    rt.update(move |s, _| s.server_worker = Some(original));
     step(rt);
     tap(rt, "flow-reload")?;
     wait(rt, |s| {
@@ -300,7 +300,7 @@ pub(super) fn verify(
     tap(rt, "wf-name")?;
     rt.ime(rune::Ime::Commit("Unsaved".into()));
     step(rt);
-    rt.update(|s, _| s.hq_worker = None);
+    rt.update(|s, _| s.server_worker = None);
     step(rt);
     tap(rt, "flow-close")?;
     visible_controls(rt, &["wf-keep", "wf-discard-confirm"])?;

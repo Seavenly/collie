@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use collie::{
     backend::Target,
-    hq::{WaitUntil, wait_clock},
+    server_api::{WaitUntil, wait_clock},
 };
 use rune::{El, Tx, text};
 use time::{Date, PrimitiveDateTime, Time};

@@ -35,7 +35,7 @@ impl Controls {
 fn change(s: &mut State, operation: AgentReviewAction) {
     let primary = crate::servers::primary(s);
     if s.review.worker.as_ref().is_none_or(|worker| worker.primary_server() != primary)
-        || s.hq_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
+        || s.server_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
     {
         s.review.message = Some("Reconnect the primary Collie Server before changing this review.".into());
         return;
@@ -92,7 +92,7 @@ fn toggle_approval(s: &mut State, _: &mut Tx) {
 fn prepare_remove(s: &mut State) {
     let primary = crate::servers::primary(s);
     if s.review.worker.as_ref().is_none_or(|worker| worker.primary_server() != primary)
-        || s.hq_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
+        || s.server_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
     {
         s.review.message = Some("Reconnect the primary Collie Server before changing this review.".into());
         return;

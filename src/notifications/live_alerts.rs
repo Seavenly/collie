@@ -1,6 +1,6 @@
 //! Diff consecutive snapshots per authenticated server. Keep the baseline
 //! across reconnects, including while push is responsible for delivery.
-use crate::hq::Attention;
+use crate::server_api::Attention;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 

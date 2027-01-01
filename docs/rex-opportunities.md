@@ -12,7 +12,7 @@ Collie 0.2.240 adds [Terminal details and previews](../README.md#inspect-a-remot
 The sections below preserve the original investigation. The implementation
 uses the system browser and a loopback port for live previews. File previews
 use native views. Recovery checks compare provider transcript evidence with
-the active HQ conversation and display Rex restart trust separately.
+the active Collie Server conversation and display Rex restart trust separately.
 
 For reconnects, the measured improvement came from removing redundant
 version queries on reader connections and overlapping the terminal data
@@ -62,13 +62,13 @@ These are protocol tests against one binary. They do not establish support on ev
 
 ## 4. Explain why a terminal is waiting
 
-Collie already reads [program status](https://www.superlogical.com/rex/docs/build/program-status), including progress. Use structured blocked kinds for distinctions such as approval versus missing input. One existing background-task heuristic in `src/command_ui.rs` looks for English words in the status message. Keep free text for display and prefer structured HQ task data when the reporter is ambiguous. Test with localized messages and stale blocked events after approval.
+Collie already reads [program status](https://www.superlogical.com/rex/docs/build/program-status), including progress. Use structured blocked kinds for distinctions such as approval versus missing input. One existing background-task heuristic in `src/command_ui.rs` looks for English words in the status message. Keep free text for display and prefer structured Collie Server task data when the reporter is ambiguous. Test with localized messages and stale blocked events after approval.
 
 For a terminal that will not resize, use the owner ID and `client.list` to show which connected client controls the grid when known. Keep the existing explicit takeover action. Test with desktop and phone attached simultaneously, including a client disappearing between lookup and display.
 
 ## 5. Make recovery honest
 
-[Session restore](https://www.superlogical.com/rex/docs/features/session-restore) distinguishes restoring a layout from resuming the process in it. A configured rule alone does not establish that a recoverable conversation exists. The docs describe a Claude Code integration and a gap in built-in Codex reporting. Check actual [resume records](https://www.superlogical.com/rex/docs/build/program-resume) alongside Collie's existing HQ recovery information. Show a recovery option only for a recognized, trusted identity and never execute terminal-provided command text automatically. Test in a throwaway workspace with a known conversation and an empty shell.
+[Session restore](https://www.superlogical.com/rex/docs/features/session-restore) distinguishes restoring a layout from resuming the process in it. A configured rule alone does not establish that a recoverable conversation exists. The docs describe a Claude Code integration and a gap in built-in Codex reporting. Check actual [resume records](https://www.superlogical.com/rex/docs/build/program-resume) alongside Collie's existing Collie Server recovery information. Show a recovery option only for a recognized, trusted identity and never execute terminal-provided command text automatically. Test in a throwaway workspace with a known conversation and an empty shell.
 
 ## What to leave alone
 

@@ -58,7 +58,7 @@ impl Menu {
 }
 
 fn creation_key(s: &State) -> &'static str {
-    if s.hq_expected() { NEW } else { "new-session" }
+    if s.server_expected() { NEW } else { "new-session" }
 }
 
 pub(crate) fn focus_empty_workspace(s: &State, tx: &mut Tx) {
@@ -178,12 +178,12 @@ fn creation_menu(s: &State, touch: bool) -> El {
             })
             .press_on_return()
             .min_h(touch_target(touch, 0.0))
-            .help(if s.hq_worker.is_some() {
+            .help(if s.server_worker.is_some() {
                 "Start Claude or Codex"
             } else {
                 "Connect to Collie Server to launch agents"
             }),
-            s.hq_worker.is_some(),
+            s.server_worker.is_some(),
         ))
         .child(
             menu_item("new-shell", "New shell…", false, |s, tx| {
@@ -707,7 +707,7 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
     }
     let target = row.terminal(s);
     if key == "c" {
-        if s.hq_worker.is_some() {
+        if s.server_worker.is_some() {
             s.begin_launch_from(target.as_ref(), tx);
         } else {
             navigation::set_feedback(s, "Connect to Collie Server to launch agents".into(), tx);
@@ -726,8 +726,8 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
                 s.new_terminal(&target.session);
             }
         }
-        "w" if s.hq_worker.is_some() => s.edit_wait(target, tx),
-        "u" if s.hq_worker.is_some() => {
+        "w" if s.server_worker.is_some() => s.edit_wait(target, tx),
+        "u" if s.server_worker.is_some() => {
             let wait = s
                 .attention
                 .waits
@@ -760,7 +760,7 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
             return inspector::show_question(s, tx, &target, &id);
         }
         "p" if s.review.worker.is_some() => pulls::open_task(s, target, tx),
-        "e" if row.section == Section::Agents && s.hq_expected() => {
+        "e" if row.section == Section::Agents && s.server_expected() => {
             s.show_epic_for(Some(&target), tx);
         }
         "R" if row.section == Section::Agents && s.review.worker.is_some() => {
@@ -888,7 +888,7 @@ fn rows(s: &State) -> Vec<NavRow> {
             can_fold: true,
             active: false,
         });
-        if s.command.preferences.sidebar_archive_open && s.hq_worker.is_some() {
+        if s.command.preferences.sidebar_archive_open && s.server_worker.is_some() {
             rows.extend(
                 archive::entries(s)
                     .filter(|agent| agent.archive_ready())

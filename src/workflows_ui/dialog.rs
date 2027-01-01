@@ -18,7 +18,7 @@ fn content<'a>(
                     .key("trail-actions-loading")
                     .wrap(),
             );
-        } else if !disconnected && s.hq_worker.is_some() {
+        } else if !disconnected && s.server_worker.is_some() {
             let host = d.host.clone();
             let id = id.clone();
             body = body.child(
@@ -52,7 +52,7 @@ fn content<'a>(
     } else if d.catalog.is_null() && d.history.is_null() {
         let body = if d.error.is_none() {
             col().child(label("Connecting to Collie Server…").wrap())
-        } else if !disconnected && s.hq_worker.is_some() {
+        } else if !disconnected && s.server_worker.is_some() {
             col().child(chrome_button("flow-retry", "Retry", false, list).h(size))
         } else {
             col()
@@ -74,7 +74,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
     let d = s.workflows.as_ref()?;
     let size = if touch { 44. } else { 32. };
     let disconnected =
-        d.connection_changed(s.snapshot.connection_epoch, s.hq_worker.as_ref(), &s.trails);
+        d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails);
     if !disconnected && let Some(picker) = &d.picker {
         return Some(picker.view(d, bounds, touch));
     }

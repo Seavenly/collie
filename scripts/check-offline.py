@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the fast HQ fixtures with an isolated home and no external server or provider."""
+"""Run the fast server fixtures with an isolated home and no external server or provider."""
 
 import os
 from pathlib import Path
@@ -10,9 +10,9 @@ import time
 
 
 FIXTURES = (
-    "hq-schema",
-    "hq-time",
-    "hq-attention",
+    "server-schema",
+    "server-time",
+    "server-attention",
     "notifications",
     "session-ref",
     "dismissals",

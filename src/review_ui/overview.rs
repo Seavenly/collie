@@ -5,7 +5,7 @@ use crate::{
 };
 use collie::review_diff::escaped_path;
 use collie::{
-    hq::ReviewDepth,
+    server_api::ReviewDepth,
     review::{Checks, Discussion, Lane, Note, Overview, Pull, Thread},
 };
 use rune::{El, Key, ScrollSpec, Tx, col, row, text};

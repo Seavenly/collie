@@ -1,6 +1,6 @@
-"""Collie's fixed SSH update operation, supplied by a verified client over stdin.
+"""Collie's fixed SSH update operation, bundled with clients and managed servers.
 
-No shell arguments, source checkout, GitHub credentials or running HQ required.
+No shell arguments, source checkout, GitHub credentials or running service required.
 The client has checked the signed manifest. The target constructs its own URL
 and verifies the exact bytes again before executing the bundled installer.
 """

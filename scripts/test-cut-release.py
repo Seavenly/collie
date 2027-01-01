@@ -49,7 +49,8 @@ class CutRelease(unittest.TestCase):
         for path, expected in {
             "src/main.rs": {"desktop"}, "src/updates/desktop.rs": {"desktop"},
             "android/CollieUpdates.kt": {"android"}, "src/ssh/android.rs": {"android"},
-            "src/chat/view.rs": {"android", "desktop"}, "scripts/client-update.py": {"android", "desktop"},
+            "src/chat/view.rs": {"android", "desktop"}, "scripts/client-update.py": set(cut.release_plan.COMPONENTS),
+            "scripts/reference/host.py": set(),
             "server/src/lib.rs": {"server"}, "skills/collie/SKILL.md": {"server"},
             "scripts/install-server.py": {"server"}, "scripts/collie-command": {"server", "desktop"}, "server/protocol/src/lib.rs": set(cut.release_plan.COMPONENTS),
             "unknown/input": set(cut.release_plan.COMPONENTS), "docs/releases.md": set(),

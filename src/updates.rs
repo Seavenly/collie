@@ -332,7 +332,7 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     if s.demo {
         u.pending = None;
         u.note = "Demo · No downloads or changes".into();
-        for server in servers::list(s).into_iter().filter(|h| h.enabled && h.hq) {
+        for server in servers::list(s).into_iter().filter(|h| h.enabled && h.workspace_enabled) {
             if let Ok(config) = servers::config(s, &server.id) {
                 state(s).hosts.insert(
                     server.id,
@@ -368,7 +368,7 @@ pub(crate) fn check(s: &mut State, filter: Option<&str>, tx: &mut Tx) {
     s.updates.next_check = Some(std::time::Instant::now() + INTERVAL);
     tx.wake_after(INTERVAL);
     for server in servers::list(s) {
-        if server.hq
+        if server.workspace_enabled
             && server.enabled
             && filter.is_none_or(|id| id == server.id)
             && let Ok(cfg) = servers::config(s, &server.id)
@@ -422,7 +422,7 @@ fn plan(s: &State, id: &str, rollback: bool) -> Option<Plan> {
 fn eligible(s: &State) -> Vec<Plan> {
     servers::list(s)
         .into_iter()
-        .filter(|h| h.enabled && h.hq)
+        .filter(|h| h.enabled && h.workspace_enabled)
         .filter_map(|h| plan(s, &h.id, false))
         .collect()
 }

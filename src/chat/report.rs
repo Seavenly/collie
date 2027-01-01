@@ -8,10 +8,10 @@ use rune::{El, col, row, text};
 
 #[derive(Default)]
 pub(super) struct Preview {
-    report: Option<hq::Report>,
-    pending: Option<hq::chat::Pending<hq::chat::report::Teaser>>,
-    teaser: Option<hq::chat::report::Teaser>,
-    figure: Option<hq::chat::Pending<Content>>,
+    report: Option<server_api::Report>,
+    pending: Option<server_api::chat::Pending<server_api::chat::report::Teaser>>,
+    teaser: Option<server_api::chat::report::Teaser>,
+    figure: Option<server_api::chat::Pending<Content>>,
     pixels: Option<rune::Pixels>,
     failed: bool,
 }
@@ -26,7 +26,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let p = &mut s.chat.as_mut().unwrap().report;
     if report != p.report {
         let pending = s
-            .hq_worker
+            .server_worker
             .as_ref()
             .zip(report.as_ref())
             .and_then(|(w, r)| w.chat_report(r).ok());
@@ -137,7 +137,7 @@ pub(super) fn card(s: &State, c: &Chat, touch: bool) -> Option<El> {
                     let p = &mut s.chat.as_mut().unwrap().report;
                     if p.pixels.take().is_none() && p.figure.is_none() {
                         p.figure = s
-                            .hq_worker
+                            .server_worker
                             .as_ref()
                             .and_then(|w| w.chat_figure(&expected, &path).ok());
                         tx.wake_after(Duration::from_millis(80));
@@ -167,10 +167,10 @@ pub(super) fn card(s: &State, c: &Chat, touch: bool) -> Option<El> {
 }
 
 #[cfg(feature = "desktop")]
-pub(super) fn fixture(report: hq::Report) -> Preview {
+pub(super) fn fixture(report: server_api::Report) -> Preview {
     Preview {
         report: Some(report),
-        teaser: Some(hq::chat::report::Teaser {
+        teaser: Some(server_api::chat::report::Teaser {
             title: "Upload recovery".into(),
             summary: "Uploads resume from the last confirmed byte after a network change.".into(),
             figure: None,

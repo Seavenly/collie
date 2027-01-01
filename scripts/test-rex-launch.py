@@ -162,7 +162,7 @@ while data := os.read(0, 4096):
         (notes / "wiki/inbox.md").write_text("")
         env = dict(HOME=str(root), PATH="/usr/bin:/bin", COLLIE_SERVER_STATE=str(state), COLLIE_NOTES_DIR=str(notes),
                    REX_SESSION=created["session_id"], REX_BLOCK=created["initial_windows"][0]["block_ids"][0])
-        subprocess.run([sys.executable, "scripts/hq-host.py", "ask", "Check desktop SSH?"], env=env,
+        subprocess.run([sys.executable, "scripts/reference/host.py", "ask", "Check desktop SSH?"], env=env,
                        check=True, stdout=subprocess.DEVNULL)
         service = subprocess.Popen([rust_server, "serve", "--port", "0"],
                                    stdout=subprocess.PIPE, text=True, env=env)
@@ -529,7 +529,7 @@ cat "$HOME/.local/state/collie/server/token"
                         "--ignored", "--exact", "--nocapture"], env=recovery,
                        check=True, timeout=120)
     subprocess.run(["cargo", "test", "--locked", "--lib", "--features", "android-client",
-                    "ssh::tests::settings_preflight_checks_pin_socket_and_hq_before_accepting_a_profile",
+                    "ssh::tests::settings_preflight_checks_pin_socket_and_server_before_accepting_a_profile",
                     "--", "--ignored", "--exact"], env=env, check=True)
 
 

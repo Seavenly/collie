@@ -1,5 +1,5 @@
 use collie::{
-    hq::ReviewDepth,
+    server_api::ReviewDepth,
     review::{Labels, Snooze},
 };
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text};

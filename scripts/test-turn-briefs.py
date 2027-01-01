@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 import hq_turn_briefs as briefs  # noqa: E402
 
 
@@ -82,7 +83,7 @@ def verify_schema_order():
 
 
 def verify_replaced_jobs():
-    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+    host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")), run_name="hq_host")
     address = ("session:s", "block:b")
     agent, conversation = "a" * 32, "conversation-1"
     config = briefs.Settings("claude", "fixture", "low")
@@ -136,7 +137,7 @@ def verify_replaced_jobs():
 
 
 def verify_codex_source():
-    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+    host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")), run_name="hq_host")
 
     agent = "b" * 32
     conversation = "4baef896-47bd-4b6a-ad02-a7dbabc8d812"
@@ -298,7 +299,7 @@ def verify_turn_end():
 
 
 def verify_stalled_turns():
-    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+    host = runpy.run_path(str(Path(__file__).parent.joinpath("reference", "host.py")), run_name="hq_host")
     began = 1797266000
     cases = {
         # name: (records, when the turn began, the phase it should end in)

@@ -1,8 +1,8 @@
 //! Client for the host-owned Today workspace.
 use crate::{
     backend::Target,
-    hq::workspaces::{ReadAction, ReadMode, Reader},
-    hq::{Client, decode},
+    server_api::workspaces::{ReadAction, ReadMode, Reader},
+    server_api::{Client, decode},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -117,7 +117,7 @@ pub struct Reference {
     pub value: Option<String>,
     #[serde(default)]
     pub conversation: Option<String>,
-    /// What a web link points at: jira, slack, meeting, doc or url. HQ hosts
+    /// What a web link points at: jira, slack, meeting, doc or url. Collie Server hosts
     /// from before this field send none.
     #[serde(default)]
     pub source: Option<String>,
@@ -384,7 +384,7 @@ pub struct EditorUpdate {
 }
 
 /// Owned by the open reader. Dropping it stops server notifications.
-pub struct EngineeringWatch(crate::hq::workspaces::Subscription);
+pub struct EngineeringWatch(crate::server_api::workspaces::Subscription);
 
 impl EngineeringWatch {
     pub fn changed(&self) -> bool {
@@ -448,7 +448,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("today-connection".into())
             .spawn(move || {
-                let mut validator = crate::hq::SnapshotValidator::default();
+                let mut validator = crate::server_api::SnapshotValidator::default();
                 let mut reader = Reader::new(
                     &client, collie_protocol::Workspace::Today, signal, actions,
                 );
@@ -719,7 +719,7 @@ impl Client {
         &self,
         day: Option<&str>,
         change: Option<Choice>,
-        validator: &mut crate::hq::SnapshotValidator,
+        validator: &mut crate::server_api::SnapshotValidator,
     ) -> Result<Option<Snapshot>> {
         if let Some(day) = day {
             ensure!(

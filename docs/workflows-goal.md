@@ -112,7 +112,7 @@ a copy. A comparison rerun keeps the frozen evidence.
 ### Local checks
 
 In the isolated workflow checkout, the locked server workspace passed
-142 tests with 3 ignored. The client library passed 283 with 24 ignored. The disposable Review and HQ session
+142 tests with 3 ignored. The client library passed 283 with 24 ignored. The disposable Review and Collie Server session
 suites passed 52 and 86 checks respectively, including archive and resume
 for both providers. The workflow harness exercised the connected dialog, defect and repair,
 forced service death, prior-run reuse, a one-call Claude cap, simulated
@@ -301,7 +301,7 @@ The file locations below are starting points, subject to the current checkout. K
 
 ### W3 - Native demonstration and first stopping point
 
-- [x] Add a gated entry in the existing Review launch surface and a disposable demo fixture. Reuse src/command_ui/launch.rs, src/review_ui, src/hq and src/proof patterns. Show the selected profile, reviewer and auditor routes and maximum calls. Allow changing the profile before starting. Keep existing Quick, Detailed, Walkthrough and feedback actions intact.
+- [x] Add a gated entry in the existing Review launch surface and a disposable demo fixture. Reuse src/command_ui/launch.rs, src/review_ui, src/server_api and src/proof patterns. Show the selected profile, reviewer and auditor routes and maximum calls. Allow changing the profile before starting. Keep existing Quick, Detailed, Walkthrough and feedback actions intact.
 - [ ] Show a compact phase list, active step, coverage, stop action and report link. Expand a step to inspect route, elapsed time, validated evidence and failure reason. Put task-linked progress in the same shared component. Keep review file-reading progress separate. Restore selection and scroll after reconnect. Show interrupted state and an explicit retry that creates a linked run. Switch between the two Codex profiles and check the invocation logs while the definition digest stays fixed.
 - [ ] Drive the UI against the real server with offline providers. Pause a worker, inspect progress on a second client, disconnect both, let the worker finish and reopen the report. Repeat with cancellation and server death. Open a finding at the correct line. Test an old server and an older client. Confirm no fake Rex block, new global settings or repeated model invocation.
 - [ ] Capture and inspect wide desktop, folded and phone layouts in idle, working, incomplete, failed, interrupted and complete states. Follow DESIGN.md for the shared ring, Stop, keyboard navigation, accessible icon actions, reduced motion, stable header and 44-point targets. Include the exact commands and inspected captures in VERIFICATION.md.
@@ -362,7 +362,7 @@ collie-build-safe cargo test --locked --lib
 collie-build-safe cargo build --locked --manifest-path server/Cargo.toml --bin collie-server
 collie-build-safe cargo build --locked --bin collie-desktop
 collie-build-safe python3 scripts/test-review.py ./target/debug/collie-desktop
-collie-build-safe python3 scripts/test-hq-sessions.py ./target/debug/collie-desktop
+collie-build-safe python3 scripts/test-server-sessions.py ./target/debug/collie-desktop
 ```
 
 Add focused server cases, a disposable end-to-end workflow harness and a native proof switch with the first slice. Run the Chat network and interaction checks when wiring task events and skills. Record snapshot size, reconnect traffic and behavior under many completed steps. Inspect the actual rendered states on desktop and Android where available. Record unavailable targets explicitly. Validate Linux and macOS server packaging before enabling new engines there. Release builds remain delegated to the normal release process.

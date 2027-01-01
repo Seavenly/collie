@@ -20,6 +20,7 @@ import fixture_login
 # interactive shell holding the terminal, as a real shell pane is.
 ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
 from hq_git import parse_numstat, parse_status, read_worktree
 
 
@@ -262,7 +263,7 @@ os.execv("/bin/cat", ["/bin/cat"])
     fixture_login.keep_path(env, root / "login-profile")
     if editor_provider:
         env.update(CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
-    host_script = Path(__file__).with_name("hq-host.py").resolve()
+    host_script = Path(__file__).parent.joinpath("reference", "host.py").resolve()
     service_command = [sys.executable, str(host_script)]
     if binary or check_large:
         env.update(COLLIE_TEST_GIT_SEARCH_MARKER=str(root / "slow-file-query"), PYTHONPATH=str(host_script.parent))

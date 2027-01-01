@@ -14,7 +14,7 @@ completion and the new update feed have all been checked on the phone.
 2. Register the Android application ID `io.github.seavenly.collie` in the
    selected Firebase project. The older Kotlin and JNI namespace stays internal.
    Save the Android client JSON outside the checkout. Keep service account
-   credentials exclusively on the HQ host.
+   credentials exclusively on the server.
 3. Use the regular SDK, NDK, Rune, Rust and signing setup plus SDK platform 36,
    Gradle 8.11.1 and JDK 17. Run
    `COLLIE_FIREBASE_CONFIG=/private/path/google-services.json scripts/build-android.sh --release`.
@@ -60,18 +60,17 @@ scripts/build-android.sh --publish
 ```
 
 Keep using the Firebase project `seavenly-collie`. Only the Android client
-configuration belongs in the build. Never use the HQ sender key here.
+configuration belongs in the build. Never use the server sender key here.
 The bridge is a one-time upgrade. Future releases go to the app feed only.
 
-## Collie Server and legacy HQ setup
+## Collie Server setup
 
 Follow [Add push to another Rex server](#add-push-to-another-rex-server)
 for direct delivery. For additional personal hosts see the [relay guide](../docs/personal-push-relay.md). Set `COLLIE_FCM_CREDENTIALS`
 to the service account file in the host service environment. Collie Server
 also recognizes `RUNE_REX_FCM_CREDENTIALS` for older installations. With
 neither setting, push requires explicit relay enrollment. The Rust service reuses
-the HQ device registry and runs the sender itself. Keep the Python packages
-below for standalone HQ and rollback.
+the existing device registry and runs the sender itself.
 
 Registration travels over the existing authenticated server connection. The
 sender requests FCM validation before accepting a registration. A server
@@ -85,7 +84,7 @@ It stays in encrypted device storage. Renaming a server keeps its existing
 binding, and the registration payload excludes the local label.
 Completion previews include a short excerpt of the reply, the matching
 prompt and a workspace name inside that encrypted payload. The server
-stores at most 60 current preview rows in the private HQ database and
+stores at most 60 current preview rows in the private Collie Server database and
 prunes entries older than a day hourly. A missing reply falls back to the
 task title. The public lock-screen version omits the preview. A user who
 allows sensitive lock-screen content can still see private notifications.
@@ -116,10 +115,8 @@ server access. Firebase setup and delivery checks are separate. For a personal s
    Follow [Google's key handling guidance](https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
 3. Allow outbound HTTPS to Google's OAuth and FCM endpoints.
    [Rust Collie Server](../README.md#install-collie-server) includes the sender.
-   For [legacy Python HQ](../README.md#upgrade-legacy-python-hq), upgrade the
-   host and its sibling `hq_*.py` modules together for `/v1/push/register`.
-4. Configure the workspace service below. Rust retains the existing service
-   names and credential setting. Restart only this service when a brief
+4. Configure the workspace service below. Preserve the credential setting
+   when moving to the new service. Restart only Collie Server when a brief
    interruption is acceptable. Leave Rex and its sessions running.
 
 ### Linux with the repository systemd user unit
@@ -133,18 +130,7 @@ to add the following setting.
 Environment=COLLIE_FCM_CREDENTIALS=%h/.config/collie/firebase/sender.json
 ```
 
-**Legacy Python HQ only.** If using a virtual environment, install
-`google-auth[requests]` and `cryptography` there. For the stock Python unit,
-install them in a private directory and add
-`Environment=PYTHONPATH=%h/.local/share/collie/hq-push/deps` under `[Service]`.
-
-```sh
-deps="$HOME/.local/share/collie/hq-push/deps"
-/usr/bin/python3 -m pip install --target "$deps" 'google-auth[requests]' cryptography
-PYTHONPATH="$deps" /usr/bin/python3 -c 'from google.auth.transport.requests import AuthorizedSession; from cryptography.hazmat.primitives.ciphers.aead import AESGCM'
-```
-
-Restart the service and check the logs on either installation.
+Restart the service and check the logs.
 
 ```sh
 systemctl --user daemon-reload
@@ -169,13 +155,12 @@ grep -E 'Push unavailable|FCM' "$HOME/Library/Logs/collie.log" | tail
 ### Verify the new server
 
 - The server can stay online even if its log says `Push unavailable`. Check
-  the credentials path, key permissions and project. For legacy Python HQ,
-  also check the service's Python imports. A quiet log before the first
-  event is inconclusive.
+  the credentials path, key permissions and project. A quiet log before the
+  first event is inconclusive.
 - With Phone alerts enabled, disconnect and reconnect the newly configured
   server in Collie to refresh registration. On clients that offer **Retry
   push**, use that after correcting a registration failure.
-- On that server, check the default HQ database without displaying secrets.
+- On that server, check the default Collie Server database without displaying secrets.
 
 ```sh
 python3 - <<'PY'
@@ -265,12 +250,12 @@ above on a phone with Google Play services before rolling out push.
   An “FCM accepted completion” entry confirms handoff to Firebase. Delivery
   to the device and display by Android still need a phone check. The log
   omits tokens, binding IDs, titles, and message content.
-- Run `python3 scripts/test-hq-push.py`, `scripts/test-android-push.sh`,
+- Run `python3 scripts/test-server-push.py`, `scripts/test-android-push.sh`,
   `python3 scripts/test-android-feed.py`, `scripts/test-android-update.sh`
   and `scripts/test-android-alert-delivery.sh`. Use the push Python environment
   and the build JDK, Kotlin compiler and Rust toolchain. Set
   `COLLIE_TEST_SERVER` to the path of the built `collie-server` binary for
-  `test-hq-push.py` to exercise upgrading a disposable legacy registry.
+  `test-server-push.py` to exercise upgrading a disposable legacy registry.
   If your build shell uses a different
   Python, set `COLLIE_SERVER_PYTHON` to the interpreter with `cryptography`
   for `scripts/test-android-push.sh`. Offline tests cannot prove background
