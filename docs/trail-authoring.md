@@ -100,6 +100,7 @@ isolation can display source and run bundled definitions.
 | Follow positive evidence | [Investigate](../workflows/investigate.js) | Change the branch or cap the areas |
 | Audit or assess a PR | [Quick](../workflows/quick.js), [Full](../workflows/full.js) | Choose lenses and steps. The exported body includes [structured Review](../workflows/flock-review.js) for review options |
 | Investigate within time and call limits | [Research](../workflows/research.js) | Reserve closing calls, select questions, change the stopping rule or ask a panel |
+| Produce a news digest | [Engineering](../workflows/engineering.js) | Choose beats, challenge the shortlist and request a structured edition. Today owns publication |
 | Prepare a change | [Feature](../workflows/feature.js) | Stop at planning, change assessment order or hold the proposal |
 | Coordinate work | [Epic](../workflows/epic.js) | Prioritize stories, choose research width and compose the child plan |
 

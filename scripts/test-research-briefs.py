@@ -37,11 +37,24 @@ else:
     print('{"rex_version":"1.0.1"}')
 """,
         "codex": """
-assert "--search" in sys.argv and "--ephemeral" in sys.argv
-(home / "engineering").write_text(sys.stdin.read())
-# A Trail URL alone cannot substitute for the producer's own search.
-Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text("{}")
-print(json.dumps(dict(type="item.completed",item=dict(type="web_search",results=[]))))
+assert '--ephemeral' in sys.argv and '--model' not in sys.argv
+job = json.load(sys.stdin)["job"]
+out = dict(summary="Reviewed",findings=[],tasks=[],gaps=[])
+if job["lens"] == "investigate":
+    assert 'web_search="live"' in sys.argv
+    with (home / "engineering").open("a") as f:
+        print(job["task"],file=f)
+    link = "https://example.org/approved/new"
+    out["findings"] = [dict(source=link, origin=link, claim="Observed", evidence="One region")]
+    # A cited Trail URL alone cannot substitute for a completed search.
+    hits = [dict(url=link)] if (home/"fresh").exists() else []
+    print(json.dumps(dict(type="item.completed",item=dict(type="web_search",results=hits))))
+else:
+    assert 'web_search="disabled"' in sys.argv
+    if job["lens"] == "synthesis":
+        (home/"editor").write_text(json.dumps(job["data"]["leads"]))
+        out = dict(theme="No changes",intro="",pick_event="",pick_reason="",stories=[],recommendations=[])
+Path("result.json").write_text(json.dumps(out))
 """,
     }.items():
         path = home / executable
@@ -115,12 +128,27 @@ print(json.dumps(dict(type="item.completed",item=dict(type="web_search",results=
             prompt = (home / name).read_text()
             assert link in prompt
             for item in (link + "/new", "Retest the cross-region case", "Single region measurement"):
-                assert (item in prompt) == (name == "engineering"), item
+                assert (item in prompt) == (name == "engineering" and item == link + "/new"), item
             assert all(s not in prompt for s in ("hidden context", "confidential draft", "key=private",
                                                  "uncorroborated", fresh))
         with sqlite3.connect(home / "attention.sqlite3") as db:
             for table in ("brief_runs", "engineering_runs"):
                 assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (1,)
+        assert not (home / "editor").exists()
+        (home / "fresh").touch()
+        assert post("engineering", action="generate", run=page["run"], research_notebook=fresh,
+                    research_conclusions=True)["running"]
+        deadline = time.monotonic() + 10
+        while (page := post("engineering", action="read"))["running"]:
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+        assert "No new" in page["message"], page
+        editorial = (home / "editor").read_text()
+        for text in ("Retest the cross-region case", "Single region measurement"):
+            assert text in editorial and text not in (home / "engineering").read_text()
+        assert "hidden context" not in editorial and "confidential draft" not in editorial
+        with sqlite3.connect(home / "workflows.sqlite3") as db:
+            assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 4
         print("PASS opt-in brief sources, stale and local rejection, privacy, single claims and independent publication evidence")
     finally:
         child.terminate()

@@ -182,6 +182,10 @@ Check notebook history and scheduled work before proposing another run.
 Preserve evidence warnings and deferred checks in handoffs. Leave consent
 for recurring research and sharing conclusions with briefs to the user.
 
+Today runs the bundled Engineering Trail on **Generate brief**. It uses
+up to six Codex calls and fresh public search. A Library copy returns a
+draft for inspection. Only Today can publish an engineering edition.
+
 A nested assessment runs under the owning Feature's permissions and
 budget. Inspect the child for progress and use the Feature for actions.
 Follow recorded host and run IDs when moving between Epic and Trails.

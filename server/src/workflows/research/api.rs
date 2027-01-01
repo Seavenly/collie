@@ -155,7 +155,7 @@ impl Investigation<'_> {
                 fields(arg, &["lens", "tasks", "data", "options"])?;
                 let worker = lens(&arg["lens"])?;
                 let options = &arg["options"];
-                fields(options, &["reserve", "keepLead"])?;
+                fields(options, &["reserve", "keepLead", "format"])?;
                 let reserve = lenses(options.get("reserve"))?;
                 if !reserve.is_empty() {
                     self.require("budget")?
@@ -169,6 +169,11 @@ impl Investigation<'_> {
                     .as_array()
                     .filter(|a| !a.is_empty() && a.len() <= 6)
                     .context("Choose a nonempty batch within the parallel limit")?;
+                ensure!(
+                    options.get("format").is_none()
+                        || (options["format"] == "edition" && worker == FINAL && tasks.len() == 1),
+                    "Choose edition format for a single synthesis"
+                );
                 if keep {
                     self.require("sessions")?;
                     ensure!(
@@ -204,7 +209,7 @@ impl Investigation<'_> {
                 );
                 let until = self.until(&allocation, reserve.len());
                 V::Array(
-                    self.dispatch(worker, tasks, data, until, &reserve, keep)
+                    self.dispatch(worker, tasks, data, until, &reserve, options)
                         .await?,
                 )
             }

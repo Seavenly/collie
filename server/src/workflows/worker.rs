@@ -17,6 +17,12 @@ fn check(v: &V, s: &V) -> Result<()> {
             let props = s["properties"].as_object().unwrap();
             ensure!(map.len() == props.len(), "Unexpected fields");
             for (k, kind) in props {
+                if k == "line" && kind["type"] == "integer" {
+                    ensure!(
+                        v[k].as_u64().is_some_and(|n| n > 0 && n <= 10000000),
+                        "Invalid line"
+                    );
+                }
                 check(&v[k], kind)?
             }
         }
@@ -25,10 +31,7 @@ fn check(v: &V, s: &V) -> Result<()> {
                 check(x, &s["items"])?
             }
         }
-        Some("integer") => ensure!(
-            v.as_u64().is_some_and(|n| n > 0 && n <= 10000000),
-            "Invalid line"
-        ),
+        Some("integer") => ensure!(v.is_i64(), "Expected integer"),
         Some("number") => ensure!(
             v.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)),
             "Confidence must be between zero and one"
@@ -269,6 +272,9 @@ pub(super) async fn call(
         if !turn.persistent() {
             cmd.arg("--ephemeral");
         }
+        if run["providerDefault"] != true {
+            cmd.args(["--model", model]);
+        }
         cmd.args([
             "--json",
             "--ignore-user-config",
@@ -276,8 +282,6 @@ pub(super) async fn call(
             "--skip-git-repo-check",
             "--sandbox",
             "read-only",
-            "--model",
-            model,
             "-c",
             &format!("model_reasoning_effort=\"{effort}\""),
             "--output-schema",
@@ -328,13 +332,19 @@ pub(super) async fn call(
         json!({"instructions":instructions,"program":run["program"],"output":run["manifest"]["output"],"focus":run["focus"],"job":job,"evidence":evidence}).to_string()
     };
     let prompt_limit = budget::prompt(run, route);
-    let result_limit = if research {
+    let result_limit = if research && job["format"] != "edition" {
         12 * 1024
     } else {
         budget::result(run, job)
     };
+    // A search transcript includes all result pages, even for a short answer.
+    let exchange_limit = if web {
+        32 * 1024 * 1024
+    } else {
+        EXCHANGE_LIMIT
+    };
     *sizes = json!({"prompt":prompt.len(),"prompt_limit":prompt_limit,
-        "result_limit":result_limit,"exchange_limit":EXCHANGE_LIMIT});
+        "result_limit":result_limit,"exchange_limit":exchange_limit});
     ensure!(
         prompt.len() <= prompt_limit,
         "Prompt exceeds budget ({} bytes, limit {prompt_limit})",
@@ -347,7 +357,7 @@ pub(super) async fn call(
         ("claude", Some(png)) => claude_image(&prompt, png),
         _ => prompt,
     };
-    let bytes = provider::exchange(cmd, Some(input.as_bytes()), EXCHANGE_LIMIT, 600, |c| {
+    let bytes = provider::exchange(cmd, Some(input.as_bytes()), exchange_limit, 600, |c| {
         c == Some(0)
     })
     .await?;

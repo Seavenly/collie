@@ -109,15 +109,7 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
                 if shutdown::draining() {
                     continue;
                 }
-                let claim = update(root, &id, |v| {
-                    ensure!(v["state"] == "queued", "Not queued");
-                    v["state"] = json!("running");
-                    v["started"] = json!(now());
-                    v["phase"] = json!("Preparing");
-                    v["stage"] = v["phase"].clone();
-                    Ok(())
-                });
-                let run = match claim {
+                let run = match claim(root, &id) {
                     Ok(v) => v,
                     Err(e) => {
                         settle(root, &id, &e.to_string())?;
@@ -185,6 +177,56 @@ fn settle(root: &Path, id: &str, reason: &str) -> Result<()> {
         eprintln!("Could not recover workflow {id}: {error:#}");
     }
     Ok(())
+}
+
+fn claim(root: &Path, id: &str) -> Result<V> {
+    update(root, id, |v| {
+        ensure!(v["state"] == "queued", "Not queued");
+        v["state"] = json!("running");
+        v["started"] = json!(now());
+        v["phase"] = json!("Preparing");
+        v["stage"] = v["phase"].clone();
+        Ok(())
+    })
+}
+
+// A manual producer can run a bundled investigation with its own consent,
+// settings and retention policy. Keep private history out of the shared
+// Library. Never resolve a saved program or accept a caller-provided script.
+pub(crate) async fn private_investigation(
+    program: &'static str,
+    input: V,
+    model: &str,
+    seconds: u64,
+) -> Result<V> {
+    let _work = shutdown::Work::track();
+    let route = json!({"provider":"codex","model":if model.is_empty() {"default"} else {model},"effort":"medium"});
+    let profile = json!({"roles":{"planner":route,"researcher":route,"critic":route},
+        "allowed":["codex"],"calls":6,"parallel":2,"seconds":seconds});
+    let cfg = json!({"profiles":{"Manual":profile}});
+    let mut run = plan(
+        &cfg,
+        &json!({"program":program,"target":"input","input":input,"profile":"Manual"}),
+    )?;
+    ensure!(
+        run["manifest"]["output"] == "investigation"
+            && run["local"].is_null()
+            && run["research"]["continue_from"].is_null(),
+        "Expected a standalone investigation"
+    );
+    run["providerDefault"] = model.is_empty().into();
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    initialize(root)?;
+    enqueue(&db(root)?, &mut run, "manual", "")?;
+    let id = run["id"].as_str().unwrap();
+    execute(root, id, claim(root, id)?, &WORKERS).await?;
+    let saved = read(&db(root)?, id)?;
+    ensure!(
+        saved["error"].is_null() && saved["report"].is_object(),
+        "Investigation failed"
+    );
+    Ok(saved)
 }
 
 async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()> {

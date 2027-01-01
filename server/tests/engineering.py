@@ -41,29 +41,53 @@ from pathlib import Path
 home = Path.home()
 sys.stderr = (home / "fixture-errors").open("a")
 args = sys.argv
-prompt = sys.stdin.read()
-(home / "prompt").write_text(prompt)
-assert str(home) not in prompt and "compiler tools" in prompt
-assert "Host Rex Server 1.0.1" in prompt and "b"*40 in prompt
-assert "superlogical.com/rex/changelog" in prompt and "github.com/anomalyco/rune" in prompt
+job = json.load(sys.stdin)["job"]
+lens = job["lens"]
+prompt = json.dumps(job)
+assert str(home) not in prompt
 assert args[args.index("--model")+1] == "fixture"
 assert args[args.index("--sandbox")+1] == "read-only"
-assert args[args.index("--disable")+1] == "shell_tool"
-assert {"--search","--ephemeral","--ignore-user-config","--ignore-rules"} <= set(args)
+assert {"features.shell_tool=false","--ephemeral","--ignore-user-config","--ignore-rules"} <= set(args)
+assert ('web_search="live"' in args) == (lens == "investigate")
 schema = json.loads(Path(args[args.index("--output-schema")+1]).read_text())
-assert schema["properties"]["stories"]["items"]["additionalProperties"] is False
-assert {"lesson", "kind", "start_seconds", "end_seconds"} <= set(schema["properties"]["stories"]["items"]["required"])
-assert "idea" not in schema["properties"]["stories"]["items"]["required"]
-assert {"recommendations","pick_event","pick_reason"} <= set(schema["required"])
 with (home/"calls").open("a") as f:
-    print("research",file=f)
+    print(lens,file=f)
 deadline = time.monotonic()+6
 while (home/"hold").exists() and time.monotonic()<deadline:
     time.sleep(.01)
 output,hits = json.loads((home/"output").read_text())
-Path(args[args.index("--output-last-message")+1]).write_text(json.dumps(output))
-print(json.dumps(dict(type="item.started",item=dict(type="web_search",results=output["stories"]))))
-print(json.dumps(dict(type="item.completed",item=dict(type="web_search",results=hits))))
+response = dict(summary="Evidence",tasks=[],gaps=[],findings=[])
+if lens == "investigate":
+    assert set(job) == {"task","lens"} and "model-20" not in prompt and "b"*40 not in prompt
+    if "compiler tools" in prompt:
+        (home/"industry").write_text(job["task"])
+    if "superlogical.com/rex/changelog" in prompt:
+        assert "github.com/anomalyco/rune" in prompt
+        (home/"dependencies").touch()
+    response["findings"] = [dict(claim="New report",source=h["url"],origin=h["url"],evidence="Dated") for h in hits]
+    print(json.dumps(dict(type="item.started",item=dict(type="web_search",results=output["stories"]))))
+    print(json.dumps(dict(type="item.completed",item=dict(type="web_search",results=hits))))
+elif lens == "challenge":
+    assert job["data"]["record"]["entries"]
+    if job["data"].get("allowCheck"):
+        response["tasks"] = ["Check the original release date"]
+else:
+    assert lens == "synthesis" and job["format"] == "edition"
+    assert job["data"]["version"] == "1.0.1" and job["data"]["pin"] == "b"*40
+    assert [e["lens"] for e in job["data"]["record"]["entries"]] == ["investigate","investigate","challenge","investigate","challenge"]
+    (home/"prompt").write_text(json.dumps(job["data"],ensure_ascii=False,separators=(",",":")))
+    assert schema["properties"]["stories"]["items"]["additionalProperties"] is False
+    assert {"lesson", "kind", "start_seconds", "end_seconds"} <= set(schema["properties"]["stories"]["items"]["required"])
+    assert "idea" not in schema["properties"]["stories"]["items"]["required"]
+    assert {"recommendations","pick_event","pick_reason"} <= set(schema["required"])
+    response = dict(pick_event="",pick_reason="",recommendations=[]) | output
+    for story in response["stories"]:
+        story.pop("idea",None)
+        story.setdefault("lesson",story["event"])
+        story.setdefault("kind","news")
+        story.setdefault("start_seconds",0)
+        story.setdefault("end_seconds",0)
+Path("result.json").write_text(json.dumps(response,ensure_ascii=False))
 """)
 codex.chmod(0o700)
 env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
@@ -165,7 +189,8 @@ try:
     assert not page["message"] and page["collie_checkout"] == str(root), page
     assert [s["event"] for s in page["stories"]] == ["model-1","model-2"]
     first, second = page["stories"]
-    first_prompt = (root / "prompt").read_text()
+    assert (root/"dependencies").exists()
+    first_prompt = (root / "prompt").read_text() + (root / "industry").read_text()
     assert eng.SEARCHES[0] in first_prompt and eng.SEARCHES[1] in first_prompt
     assert str(date.today() - timedelta(days=6)) in first_prompt
     assert "Lead the summary" in first_prompt and "The Peterman Post" in first_prompt
@@ -174,9 +199,10 @@ try:
     request("idea_saved", value=1, story=second["id"], status=409)
     assert request("idea_saved", value=1, story=first["id"], view="ideas")["stories"][0]["idea_saved"]
     assert request("rating", value=-1, story=first["id"])["stories"][0]["rating"] == -1
-    assert request("generate", run="")["run"] == run and (root / "calls").read_text().count("research")==1
+    assert request("generate", run="")["run"] == run and (root / "calls").read_text().splitlines() == [
+        "investigate","investigate","challenge","investigate","challenge","synthesis"]
     assert "No new" in generate()["message"]
-    prompt = (root / "prompt").read_text()
+    prompt = (root / "prompt").read_text() + (root / "industry").read_text()
     assert eng.SEARCHES[0] not in prompt and eng.SEARCHES[2] in prompt
     assert "agree-on-checkpoints" in prompt and second["summary"] in prompt
     assert "model-1" in prompt and '"AI models":7' in prompt
@@ -192,7 +218,9 @@ try:
         assert generate()["stories"][0]["event"] == event
     assert db.execute("SELECT count(*) FROM brief_events WHERE publication='engineering'").fetchone()[0] == 6
     assert db.execute("SELECT count(*) FROM brief_events WHERE level='warning'").fetchone()[0] == 1
-    items = [dict(article(n), detail="𠮷"*700, summary="𠮷"*450, idea="𠮷"*260) for n in range(40,46)]
+    # Fill fields retained by the structured editor beyond the gzip threshold.
+    items = [dict(article(n), title="𠮷"*136+str(n), author="𠮷"*100,
+                  detail="𠮷"*700, summary="𠮷"*450) for n in range(40,46)]
     propose(edition(*items)[0])
     large = generate()
     assert len(large["stories"]) == 6 and large == request(encoding="gzip") == request(encoding="gzip;q=0")

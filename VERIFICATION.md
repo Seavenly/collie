@@ -933,7 +933,7 @@ suite alone does not establish portability.
    that recovery cannot repeat it or infer approval.
 4. Record the fixture and result. Update `scripts/trail_portability.py` and
    the relevant paired integration fixture. The Trail portability workflow
-   checks all five definitions and both templates on a dynamic Linux host.
+   checks all six definitions and both templates on a dynamic Linux host.
    Add no new private exceptions.
 
 ### Workspace and integration checks

@@ -13,7 +13,14 @@ macro_rules! review_source {
 }
 pub(super) const MAX_SOURCE: usize = 32768;
 const API: u64 = 2;
-const NAMES: [&str; 5] = ["quick", "full", "research", "feature", "epic"];
+const NAMES: [&str; 6] = [
+    "quick",
+    "full",
+    "research",
+    "engineering",
+    "feature",
+    "epic",
+];
 
 pub(super) fn preset(name: &str) -> Option<V> {
     let mut writable = flock::FEATURE_ROLES.to_vec();
@@ -39,6 +46,13 @@ pub(super) fn preset(name: &str) -> Option<V> {
             "investigation",
             json!(["evidence", "budget", "sessions"]),
             json!(["plan", "investigate", "challenge", "synthesis"]),
+        ),
+        "engineering" => (
+            include_str!("../../../workflows/engineering.js"),
+            json!(["planner", "researcher", "critic"]),
+            "investigation",
+            json!(["evidence", "budget"]),
+            json!(["investigate", "challenge", "synthesis"]),
         ),
         "feature" => (
             include_str!("../../../workflows/feature.js"),
@@ -69,7 +83,7 @@ pub(super) fn contract() -> V {
       "json":{"methods":["agent","parallel","phase","artifact","decision"],"optional":{"overlap":["overlap","join"]}},
       "audit":{"methods":["agent","parallel","phase","artifact"],"preview":"preview"},
       "assessment":{"methods":["agent","parallel","phase","artifact","overlap","join"],"preview":"preview"},
-      "investigation":{"methods":["agents","phase","artifact"],"optional":{"budget":["budget"],"evidence":["evidence","observe"],"sessions":["keepLead"]}},
+      "investigation":{"synthesisFormats":["edition"],"inputBytes":131072,"methods":["agents","phase","artifact"],"optional":{"budget":["budget"],"evidence":["evidence","observe"],"sessions":["keepLead"]}},
       "change":{"preview":"feature_preview","steps":["interview","plan","build","assess","audit","report","propose"]},
       "delivery":{"preview":"epic_preview","steps":["prioritize","research","delegate","delivery"],"child":"change"}
     }})

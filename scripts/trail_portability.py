@@ -11,7 +11,7 @@ def verify(api, launch, cli, revision):
     # Each entry also has a paired fixture in test-flock-review, test-research,
     # test-flock-feature or test-flock-epic. A new definition needs that proof.
     assert {k: v["manifest"]["output"] for k, v in presets.items()} == {
-        "quick": "audit", "full": "assessment", "research": "investigation",
+        "quick": "audit", "full": "assessment", "research": "investigation", "engineering": "investigation",
         "feature": "change", "epic": "delivery"}
     assert set(examples) == {"Investigate", "Perspectives"}
     for key, definition in {**presets, **examples}.items():

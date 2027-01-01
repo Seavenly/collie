@@ -158,14 +158,15 @@ def verify_provider(root):
             assert required in input, required
         assert "Host Rex Server 1.0.1" in input and "b" * 40 in input
         assert str(root) not in input
-        # The standalone HQ module ships without the Rust source tree.
-        # Catch drift in the two providers' editorial instructions here.
-        template = Path(__file__).resolve().parents[1] / "server/src/engineering/prompt.txt"
-        assert input == template.read_text().strip().format(
-            today=date.today(), since=date.today(), discovery=date.today() - timedelta(days=6),
-            version="1.0.1", pin="b"*40, sources="example.org", interests="compiler tools",
-            preferences={}, history=json.dumps(["previous-event"]), focus="\n".join(eng.SEARCHES[:2]),
-            story_limits={k: v for k, v in eng.LIMITS.items() if k != "idea"})
+        # HQ uses a single call. The Trail splits these editorial rules
+        # between public investigators and an offline editor.
+        trail = (Path(__file__).resolve().parents[1] / "workflows/engineering.js").read_text()
+        for rule in ("?platform=mac", "?platform=ios", "?platform=windows", "Prefer stable",
+                     "dev commits and merged PRs", "avoid duplicate", "The Peterman Post",
+                     "Lead the summary", "Avoid repeating a lesson", "one or two exact event slugs",
+                     "Choose 0-6 distinct stories", "under 425 characters", "both offsets to zero"):
+            assert rule in input and rule in trail, rule
+        assert all(beat in trail for beat in eng.SEARCHES)
         assert eng.SEARCHES[0] in input and eng.SEARCHES[1] in input
         assert eng.SEARCHES[2] not in input and "The Peterman Post" in input
         assert str(date.today() - timedelta(days=6)) in input and "Lead the summary" in input

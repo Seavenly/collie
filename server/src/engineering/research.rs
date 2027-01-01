@@ -1,5 +1,5 @@
 use super::{LIMITS, MEDIA, Sources, TIMEOUT, TOPICS, links, open, publish};
-use crate::{host, notes, provider, rex};
+use crate::{host, notes, rex, workflows};
 use anyhow::{Context, Result, ensure};
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use regex::Regex;
@@ -9,14 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, LazyLock},
 };
-use tokio::{process::Command, task::spawn_blocking};
-
-const SEARCHES: [&str; 4] = [
-    "Agent decisions and human judgment: arXiv cs.SE, METR, Drew Breunig. Seek trace evidence of what agents assumed or did after interruption.",
-    "Production and recovery: Grab Engineering, Surfing Complexity, ZOZO Tech Blog, Firefox Performance. Find an incident, failed migration or measured mobile tradeoff.",
-    "Design and discovery: KDE Blogs, Ink & Switch, Smashing Magazine, UK Government Digital Service. Look for a surprising interaction or a real user trial.",
-    "Career and leadership: InfoQ QCon transcripts, The Engineering Manager, Cate Huston, LeadDev. Find a hard decision and an exercise the reader can try.",
-];
+use tokio::task::spawn_blocking;
 
 const SETTINGS: &str = "Check engineering.json settings.";
 const SEARCH: &str = "No verifiable search results. Check web search on Collie Server.";
@@ -78,7 +71,7 @@ fn schema(fields: Value) -> Value {
     json!({"type":"object","additionalProperties":false,"required":required,"properties":fields})
 }
 
-fn output() -> Value {
+pub(crate) fn edition_schema() -> Value {
     let string = json!({"type":"string"});
     let mut fields = json!({});
     for (field, _) in LIMITS {
@@ -102,7 +95,7 @@ fn output() -> Value {
 }
 
 struct Input {
-    prompt: String,
+    context: Value,
     since: Date,
     discovery: Date,
     model: String,
@@ -113,6 +106,8 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
     let model = options["model"].as_str().unwrap_or_default().to_owned();
     let interests = options["interests"].as_str().unwrap_or_default();
     let sources = options["sources"].as_str().unwrap_or_default();
+    // Leave room in each 8 KiB web question for the beat and selected links.
+    ensure!(interests.len() + sources.len() <= 2048, SETTINGS);
     let script = checkout()
         .and_then(|dir| notes::read(&dir.join("scripts/bootstrap.sh"), 1024 * 1024).ok())
         .unwrap_or_default();
@@ -175,55 +170,36 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
         None => today.checked_sub(jiff::Span::new().days(7))?,
     };
     let discovery = since.min(today.checked_sub(jiff::Span::new().days(6))?);
-    let focus = format!(
-        "{}\n{}",
-        SEARCHES[rotation % SEARCHES.len()],
-        SEARCHES[(rotation + 1) % SEARCHES.len()]
-    );
-    let history = Value::Array(history);
+    // Drop whole oldest entries when long multilingual titles fill the
+    // context. Preserve the latest editions and keep the VM frame bounded.
+    let mut remaining = 96 * 1024usize;
+    let history: Vec<_> = history
+        .into_iter()
+        .take_while(|entry| {
+            let size = entry.to_string().len() + 1;
+            if size > remaining {
+                return false;
+            }
+            remaining -= size;
+            true
+        })
+        .collect();
     let story_limits = LIMITS
         .into_iter()
         .filter(|(k, _)| *k != "idea")
         .map(|(k, v)| (k.to_owned(), Value::from(v)))
         .collect::<Value>();
-    let prompt = format!(
-        include_str!("prompt.txt"),
-        today = today,
-        since = since,
-        discovery = discovery,
-        focus = focus,
-        version = version,
-        pin = pin,
-        sources = sources,
-        interests = interests,
-        preferences = preferences,
-        history = history,
-        story_limits = story_limits
-    );
+    let context = json!({
+        "today":today.to_string(), "since":since.to_string(), "discovery":discovery.to_string(),
+        "rotation":rotation, "version":version, "pin":pin, "sources":sources,
+        "interests":interests, "preferences":preferences, "history":history, "limits":story_limits
+    });
     Ok(Input {
-        prompt,
+        context,
         since,
         discovery,
         model,
     })
-}
-
-fn evidence(bytes: &[u8]) -> Result<HashSet<String>> {
-    let mut links = HashSet::new();
-    for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        let event: Value = serde_json::from_slice(line)?;
-        let item = &event["item"];
-        if event["type"] != "item.completed" || item["type"] != "web_search" {
-            continue;
-        }
-        for hit in item["results"].as_array().into_iter().flatten() {
-            if let Some(url) = hit["url"].as_str().and_then(links::canonical) {
-                links.insert(url);
-            }
-        }
-    }
-    ensure!(!links.is_empty(), SEARCH);
-    Ok(links)
 }
 
 pub(super) async fn generate(root: Arc<PathBuf>, selected: Option<Sources>) -> Result<Edition> {
@@ -236,68 +212,57 @@ pub(super) async fn generate(root: Arc<PathBuf>, selected: Option<Sources>) -> R
         .unwrap_or("unknown")
         .to_owned();
     let Input {
-        mut prompt,
+        mut context,
         since,
         discovery,
         model,
     } = spawn_blocking(move || prepare(&root, &version)).await??;
     if let Some(sources) = selected {
-        // Candidate links never enter evidence(). The producer must still
-        // observe each URL in its own live search before publication.
-        sources.append(&mut prompt);
+        context["leads"] = sources.into_value();
     }
-    let folder = tempfile::tempdir()?;
-    let schema = folder.path().join("schema.json");
-    let answer = folder.path().join("edition.json");
-    tokio::fs::write(&schema, output().to_string()).await?;
-    let mut cmd = Command::new(host::executable("codex").context(FAILED)?);
-    cmd.current_dir(folder.path())
-        .args([
-            "--search",
-            "exec",
-            "--disable",
-            "shell_tool",
-            "--ephemeral",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-            "--json",
-            "--output-schema",
-        ])
-        .arg(schema)
-        .arg("--output-last-message")
-        .arg(&answer);
-    if !model.is_empty() {
-        cmd.arg("--model").arg(model);
-    }
-    cmd.arg("-");
-    let bytes = provider::exchange(
-        cmd,
-        Some(prompt.as_bytes()),
-        32 * 1024 * 1024,
-        TIMEOUT as u64,
-        |code| code == Some(0),
+    let input = json!({"web":true, "objective":"Find new, useful engineering stories and concrete lessons.",
+        "context":context.to_string()});
+    let run = tokio::time::timeout(
+        std::time::Duration::from_secs(TIMEOUT as u64),
+        workflows::private_investigation("engineering", input, &model, TIMEOUT as u64),
     )
     .await
-    .map_err(|err| {
-        if err.is::<tokio::time::error::Elapsed>() {
-            anyhow::anyhow!(EXPIRED)
-        } else {
-            err
+    .map_err(|_| anyhow::anyhow!(EXPIRED))??;
+    let steps = run["steps"].as_array().context(FAILED)?;
+    // Only the host adds sources after matching citations to this worker's
+    // completed searches. Never trust URLs returned by JS or the editor.
+    let mut links = HashSet::new();
+    for step in steps
+        .iter()
+        .filter(|s| s["lens"] == "investigate" && s["state"] == "complete")
+    {
+        for url in step["output"]["sources"].as_array().into_iter().flatten() {
+            if let Some(link) = url.as_str().and_then(links::canonical) {
+                links.insert(link);
+            }
         }
-    })?;
-    spawn_blocking(move || {
-        let links = evidence(&bytes)?;
-        let result = serde_json::from_str(&notes::read(&answer, 2 * 1024 * 1024)?)?;
-        drop(folder);
-        Ok(Edition {
-            result,
-            links,
-            since,
-            discovery,
-        })
+    }
+    ensure!(
+        steps
+            .iter()
+            .any(|s| s["lens"] == "investigate" && s["state"] == "complete"),
+        FAILED
+    );
+    ensure!(!links.is_empty(), SEARCH);
+    let editor = steps.last().context(FAILED)?;
+    ensure!(
+        editor["lens"] == "synthesis"
+            && editor["state"] == "complete"
+            && editor["output"]["edition"].is_object()
+            && steps
+                .iter()
+                .any(|s| s["lens"] == "challenge" && s["state"] == "complete"),
+        FAILED
+    );
+    Ok(Edition {
+        result: editor["output"]["edition"].clone(),
+        links,
+        since,
+        discovery,
     })
-    .await?
 }

@@ -128,6 +128,28 @@ limits. An operation listed in the manifest still needs the user's scope.
   only `ctx.input` and returns a plan at preview. Inspect its steps before
   requesting approval. No provider or workspace work runs in the JS VM.
 
+### Compose an edition
+
+Choose `definitions.engineering` to adapt the Engineering brief. Use
+`target: "input"` with a public `objective`, `web: true` and optionally
+`context` containing JSON text with public `interests` and `sources`.
+Investigation input accepts up to 128 KiB. Allow at least three calls,
+four for separate searches and six for the optional follow-up and review.
+The Library returns a draft. Generating in Today supplies private editorial
+context and separately verifies and publishes the result.
+
+Any investigation can request one structured editor with the synthesis
+option `format: "edition"`. It consumes one call on the planner route,
+has no search access and returns `summary`, `gaps` and `edition` (up to
+six stories and two recommendations within 48 KiB). Check for a missing
+result before reading it. For example, after gathering evidence use
+
+```js
+const [out] = ctx.agents("synthesis", ["Edit a digest"],
+  {record:ctx.evidence("facts")}, {format:"edition"});
+return {summary:out?.edition.theme || "No draft"};
+```
+
 ### Compose an investigation
 
 Use `ctx.budget(lens, {before, reserve})` for remaining calls, seconds,

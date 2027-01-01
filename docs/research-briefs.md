@@ -30,10 +30,12 @@ the researcher found that page. Verify the claim itself separately.
 Review the selection before sharing. URLs and generated text can contain
 sensitive information. The handoff omits the original question, raw
 context, project files, provider transcripts and full report. The brief
-retains its usual inputs and permissions. Engineering still requires fresh
-Codex search results and normal publication checks. Morning still uses the
-configured standup skill, notes ingest and terminal-bound publication.
-Neither action launches a new Research Trail.
+retains its usual inputs and permissions. Engineering runs a fresh [Engineering Trail](../workflows/engineering.js).
+Only the reviewed links can go to the search workers. The offline editor
+also receives any selected conclusions and caveats. Publication requires
+fresh citations from completed searches and the usual Today checks.
+Morning uses the configured standup skill, notes ingest and terminal-bound
+publication. Neither action continues the selected notebook.
 
 ## Optional scheduled morning brief
 

@@ -338,8 +338,9 @@ impl Investigation<'_> {
         data: V,
         until: Instant,
         reserve: &[&str],
-        keep_lead: bool,
+        options: &V,
     ) -> Result<Vec<V>> {
+        let keep_lead = options["keepLead"] == true;
         if Instant::now() >= until {
             return Ok(vec![]);
         }
@@ -357,7 +358,14 @@ impl Investigation<'_> {
         let route = routing::effective(run, &json!(*batch), role)?;
         let jobs: Vec<_> = tasks
             .into_iter()
-            .map(|task| json!({"role":role,"lens":lens,"task":task,"data":data,"keepLead":keep_lead}))
+            .map(|task| {
+                let mut job =
+                    json!({"role":role,"lens":lens,"task":task,"data":data,"keepLead":keep_lead});
+                if let Some(format) = options.get("format") {
+                    job["format"] = format.clone();
+                }
+                job
+            })
             .collect();
         let mut start = 0;
         engine::active(root, id, |v| {

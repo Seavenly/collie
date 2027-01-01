@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run approved Research Trails with disposable state and two offline providers."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -51,7 +52,6 @@ def provider(name):
     session = argv[argv.index(resume) + 1] if resume in argv else str(uuid.uuid4())
     with (home / "calls").open("a") as stream:
         # Hash inputs so concurrent fixture writes stay within PIPE_BUF.
-        import hashlib
         digest = hashlib.sha256(json.dumps(comparable(job), sort_keys=True).encode()).hexdigest()
         print(json.dumps(dict(lens=lens, provider=name, web=web, session=session, digest=digest,
                               ephemeral=ephemeral in argv, resumed=resume in argv,
@@ -84,7 +84,10 @@ def provider(name):
                     result["local"].append(dict(action="experiment", path=files[0] if files else "",
                                                 query=query, start=1))
     if lens == "investigate":
-        result["findings"] = [dict(claim="A tile fits", evidence="tile measurement",
+        # Identical support rows collapse when workers finish in the same
+        # second. Give each question a distinct, stable observation.
+        sample = hashlib.sha256(job["task"].encode()).hexdigest()[:12]
+        result["findings"] = [dict(claim="A tile fits", evidence="tile measurement " + sample,
                                    source=url if web else "supplied table")]
         if job["task"] == "Measure compression":
             if (home / "delay-compression").exists():
@@ -111,6 +114,10 @@ def provider(name):
                       overturned=["The cache does not need replacement"],
                       recommendations=[dict(text="Keep the cache", evidence=["F1"])],
                       plan="Measure cache use on two phones before release.")
+    if job.get("format") == "edition":
+        assert lens == "synthesis" and not web
+        result = dict(theme="Tile research", intro="Storage matters", pick_event="", pick_reason="",
+                      stories=[], recommendations=[])
     usage = dict(input_tokens=42, output_tokens=11)
     observed = web and not (home / "drop-links").exists()
     if name == "claude":
@@ -393,7 +400,39 @@ def exercise(server, home):
             jobs = sorted(comparable(calls()[before:]), key=lambda entry: entry["digest"])
             return comparable([result["research"], steps, result["report"], jobs])
 
-        assert comparable_run(request) == comparable_run(copy)
+        edition = api("list")["definitions"]["engineering"]
+        assert edition["source"] == Path("workflows/engineering.js").read_text()
+        original = dict(request, program="engineering")
+        clone = save("Bulletin", edition)
+        built = comparable_run(original)
+        assert built == comparable_run(clone)
+        assert [s["lens"] for s in built[1]] == ["investigate", "investigate", "challenge", "synthesis"]
+        assert built[1][-1]["output"]["edition"]["theme"] == "Tile research"
+        assert "Tile research" in built[2]["summary"]
+        (home / "drop-links").touch()
+        for program in [original, clone]:
+            stopped = wait(launch(program))
+            assert stopped["state"] == "incomplete" and len(stopped["steps"]) == 2
+            assert stopped["report"]["stop"] == "No verified sources"
+        (home / "drop-links").unlink()
+        # Reuse the typed editor for a narrower publication with a different search.
+        digest = save("TileDigest", dict(edition, source="""
+            ctx.agents("investigate", ["Find tile storage studies"]);
+            const [out] = ctx.agents("synthesis", ["Edit a digest"],
+              {record:ctx.evidence("facts")}, {format:"edition"});
+            return {summary:out?.edition.theme || "No draft"};
+        """, manifest=dict(edition["manifest"],minimum=["investigate","synthesis"])))
+        edited = wait(launch(digest))
+        assert edited["state"] == "complete" and edited["report"]["summary"] == "Tile research"
+        assert [s["lens"] for s in edited["steps"]] == ["investigate","synthesis"]
+        print("PASS Engineering and renamed copy, missing sources and a two-call digest")
+
+        standard, renamed = comparable_run(request), comparable_run(copy)
+        if standard != renamed:
+            import difflib
+            def lines(value):
+                return json.dumps(value, sort_keys=True, indent=2).splitlines()
+            raise AssertionError("\n".join(difflib.unified_diff(lines(standard), lines(renamed))))
         print("PASS renamed Library copy preserves approvals, limits, prompts, workers, evidence and report")
 
         (home / "drop-links").touch()
@@ -417,7 +456,7 @@ def exercise(server, home):
         print("PASS lost Lead session uses saved evidence at synthesis without retrying the failed plan")
 
         (home / "pause").touch()
-        for target in [request, copy]:
+        for target in [request, copy, original, clone]:
             before = len(calls())
             cancelled = launch(target)
             wait(cancelled, paused_after=before)
@@ -503,6 +542,9 @@ def exercise(server, home):
                 'ctx.agents("investigate", ["A","B"], {}, {reserve:["challenge","synthesis"]})',
                 'ctx.agents("investigate", ["A","B","C"])',
                 'ctx.agents("plan", ["A"], {}, {keepLead:true})',
+                'ctx.agents("investigate", ["A"], {}, {format:"edition"})',
+                'ctx.agents("synthesis", ["A"], {}, {format:"invalid"})',
+                'ctx.agents("synthesis", ["A","B"], {}, {format:"edition"})',
                 'ctx.agents("investigate", ["A"], {}, {route:"unapproved"})',
                 'ctx.observe([{action:"read",path:"data.txt",query:"",start:1}])',
                 'exchange(JSON.stringify({jobs:[{role:"reviewer",task:"A",data:{}}]}))',

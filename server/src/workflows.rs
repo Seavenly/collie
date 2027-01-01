@@ -4,6 +4,7 @@ mod budget;
 mod catalog;
 mod definitions;
 mod engine;
+pub(crate) use engine::private_investigation;
 mod epic;
 mod feature;
 mod flock;
@@ -471,7 +472,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
     run["input"] = q["input"].clone();
     run["roles"] = json!(roles);
     ensure!(
-        run["input"].to_string().len() <= 8192,
+        run["input"].to_string().len() <= if research { 128 * 1024 } else { 8192 },
         "Program input too large"
     );
     if parity {

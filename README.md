@@ -2820,18 +2820,28 @@ the draft does not launch an agent.
 
 Update Collie Server on the primary host. The host needs a signed-in Codex CLI
 with live search and JSON search results. No notes checkout is needed.
-The provider runs in an empty temporary directory with read-only access,
-shell tools disabled, user configuration ignored and a 15-minute time limit.
-The prompt includes public interests, topic scores and up to 180 recent
+Generate runs the [Engineering Trail](workflows/engineering.js) with up to
+six Codex calls in 15 minutes. Two workers search in parallel for Rex and
+Rune changes and for wider engineering news. A separate critic can request
+one follow-up search and reassessment before an offline editor writes the
+edition. Only URLs cited from this run's observed search results can pass
+publication checks. Each worker runs at medium effort in an empty temporary
+directory with read-only access, shell tools disabled and user configuration
+ignored. Today keeps the edition and discards the private Trail record.
+A Library copy can produce an edition for review without writing to Today.
+
+Search workers receive public topics and optional selected links. The editor
+receives topic scores and up to 180 recent
 story titles, topics and event identifiers, plus ideas from the last 30 stories.
-It also includes summaries and available lesson identifiers from the two
+The editor also receives summaries and available lesson identifiers from the two
 most recent editions so the editor can skip familiar takeaways even across
-different topics. It does not include the checkout path, terminal output,
+different topics. Workers receive no checkout path, terminal output,
 private notes or repository files. Keep optional interests and sources public.
 
 To customize the defaults, create
 `${XDG_CONFIG_HOME:-$HOME/.config}/collie/engineering.json` on the primary host.
-All fields are optional. Add a `model` string to pin an available Codex model.
+All fields are optional. Keep `sources` and `interests` within 2 KiB combined.
+Add a `model` string to pin an available Codex model.
 Set `collie_checkout` to the absolute directory containing Collie’s
 `src/client.rs` and `android/AndroidManifest.xml` to prefill the working
 directory for Collie tasks on this host. Workflow tasks keep the usual

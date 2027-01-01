@@ -3,6 +3,7 @@
 mod links;
 mod publish;
 mod research;
+pub(crate) use research::edition_schema;
 
 use crate::{
     Service,
