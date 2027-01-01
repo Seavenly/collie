@@ -188,6 +188,10 @@ pub(super) fn resume(root: &Path, run: &mut V, q: &V) -> Result<()> {
 }
 
 fn approve(run: &mut V, q: &V) -> Result<()> {
+    ensure!(
+        writable::includes(run, "delegate"),
+        "This strategy does not delegate builds"
+    );
     let decision = text(q, "decision")?;
     ensure!(
         matches!(decision, "approve" | "reject"),
@@ -322,6 +326,28 @@ pub(super) fn report(run: &V) -> String {
     } else {
         format!("# {key} · {title}")
     }];
+    if !writable::includes(run, "delegate") {
+        lines.push(format!(
+            "\n{}\n\n## Story briefs",
+            run["summary"].as_str().unwrap_or_default()
+        ));
+        for key in strings(&run["researched"]) {
+            let goal = run["stories"][key]["brief"]["goal"]
+                .as_str()
+                .unwrap_or_default();
+            lines.push(format!("- {key} · {goal}"));
+        }
+        for key in names(&run["stories"]) {
+            let row = &run["stories"][&key];
+            if row["retryResearch"] == true {
+                lines.push(format!(
+                    "- {key} · {}",
+                    row["needsHuman"].as_str().unwrap_or("Research needs retry")
+                ));
+            }
+        }
+        return lines.join("\n");
+    }
     lines.push(format!(
         "\n{}\n\n## Review and landing order",
         run["summary"].as_str().unwrap_or("")
@@ -356,6 +382,45 @@ fn wait(root: &Path, run: &mut V, stage: &str, summary: String) -> Result<()> {
     }
     tracker::flush(root, run)?;
     run["state"] = "waiting".into();
+    store::save(root, run)
+}
+
+// A research-only plan has no subsequent build or approval stage where
+// the user could otherwise see and retry incomplete briefs.
+fn finish_research(root: &Path, run: &mut V, mut wave: Vec<String>) -> Result<()> {
+    if run["retryTarget"].is_string() {
+        for key in strings(&run["researched"]) {
+            if key != run["retryTarget"] && !wave.iter().any(|k| k == key) {
+                wave.push(key.to_owned());
+            }
+        }
+    }
+    let summary = format!("Prepared {} story briefs. No builds requested.", wave.len());
+    run["researched"] = json!(wave);
+    if run["researchHeld"] == true {
+        allowance::refresh(root, run)?;
+        return wait(
+            root,
+            run,
+            "allowance",
+            format!("{summary} Research paused. Review limits before resuming."),
+        );
+    }
+    if names(&run["stories"])
+        .iter()
+        .any(|key| run["stories"][key]["retryResearch"] == true)
+    {
+        return wait(
+            root,
+            run,
+            "review",
+            format!("{summary} Research failed for one or more stories. Resume to retry."),
+        );
+    }
+    run["summary"] = summary.into();
+    run["report"] = report(run).into();
+    run["state"] = "complete".into();
+    run["stage"] = "finished".into();
     store::save(root, run)
 }
 
@@ -482,6 +547,9 @@ fn drive(root: &Path, run: &mut V) -> Result<()> {
             let wave = research::wave(root, run, slots)?;
             if crate::workflows::shutdown::draining() {
                 return Ok(());
+            }
+            if !writable::includes(run, "delegate") {
+                return finish_research(root, run, wave);
             }
             if wave.is_empty() && run["researchHeld"] == true {
                 allowance::refresh(root, run)?;

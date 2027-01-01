@@ -144,7 +144,7 @@ pub(crate) fn child() -> Result<()> {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )))]
     ensure!(
-        matches!(source,s if s==include_str!("../../../workflows/quick.js")||s==include_str!("../../../workflows/full.js")||s==include_str!("../../../workflows/flock-review.js")),
+        super::definitions::bundled_source(source),
         "Dynamic workflows unavailable here"
     );
     let checking = input["check"] == true;
@@ -176,9 +176,13 @@ pub(crate) fn child() -> Result<()> {
                     .map_err(|_| rquickjs::Error::WouldBlock)
             },
         )?;
-        ctx.globals().set("exchange", call)?;
+        if input["strategy"] != true {
+            ctx.globals().set("exchange", call)?;
+        }
+        ctx.globals().set("strategyEnabled", input["strategy"] == true)?;
         ctx.globals().set("input", input["input"].to_string())?;
         ctx.globals().set("overlapEnabled", input["overlap"] == true)?;
+        ctx.globals().set("investigationEnabled", input["investigation"] == true)?;
         ctx.eval::<String, _>(
             r#"
             "use strict";
@@ -187,20 +191,26 @@ pub(crate) fn child() -> Result<()> {
               input: JSON.parse(input),
               decision: decision => send({decision}),
               artifact: (name,value) => send({artifact:name,value}),
-              parallel: jobs => send({jobs}),
-              // Native Full Review only. Rust checks both endpoints.
+              ...(investigationEnabled ? {
+                budget: (lens, options={}) => send({budget:{lens,options}}),
+                evidence: (view="record") => send({evidence:view}),
+                observe: (requests, options={}) => send({observe:{requests,options}}),
+                agents: (lens,tasks,data={},options={}) => send({agents:{lens,tasks,data,options}})
+              } : {
+                parallel: jobs => send({jobs}),
+                agent(role,task,data) {
+                  const [out]=send({jobs:[{role,task,data}]});
+                  if (!out) throw Error("Worker failed");
+                  return out;
+                }
+              }),
               ...(overlapEnabled ? {
-                overlap: (primary, side) => send({overlap:[primary,side]}),
+                overlap: (primary, side, dependencies) => send({overlap: dependencies ? {jobs:[primary,side], dependencies} : [primary,side]}),
                 join: () => send({join:true})
               } : {}),
-              phase: name => send({phase:name}),
-              agent(role,task,data) {
-                const [out]=send({jobs:[{role,task,data}]});
-                if (!out) throw Error("Worker failed");
-                return out;
-              }
+              phase: name => send({phase:name})
             });
-            const result = program(ctx);
+            const result = program(strategyEnabled ? Object.freeze({input:ctx.input}) : ctx);
             if (result != null && typeof result.then === "function")
               throw Error("Promises are unsupported. Use synchronous ctx.agent or ctx.parallel and return a JSON value.");
             const encoded = JSON.stringify(result);

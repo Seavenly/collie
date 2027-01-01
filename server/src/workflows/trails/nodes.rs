@@ -411,7 +411,7 @@ impl Writer<'_> {
             let route = &s["route"];
             let role = label(&s["role"]);
             let evidence = s["error"].is_string() || !s["output"].is_null();
-            let body = json!({"kind":"step","title":short(first(&[&s["lens"],&s["role"]]),256),
+            let body = json!({"kind":"step","title":if self.run["research"].is_object() { research::title(s) } else { short(first(&[&s["lens"],&s["role"]]),256) },
                 "batch":batch,"parent":o.stage,"stage":o.name,"state":s["state"],"role":role,"dependsOn":s["dependsOn"],
                 "started":s["started"],"finished":s["finished"],"reused":s["reused"],"evidence":evidence,"index":i,
                 "summary":short(first(&[&s["output"]["summary"],&s["output"]["posture"]]),384),

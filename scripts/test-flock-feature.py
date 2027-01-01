@@ -944,6 +944,61 @@ def exercise():
     assert len(unavailable["commits"]) == 1, "Unavailable review produced a speculative repair commit"
     print("PASS missing coverage never creates speculative changes")
 
+    library = api("list")
+    exported = library["definitions"]["feature"]
+    saved = api("save", name="checked-change", revision=library["config"]["revision"], **exported)
+    assert "error" not in saved, saved
+    paired = [wait(launch(**params)) for params in [{}, {"program": "checked-change"}]]
+    for field in ("strategy", "execution", "minimumByProvider", "baseSha", "outcome", "agentApproved", "gate"):
+        assert paired[0][field] == paired[1][field], field
+    assert all(run["registered"] and run["agentApproved"] and len(run["commits"]) == 1 for run in paired)
+    assert paired[0]["usage"]["calls"] == paired[1]["usage"]["calls"] == 6
+    for params in [{}, {"program": "checked-change"}]:
+        waiting = wait(launch(gated=True, **params), "waiting")
+        stopped = api("feature_cancel", id=waiting["id"], revision=waiting["revision"])
+        assert stopped["state"] == "cancelled" and not stopped.get("commits")
+        failed = wait(launch(gate=dict(suiteCmd="false"), **params), "failed")
+        assert failed["baselineFailure"] and not failed.get("commits")
+    assert "error" in preview(program="checked-change", childPlan={"steps":[]})
+
+    # Exercise the same pre-commit, post-commit and registration fault
+    # boundaries for the Library copy. The journal owns each recovery.
+    for mode, marker in [("before-commit", "commit-ready"), ("crash-commit", "commit-sent"),
+                         ("crash-registration", "registration-sent")]:
+        (home / marker).unlink(missing_ok=True)
+        key = launch(mode, program="checked-change")
+        until((home / marker).exists)
+        process.kill()
+        process.wait(timeout=10)
+        (home / "mode").write_text("ok")
+        start()
+        interrupted = wait(key, "interrupted")
+        tree = Path(interrupted["worktree"])
+        until(lambda: not Path(git("rev-parse", "--absolute-git-dir", cwd=tree), "index.lock").exists())
+        api("feature_resume", id=key, revision=interrupted["revision"])
+        restored = wait(key)
+        assert restored["strategy"] == paired[1]["strategy"] and restored["agentApproved"]
+        assert restored["runStats"]["builderAttempts"] == 1 and len(restored["commits"]) == 1
+        assert (home / "registered").read_text().splitlines().count(restored["reviewSlug"]) == 1
+
+    if library["dynamic"]:
+        stale = preview(program="checked-change")
+        plan_only = "return {steps:[{op:'plan',approval:ctx.input.gated,prompt:'Identify each risk.'}]};"
+        edited = dict(exported, source=plan_only)
+        save = api("save", name="checked-change", revision=saved["config"]["revision"], **edited)
+        assert "error" not in save, save
+        assert "definition changed" in api("feature_start", receipt=stale["receipt"])["error"]
+        plan = wait(launch(program="checked-change"))
+        assert plan["usage"]["calls"] == plan["limits"]["minimumCalls"] == 1
+        assert plan["plan"]["slices"] and not plan.get("registered") and not plan.get("commits")
+        assert "error" in api("feature_review", id=plan["id"])
+        assert "error" in preview(program="adhoc", **dict(edited, source=plan_only.replace("ctx.input.gated", "false")), gated=True)
+        assert "error" in preview(program="adhoc", **dict(edited, source="return {steps:[{op:'propose',when:'always'}]};"))
+        serial = exported["source"].replace("order: 'parallel'", "order: 'critique-first'").replace("when: 'always'", "when: 'clean'")
+        report = wait(launch("missing-coverage", program="adhoc", **dict(exported, source=serial)))
+        assert not report["registered"] and not report["agentApproved"] and Path(report["reportPath"]).exists()
+    print("PASS renamed Feature, prevented forged steps, gated cancellation and edited proposal policy")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="flock-feature-") as directory:

@@ -113,6 +113,9 @@ pub(super) fn change_program(c: &Connection, cfg: &mut V, q: &V, name: &str) -> 
         .unwrap_or(u64::from(old.is_object()))
         + 1;
     cfg["programs"][name] = json!({"source":q["source"],"roles":q["roles"],"decisions":q["decisions"]==true,"version":version});
+    if !q["manifest"].is_null() {
+        cfg["programs"][name]["manifest"] = q["manifest"].clone();
+    }
     Ok(())
 }
 

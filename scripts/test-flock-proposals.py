@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="flock-proposals-") as tmp:
                              capture_output=True, timeout=20)
         assert (run.returncode != 0) == deny, (run.stdout, run.stderr)
         return run.stderr if deny else run.stdout
-    for name in ("collie", "workflow", "trail-feature", "trail-review", "trail-epic"):
+    for name in ("collie", "workflow", "trail-feature", "trail-review", "trail-epic", "trail-research"):
         cmd = ["skill"] if name == "collie" else ["workflow", "skill" if name == "workflow" else name]
         assert cli(*cmd) == Path("skills", name, "SKILL.md").read_text()
     process = subprocess.Popen([server, "serve", "--port", "0"], cwd=repo, env=env,

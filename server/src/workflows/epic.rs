@@ -10,7 +10,7 @@ mod scheduler;
 pub(super) mod store;
 mod tracker;
 
-use super::{db, feature, flock, hash, host, now, owner_current, owner_live};
+use super::{db, feature, flock, hash, host, now, owner_current, owner_live, writable};
 use crate::epics;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -112,6 +112,10 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         "epic_preview" => {
             let epic = epics::issue(text(q, "epic")?).context("Invalid Jira epic key")?;
             if let Some(mut run) = store::existing(root, &epic)? {
+                ensure!(
+                    q["program"].is_null() || q["program"] == run["program"],
+                    "A different Trail owns this Epic. Reopen the approved run."
+                );
                 if let Some(repo) = q["repo"].as_str() {
                     ensure!(
                         run["repo"] == json!(git::repository(repo)?),
@@ -272,6 +276,10 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
         "epic_decide" => scheduler::decide(root, &mut run, q)?,
         "epic_resume" => {
             if let Some(flag) = q["unattended"].as_bool() {
+                ensure!(
+                    !flag || writable::step(&run, "delegate")["approval"] != true,
+                    "Strategy requires wave approval"
+                );
                 run["unattended"] = flag.into()
             }
             scheduler::resume(root, &mut run, q)?;
@@ -310,6 +318,10 @@ pub(super) fn handle(root: &Path, q: &V) -> Result<V> {
             return Ok(run);
         }
         "epic_integrate" | "epic_refresh" | "epic_pr" | "epic_cleanup" => {
+            ensure!(
+                writable::includes(&run, "delivery"),
+                "This strategy has no delivery operation"
+            );
             ensure!(
                 run["state"] != "running" && !scheduler::has_children(&run),
                 "Wait for active children before delivery"

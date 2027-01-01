@@ -3192,6 +3192,11 @@ Submitted decision history is available to retros. Draft answers remain private.
 
 ## Trails
 
+When building a Trail, see the [authoring contract](docs/trail-authoring.md)
+for the design rule and runnable starting points. Open **Trails > Library**
+to inspect and copy a preset. Each saved copy has its own approvals. Use
+`collie workflow skill` for the API supported by the installed host.
+
 Use **Flock** for your agent conversations and terminals. Open **Trails**
 to follow a workflow on its task host. Pick a run to see its stages, then
 select a step to inspect the attempts, checks and evidence. On a narrow
@@ -3253,7 +3258,7 @@ execution history shows a snapshot with the steps it recorded.
 
 In a tracked Claude Code or Codex conversation, type one of these commands
 in Collie Chat and press Send. Collie handles the command locally. Leave
-attachments out of the command. The three launch commands open editable
+attachments out of the command. The four launch commands open editable
 forms so you can check the repository, profile, scope and limits before
 approving.
 
@@ -3264,6 +3269,7 @@ approving.
 | `/trail-review owner/repo#42 --depth full --focus "Upgrade path"` | Pinned revisions, changed lines, reviewer routes and draft policy |
 | `/trail-feature "Keep the selected row after refresh" --gated --acceptance "The selected row stays visible"` | Base, checks and proposed slices before building |
 | `/trail-epic DEV-10 --dry-run` | Jira graph, proposed wave, blockers and deferred stories |
+| `/trail-research "Which offline map strategies suit a phone with limited storage?" --seconds 1200 --mode up_to --web` | Question, time and call limits, provider routes, Lead and public search access |
 
 Use `/trails help` to copy an example for the selected tab. The
 [first trial guide](docs/flock-port-plan.md#first-trial) covers profiles,
@@ -3277,6 +3283,76 @@ sends PR evidence to the selected providers. Feature and Epic can share
 repository files, story details and verification output with those
 providers. Check the execution profile and provider limits for each
 environment.
+
+**Research** runs a time-bounded investigation. A Lead chooses questions
+based on earlier findings. Workers investigate them, an independent
+critic challenges the evidence and the Lead summarizes the result.
+Inspect the steps and report for sources, objections and missing evidence.
+Research ends at the report. You decide whether to implement anything.
+
+Supply a self-contained question. Use `--context "…"` for relevant
+details you can share with all selected providers. Workers have no direct
+access to your checkout or conversation. Web access is off by default.
+Use `--web` only when the material is suitable for public search.
+The default `--lead fresh` reads the saved record each round. Experimental
+`--lead resumed` can reuse the Lead's conversation within one run and
+may leave it in the provider's session history.
+
+Choose a profile with at least four calls and 30 seconds. Set `--seconds`
+within its time limit. The default `--mode up_to` allows an early finish.
+Use `--mode for` to keep exploring within the budget, or `--mode by`
+with `--deadline` in Unix seconds to target a delivery time. In the form
+you can enter a duration like `20m` or `90s` and a date and time with a UTC
+offset. Leave at least 30 seconds before the deadline. Limited calls,
+queueing and provider failures can reduce coverage. To build on a finished
+or interrupted investigation, use `--continue-from RUN_ID` from the same
+task with matching question, context and web access. This starts a new
+approval with the earlier evidence. Local continuations also require the
+same pinned commit and scope by default. To review a new HEAD, choose
+the revision refresh in the finished report. Check both commits and the
+new file list before approval. Prior notes become historical leads and
+the new run must gather its own evidence.
+
+In the Research form you can select committed files or directories from
+a Git repository. Select up to 16 paths containing at most 128 eligible
+source or documentation files, 256 KiB each and 6 MiB total. Inspect the
+commit and file list before approving. Selected excerpts may reach
+providers. Uncommitted edits stay out of the snapshot. On Linux x86-64
+and arm64 hosts, optional isolated JavaScript experiments can test
+calculations. They cannot run your build or access the network. Local
+scope excludes web search.
+
+During a run, check the current questions, remaining calls and latest
+finding. Collie uses observed queue and worker times to reserve time for
+challenge and synthesis. The report links recommendations to numbered
+findings. Distinct reported origins are a clue to corroboration. Verify
+sources yourself before acting. You can investigate a finding, challenge
+the result, continue or prepare a Feature for review. The bookmark saves
+a Markdown plan under `research-plans/` in the host state directory.
+Saving again preserves any edits you made. Completed web investigations can also supply fresh
+links to [morning and engineering briefs](docs/research-briefs.md).
+
+A critic can request one decisive follow-up. Collie checks for duplicates
+and reserves calls and time for the investigator, a second critique and
+synthesis. A deferred or failed check stays visible as a coverage gap.
+Exported plans and Feature drafts carry evidence warnings. An observed
+citation means the provider saw a URL. Check the underlying claim.
+
+**Research notebooks** follow the selected parent across continuations.
+Expand the history to review recent conclusions, revisions, changes and
+objections. Each child carries up to eight short prior entries under the
+normal Trail retention policy. A new branch never rewrites its siblings.
+Each run starts a new Lead session even if you choose to resume within it.
+
+**Repeat daily** in a finished web report asks for separate confirmation
+of up to seven more runs at 24-hour intervals. Check the displayed call
+limit, recipients and context. Each run uses a fresh Lead, the original
+time and call limits in up-to mode and new web evidence. Missed intervals
+do not accumulate. The grant expires after eight days. Changed routes,
+lost task ownership, unavailable providers or incomplete work can pause
+the schedule. Stop future starts from the report. Cancel an active run
+separately. Use a newly completed run for a new grant. Scheduling is
+independent of opting into brief sharing.
 
 **Review** defaults to Full from the slash command. Add `--depth quick`
 for a smaller review or `--since-last-review` to inspect changes since
@@ -3449,10 +3525,11 @@ leave the run paused. Account exhaustion is separate. Recheck after reset.
 
 The original Claude commands remain available. Managed sessions can read
 the built-in
-[Review](skills/trail-review/SKILL.md), [Feature](skills/trail-feature/SKILL.md)
-and [Epic](skills/trail-epic/SKILL.md) instructions through
-`collie workflow trail-review`, `collie workflow trail-feature` and
-`collie workflow trail-epic`. No dotfile installation is required.
+[Review](skills/trail-review/SKILL.md), [Feature](skills/trail-feature/SKILL.md),
+[Epic](skills/trail-epic/SKILL.md) and [Research](skills/trail-research/SKILL.md)
+instructions through `collie workflow trail-review`, `collie workflow trail-feature`,
+`collie workflow trail-epic` and `collie workflow trail-research`.
+No dotfile installation is required.
 Terminal discovery differs by provider. Use Collie Chat for the local
 shortcuts. Existing JavaScript programs retain their read-only worker API.
 

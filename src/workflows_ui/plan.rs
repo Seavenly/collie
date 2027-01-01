@@ -9,6 +9,15 @@ pub(super) fn active(d: &Dialog) -> bool {
         && d.detail["id"].is_null()
 }
 
+pub(super) fn copy_definition(q: &mut V, v: &V) {
+    q["roles"] = definitions::roles(v).clone();
+    for field in ["source", "decisions", "manifest"] {
+        if let Some(data) = v.get(field) {
+            q[field] = data.clone();
+        }
+    }
+}
+
 fn request(v: &V, profile: &str) -> V {
     // Send only request fields. Large resolved route tables, quota windows
     // and provider metadata may exceed the request budget when echoed back.
@@ -32,9 +41,7 @@ fn request(v: &V, profile: &str) -> V {
         }
     }
     if v["program"] == "adhoc" {
-        for field in ["source", "roles", "decisions"] {
-            q[field] = v[field].clone();
-        }
+        copy_definition(&mut q, v);
     }
     q
 }
@@ -88,6 +95,7 @@ pub(super) fn program(v: &V) -> &str {
         "quick" => "Quick review",
         "full" => "Full review",
         "adhoc" => "One-off program",
+        "research" if v["research"].is_object() => "Research",
         name => name,
     }
 }
@@ -110,6 +118,8 @@ pub(super) fn scope(v: &V) -> Option<El> {
 
 pub(super) fn target(v: &V) -> &str {
     match value(&v["target"]) {
+        "input" if v["research"]["local"]["experiments"] == true => "Isolated experiments",
+        "input" if v["research"].is_object() => "Read only",
         "input" => "Supplied text",
         "fixture" => "With a bug",
         "clean" => "Clean",
@@ -135,7 +145,7 @@ pub(super) fn limits(v: &V) -> String {
 pub(super) fn view(d: &Dialog, h: f32) -> El {
     let v = &d.detail;
     let demo = v["fixture"] == true;
-    let builtin = matches!(value(&v["program"]), "quick" | "full");
+    let builtin = definitions::review(v);
     let mut body = col()
         .w_full()
         .gap(9.)
@@ -144,7 +154,9 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     if let Some(summary) = v["plan"].as_str().filter(|p| !p.trim().is_empty()) {
         body = body.child(label(summary).wrap());
     }
-    if let Some(version) = v["program_version"].as_u64() {
+    if !v["manifest"].is_object()
+        && let Some(version) = v["program_version"].as_u64()
+    {
         body = body.child(label(format!("Program revision {version}")));
     }
     if v["evaluate"].is_string() {
@@ -199,6 +211,8 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             ))
             .wrap(),
         );
+    } else if v["research"].is_object() {
+        body = research::settings(body, d, h, true);
     } else if !v["input"].is_null() {
         body = body.child(code(
             &serde_json::to_string_pretty(&v["input"]).unwrap_or_default(),
@@ -206,6 +220,8 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     }
     if demo {
         body = body.child(label("Practice uses simulated responses. No provider calls.").wrap());
+    } else if v["research"]["local"].is_object() {
+        body = body.child(label("Repository text and observations are untrusted evidence. Check the exact file list and provider routes before starting.").wrap());
     } else {
         body = body.child(
             label(if v["target"] == "input" {
@@ -273,6 +289,22 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             .wrap(),
         );
     }
+    if v["research"].is_object() {
+        body = body.child(
+            label(if v["diverse"] == true {
+                "A different provider challenges the findings."
+            } else {
+                "A fresh critic on the lead provider challenges the findings."
+            })
+            .wrap(),
+        );
+        if v["routes"]["reviewer"].is_object() {
+            body = body.child(
+                label("The reviewer route covers any missing planner, researcher or critic role.")
+                    .wrap(),
+            );
+        }
+    }
     if builtin && !demo && v["regenerate"].is_null() {
         body = body.child(
             label(if v["diverse"] == true {
@@ -288,6 +320,9 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
     }
     if v["reuse"] == true {
         body=body.child(label("Reuse successful steps until a dependency changes. Changed evidence or routes will stop this retry.").wrap());
+    }
+    if v["manifest"].is_object() {
+        return definitions::preview(body, d, v, h);
     }
     if builtin {
         body = body.child(
@@ -307,7 +342,7 @@ pub(super) fn view(d: &Dialog, h: f32) -> El {
             .h(h),
         );
     }
-    if d.show_source || !builtin {
+    if !v["research"].is_object() && (d.show_source || !builtin) {
         body = body
             .child(heading("JavaScript"))
             .child(code(value(&v["source"])));
@@ -424,10 +459,13 @@ pub(super) fn reruns(mut body: El, d: &Dialog, h: f32) -> El {
     if v["regenerate"].is_string() {
         return body;
     }
+    if v["research"].is_object() {
+        return body;
+    }
     let frozen = v["evaluate"].is_string();
     if !frozen
         && matches!(value(&v["state"]), "interrupted" | "incomplete" | "failed")
-        && builtin
+        && definitions::review(v)
         && v["snapshot"].is_object()
         && v["steps"]
             .as_array()
@@ -446,15 +484,29 @@ pub(super) fn reruns(mut body: El, d: &Dialog, h: f32) -> El {
     if !builtin {
         let saved = &d.catalog["config"]["programs"][name];
         let changed = name != "adhoc"
-            && (saved["source"] != v["source"]
-                || saved["roles"] != v["roles"]
+            && (saved["manifest"] != v["manifest"]
+                || saved["source"] != v["source"]
+                || saved["roles"] != *definitions::roles(v)
                 || (saved["decisions"] == true) != (v["decisions"] == true));
         if name == "adhoc" || changed {
-            body=body.child(chrome_button("wf-save-run",if changed{"Save a copy of this version"}else{"Save program"},false,|s,tx|{
-                let v=&s.workflows.as_ref().unwrap().detail;
-                let q=json!({"action":"save","name":"","source":v["source"],"roles":v["roles"],"decisions":v["decisions"]});
-                edit(s,tx,"wf-save-run",q)
-            }).h(h));
+            body = body.child(
+                chrome_button(
+                    "wf-save-run",
+                    if changed {
+                        "Save a copy of this version"
+                    } else {
+                        "Save program"
+                    },
+                    false,
+                    |s, tx| {
+                        let v = &s.workflows.as_ref().unwrap().detail;
+                        let mut q = json!({"action":"save","name":""});
+                        copy_definition(&mut q, v);
+                        edit(s, tx, "wf-save-run", q)
+                    },
+                )
+                .h(h),
+            );
         }
         if changed {
             body=body.child(label("The library program changed or was removed. Preview the original source as a one-off program.").wrap())
@@ -463,7 +515,7 @@ pub(super) fn reruns(mut body: El, d: &Dialog, h: f32) -> El {
                     let mut q=rerun(v,false);
                     q["retry_of"]=V::Null;
                     q["program"]=json!("adhoc");
-                    for field in ["source","roles","decisions"]{q[field]=v[field].clone()}
+                    copy_definition(&mut q,v);
                     send(s,tx,q)
                 }).h(h));
             if saved.is_null() {

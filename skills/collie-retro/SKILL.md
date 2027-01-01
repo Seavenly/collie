@@ -42,7 +42,7 @@ For the implementation pass use `collie retro skill --consume`.
    100 decision threads (including resolved ones) and 50 dismissals.
    A missing record is a gap. Never read private decision drafts.
 2. For Trails read `collie workflow skill` and the applicable
-   `collie workflow trail-feature`, `trail-review` or `trail-epic`.
+   `collie workflow trail-feature`, `trail-review`, `trail-epic` or `trail-research`.
    Inspect the run, the relevant attempts and their step URLs, checkpoints,
    verification, unresolved work and report. Compare actual output to the
    user's expectations even on a successful run. For a decision, compare

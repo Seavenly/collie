@@ -20,6 +20,16 @@ Check the current run attempt before retrying a queued release. Verify
 the resulting GitHub Release before announcing it. Never publish
 independent feeds or ad hoc builds. Keep compilation off mgmt.
 
+## Trails
+
+Before adding or changing a Trail or its runtime, read
+[the Trail authoring contract](docs/trail-authoring.md). Every predefined
+Trail must be reproducible as a renamed custom program through the public
+JavaScript API. Compose high-level operations in JS. Keep enforcement and
+recovery in the host. Never grant behavior by preset identity or hide a
+whole Trail behind one call. Include the renamed-copy check described in
+VERIFICATION.md. Keep the CI catalog gate and paired fixtures current.
+
 ## Agent-facing behavior
 
 When changing agent commands, decisions, handoffs, provider hooks, reports,

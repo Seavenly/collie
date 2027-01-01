@@ -343,7 +343,7 @@ enum Action {
     Change(u64, Choice),
     Source(u64, String, String, SourceKind, usize),
     OpenEditor(u64, EditorRequest),
-    Generate(u64, String),
+    Generate(u64, String, Option<(String, bool)>),
     Hide,
 }
 
@@ -506,9 +506,9 @@ impl Worker {
                             wake();
                             continue;
                         }
-                        Action::Generate(request, scope) => {
+                        Action::Generate(request, scope, sources) => {
                             let result = client
-                                .generate_brief(&scope)
+                                .generate_brief(&scope, sources)
                                 .map_err(|error| error.to_string());
                             if deliver_run.send(RunUpdate { request, result }).is_err() {
                                 break;
@@ -673,8 +673,17 @@ impl Worker {
     }
 
     pub fn generate(&self, request: u64, scope: String) -> Result<()> {
+        self.generate_with_sources(request, scope, None)
+    }
+
+    pub fn generate_with_sources(
+        &self,
+        request: u64,
+        scope: String,
+        sources: Option<(String, bool)>,
+    ) -> Result<()> {
         self.sender
-            .try_send(Action::Generate(request, scope))
+            .try_send(Action::Generate(request, scope, sources))
             .context("Today is busy. Try again shortly.")
     }
 
@@ -756,10 +765,15 @@ impl Client {
         validator.read(self.workspace_request(&path), decode_snapshot)
     }
 
-    fn generate_brief(&self, scope: &str) -> Result<Option<Target>> {
+    fn generate_brief(&self, scope: &str, sources: Option<(String, bool)>) -> Result<Option<Target>> {
         #[derive(Deserialize)]
         struct Launched {
             target: Option<Target>,
+        }
+        let mut data = serde_json::json!({ "scope": scope });
+        if let Some((id, conclusions)) = sources {
+            data["research_run"] = serde_json::json!(id);
+            data["research_conclusions"] = serde_json::json!(conclusions);
         }
         let response = self
             .agent
@@ -769,7 +783,7 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(16)))
             .build()
             .header("Authorization", &self.authorization)
-            .send_json(serde_json::json!({ "scope": scope }))
+            .send_json(data)
             .context("Could not reach the brief producer on Collie Server")?;
         Ok(decode::<Launched>(response, 64 * 1024)?
             .target

@@ -33,6 +33,7 @@ pub(super) struct Editor {
     name: TextEdit,
     project: TextEdit,
     source: TextEdit,
+    contract: TextEdit,
     models: Vec<TextEdit>,
     pub(super) data: V,
     batch: TextEdit,
@@ -59,6 +60,7 @@ impl Editor {
             name: TextEdit::new(value(&data["name"])),
             project: TextEdit::new(""),
             source: TextEdit::new(value(&data["source"])),
+            contract: TextEdit::new(definitions::contract(&data)),
             models,
             data,
             batch: TextEdit::new("1"),
@@ -123,6 +125,26 @@ impl Editor {
     pub(super) fn history(&mut self, v: V) {
         self.versions = v["versions"].as_array().cloned().unwrap_or_default();
     }
+    fn public(&self) -> bool {
+        self.data["manifest"].is_object()
+    }
+
+    fn contract(&self) -> Result<V, String> {
+        let parsed: V =
+            serde_json::from_str(&self.contract.text).map_err(|e| format!("Invalid JSON · {e}"))?;
+        if parsed["manifest"]["api"] != 2
+            || !parsed["roles"].is_array()
+            || !parsed["decisions"].is_boolean()
+            || parsed.as_object().is_none_or(|m| m.len() != 3)
+        {
+            return Err(
+                "Include an API 2 manifest, a list of roles and a boolean decisions field."
+                    .to_owned(),
+            );
+        }
+        Ok(parsed)
+    }
+
     fn request(&self, revision: &V) -> V {
         let mut q = self.data.clone();
         q["revision"] = revision.clone();
@@ -134,6 +156,18 @@ impl Editor {
         }
         if q["action"] == "save" {
             q["source"] = json!(self.source.text);
+            if self.public() {
+                if let Ok(contract) = self.contract() {
+                    for key in ["manifest", "roles", "decisions"] {
+                        q[key] = contract[key].clone();
+                    }
+                } else {
+                    // Keep an unfinished edit dirty even while the JSON is invalid.
+                    q["manifest"] = json!(self.contract.text);
+                }
+            } else {
+                q.as_object_mut().unwrap().remove("manifest");
+            }
             return q;
         }
         for (i, role) in ROLES.iter().enumerate() {
@@ -180,7 +214,11 @@ fn keep(s: &mut State, tx: &mut Tx) {
 
 fn restore_focus(s: &State, tx: &mut Tx, key: String) {
     let d = s.workflows.as_ref().unwrap();
-    if d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails) {
+    if d.connection_changed(
+        s.snapshot.connection_epoch,
+        s.server_worker.as_ref(),
+        &s.trails,
+    ) {
         tx.focus_when_shown("flow-close", tx.by_keys());
         tx.scroll_to_instant("flow-scroll", 0., 0.);
     } else {
@@ -411,7 +449,8 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
                             move |s, _| {
                                 let editor = current(s);
                                 editor.source = TextEdit::new(value(&revision["source"]));
-                                for key in ["roles", "decisions", "version"] {
+                                editor.contract = TextEdit::new(definitions::contract(&revision));
+                                for key in ["roles", "decisions", "version", "manifest"] {
                                     editor.data[key] = revision[key].clone();
                                 }
                             },
@@ -422,45 +461,113 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
                 body = body.child(revisions);
             }
         }
-        let enabled = e.data["decisions"] == true;
-        body = body.child(controls::settings_switch_row(
-            "wf-decision",
-            "Ask before verification",
-            enabled,
-            h,
-            move |s, _| current(s).data["decisions"] = json!(!enabled),
-        ));
-        if enabled {
-            body=body.child(label("Requires a tracked conversation and the verifier role. Call ctx.decision('verification') before using that role.").wrap());
-        }
-        body = body.child(heading("Permitted roles"));
-        let mut roles = buttons();
-        for role in ROLES.into_iter().take(5) {
-            let active = e.data["roles"].as_array().unwrap().contains(&json!(role));
-            roles = roles.child(toggle(role, role, active, h, move |e| {
-                let values = e.data["roles"].as_array_mut().unwrap();
-                if active {
-                    values.retain(|v| v != role)
-                } else {
-                    values.push(json!(role))
+        if e.public() {
+            let instructions = if d.catalog["dynamic"] == true {
+                "Save your changes, then open the program from Library to review its inputs and request approval."
+            } else {
+                "Copy this definition for use on a host that supports custom programs. Saving is unavailable here."
+            };
+            body = body
+                .child(heading("Manifest and roles"))
+                .child(label(instructions).wrap());
+            match e.contract() {
+                Ok(contract) => {
+                    body = body.child(
+                        label(definitions::permissions(&contract))
+                            .key("wf-authority")
+                            .wrap_anywhere(),
+                    )
                 }
-            }));
-        }
-        body = body
-            .child(roles)
-            .child(label("JavaScript · ctx.agent, ctx.parallel, ctx.phase and ctx.input").wrap())
-            .child(auto_grow(
-                text_input(&e.source, crate::ui::mono())
-                    .key("wf-source")
-                    .w_full()
-                    .padding(8.)
-                    .label("JavaScript source")
-                    .fill(color(theme::FIELD))
-                    .color(color(theme::TEXT))
-                    .on_edit(|s: &mut State| &mut current(s).source),
-                6,
-                16,
+                Err(reason) => {
+                    body = body.child(
+                        label(reason)
+                            .key("wf-manifest-error")
+                            .role("alert")
+                            .color(color(theme::ERROR_TEXT))
+                            .wrap_anywhere(),
+                    )
+                }
+            }
+            body = body
+                .child(
+                    auto_grow(
+                        text_input(&e.contract, crate::ui::mono())
+                            .key("wf-manifest")
+                            .w_full()
+                            .padding(8.)
+                            .label("Definition manifest and roles")
+                            .fill(color(theme::FIELD))
+                            .color(color(theme::TEXT))
+                            .on_edit(|s: &mut State| &mut current(s).contract),
+                        5,
+                        10,
+                    )
+                    .key("wf-manifest-container"),
+                )
+                .child(
+                    buttons().child(heading("JavaScript").grow(1.)).child(
+                        controls::icon_button(
+                            "wf-copy-definition",
+                            "Copy definition",
+                            ActionIcon::Copy,
+                            h >= 44.,
+                            |s, tx| {
+                                let editor = current(s);
+                                if let Ok(mut public) = editor.contract() {
+                                    public["source"] = json!(editor.source.text);
+                                    let text = serde_json::to_string_pretty(&public).unwrap();
+                                    crate::command_ui::navigation::copy_and_announce(
+                                        tx,
+                                        &text,
+                                        "Definition copied",
+                                    );
+                                }
+                            },
+                        )
+                        .disable_action_if(e.contract().is_err()),
+                    ),
+                );
+        } else {
+            let enabled = e.data["decisions"] == true;
+            body = body.child(controls::settings_switch_row(
+                "wf-decision",
+                "Ask before verification",
+                enabled,
+                h,
+                move |s, _| current(s).data["decisions"] = json!(!enabled),
             ));
+            if enabled {
+                body=body.child(label("Requires a tracked conversation and the verifier role. Call ctx.decision('verification') before using that role.").wrap());
+            }
+            body = body.child(heading("Permitted roles"));
+            let mut roles = buttons();
+            for role in ROLES.into_iter().take(5) {
+                let active = e.data["roles"].as_array().unwrap().contains(&json!(role));
+                roles = roles.child(toggle(role, role, active, h, move |e| {
+                    let values = e.data["roles"].as_array_mut().unwrap();
+                    if active {
+                        values.retain(|v| v != role)
+                    } else {
+                        values.push(json!(role))
+                    }
+                }));
+            }
+            body = body.child(roles).child(
+                label("JavaScript · ctx.agent, ctx.parallel, ctx.phase and ctx.input").wrap(),
+            );
+        }
+        body = body.child(auto_grow(
+            text_input(&e.source, crate::ui::mono())
+                .key("wf-source")
+                .w_full()
+                .padding(8.)
+                .label("JavaScript source")
+                .fill(color(theme::FIELD))
+                .color(color(theme::TEXT))
+                .on_edit(|s: &mut State| &mut current(s).source),
+            6,
+            16,
+        ));
     } else {
         let p = &e.data["profile"];
         let mut tabs = controls::segmented_group("Profile sections").flex_wrap();
@@ -494,7 +601,7 @@ pub(super) fn view(e: &Editor, h: f32, d: &Dialog) -> El {
         }
         body = top.child(body);
     }
-    if script {
+    if script && !e.public() {
         let supplied = e.pull.is_none();
         let target = e
             .pull
@@ -571,7 +678,7 @@ pub(super) fn footer(d: &Dialog, h: f32, short: bool) -> El {
         );
     }
     let mut actions = buttons().key("wf-editor-actions");
-    if script {
+    if script && !e.public() {
         let title = if short { "Preview" } else { "Preview once" };
         actions = actions.child(
             chrome_button("wf-try", title, false, preview_program)
@@ -585,15 +692,22 @@ pub(super) fn footer(d: &Dialog, h: f32, short: bool) -> El {
     }
     let save = primary_button("flow-save", save, |s, tx| {
         let d = s.workflows.as_ref().unwrap();
-        let q = d
-            .editor
-            .as_ref()
-            .unwrap()
-            .request(&d.catalog["config"]["revision"]);
+        let editor = d.editor.as_ref().unwrap();
+        if editor.public() && (d.catalog["dynamic"] != true || editor.contract().is_err()) {
+            return;
+        }
+        let q = editor.request(&d.catalog["config"]["revision"]);
         send(s, tx, q)
     })
     .h(h)
-    .disable_action_if(pending);
+    .disable_action_if(
+        pending
+            || e.public()
+                && (d.catalog["dynamic"] != true
+                    || e.name.text.trim().is_empty()
+                    || e.contract().is_err()
+                    || e.source.text.trim().is_empty()),
+    );
     body.child(actions.child(save).children((short && pending).then(|| {
         controls::activity_ring(14., color(theme::ACCENT), None).label("Waiting for the host")
     })))
@@ -1060,4 +1174,37 @@ fn limits(mut body: El, p: &V, h: f32, native: bool, estimates: &V) -> El {
         );
     }
     body
+}
+
+#[cfg(test)]
+mod definition_tests {
+    use super::*;
+
+    #[test]
+    fn definition_edits_preserve_the_public_contract() {
+        let data = json!({"action":"save","name":"Old","existing":true,"source":"return 1;", "roles":["reviewer"],"decisions":false,
+            "manifest":{"api":2,"output":"audit","capabilities":["read"]}});
+        let mut e = Editor::from(data);
+        e.name = TextEdit::new("New");
+        e.source = TextEdit::new("return 2;");
+        let mut contract = e.contract().unwrap();
+        contract["manifest"]["capabilities"] = json!([]);
+        e.contract = TextEdit::new(contract.to_string());
+        let q = e.request(&json!(7));
+        assert_eq!(q["source"], "return 2;");
+        assert_eq!(q["manifest"], contract["manifest"]);
+        assert_eq!(q["revision"], 7);
+        assert_eq!(q["create"], true);
+        e.contract = TextEdit::new("{}");
+        assert!(e.changed() && e.contract().is_err());
+    }
+
+    #[test]
+    fn v1_programs_never_acquire_a_manifest() {
+        let e = Editor::from(
+            json!({"action":"save","name":"Old","source":"return 1;","roles":["reviewer"],"manifest":null}),
+        );
+        assert!(!e.public());
+        assert!(e.request(&V::Null).get("manifest").is_none());
+    }
 }

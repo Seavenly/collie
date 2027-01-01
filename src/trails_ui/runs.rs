@@ -48,14 +48,17 @@ fn filters(s: &State, touch: bool) -> El {
         body = body.child(hosts).child(divider());
     }
     for (kind, items) in [
-        (true, ["", "feature", "review", "epic", "script"]),
-        (false, ["", "waiting", "active", "complete", "failed"]),
+        (
+            true,
+            &["", "feature", "review", "epic", "research", "script"][..],
+        ),
+        (false, &["", "waiting", "active", "complete", "failed"][..]),
     ] {
         let group_id = if kind { "trail-kinds" } else { "trail-states" };
         let mut group = controls::segmented_group(if kind { "Run kind" } else { "Run state" })
             .flex_wrap()
             .w_full();
-        for item in items {
+        for &item in items {
             let name = match item {
                 "" if kind => "All kinds",
                 "" => "All states",

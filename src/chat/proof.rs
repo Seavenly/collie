@@ -2139,6 +2139,11 @@ pub(crate) fn live(rt: &mut rune::Runtime<State>, dir: &Path, provider: &str) ->
             "feature",
         ),
         ("/trail-epic DEMO-10 --dry-run", "flock-field-epic", "epic"),
+        (
+            "/trail-research Compare offline maps --seconds 1200 --web --lead resumed",
+            "research-objective",
+            "research",
+        ),
     ] {
         tap(rt, "compact-terminal-input")?;
         let prefix = format!("/trail-{name}");

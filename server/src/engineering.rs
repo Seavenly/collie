@@ -7,6 +7,7 @@ mod research;
 use crate::{
     Service,
     attention::Feed,
+    brief::research::Sources,
     commands, database,
     projection::rows,
     snapshot::{self, Representation},
@@ -201,6 +202,8 @@ fn request(db: &mut Connection, data: &Value) -> Result<(Value, Option<String>)>
                     params![id, now],
                 )?;
                 start = Some(id);
+            } else if Sources::requested(data) {
+                anyhow::bail!("The engineering brief changed. Reload before using these sources.");
             }
         }
         "saved" | "idea_saved" | "rating" => {
@@ -286,6 +289,20 @@ pub(super) async fn handle(
     };
     let root = service.root.clone();
     spawn_blocking(move || -> Result<Response> {
+        let selected = if Sources::requested(&data) {
+            if data["action"] != "generate" {
+                return Ok(snapshot::error(
+                    StatusCode::CONFLICT,
+                    "Only Generate accepts research sources.",
+                ));
+            }
+            match Sources::selected(&root, &data, Timestamp::now().as_second()) {
+                Ok(sources) => sources,
+                Err(error) => return Ok(snapshot::error(StatusCode::CONFLICT, &error.to_string())),
+            }
+        } else {
+            None
+        };
         let (page, start) = match request(&mut open(&root)?, &data) {
             Ok(value) => value,
             Err(e) => return Ok(snapshot::error(StatusCode::CONFLICT, &e.to_string())),
@@ -300,7 +317,7 @@ pub(super) async fn handle(
         }
         if let Some(id) = start {
             tokio::spawn(async move {
-                let result = research::generate(root.clone()).await;
+                let result = research::generate(root.clone(), selected).await;
                 let saved = spawn_blocking(move || {
                     finish(&root, &id, result).or_else(|e| finish(&root, &id, Err(e)))
                 })

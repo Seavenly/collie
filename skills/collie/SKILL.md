@@ -156,10 +156,13 @@ Do not mix these with personal `/retro` or `/retro-consume` commands.
 ## Trails
 
 Use the task host's bundled instructions for a native Trails command.
-Read `collie workflow trail-review`, `collie workflow trail-feature`
-or `collie workflow trail-epic` for the matching request. In Collie
+To adapt a Trail, read `collie workflow skill` and copy the whole definition
+from `collie workflow list`. Preserve the manifest and roles, describe any
+edits and request a new preview. Leave approval in Collie.
+Read `collie workflow trail-review`, `collie workflow trail-feature`,
+`collie workflow trail-epic` or `collie workflow trail-research` for the matching request. In Collie
 Chat, `/trails` opens the workspace. Prepare runs with `/trail-review`,
-`/trail-feature` and `/trail-epic`. Preserve the user's existing Claude
+`/trail-feature`, `/trail-epic` and `/trail-research`. Preserve the user's existing Claude
 flow commands. Propose directly from the tracked terminal, even when
 Rex exports only `REX_BLOCK`. Collie resolves its session automatically.
 Verify the repository, host, provider permissions, checks
@@ -168,13 +171,26 @@ to approve it in Trails. Do not start or approve generated work, publish
 a review, move a remote branch, update Jira or waive a condition on the
 user's behalf.
 
+For Research, check the time budget, Lead session policy and which
+information providers and public searches can see. Keep web access off
+for private context. Review any pinned files and isolated experiments
+before proposing local investigation. Check finding IDs and sources
+before reusing recommendations. Include gaps and unresolved objections in
+your summary. Research approval covers investigation only. A follow-up
+investigation, implementation or publication needs separate authorization.
+Check notebook history and scheduled work before proposing another run.
+Preserve evidence warnings and deferred checks in handoffs. Leave consent
+for recurring research and sharing conclusions with briefs to the user.
+
 A nested assessment runs under the owning Feature's permissions and
 budget. Inspect the child for progress and use the Feature for actions.
 Follow recorded host and run IDs when moving between Epic and Trails.
 Opening a historical run never approves, resumes or expands its scope.
 Report unresolved outcomes even on a completed run. Distinguish retrying
 one blocked story, resuming an Epic and retrying an approved delivery.
-A delivery retry can write to a remote. Leave those choices, scope changes
+For a research-only Epic, check the saved briefs and any failed or held
+stories before suggesting Resume. Completed briefs can be reused while
+their inputs remain pinned. A delivery retry can write to a remote. Leave those choices, scope changes
 and allowance increases to the user. If Jira cannot confirm eligibility,
 report the hold and wait for a fresh check.
 Inspect shared history checkpoints using the complete step link. If an
@@ -235,7 +251,9 @@ the last step and any changed files or unresolved effects. Direct the user
 to the Trail icon in **Needs you** to inspect the run before resuming.
 Never recreate a run or replay a delivery to recover from a restart.
 
-For Trails Review, inspect the current review report after edits. Flag
+For Trails Review, inspect the current review report after edits. If the
+host rejects a report for inconsistent evidence, inspect the worker steps
+and correct the strategy before requesting fresh approval. Flag
 unverified guarantees, open or missing overview checks, stale audits
 and draft blockers. Keep page observations local. A pending review
 always requires the user to confirm it in Collie.

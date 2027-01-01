@@ -273,6 +273,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
         return summary::gate(body, &v["gate"]);
     }
     if p.approval() {
+        body = definitions::preview(body, d, v, h);
         let mut settings = col()
             .w_full()
             .gap(6.)
@@ -284,16 +285,38 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             settings = settings
                 .child(heading(format!("{name} · up to {} calls", execution["calls"])).wrap());
         }
-        settings=settings.child(label(if feature{
-            "Build in a separate worktree and register a local review. Check all host commands before approving."
-        }else{"Run eligible stories through Feature. Review the wave, checks and external updates before approving."}).wrap());
+        let steps = v["strategy"]["steps"].as_array();
+        let includes =
+            |op: &str| steps.is_none_or(|items| items.iter().any(|step| step["op"] == op));
+        let scope = if feature {
+            if !includes("build") {
+                "Produce a plan only. No build or review proposal."
+            } else if !includes("propose") {
+                "Build in a separate worktree and produce a report. No review proposal."
+            } else if steps.is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|step| step["op"] == "propose" && step["when"] == "clean")
+            }) {
+                "Build in a separate worktree. Propose a local review only for a clean result."
+            } else {
+                "Build in a separate worktree and register a local review. Check all host commands before approving."
+            }
+        } else if !includes("delegate") {
+            "Prioritize and research stories. No Feature children will start."
+        } else if !includes("delivery") {
+            "Delegate stories to Feature children. Stop before delivery."
+        } else {
+            "Run eligible stories through Feature. Review the wave, checks and external updates before approving."
+        };
+        settings = settings.child(label(scope).wrap());
         if v["jira"] == true || v["jira_updates"] == true {
             settings = settings.child(heading("Includes Jira updates"))
         }
         if v["unattended"] == true {
             settings = settings.child(heading("Unattended · eligible stories start automatically"))
         }
-        if v["gated"] == true {
+        if v["gated"] == true && includes("build") {
             settings = settings.child(heading("Wait for plan approval before building"))
         }
         if v["dirty"] == true {
@@ -842,6 +865,7 @@ pub(in crate::workflows_ui) fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             body = section(body, v, key, title);
         }
         if !p.approval() {
+            body = definitions::preview(body, d, v, h);
             body = route_details(body, v)
         }
     }

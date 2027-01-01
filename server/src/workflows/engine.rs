@@ -22,7 +22,7 @@ fn update<F: FnOnce(&mut V) -> Result<()>>(root: &Path, id: &str, f: F) -> Resul
     tx.commit()?;
     Ok(v)
 }
-fn active(root: &Path, id: &str, f: impl FnOnce(&mut V) -> Result<()>) -> Result<V> {
+pub(super) fn active(root: &Path, id: &str, f: impl FnOnce(&mut V) -> Result<()>) -> Result<V> {
     update(root, id, |v| {
         ensure!(v["state"] == "running", "Run stopped");
         f(v)
@@ -82,8 +82,21 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
     // A run waiting for an inbox decision consumes no worker permit. Admission
     // bounds the number of resident VMs independently from provider concurrency.
     let mut running = tokio::task::JoinSet::new();
+    let mut next_refresh = std::time::Instant::now();
     loop {
         if !shutdown::draining() && running.len() < 8 {
+            if std::time::Instant::now() >= next_refresh {
+                next_refresh = std::time::Instant::now() + Duration::from_secs(15);
+                let path = root.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    let _work = shutdown::Work::track();
+                    if !shutdown::draining()
+                        && let Err(error) = research::notebook::tick(&path)
+                    {
+                        eprintln!("Research refresh deferred: {error}");
+                    }
+                });
+            }
             let next: Option<String> = c
                 .query_row(
                     "SELECT id FROM runs WHERE state='queued' ORDER BY rowid LIMIT 1",
@@ -177,12 +190,16 @@ fn settle(root: &Path, id: &str, reason: &str) -> Result<()> {
 async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()> {
     let work = async {
         ensure!(
-            run["definition"] == definition(run["source"].as_str().context("Missing source")?),
+            run["definition"] == definitions::digest(&run)?,
             "Workflow changed. Preview again."
         );
         if let Some(owner) = run["owner"].as_str() {
             owner_live(root, owner)?;
         }
+        ensure!(
+            run["research"].is_null() || run["manifest"]["output"] == "investigation",
+            "This investigation predates JavaScript strategies. Preview and approve a new run."
+        );
         let frozen = evaluation::original(&db(root)?, &run)?;
         let evidence = if let Some(mut old) = frozen {
             ensure!(
@@ -193,8 +210,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         } else {
             review::prepare(&run).await?
         };
-        if run["regenerate"].is_null() && matches!(run["program"].as_str(), Some("quick" | "full"))
-        {
+        if run["regenerate"].is_null() && review::is_review(&run) {
             db(root)?.execute(
                 "INSERT INTO workflow_evidence VALUES(?,?)",
                 params![id, evidence.to_string()],
@@ -212,21 +228,36 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
             });
             Ok(())
         })?;
-        let mut report = vm(root, id, &run, &evidence, slots).await?;
+        if run["research"].is_object() {
+            return Ok((research::execute(root, &run, slots).await?, true));
+        }
+        let mut report = vm(root, id, &run, &evidence, slots, None).await?;
+        if review::is_review(&run) && run["manifest"].is_object() {
+            let c = db(root)?;
+            let saved = run["regenerate"]
+                .is_string()
+                .then(|| review::regenerate::context(&c, &run))
+                .transpose()?;
+            review::contract::validate(&read(&c, id)?, &report, saved.as_ref())
+                .context("Review evidence mismatch")?;
+        }
         if run["regenerate"].is_string() {
             return Ok((report, false));
         }
-        if run["program"] == "quick" || run["program"] == "full" {
-            let audit = if run["program"] == "full" {
+        if review::is_review(&run) {
+            ensure!(report.is_object(), "Expected a review report");
+            let audit = if review::full(&run) {
                 &mut report["audited"]
             } else {
                 &mut report
             };
+            ensure!(audit.is_object(), "Expected an audit result");
             // A finding without a changed-line anchor is not a coverage gap.
             // The reviewer already placed it, and the draft posts it in the
             // review body as a comment outside the diff.
             for group in ["findings", "contested", "missed"] {
                 for f in audit[group].as_array_mut().into_iter().flatten() {
+                    ensure!(f.is_object(), "Invalid finding");
                     f["context"] = json!(review::anchor(
                         &evidence["patch"],
                         f["path"].as_str().unwrap_or(""),
@@ -283,7 +314,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         } else if v["state"] == "running" {
             match result {
                 Ok((report, fresh)) => {
-                    if v["program"] == "full" {
+                    if review::full(v) {
                         let missing = review::unmatched(&v["steps"], &report["audited"]);
                         if !missing.is_empty() {
                             v["snapshot"]["gaps"].as_array_mut().context("Missing coverage")?
@@ -293,7 +324,9 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                     // A native review reports worker gaps and optional steps
                     // as coverage notes. Other programs keep their contract.
                     let native = review::native(v);
-                    let gaps = if native {
+                    let gaps = if v["research"].is_object() {
+                        report["gaps"].as_array().is_some_and(|a| !a.is_empty())
+                    } else if native {
                         review::partial(v)
                     } else {
                         v["snapshot"]["gaps"]
@@ -307,8 +340,8 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                             })
                     };
                     let mut report = report;
-                    if (!fresh || gaps) && matches!(v["program"].as_str(), Some("quick" | "full")) {
-                        let audit = if v["program"] == "full" {
+                    if (!fresh || gaps) && review::is_review(v) {
+                        let audit = if review::full(v) {
                             &mut report["audited"]
                         } else {
                             &mut report
@@ -324,7 +357,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
                     });
                     if native && v["report"].is_object() {
                         let posture = review::posture(v);
-                        let audit = if v["program"] == "full" {
+                        let audit = if review::full(v) {
                             &mut v["report"]["audited"]
                         } else {
                             &mut v["report"]
@@ -352,7 +385,7 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
         }
         Ok(())
     })?;
-    if matches!(run["program"].as_str(), Some("quick" | "full"))
+    if review::is_review(&run)
         && run["input"]["review"].is_object()
         && let Err(error) = review::publish(root, id)
     {
@@ -364,7 +397,14 @@ async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()>
 fn answer_is_yes(root: &Path, id: &str) -> Result<bool> {
     Ok(read(&db(root)?, id)?["verification"] == true)
 }
-async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> Result<V> {
+pub(super) async fn vm(
+    root: &Path,
+    id: &str,
+    run: &V,
+    evidence: &V,
+    slots: &Semaphore,
+    mut investigation: Option<&mut research::Investigation<'_>>,
+) -> Result<V> {
     let dir = tempfile::tempdir_in(root)?;
     let mut child = Command::new(host::current_exe()?)
         .arg("workflow-vm")
@@ -405,23 +445,30 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
     } else {
         V::Null
     };
-    // Only the bundled, read-only program can leave one branch outstanding.
+    answer["input"]["review"] = review::native(run).into();
+    if investigation.is_some() {
+        answer["input"]["data"] = run["research"].clone();
+        answer["investigation"] = true.into();
+    }
     // Pending attempts belong to this VM, so cancellation/deadline drops both
     // branches and their process guards together. Never detach a worker.
-    let overlap = review::native(run)
-        && run["program"] == "full"
+    let legacy = run["manifest"].is_null()
+        && review::native(run)
+        && review::full(run)
         && run["regenerate"].is_null()
         && run["input"]["review_plan"]["ledger"] == true;
+    let overlap = legacy || definitions::capability(run, "overlap");
     answer["overlap"] = overlap.into();
     let limit = Semaphore::new(run["parallel"].as_u64().unwrap() as usize);
+    let lead = &worker::Lead::default();
     let permits = &limit;
     let mut pending = FuturesUnordered::new();
-    let mut walkthrough: Option<usize> = None;
+    let mut background: Option<usize> = None;
     let mut saved = None;
     let mut frontier = Vec::<usize>::new();
     let mut batch = 0;
     let mut decided = false;
-    for _ in 0..80 {
+    for _ in 0..if investigation.is_some() { 256 } else { 80 } {
         let bytes = answer.to_string();
         ensure!(
             bytes.len() < script::LIMIT as usize,
@@ -443,6 +490,12 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             within_depth(&message, 32),
             "Workflow message exceeds nesting limit"
         );
+        if let Some(inv) = investigation.as_deref_mut()
+            && let Some(reply) = inv.request(&message).await?
+        {
+            answer = reply;
+            continue;
+        }
         let fields = message.as_object().context("Expected a workflow command")?;
         ensure!(
             fields.len() == 1 && !fields.contains_key("artifact")
@@ -462,7 +515,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             )
         }
         if let Some(v) = message.get("done") {
-            ensure!(walkthrough.is_none(), "Missing walkthrough join");
+            ensure!(background.is_none(), "Missing background join");
             drop(input);
             ensure!(child.wait().await?.success(), "VM failed");
             return Ok(v.clone());
@@ -529,36 +582,53 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             continue;
         }
         if message["join"] == true {
-            let index = walkthrough.take().context("No walkthrough in progress")?;
+            let index = background.take().context("No background job in progress")?;
             frontier.push(index);
             answer = if let Some(output) = saved.take() {
                 output
             } else {
                 active(root, id, |v| {
-                    v["phase"] = "Waiting for walkthrough".into();
+                    v["phase"] = if v["steps"][index]["branch"] == "walkthrough" {
+                        "Waiting for walkthrough"
+                    } else {
+                        "Waiting for background job"
+                    }
+                    .into();
                     Ok(())
                 })?;
-                let (completed, result) = pending.next().await.context("Missing walkthrough")?;
+                let (completed, result) = pending.next().await.context("Missing background job")?;
                 ensure!(completed == index, "Unexpected unfinished job");
                 result?
             };
             continue;
         }
         let split = fields.contains_key("overlap");
+        let spec = &message["overlap"];
+        let deps = &spec["dependencies"];
         let jobs = if split {
-            let pair = message["overlap"]
-                .as_array()
-                .context("Expected a job pair")?;
             ensure!(
-                overlap
-                    && batch == 1
-                    && pair.len() == 2
-                    && pair[0]["role"] == "critic"
-                    && pair[1]["role"] == "explainer"
-                    && pair[1]["lens"] == "walkthrough",
-                "Overlap requires the approved Full Review plan"
+                overlap && background.is_none() && saved.is_none(),
+                "Overlap unavailable or already pending"
             );
-            pair
+            let pair = if spec.is_object() {
+                ensure!(
+                    spec.as_object().unwrap().len() == 2
+                        && deps.as_array().is_some_and(|a| a.len() == 2
+                            && a.iter()
+                                .all(|d| d.as_array().is_some_and(|indices| indices.len()
+                                    <= frontier.len()
+                                    && indices.iter().all(|v| v
+                                        .as_u64()
+                                        .is_some_and(|k| k < frontier.len() as u64))))),
+                    "Invalid overlap dependencies"
+                );
+                &spec["jobs"]
+            } else {
+                spec
+            };
+            pair.as_array()
+                .filter(|a| a.len() == 2)
+                .context("Expected a job pair")?
         } else {
             message["jobs"].as_array().context("Expected jobs")?
         };
@@ -615,11 +685,16 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             let route = routing::effective(run, &json!(batch), job["role"].as_str().unwrap())?;
             let parents = frontier
                 .iter()
-                .copied()
-                .filter(|&k| {
-                    // Keep the first batch barrier, but only the ledger feeds the
-                    // walkthrough. A changed walkthrough cannot taint verification.
-                    !split || (current["steps"][k]["lens"] == "ledger") == (i == 1)
+                .enumerate()
+                .filter_map(|(index, &k)| {
+                    let selected = if legacy && split {
+                        (current["steps"][k]["lens"] == "ledger") == (i == 1)
+                    } else {
+                        deps[i]
+                            .as_array()
+                            .is_none_or(|d| d.iter().any(|v| v == index as u64))
+                    };
+                    selected.then_some(k)
                 })
                 .collect::<Vec<_>>();
             let depends = json!(
@@ -648,8 +723,13 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
             let mut record = json!({"batch":batch,"route":route,"role":job["role"],"lens":job["lens"],"task":job["task"],"data":input,
                 "input":digest,"state":"queued","reused":reuse,"dependsOn":depends});
             if split && i == 1 {
-                walkthrough = Some(start + i);
-                record["branch"] = "walkthrough".into();
+                background = Some(start + i);
+                record["branch"] = if job["lens"] == "walkthrough" {
+                    "walkthrough"
+                } else {
+                    "background"
+                }
+                .into();
             }
             queued.push(record);
         }
@@ -668,7 +748,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
                     .expect("run semaphore is never closed");
                 (
                     index,
-                    attempt(root, id, run, &job, evidence, index, cache, slots).await,
+                    attempt(root, id, run, &job, evidence, index, cache, slots, lead).await,
                 )
             });
         }
@@ -681,7 +761,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
         let mut results = vec![V::Null; remaining];
         while remaining > 0 {
             let (index, result) = pending.next().await.context("Missing workflow job")?;
-            if Some(index) == walkthrough {
+            if Some(index) == background {
                 saved = Some(result?);
             } else {
                 results[index - start] = result?;
@@ -696,7 +776,7 @@ async fn vm(root: &Path, id: &str, run: &V, evidence: &V, slots: &Semaphore) -> 
     }
     bail!("Program exceeded phase limit")
 }
-async fn attempt(
+pub(super) async fn attempt(
     root: &Path,
     id: &str,
     run: &V,
@@ -705,6 +785,7 @@ async fn attempt(
     index: usize,
     cache: Option<V>,
     slots: &Semaphore,
+    lead: &worker::Lead,
 ) -> Result<V> {
     let role = job["role"].as_str().context("Expected role")?;
     let current = read(&db(root)?, id)?;
@@ -743,7 +824,9 @@ async fn attempt(
                     "Fallback revoked"
                 );
             }
-            let project = if run["target"] == "input" {
+            let project = if let Some(project) = run["researchProject"].as_str() {
+                project.to_string()
+            } else if run["target"] == "input" {
                 String::new()
             } else {
                 review::coordinate(run["target"].as_str().unwrap())?
@@ -759,7 +842,11 @@ async fn attempt(
                 }
             }
         }
-        v["phase"] = json!(role);
+        v["phase"] = if run["research"].is_object() {
+            json!(research::title(job))
+        } else {
+            json!(role)
+        };
         v["steps"][index]["state"] = json!("running");
         v["steps"][index]["started"] = json!(now());
         Ok(())
@@ -768,7 +855,12 @@ async fn attempt(
     let mut sizes = V::Null;
     let result = match cache {
         Some(value) => Ok(value),
-        None => worker::call(root, run, job, evidence, route, &mut usage, &mut sizes).await,
+        None => {
+            worker::call(
+                root, run, job, evidence, route, &mut usage, &mut sizes, lead,
+            )
+            .await
+        }
     };
     let mut value = V::Null;
     active(root, id, |v| {

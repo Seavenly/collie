@@ -2,17 +2,21 @@
 //! by SQLite across the server and local CLI. A client never owns a worker.
 mod budget;
 mod catalog;
+mod definitions;
 mod engine;
 mod epic;
 mod feature;
 mod flock;
 mod routing;
+mod writable;
 pub(crate) use routing::record_quota;
 mod evaluation;
 pub(crate) mod handoffs;
 mod library;
 mod models;
 mod proposals;
+mod research;
+pub(crate) use research::notebook::latest_notebook_research;
 mod review;
 mod script;
 pub(crate) mod shutdown;
@@ -62,6 +66,10 @@ fn initialize(root: &Path) -> Result<()> {
     CREATE INDEX IF NOT EXISTS run_queue ON runs(state,updated);
     CREATE INDEX IF NOT EXISTS run_recent ON runs(state IN ('running','queued','cancelling'),updated)
         WHERE state!='invalid';
+    CREATE TABLE IF NOT EXISTS research_grants(source TEXT PRIMARY KEY, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS research_schedules(topic TEXT PRIMARY KEY, source TEXT NOT NULL, latest TEXT NOT NULL,
+        remaining INTEGER NOT NULL,due INTEGER NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS research_due ON research_schedules(status,due);
     CREATE TABLE IF NOT EXISTS previews(receipt TEXT PRIMARY KEY, pin TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY,body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS program_history(name TEXT NOT NULL,body TEXT NOT NULL);
@@ -180,9 +188,15 @@ fn validate_program(q: &V) -> Result<()> {
     ensure!(
         q["source"]
             .as_str()
-            .is_some_and(|s| (1..=32768).contains(&s.len())),
+            .is_some_and(|s| (1..=definitions::MAX_SOURCE).contains(&s.len())),
         "Invalid script"
     );
+    if !q["manifest"].is_null() {
+        definitions::validate(q)?;
+        if q["manifest"]["output"] != "json" {
+            return Ok(());
+        }
+    }
     ensure!(
         q["roles"].as_array().is_some_and(|a| !a.is_empty()
             && a.len() <= 5
@@ -199,39 +213,61 @@ fn routed(c: &Connection, cfg: &V, q: &V) -> Result<V> {
     let mut cfg = cfg.clone();
     cfg["quota"] = routing::quota(c)?;
     if !q["regenerate"].is_null() {
-        return plan(&cfg, &review::regenerate::request(c, q)?);
+        let mut request = review::regenerate::request(c, q)?;
+        let original = read(c, q["regenerate"].as_str().context("Missing review")?)?;
+        if original["manifest"].is_object() {
+            let name = original["program"].as_str().context("Missing program")?;
+            let pinned = json!({"source":original["source"],"roles":original["declaredRoles"],"manifest":original["manifest"],"version":original["program_version"]});
+            if name == "adhoc" {
+                request
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(pinned.as_object().unwrap().clone());
+            } else {
+                cfg["programs"][name] = pinned;
+            }
+        }
+        return plan(&cfg, &request);
     }
-    plan(&cfg, q)
+    let mut run = plan(&cfg, q)?;
+    research::attach_prior(c, &mut run, q["action"] == "start")?;
+    Ok(run)
 }
 fn plan(config: &V, q: &V) -> Result<V> {
     let name = q["program"].as_str().unwrap_or("quick");
     let target = q["target"].as_str().unwrap_or("fixture");
     let demo = matches!(target, "fixture" | "repaired" | "clean");
-    let custom = if name == "adhoc" {
-        validate_program(q)?;
-        q
-    } else {
-        &config["programs"][name]
-    };
+    let custom = definitions::resolve(config, name, q)?;
+    let output = &custom["manifest"]["output"];
+    ensure!(
+        output != "change" && output != "delivery",
+        "Use feature_preview or epic_preview for workspace access"
+    );
+    let research = output == "investigation";
+    let reviewing = review::is_review(&custom);
+    let minimum = &custom["manifest"]["minimum"];
+    let required = minimum
+        .as_object()
+        .map(|m| m.values().filter_map(V::as_u64).sum::<u64>());
     let supplied = target == "input";
     ensure!(
-        !supplied || !matches!(name, "quick" | "full") && !q["input"].is_null(),
+        !supplied || !reviewing && !q["input"].is_null(),
         "Select a custom program and supply input"
     );
     ensure!(
         !(demo || supplied) || q["delta"] != true,
         "Delta requires a pull request"
     );
-    let source = match name {
-        "quick" => include_str!("../../workflows/quick.js"),
-        "full" => include_str!("../../workflows/full.js"),
-        _ => custom["source"].as_str().context("Unknown workflow")?,
-    };
+    let source = custom["source"].as_str().context("Missing program")?;
     ensure!(
-        !demo || name == "quick",
+        !demo || output == "audit",
         "Practice supports Quick Review only"
     );
-    let project = if demo || supplied {
+    let project_name;
+    let project = if research && let Some(repo) = q["input"]["local"]["repo"].as_str() {
+        project_name = flock::repository(repo)?;
+        project_name.as_str()
+    } else if demo || supplied {
         ""
     } else {
         review::coordinate(target)?.0
@@ -254,17 +290,17 @@ fn plan(config: &V, q: &V) -> Result<V> {
         catalog::resolve(config, selected).context("Choose a configured workflow profile")?
     };
     validate_profile(&p).context("Choose a configured workflow profile")?;
-    let parity = q["input"]["review"].is_object() && matches!(name, "quick" | "full");
+    let parity = q["input"]["review"].is_object() && reviewing;
     let regenerating = q["regenerate"].is_string();
     let roles = if parity {
         ensure!(!demo, "Choose a pull request for Trails Review");
-        review::roles(q)?
+        let mut review_request = q.clone();
+        review_request["manifest"] = custom["manifest"].clone();
+        review::roles(&review_request)?
+    } else if research {
+        research::roles(&p)
     } else {
-        match name {
-            "quick" => json!(["reviewer", "auditor"]),
-            "full" => json!(ROLES),
-            _ => custom["roles"].clone(),
-        }
+        custom["roles"].clone()
     };
     let roles = roles.as_array().context("Missing roles")?;
     ensure!(!roles.is_empty() && roles.len() <= 5, "Declare 1-5 roles");
@@ -273,7 +309,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
     for r in roles {
         let key = r.as_str().context("Expected role name")?;
         ensure!(
-            ROLES.contains(&key),
+            research || ROLES.contains(&key),
             "Native roles are unavailable to programs"
         );
         let route = &p["roles"][key];
@@ -315,13 +351,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
         "A different audit provider is required"
     );
     ensure!(
-        parity
-            || p["calls"].as_u64().unwrap()
-                >= match name {
-                    "quick" => 2,
-                    "full" => 11,
-                    _ => 1,
-                },
+        parity || p["calls"].as_u64().unwrap() >= required.unwrap_or(1),
         "Insufficient call allowance"
     );
     ensure!(
@@ -334,6 +364,11 @@ fn plan(config: &V, q: &V) -> Result<V> {
         "routes":routes,"definition":definition(source),"source":source,"fixture":demo,
         "focus":q["focus"].as_str().unwrap_or(""),"calls":p["calls"],
         "parallel":p["parallel"],"seconds":p["seconds"],"diverse":distinct,"delta":q["delta"]==true,"version":1});
+    if custom["manifest"].is_object() {
+        run["manifest"] = custom["manifest"].clone();
+        run["declaredRoles"] = custom["roles"].clone();
+        run["definition"] = definitions::digest(&run)?.into();
+    }
     run["switched"] = switched;
     run["phases"] = p["phases"].clone();
     let profile = json!({"roles":run["routes"],"phases":run["phases"]});
@@ -345,9 +380,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
         Ok(catalog.clone())
     })?;
     // Reuse the approval lookup. Fixed IDs must still work offline.
-    if matches!(name, "quick" | "full")
-        && let Some(list) = catalog["models"].as_array()
-    {
+    if reviewing && let Some(list) = catalog["models"].as_array() {
         for route in models::routes(&profile) {
             let route = models::concrete(&resolved, &route)?;
             if route["provider"] == "codex"
@@ -384,12 +417,8 @@ fn plan(config: &V, q: &V) -> Result<V> {
         if parity {
             break;
         }
-        let count = match (name, role.as_str()) {
-            ("quick", _) => 1,
-            ("full", "reviewer") => 5,
-            ("full", "verifier" | "explainer") => 2,
-            ("full", _) => 1,
-            _ => continue,
+        let Some(count) = minimum[role].as_u64() else {
+            continue;
         };
         *planned
             .entry(route["provider"].as_str().context("Missing provider")?)
@@ -404,9 +433,9 @@ fn plan(config: &V, q: &V) -> Result<V> {
         run["provider_calls"][provider] = json!(limit);
     }
     run["planned"] = json!(planned);
-    let custom_program = !matches!(name, "quick" | "full");
+    let custom_program = !research && !reviewing;
     ensure!(
-        !custom_program
+        definitions::bundled_source(source)
             || cfg!(all(
                 target_os = "linux",
                 any(target_arch = "x86_64", target_arch = "aarch64")
@@ -425,8 +454,8 @@ fn plan(config: &V, q: &V) -> Result<V> {
     run["retry_of"] = q["retry_of"].clone();
     run["reuse"] = json!(q["reuse"] == true);
     ensure!(
-        run["reuse"] != true || !custom_program && q["retry_of"].is_string(),
-        "Reuse requires a prior built-in review"
+        run["reuse"] != true || reviewing && q["retry_of"].is_string(),
+        "Reuse requires a prior review"
     );
     run["decisions"] = json!(custom_program && custom["decisions"] == true);
     ensure!(
@@ -438,11 +467,7 @@ fn plan(config: &V, q: &V) -> Result<V> {
     } else {
         custom["version"].clone()
     };
-    run["expected_calls"] = match name {
-        "quick" => json!(2),
-        "full" => json!(11),
-        _ => V::Null,
-    };
+    run["expected_calls"] = json!(required);
     run["input"] = q["input"].clone();
     run["roles"] = json!(roles);
     ensure!(
@@ -460,12 +485,29 @@ fn plan(config: &V, q: &V) -> Result<V> {
         }
         review::configure(&mut run, &p)?;
     }
+    if research {
+        research::configure(&mut run, q, &p)?;
+        run["researchProject"] = json!(project);
+    }
     let mut approval = run.clone();
     // Native clients echo the resolved profile even when using a default.
     approval.as_object_mut().unwrap().remove("selection");
     run["receipt"] = json!(hash(&approval));
     Ok(run)
 }
+pub(crate) fn completed_research(root: &Path, id: &str) -> Result<V> {
+    let c = Connection::open_with_flags(
+        root.join("workflows.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let run = read(&c, id)?;
+    ensure!(
+        run["state"] == "complete" && run["research"].is_object() && run["report"].is_object(),
+        "Choose completed research"
+    );
+    Ok(run)
+}
+
 fn read(c: &Connection, id: &str) -> Result<V> {
     let raw: String = c
         .query_row("SELECT body FROM runs WHERE id=?", [id], |r| r.get(0))
@@ -483,6 +525,9 @@ fn within_depth(v: &V, depth: usize) -> bool {
     }
 }
 fn write(c: &Connection, run: &mut V) -> Result<()> {
+    if run["research"].is_object() {
+        run["progress"] = research::progress(run);
+    }
     run["revision"] = json!(run["revision"].as_u64().unwrap_or(0) + 1);
     ensure!(within_depth(run, 64), "Run exceeds nesting limit");
     let body = run.to_string();
@@ -499,6 +544,7 @@ fn write(c: &Connection, run: &mut V) -> Result<()> {
         run["state"].as_str(),
         Some("complete" | "failed" | "cancelled" | "incomplete" | "interrupted")
     ) {
+        research::notebook::finished(c, run)?;
         library::finished(c, run)?;
     }
     trails::record(c, run, trails::Change::Save)?;
@@ -689,6 +735,28 @@ pub(crate) fn inspect_reference(
     trail_query(root, &mut c, &request)
 }
 
+fn enqueue(tx: &Connection, run: &mut V, key: &str, fingerprint: &str) -> Result<()> {
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM runs WHERE state IN ('running','queued','cancelling')",
+        [],
+        |r| r.get(0),
+    )?;
+    ensure!(count < 8, "Queue full");
+    run["id"] = json!(uuid::Uuid::new_v4().to_string());
+    proposals::claim(tx, run)?;
+    research::notebook::seed(run);
+    run["state"] = json!("queued");
+    run["created"] = json!(now());
+    run["steps"] = json!([]);
+    run["revision"] = json!(1);
+    tx.execute(
+        "INSERT INTO runs VALUES(?,?,?,'queued',?,?)",
+        params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
+    )?;
+    trails::record(tx, run, trails::Change::Start)?;
+    Ok(())
+}
+
 fn command(root: &Path, mut q: V) -> Result<V> {
     let _request = shutdown::Work::track();
     ensure!(
@@ -743,6 +811,10 @@ fn command(root: &Path, mut q: V) -> Result<V> {
         );
     }
     match action {
+        "research_schedule" | "research_unschedule" => {
+            return research::notebook::manage(root, &mut c, &q);
+        }
+        "research_save" => return research::evidence::save(root, &c, id),
         "compare" => {
             return evaluation::compare(&c, id, q["other"].as_str().context("Missing comparison")?);
         }
@@ -762,7 +834,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
     if action == "inspect" {
         if let Some(since) = q["since"].as_u64()
             && c.query_row(
-                "SELECT json_extract(body,'$.revision')=? FROM runs WHERE id=?",
+                "SELECT json_extract(body,'$.revision')=? AND json_extract(body,'$.research') IS NULL FROM runs WHERE id=?",
                 params![since, id],
                 |r| r.get::<_, bool>(0),
             )?
@@ -781,6 +853,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                 |row| row.get::<_, bool>(0)
             )?);
         }
+        research::notebook::decorate(&c, &mut run)?;
         return Ok(run);
     }
     // Resolve the revision before taking the writer lock. Only the server
@@ -803,7 +876,7 @@ fn command(root: &Path, mut q: V) -> Result<V> {
     let mut pin = V::Null;
     if matches!(action, "preview" | "propose") {
         let draft = routed(&c, &settings(&c)?, &q)?;
-        if !matches!(draft["program"].as_str(), Some("quick" | "full")) {
+        if !definitions::bundled_source(draft["source"].as_str().unwrap_or_default()) {
             script::check(root, draft["source"].as_str().context("Missing program")?)?;
         }
         if draft["fixture"] != true {
@@ -850,6 +923,12 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                     "quick" | "full" | "adhoc" | "Practice" | "Practice-High"
                 ),
                 "Reserved name"
+            );
+            ensure!(
+                action != "save"
+                    || definitions::preset(name).is_none()
+                    || cfg["programs"][name].is_object(),
+                "Reserved program name"
             );
             ensure!(
                 q["revision"] == cfg["revision"],
@@ -913,18 +992,6 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                     "DELETE FROM previews WHERE receipt=?",
                     [q["receipt"].as_str()],
                 )?;
-                let count: i64 = tx.query_row(
-                    "SELECT count(*) FROM runs WHERE state IN ('running','queued','cancelling')",
-                    [],
-                    |r| r.get(0),
-                )?;
-                ensure!(count < 8, "Queue full");
-                run["id"] = json!(uuid::Uuid::new_v4().to_string());
-                proposals::claim(&tx, &run)?;
-                run["state"] = json!("queued");
-                run["created"] = json!(now());
-                run["steps"] = json!([]);
-                run["revision"] = json!(1);
                 if let Some(old) = q["retry_of"].as_str() {
                     let prior = read(&tx, old)?;
                     ensure!(
@@ -941,13 +1008,11 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                         );
                     }
                 }
-                tx.execute(
-                    "INSERT INTO runs VALUES(?,?,?,'queued',?,?)",
-                    params![run["id"].as_str(), key, fingerprint, now(), run.to_string()],
-                )?;
-                trails::record(&tx, &run, trails::Change::Start)?;
+                enqueue(&tx, &mut run, key, &fingerprint)?;
                 // Keep evidence and successful worker results until all their consumers settle.
                 tx.execute("DELETE FROM runs WHERE updated<? AND state NOT IN ('running','queued','cancelling')
+                    AND id NOT IN (SELECT latest FROM research_schedules WHERE status='active'
+                        UNION ALL SELECT source FROM research_schedules WHERE status='active')
                     AND id NOT IN (SELECT coalesce(json_extract(body,'$.regenerate'),'')
                         FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body)
                         UNION ALL SELECT coalesce(json_extract(body,'$.evaluate'),'')
@@ -956,6 +1021,11 @@ fn command(root: &Path, mut q: V) -> Result<V> {
                         FROM runs WHERE state IN ('queued','running','cancelling') AND json_valid(body)
                           AND json_extract(body,'$.reuse')=1)
                     AND CASE WHEN json_valid(body) THEN coalesce(json_extract(body,'$.review_delivery.state'),'') NOT IN ('sending','unknown') ELSE 1 END",[now()-30*86400])?;
+                tx.execute(
+                    "DELETE FROM research_grants WHERE source NOT IN (SELECT id FROM runs)",
+                    [],
+                )?;
+                tx.execute("DELETE FROM research_schedules WHERE status!='active' AND latest NOT IN (SELECT id FROM runs)",[])?;
                 tx.execute("DELETE FROM workflow_proposals WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=workflow_proposals.run)",[])?;
                 tx.execute("DELETE FROM workflow_events WHERE id LIKE 'native:%' AND json_extract(body,'$.created')<?",[now()-30*86400])?;
                 for table in ["workflow_evidence", "workflow_events"] {
@@ -1006,7 +1076,7 @@ pub(crate) fn attach(command: &mut std::process::Command, provider: &str, root: 
 /// Materialize only the version embedded in this server. A fresh directory
 /// avoids adopting unrelated plugin files or executing user-editable hooks.
 pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
-    let manifest = r#"{"name":"collie","version":"1.2.0","description":"Trails reviews, features and epics on Collie"}"#;
+    let manifest = r#"{"name":"collie","version":"1.2.0","description":"Trails research, reviews, features and epics on Collie"}"#;
     let skill = include_str!("../../skills/workflow/SKILL.md");
     let mut skills = flock::SKILLS.to_vec();
     skills.push(("workflow", skill));
@@ -1113,8 +1183,8 @@ pub(crate) async fn handle(service: &Service, request: Request) -> Result<Respon
 
 #[derive(clap::Args)]
 pub(crate) struct Cli {
-    /// skill, trail-review, trail-feature, trail-epic, list, history, search, propose,
-    /// proposal, preview, start, inspect, wait, cancel, compare, configure, save or delete
+    /// skill, trail-review, trail-feature, trail-epic, trail-research, list, history, search, propose,
+    /// proposal, preview, start, inspect, wait, cancel, compare, research_save, configure, save or delete
     action: String,
     /// JSON object, or - to read stdin
     #[arg(default_value = "{}")]
@@ -1158,7 +1228,10 @@ impl Cli {
             }
         }
         ensure!(
-            self.action != "reroute" && (self.action != "start" || q["proposal"].is_null()),
+            !matches!(
+                self.action.as_str(),
+                "research_schedule" | "research_unschedule" | "reroute"
+            ) && (self.action != "start" || q["proposal"].is_null()),
             "Approve a proposed workflow in Collie"
         );
         if self.action.starts_with("feature_")

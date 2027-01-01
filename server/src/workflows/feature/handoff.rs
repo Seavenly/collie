@@ -108,6 +108,18 @@ pub(super) fn register(run: &mut Run) -> Result<()> {
         // A successful gate and renewed coverage cannot substitute for
         // independent review of a repair made after the final audit.
         || run["final"]["head"] != run["reviewedHead"];
+    let clean = failed.is_empty() && !unresolved && audit["clean"] == true;
+    if !writable::includes(run, "propose")
+        || writable::step(run, "propose")["when"] == "clean" && !clean
+    {
+        run["summary"] = json!("Report saved without registering a local review.");
+        run["registered"] = false.into();
+        run["agentApproved"] = false.into();
+        run.status("register", "skipped");
+        run["state"] = json!("complete");
+        run["finished"] = json!(now());
+        return run.stage("done");
+    }
     let prefix = if !failed.is_empty() {
         format!("UNREVIEWED: {} - ", failed.join(", "))
     } else if unresolved {
@@ -158,7 +170,7 @@ pub(super) fn register(run: &mut Run) -> Result<()> {
     } else {
         V::Null
     };
-    run["agentApproved"] = json!(failed.is_empty() && !unresolved && audit["clean"] == true);
+    run["agentApproved"] = json!(clean);
     run["state"] = json!("complete");
     run["finished"] = json!(now());
     run.stage("done")

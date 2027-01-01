@@ -1,21 +1,35 @@
 use super::*;
 use crate::provider;
+pub(super) mod contract;
 mod draft;
+pub(super) use draft::private_text;
 mod evidence;
 mod options;
 mod page;
 pub(super) mod regenerate;
 mod render;
-pub(super) mod visual;
 mod report;
 pub(super) mod structure;
+pub(super) mod visual;
 
 pub(super) use options::{configure, estimates, roles};
 pub(super) use report::{display_html, handle, project, publish, rendered};
 
+// Only legacy stored runs lack a manifest.
+pub(super) fn full(run: &V) -> bool {
+    run["manifest"]["output"] == "assessment"
+        || run["manifest"].is_null() && run["program"] == "full"
+}
+pub(super) fn quick(run: &V) -> bool {
+    run["manifest"]["output"] == "audit" || run["manifest"].is_null() && run["program"] == "quick"
+}
+pub(super) fn is_review(run: &V) -> bool {
+    full(run) || quick(run)
+}
+
 /// A native Flock Review, as opposed to an ordinary Quick or Full program.
 pub(super) fn native(run: &V) -> bool {
-    matches!(run["program"].as_str(), Some("quick" | "full")) && run["input"]["review"].is_object()
+    is_review(run) && run["input"]["review"].is_object()
 }
 
 /// Core steps establish the findings: the reviewers, the critic, Full's
@@ -122,9 +136,7 @@ async fn get(url: &str) -> Result<V> {
     )?)
 }
 pub(super) async fn prepare(run: &V) -> Result<V> {
-    if run["input"]["review"].is_object()
-        && matches!(run["program"].as_str(), Some("quick" | "full"))
-    {
+    if run["input"]["review"].is_object() && is_review(run) {
         return evidence::collect(run).await;
     }
     if run["target"] == "input" {
@@ -286,7 +298,7 @@ pub(super) async fn pin_for(draft: &V) -> Result<V> {
     let target = draft["target"].as_str().context("Expected a PR")?;
     let delta = draft["delta"] == true;
     let options = &draft["input"]["review"];
-    if matches!(draft["program"].as_str(), Some("quick" | "full"))
+    if is_review(draft)
         && options.is_object()
         && (options["at_head"].is_string() || options["allow_closed"] == true)
     {

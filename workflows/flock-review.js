@@ -81,7 +81,7 @@ if (plan.full) {
   // Only the page check consumes both branches. Keep the same phase routes
   // for critique, verification and audit even if the walkthrough finishes late.
   const critic = plan.ledger
-    ? ctx.overlap(critique, overviewJob(ledger))
+    ? ctx.overlap(critique, overviewJob(ledger), [jobs.map((_, i) => i), [jobs.length]])
     : ctx.parallel([critique])[0];
   if (!critic) throw Error("Critique failed. Inspect the individual lens results.");
   ctx.phase("Adversarial verification");

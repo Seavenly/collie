@@ -242,7 +242,7 @@ def handoffs(home):
         assert "collie inspect" in response["additionalContext"]
         assert "collie workflow skill" in response["additionalContext"]
         assert "collie retro skill" in response["additionalContext"]
-        for kind in ("review", "feature", "epic"):
+        for kind in ("review", "feature", "epic", "research"):
             assert f"trail-{kind}" in response["additionalContext"]
             assert f"flock-{kind}" not in response["additionalContext"]
         assert "collie update-task" in response["additionalContext"]

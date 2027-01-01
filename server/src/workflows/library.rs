@@ -43,9 +43,9 @@ pub(super) fn recent(c: &Connection) -> Result<V> {
     // A freshly initialized store can precede native engine setup.
     let native = c.table_exists(None, "feature_runs")? && c.table_exists(None, "flock_epics")?;
     let mut catalog = json!({
-        "runs":items,"feed":events(c,&V::Null)?,"templates":templates(),"proposals":proposals::list(c)?,
+        "runs":items,"feed":events(c,&V::Null)?,"trailApi":definitions::contract(),"definitions":definitions::catalog(),"templates":templates(),"proposals":proposals::list(c)?,
         "quota":routing::quota(c)?,"config":settings(c)?,"version":1,
-        "dynamic":cfg!(all(target_os="linux",any(target_arch="x86_64",target_arch="aarch64")))
+        "research":settings(c)?["programs"]["research"].is_null(),"dynamic":cfg!(all(target_os="linux",any(target_arch="x86_64",target_arch="aarch64")))
     });
     if native {
         catalog["reviewEstimates"] = review::estimates()?;

@@ -45,7 +45,7 @@ pub(super) fn evidence(run: &V) -> usize {
 }
 
 pub(super) fn result(run: &V, job: &V) -> usize {
-    if !matches!(run["program"].as_str(), Some("quick" | "full")) {
+    if !review::is_review(run) {
         return 48 * KIB;
     }
     // The first parallel batch can contain five reviewers plus a ledger

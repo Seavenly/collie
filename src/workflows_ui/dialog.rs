@@ -40,6 +40,11 @@ fn content<'a>(
         ("wf-edit", editor::view(e, size, d))
     } else if plan::active(d) {
         ("wf-preview", plan::view(d, size))
+    } else if d.scheduling {
+        (
+            "wf-research-schedule",
+            research::schedule::confirmation(d, size),
+        )
     } else if d.detail.is_object() {
         (
             if busy(&d.detail) {
@@ -73,8 +78,11 @@ fn content<'a>(
 pub(crate) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> Option<El> {
     let d = s.workflows.as_ref()?;
     let size = if touch { 44. } else { 32. };
-    let disconnected =
-        d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails);
+    let disconnected = d.connection_changed(
+        s.snapshot.connection_epoch,
+        s.server_worker.as_ref(),
+        &s.trails,
+    );
     if !disconnected && let Some(picker) = &d.picker {
         return Some(picker.view(d, bounds, touch));
     }
@@ -87,6 +95,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
         "Edit finding"
     } else if d.native.previewing_review() {
         "Review preview"
+    } else if d.scheduling {
+        "Repeat research"
     } else if let Some(title) = d.preview_title() {
         if w < 246. { "Preview" } else { title }
     } else if let Some(title) = d.native.completion_title() {

@@ -16,6 +16,7 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub(super) struct View {
+    pub(super) research: Option<super::research::Selection>,
     request: u64,
     starting: Option<TodayVisit>,
     pending: Option<PendingStandup>,
@@ -30,6 +31,7 @@ struct PendingStandup {
 
 impl View {
     pub(super) fn hide(&mut self) {
+        self.research = None;
         self.starting = None;
         self.pending = None;
     }
@@ -147,8 +149,14 @@ impl State {
             return true;
         }
         let request = self.today.standup.request.wrapping_add(1);
-        match worker.generate(request, scope.clone()) {
+        let selected = self.today.standup.research.as_ref();
+        if selected.is_some_and(|selection| !selection.available()) {
+            return true;
+        }
+        let sources = selected.map(|selection| (selection.id.clone(), selection.conclusions));
+        match worker.generate_with_sources(request, scope.clone(), sources) {
             Ok(()) => {
+                self.today.standup.research = None;
                 self.today.standup.request = request;
                 self.today.standup.error = None;
                 self.today.standup.starting = Some(TodayVisit::capture(self));

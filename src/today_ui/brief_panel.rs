@@ -478,6 +478,13 @@ pub(super) fn view(s: &State, width: f32, touch: bool, show_hints: bool) -> El {
         content = content.child(feedback.key("today-brief-error"));
     }
     content = content.children(s.today.standup.feedback());
+    if let Some(id) = &s.today.standup.research {
+        let disabled = s.today.pending || displayed.is_none_or(|snapshot| {
+            snapshot.scope.is_none() || standup::write_hint(s, snapshot).is_none()
+        });
+        content = content.child(super::research::preview(id, false, touch, disabled,
+            |s, tx| { s.generate_brief(tx); }));
+    }
     if s.today.pending && displayed.is_none() {
         content = content.child(crate::ui::controls::Feedback::Loading.row("Loading brief…").key("today-brief-loading"));
     } else if let Some(snapshot) = displayed {

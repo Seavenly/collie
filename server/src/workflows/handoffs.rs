@@ -91,6 +91,7 @@ pub(super) fn transition(c: &Connection, run: &V, body: &V, legacy: bool) -> Res
         Some("feature") => "Feature",
         Some("epic") => "Epic",
         Some("review") => "Review",
+        Some("research") => "Research",
         _ => "Trail",
     };
     let title = format!("{kind} · {status}");

@@ -2,12 +2,16 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 
-pub const COMMANDS: [(&str, &str); 5] = [
+pub const COMMANDS: [(&str, &str); 6] = [
     ("collie-workflows", "Open the workflow catalog"),
     ("trails", "Open Trails in Collie"),
     ("trail-review", "Review a pull request"),
     ("trail-feature", "Build a feature in a new worktree"),
     ("trail-epic", "Plan and run an epic"),
+    (
+        "trail-research",
+        "Investigate a question and challenge the findings",
+    ),
 ];
 
 fn words(s: &str) -> Result<Vec<String>> {
@@ -72,8 +76,9 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
                 "review" => "review",
                 "feature" => "feature",
                 "epic" => "epic",
+                "research" => "research",
                 "help" | "--help" => return Ok(json!({"help":true})),
-                _ => bail!("Choose review, feature or epic."),
+                _ => bail!("Choose review, feature, epic or research."),
             };
             tokens.next();
         } else if name == "trails" {
@@ -122,7 +127,46 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
             Ok(json!(true))
         };
         match (kind, flag) {
-            (_, "profile" | "repo") => q[key] = json!(take()?),
+            (_, "profile") | ("review" | "feature" | "epic", "repo") => q[key] = json!(take()?),
+            ("research", "mode") => {
+                let mode = take()?;
+                ensure!(
+                    matches!(mode.as_str(), "for" | "up_to" | "by"),
+                    "Use --mode for, up_to or by"
+                );
+                q[key] = json!(mode);
+            }
+            ("research", "lead") => {
+                let lead = take()?;
+                ensure!(
+                    matches!(lead.as_str(), "fresh" | "resumed"),
+                    "Use --lead fresh or resumed"
+                );
+                q[key] = json!(lead);
+            }
+            ("research", "deadline" | "seconds") => {
+                let n = take()?.parse::<u64>()?;
+                ensure!(n > 0, "Use a positive value for --{flag}");
+                q[key] = json!(n);
+            }
+            ("research", "web") => q[key] = checked()?,
+            ("research", "context" | "continue-from" | "follow-up") => q[key] = json!(take()?),
+            ("research", "repo") => q["local"]["repo"] = json!(take()?),
+            ("research", "experiments") => q["local"]["experiments"] = checked()?,
+            ("research", "path") => {
+                let path = take()?;
+                ensure!(
+                    !path.contains(['\n', '\r']),
+                    "Use --path once per file or directory"
+                );
+                if q["local"]["paths"].is_null() {
+                    q["local"]["paths"] = json!([]);
+                }
+                q["local"]["paths"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(path));
+            }
             ("review", "depth") => {
                 let v = take()?;
                 ensure!(
@@ -173,6 +217,29 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
     }
     let joined = args.join(" ");
     match kind {
+        "research" => {
+            let local = &q["local"];
+            ensure!(
+                local.is_null() || q["web"] != true,
+                "Use --web separately from local files or experiments"
+            );
+            ensure!(
+                local["repo"].is_string() == local["paths"].is_array(),
+                "Use --repo with one or more --path options"
+            );
+            ensure!(
+                q["follow_up"].is_null() || q["continue_from"].is_string(),
+                "Use --follow-up with --continue-from"
+            );
+            if q["deadline"].is_number() {
+                ensure!(
+                    q["mode"].is_null() || q["mode"] == "by",
+                    "Use --deadline only with --mode by"
+                );
+                q["mode"] = json!("by");
+            }
+            q["objective"] = json!(joined);
+        }
         "review" => {
             ensure!(args.len() <= 1, "Put review instructions after --focus");
             let target = if let Some(repo) = q["repo"].as_str() {
@@ -273,6 +340,44 @@ pub fn parse(text: &str, cwd: &str) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn research_opens_a_draft_without_the_local_checkout() {
+        let q = parse("/trail-research Compare alternatives --mode for --seconds 1200 --lead resumed --web --context 'Prior evidence' --continue-from run-a --profile Work", "/private").unwrap();
+        assert_eq!(
+            q,
+            json!({"kind":"research","objective":"Compare alternatives","mode":"for","seconds":1200,"lead":"resumed","web":true,"context":"Prior evidence","continue_from":"run-a","profile":"Work"})
+        );
+        assert_eq!(
+            parse("/trails research --deadline 2000000000", "").unwrap()["mode"],
+            "by"
+        );
+        for flag in [
+            "--mode on",
+            "--lead one",
+            "--seconds 0",
+            "--deadline 20 --mode for",
+            "--web=no",
+            "--repo private",
+            "--web --experiments",
+            "--path README.md",
+            "--follow-up 'Which option?'",
+        ] {
+            assert!(parse(&format!("/trail-research Test {flag}"), "").is_err());
+        }
+    }
+    #[test]
+    fn local_research_is_explicit_and_preserves_individual_paths() {
+        let q = parse("/trail-research Compare --repo /approved --path 'a b' --path src --experiments --continue-from prior --follow-up 'What changed?'", "/ignored").unwrap();
+        assert_eq!(
+            q["local"],
+            json!({"repo":"/approved", "paths":["a b","src"], "experiments":true})
+        );
+        assert_eq!(q["follow_up"], "What changed?");
+        assert_eq!(
+            parse("/trail-research Check --experiments", "/ignored").unwrap()["local"],
+            json!({"experiments":true})
+        );
+    }
     #[test]
     fn workspace_and_catalog_have_distinct_local_commands() {
         assert_eq!(parse(" /trails  ", "").unwrap(), json!({"workspace":true}));

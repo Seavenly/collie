@@ -12,7 +12,7 @@ fn request(run: &V, key: &str) -> Result<V> {
     );
     let goal = format!("{}\n{}", text(story, "summary")?, text(brief, "goal")?);
     Ok(
-        json!({"action":"feature_preview","story":key,"goal":goal,"acceptance":brief["acceptance"],
+        json!({"action":"feature_preview","program":run["program"],"definition":run["definition"],"childPlan":run["strategy"]["child"],"story":key,"goal":goal,"acceptance":brief["acceptance"],
         "story_evidence":story["description"],"constraints":brief["constraints"],"exclusions":brief["exclusions"],
         "base":brief["stackBase"],"repo":run["repo"],"owner":run["owner"],"parent":run["id"],
         "profile":run["profile"],"execution":run["execution"],"jira":false,"gate":run["gate"],

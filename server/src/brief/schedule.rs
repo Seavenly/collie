@@ -1,6 +1,6 @@
 //! Run the launch outside the write lock. A committed claim is the authority
 //! for both concurrent manual requests and automatic ticks after a restart.
-use super::{Producer, producer, ready, source, trim};
+use super::{Producer, producer, ready, research::Sources, source, trim};
 use crate::{
     Service, attention::Feed, commands, database, launch, projection::rows, rex, snapshot,
 };
@@ -123,18 +123,47 @@ fn claim(db: &mut Connection, config: &Producer, now: &Zoned, automatic: bool) -
     })
 }
 
-fn request(root: &Path, config: &Producer, now: &Zoned, automatic: bool) -> Result<Value> {
+fn scheduled_sources(root: &Path, selection: &Value, stamp: i64) -> (Option<Sources>, bool) {
+    match Sources::selected(root, selection, stamp) {
+        Ok(sources) => (sources, false),
+        Err(_) => (None, true),
+    }
+}
+
+fn request(
+    root: &Path,
+    config: &Producer,
+    now: &Zoned,
+    automatic: bool,
+    selected: Option<Sources>,
+) -> Result<Value> {
     let mut db = open(root)?;
     let stamp = now.timestamp().as_second();
     let (id, previous, ingest) = match claim(&mut db, config, now, automatic)? {
-        Claim::Existing(target) => return Ok(target),
+        Claim::Existing(target) => {
+            ensure!(
+                selected.is_none(),
+                "A morning brief is already running. Its sources are unchanged."
+            );
+            return Ok(target);
+        }
         Claim::Start {
             id,
             previous,
             ingest,
         } => (id, previous, ingest),
     };
-    let prompt = source::prompt(config, now.date(), &id, &ingest);
+    let mut prompt = source::prompt(config, now.date(), &id, &ingest);
+    // Resolve optional scheduled evidence only after a new claim. A stale
+    // or unavailable run must never suppress the usual morning brief.
+    let (sources, skipped) = if automatic {
+        scheduled_sources(root, &config.scheduled_research, stamp)
+    } else {
+        (selected, false)
+    };
+    if let Some(sources) = sources {
+        sources.append(&mut prompt);
+    }
     let launched = Handle::current().block_on(launch::standup(
         root,
         &config.provider,
@@ -170,6 +199,13 @@ fn request(root: &Path, config: &Producer, now: &Zoned, automatic: bool) -> Resu
         VALUES(?,?,?,'Morning brief is being written','Open the standup terminal.','info',?)",
         params![Uuid::new_v4().simple().to_string(), session, block, stamp],
     )?;
+    if skipped {
+        tx.execute(
+            "INSERT INTO brief_events(id,title,body,level,at,day,publication)
+            VALUES(?,'Morning brief skipped Research sources','The selection expired or is unavailable. The usual morning brief is running.','info',?,?,'today')",
+            params![Uuid::new_v4().simple().to_string(), stamp, now.date().to_string()],
+        )?;
+    }
     trim(&tx)?;
     tx.commit()?;
     Ok(target)
@@ -284,7 +320,7 @@ fn tick(root: &Path, now: &Zoned) -> Result<()> {
         }
     }
     if config.automatic && due(now) {
-        request(root, &config, now, true)?;
+        request(root, &config, now, true, None)?;
     }
     Ok(())
 }
@@ -322,7 +358,9 @@ pub(crate) async fn handle(
     let result = spawn_blocking(move || {
         let config = producer()?.context(CONFIGURE)?;
         ensure!(data["scope"] == config.scope, CONFIGURE);
-        let result = request(&root, &config, &Zoned::now(), false);
+        let now = Zoned::now();
+        let selected = Sources::selected(&root, &data, now.timestamp().as_second())?;
+        let result = request(&root, &config, &now, false, selected);
         feed.wake();
         feed.refresh_workspace(Workspace::Today);
         result
@@ -338,6 +376,18 @@ pub(crate) async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scheduled_fallback_distinguishes_unavailable_research_from_no_selection() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (sources, skipped) = scheduled_sources(root.path(), &json!({}), 1);
+        assert!(sources.is_none() && !skipped);
+        for key in ["research_notebook", "research_run"] {
+            let selection = json!({(key):Uuid::new_v4().to_string()});
+            let (sources, skipped) = scheduled_sources(root.path(), &selection, 1);
+            assert!(sources.is_none() && skipped);
+        }
+        Ok(())
+    }
 
     #[test]
     fn automatic_claim_checks_inbox_files_and_prior_runs() -> Result<()> {
@@ -348,6 +398,7 @@ mod tests {
             skill: root.path().join("SKILL.md"),
             provider: "claude".into(),
             automatic: true,
+            scheduled_research: json!({}),
             scope: "fixture".into(),
         };
         let now = "2026-11-23T07:30[America/New_York]".parse::<Zoned>()?;

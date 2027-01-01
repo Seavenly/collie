@@ -11,11 +11,13 @@ mod checks;
 use catalog::{Page, Target};
 #[cfg(feature = "desktop")]
 pub(crate) use checks::{attached, author_proof, flock_proof, live_proof, proof};
+mod definitions;
 mod dialog;
 pub(super) use dialog::view;
 mod editor;
 mod plan;
 mod report;
+pub(crate) mod research;
 use crate::{
     State, theme,
     ui::{
@@ -101,6 +103,9 @@ pub(super) struct Dialog {
     expanded: Option<usize>,
     editor: Option<editor::Editor>,
     anchor: Option<String>,
+    research_actions: Option<String>,
+    scheduling: bool,
+    notebook_open: bool,
     delta: bool,
 }
 fn value(x: &V) -> &str {
@@ -196,6 +201,9 @@ impl Dialog {
             expanded: None,
             editor: None,
             anchor: None,
+            research_actions: None,
+            scheduling: false,
+            notebook_open: false,
             delta: false,
         }
     }
@@ -279,7 +287,32 @@ impl Dialog {
         }
     }
 
-    fn receive(&mut self, v: V) {
+    fn receive(&mut self, mut v: V) {
+        let same_research = self.detail["research"].is_object()
+            && v["id"].is_string()
+            && v["id"] == self.detail["id"]
+            && v["research"].is_object();
+        if self.scheduling && (!same_research || v["schedule"]["status"] != "active") {
+            self.scheduling = false;
+            self.error = Some("Could not confirm the schedule for this run. Reopen the report to check its status.".into());
+            return;
+        }
+        if same_research {
+            if self.detail["savedPlan"].is_string() {
+                v["savedPlan"] = self.detail["savedPlan"].clone();
+            }
+            self.scheduling = false;
+        }
+        // A save returns a host path, not an updated run. Preserve the
+        // inspected record and its actions, and never adopt another run's path.
+        if v["path"].is_string() && v["state"].is_null() && self.detail["research"].is_object() {
+            if self.detail["id"].is_string() && self.detail["id"] == v["id"] {
+                self.detail["savedPlan"] = v["path"].clone();
+            } else {
+                self.error = Some("The saved plan belongs to a different run.".into());
+            }
+            return;
+        }
         self.next = Instant::now() + Duration::from_millis(700);
         self.retries = 0;
         if v["flock"].is_string() {
@@ -315,6 +348,7 @@ impl Dialog {
         }
         if v["id"] != self.detail["id"] && v["unchanged"] != true {
             self.expanded = None;
+            self.notebook_open = false;
             self.anchor = None;
         }
         if v["unchanged"] == true {
@@ -349,6 +383,7 @@ impl Dialog {
             self.comparison_origin = None;
             self.comparison = V::Null;
             self.catalog = v;
+            definitions::reconcile(self);
             self.detail = V::Null;
             self.editor = None;
             self.anchor = None;
@@ -385,8 +420,11 @@ fn send(s: &mut State, tx: &mut Tx, q: V) {
         return;
     }
     d.error = None;
-    if d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails)
-        || s.server_worker.is_none()
+    if d.connection_changed(
+        s.snapshot.connection_epoch,
+        s.server_worker.as_ref(),
+        &s.trails,
+    ) || s.server_worker.is_none()
     {
         d.error = Some("Connection changed. Reopen Workflows.".into());
         return;
@@ -496,6 +534,12 @@ fn back(s: &mut State, tx: &mut Tx) {
     d.pending = None;
     d.approval_ready_at = None;
     d.error = None;
+    if d.scheduling {
+        d.scheduling = false;
+        tx.focus_when_shown("research-schedule", tx.by_keys());
+        tx.scroll_into_view_in("flow-scroll", "research-schedule");
+        return;
+    }
     if d.draft_library() {
         d.page = Page::Run;
         tx.scroll_to_instant("flow-scroll", 0., 0.);
@@ -553,6 +597,7 @@ fn back(s: &mut State, tx: &mut Tx) {
         if d.editor.is_some() {
             tx.focus_when_shown("wf-try", tx.by_keys());
         }
+        d.notebook_open = false;
         d.detail = d.preview_origin.take().unwrap_or(V::Null);
         d.deadline = None;
         d.expired = false;
@@ -581,7 +626,10 @@ fn show(s: &mut State, tx: &mut Tx, agent: Option<&str>, host: Option<&str>) {
         .or_else(|| s.server_worker.as_ref().map(|w| w.primary_server()))
         .unwrap_or("")
         .to_owned();
-    d.source = s.server_worker.as_ref().and_then(|w| w.usage_source(&d.host));
+    d.source = s
+        .server_worker
+        .as_ref()
+        .and_then(|w| w.usage_source(&d.host));
     d.stream = s.trails.history_stream(&d.host).map(str::to_owned);
     d.native.enabled = s
         .server_worker
@@ -601,7 +649,8 @@ pub(super) fn escape(s: &mut State, tx: &mut Tx) {
     if s.workflows.as_ref().is_some_and(|d| d.picker.is_some()) {
         choices::dismiss(s, tx);
     } else if s.workflows.as_ref().is_some_and(|d| {
-        d.native.editing_finding()
+        d.scheduling
+            || d.native.editing_finding()
             || d.native.previewing_review()
             || d.draft_preview()
             || d.draft_library()
@@ -632,7 +681,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_secs_f64(ready - tx.clock()));
         }
     }
-    if d.connection_changed(s.snapshot.connection_epoch, s.server_worker.as_ref(), &s.trails) {
+    if d.connection_changed(
+        s.snapshot.connection_epoch,
+        s.server_worker.as_ref(),
+        &s.trails,
+    ) {
         d.pending = None;
         d.picker = None;
         if let Some(e) = &mut d.editor {
@@ -692,10 +745,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     d.refresh_required = false;
                 }
                 let regeneration = receipt && d.detail["regenerate"].is_string();
-                if regeneration || d.native.approval() || refreshed || creating && plan::active(d) {
+                let investigation = receipt && d.detail["research"].is_object();
+                if regeneration
+                    || investigation
+                    || d.native.approval()
+                    || refreshed
+                    || creating && plan::active(d)
+                {
                     d.guard_approval(tx);
                 }
                 if regeneration
+                    || investigation
                     || d.native.previewing_review()
                     || (creating && d.preview_title().is_some())
                 {
@@ -1036,7 +1096,7 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
     body = report::render(body, d, h);
     body = report::usage(body, v, d.run_time());
     if let Some(n) = v["program_version"].as_u64() {
-        body = body.child(label(format!("Program revision {n}")));
+        body = body.child(label(format!("Program revision {n}")).key("flow-program-revision"));
     }
     if v["regenerate"].is_string() {
         let id = value(&v["regenerate"]).to_owned();
@@ -1053,10 +1113,7 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             )
             .h(h),
         );
-    } else if v["report"].is_object()
-        && v["fixture"] != true
-        && matches!(value(&v["program"]), "quick" | "full")
-    {
+    } else if v["report"].is_object() && v["fixture"] != true && definitions::review(v) {
         if v["input"]["review"].is_object() {
             let id = v["id"].clone();
             body = body.child(
@@ -1095,13 +1152,17 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
                 ),
         );
         if d.graph {
-            body = body.child(branches(steps, d.expanded, h));
+            body = body.child(branches(steps, d.expanded, h).key("flow-branch-tree"));
         }
     }
     let mut batch = 0;
     for (i, step) in v["steps"].as_array().into_iter().flatten().enumerate() {
         let group = step["batch"].as_u64().unwrap_or(0);
-        if group != batch && v["program"] != "quick" && !(parallel && d.graph) {
+        if group != batch
+            && v["program"] != "quick"
+            && definitions::output(v) != "audit"
+            && !(parallel && d.graph)
+        {
             let width = v["steps"]
                 .as_array()
                 .unwrap()
@@ -1172,15 +1233,19 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
             if let Some(task) = step["task"].as_str() {
                 body = body.child(heading("Instruction")).child(label(task).wrap());
             }
-            if !step["data"].is_null() {
-                body = body
-                    .child(heading("Input"))
-                    .child(code(&serde_json::to_string_pretty(&step["data"]).unwrap()));
-            }
-            if !step["output"].is_null() {
-                body = body.child(heading("Output")).child(code(
-                    &serde_json::to_string_pretty(&step["output"]).unwrap(),
-                ));
+            if v["research"].is_object() {
+                body = research::output(body, &step["output"], false, h);
+            } else {
+                if !step["data"].is_null() {
+                    body = body
+                        .child(heading("Input"))
+                        .child(code(&serde_json::to_string_pretty(&step["data"]).unwrap()));
+                }
+                if !step["output"].is_null() {
+                    body = body.child(heading("Output")).child(code(
+                        &serde_json::to_string_pretty(&step["output"]).unwrap(),
+                    ));
+                }
             }
         }
         for gap in step["output"]["gaps"].as_array().into_iter().flatten() {
@@ -1211,6 +1276,36 @@ fn detail(d: &Dialog, h: f32, touch: bool) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schedule_confirmation_is_bound_to_the_reviewed_run() {
+        let mut d = Dialog::new("fixture", 1);
+        let run =
+            json!({"id":"run","research":{"web":true},"state":"complete","savedPlan":"/plan.md"});
+        d.receive(run.clone());
+        d.scheduling = true;
+        d.receive(json!({"id":"other","research":{"web":true},"schedule":{"status":"active"}}));
+        assert_eq!(d.detail, run);
+        assert!(!d.scheduling && d.error.is_some());
+        d.error = None;
+        d.scheduling = true;
+        d.receive(json!({"id":"run","research":{"web":true},"schedule":{"status":"active"}}));
+        assert!(!d.scheduling && d.error.is_none());
+        assert_eq!(d.detail["savedPlan"], "/plan.md");
+    }
+
+    #[test]
+    fn save_only_updates_the_inspected_research() {
+        let mut d = Dialog::new("fixture", 1);
+        let run = json!({"id":"run","research":{"objective":"Review"},"state":"complete","report":{"summary":"Done"}});
+        d.receive(run.clone());
+        d.receive(json!({"id":"wrong","path":"/wrong"}));
+        assert_eq!(d.detail, run);
+        assert!(d.error.is_some());
+        d.receive(json!({"id":"run","path":"/plan.md"}));
+        assert_eq!(d.detail["savedPlan"], "/plan.md");
+        assert_eq!(d.detail["report"]["summary"], "Done");
+    }
 
     #[test]
     fn latest_routes_name_the_release_they_use() {

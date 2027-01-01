@@ -5,11 +5,12 @@ description: Preview, launch and follow a Collie workflow on this host.
 
 # Collie workflows
 
-Trails bundles three native skills. For a native PR review read
+Trails bundles four task skills. For a PR review read
 `collie workflow trail-review`. For an implementation task read
 `collie workflow trail-feature`. For a Jira epic read
-`collie workflow trail-epic`. These commands print the installed
-instructions. A custom script cannot invoke writable controllers.
+`collie workflow trail-epic`. For adaptive investigation under a time
+budget read `collie workflow trail-research`. These commands print the installed
+instructions. Workspace changes require their dedicated preview and approval.
 
 On a Collie Trail update, use `collie inspect` with the supplied Trail
 reference. Check the current state, evidence and report before replying in
@@ -26,9 +27,18 @@ instruction. The fixture uses simulated providers and no GitHub requests.
 
 ## From an investigation request to an approved run
 
-For independent analysis with a synthesis or verification step, choose a
+Use Research for follow-up questions that depend on earlier findings.
+Live web search requires explicit scope in the Research proposal.
+For local Research, specify permitted committed paths and whether to
+allow isolated calculations. Explain which files providers can see.
+Local Research cannot use public search. A changed checkout needs an
+explicit revision refresh and new approval. Refer to the notebook as
+historical context. Preserve citation warnings and unresolved checks in
+handoffs. Leave daily refresh consent and brief selection to the user.
+
+For independent analysis of fixed evidence with a synthesis or verification step, choose a
 template from `list` or adapt it to the user's question. A simple lookup
-does not need a workflow. Collect only authorized evidence. Workers can
+does not need a workflow. Collect only authorized evidence. Scripted workers can
 see supplied JSON or a pinned PR, not an arbitrary repository checkout.
 For repository architecture, first inspect the checkout with your normal
 read-only tools, then supply a bounded, relevant map with paths and
@@ -79,6 +89,85 @@ A pending run can be checked again. Users can monitor runs in Workflows.
 Show gaps, open disputes, local-only misses and audit failures in the response.
 No command posts findings to GitHub.
 
+## Adapt a predefined Trail
+
+Read `collie workflow list`. If `dynamic` is false, only bundled code can
+run. Otherwise select an item from `definitions`, copy its `source`, `roles`,
+`manifest` and `decisions` together and edit the JS body. Preserve the
+declared roles even if preview resolves different routes. Use the full
+definition with `program: "adhoc"` for one run. To keep it, submit those
+fields plus `name`, `create: true` and the current config revision to
+`collie workflow save -` on stdin. Then use the saved name as `program`.
+A copy or edit needs its own preview and user approval. Never copy receipts.
+Use `templates` for simpler, manifest-free v1 examples.
+
+### API 2
+
+See `list.trailApi` for method groups and limits. The manifest contains numeric `api: 2`, `output`, `capabilities` and,
+when applicable, `minimum`. Use the installed definition as the reference
+for its roles, inputs and return shape. Bodies are synchronous, up to
+32 KiB. The host validates each command and enforces project and provider
+limits. An operation listed in the manifest still needs the user's scope.
+
+- **json** supports ordinary jobs below. Request `["overlap"]` to run
+  `const result = ctx.overlap(primary, side)` with two job objects. This
+  returns the first result while the second job continues. Call
+  `ctx.join()` once before another split or return. Both branches depend
+  on the preceding batch by default. An optional third argument contains
+  two lists of zero-based parent indices from that batch.
+- **audit** and **assessment** use Quick and Full Review inputs. Both
+  expose regular jobs. Assessment includes overlap. The minimum maps
+  roles to planned calls for ordinary review. Report findings must match completed worker evidence. With `input.review` the
+  resolved options determine routes and estimates. Preserve the exported
+  report shape, including the saved-review branch for regeneration.
+- **investigation** uses the Research input as `ctx.input.data`. Choose
+  `plan`, `investigate`, `challenge` or `synthesis` for each batch. Minimum
+  lists the calls the profile needs to support. Use the operations below.
+- **change** and **delivery** use `feature_preview` and `epic_preview`
+  with the normal task inputs plus the chosen program. The body receives
+  only `ctx.input` and returns a plan at preview. Inspect its steps before
+  requesting approval. No provider or workspace work runs in the JS VM.
+
+### Compose an investigation
+
+Use `ctx.budget(lens, {before, reserve})` for remaining calls, seconds,
+estimatedSeconds, enough and affordable parallel width. Both options are
+optional lists of lenses. Pass reserve again to
+`ctx.agents(lens, tasks, data, {reserve, keepLead})` to protect later work.
+Tasks are strings, data is an object and results follow task order.
+Use keepLead only for a single plan or synthesis with resumed Lead consent.
+Use `ctx.evidence(view)` for scope, record, facts or citations. With approved
+local scope, `ctx.observe(requests, {reserve})` consumes one observation
+opportunity after a plan or challenge. Web workers receive the question
+without the supplied data. Keep sensitive details out of the question.
+Return a summary and optional stop reason. The host builds the evidence
+record from observed results. For example, replace the loop with a panel
+using minimum `["investigate","challenge"]` and capacity for three jobs.
+
+```js
+const reserve = ["challenge", "challenge"];
+if (!ctx.budget("investigate", {reserve}).width) throw Error("No room");
+ctx.agents("investigate", ["Check public measurements"], {}, {reserve});
+const panel = ctx.agents("challenge", ["Check bias", "Check applicability"],
+                         {record: ctx.evidence("facts")});
+return {summary: panel.map(x => x?.summary ?? "Missing check").join(" / ")};
+```
+
+### Compose a workspace plan
+
+Copy the exported step objects. A change returns `{steps}`. Keep required
+interview and plan approvals. Stop after plan for design work or continue
+through build, assess, audit and report. Assessment order can be parallel,
+acceptance-first or critique-first. Optionally propose always or only when
+clean. A delivery prioritizes every story once and selects research width
+and one or two batches. Stop after research for briefs or include delegate
+and a complete child change plan in `{steps, child}`. Include delivery only
+when integration actions should be available. The host validates dependencies,
+ceilings and gates and journals each effect for recovery. Delivery still
+requires separate approval.
+
+## Ordinary JavaScript jobs
+
 To create a program, propose a JavaScript function body. Show its code and
 declared roles first. Save and preview parse the body without running it.
 Fix syntax errors before resubmitting. Save with name, roles, source and the current config
@@ -124,7 +213,7 @@ conversation. Only a positive result allows a verifier call in this mode.
 The run deadline includes waiting for a decision. Follow-up questions go
 to the conversation. Never use this choice to request provider permissions.
 
-For an incomplete built-in review, preview with retry_of set to the old id
+For an incomplete review, preview with retry_of set to the old id
 and reuse true to retry failed branches. Reuse requires unchanged evidence,
 roles, owner, focus and instructions. A plain rerun can incur every call
 again. Use delete with the program name and current settings revision only
@@ -132,7 +221,7 @@ when explicitly requested. Inspect retains previous runs until expiry.
 
 Use `search` with query and filter (a run state) for retained runs and
 profile totals. Use next as before for older pages. To evaluate another
-profile, preview the same built-in review with evaluate set to the
+profile, preview the same review with evaluate set to the
 original run ID and change only the profile. The host starts new workers on the saved
 evidence. Repeat evaluate on a rerun to preserve that evidence. Check data sharing and call limits again before starting.
 Use compare with id and other for matching completed reports. Findings

@@ -137,13 +137,29 @@ fn summary(run: &V) -> V {
     let id = label(&run["id"]);
     let program = label(&run["program"]);
     let (kind, program, target) = if id.starts_with("feature-") {
-        ("feature", "Feature", first(&[&run["goal"], &run["story"]]))
+        (
+            "feature",
+            if program.is_empty() || program == "feature" {
+                "Feature"
+            } else {
+                program
+            },
+            first(&[&run["goal"], &run["story"]]),
+        )
+    } else if run["research"].is_object() {
+        ("research", program, label(&run["research"]["objective"]))
     } else if id.starts_with("epic-") {
-        ("epic", "Epic", first(&[&run["title"], &run["epic"]]))
+        (
+            "epic",
+            if program.is_empty() || program == "epic" {
+                "Epic"
+            } else {
+                program
+            },
+            first(&[&run["title"], &run["epic"]]),
+        )
     } else {
-        let kind = if matches!(program, "quick" | "full" | "assessment")
-            && (program != "assessment" || assessment(id))
-        {
+        let kind = if review::is_review(run) || (program == "assessment" && assessment(id)) {
             "review"
         } else {
             "script"
@@ -161,7 +177,7 @@ fn summary(run: &V) -> V {
     } else {
         label(&run["state"])
     };
-    let stage = if matches!(kind, "script" | "review")
+    let stage = if matches!(kind, "script" | "review" | "research")
         && !matches!(state, "running" | "waiting" | "queued" | "cancelling")
         && !run["report"].is_null()
     {
@@ -191,8 +207,14 @@ fn summary(run: &V) -> V {
     ] {
         out[key] = json!(run[key].as_str().filter(|s| s.len() <= 512));
     }
+    if kind == "research" {
+        out["progress"] = run["progress"].clone();
+        out["repo"] = json!(label(&run["local"]["repo"]));
+    }
     if run["regenerate"].is_string() {
         out["regenerate"] = run["regenerate"].clone();
+    } else if kind == "research" && run["report"].is_object() {
+        out["summary"] = json!(short(label(&run["report"]["summary"]), 480));
     } else if kind == "review" {
         let plan = &run["input"]["review_plan"];
         let disabled = [
@@ -263,7 +285,7 @@ fn summary(run: &V) -> V {
                 .collect::<Vec<_>>()
         );
     }
-    if matches!(kind, "review" | "script") {
+    if matches!(kind, "review" | "script" | "research") {
         out["callsUsed"] = json!(
             array(&run["steps"])
                 .iter()

@@ -805,6 +805,85 @@ exit 1
         api("epic_finish", id=another)
         print("Wave admission, explicit scoped grants, unattended pause and profile reapproval passed")
 
+        library = api("list")
+        exported = library["definitions"]["epic"]
+        saved = api("save", name="delivery-copy", revision=library["config"]["revision"], **exported)
+        paired = []
+        for options in [{}, {"program": "delivery-copy"}]:
+            run_id = begin("V-1", [story("V-2")], **options)
+            wave = wait(run_id)
+            assert wave["wave"] == ["V-2"] and wave["usage"]["calls"] == 1
+            api("epic_decide", id=run_id, revision=wave["revision"], decision="approve")
+            run = wait(run_id)
+            row = run["stories"]["V-2"]
+            child = api("feature_inspect", id=row["child"])
+            assert child["strategy"] == run["strategy"]["child"] and child["parent"] == run_id
+            assert child["program"] == run["program"] and row["state"] == "built"
+            assert run["usage"]["calls"] == 7
+            paired.append((run["strategy"], run["execution"], run["minimumByProvider"], child["gate"]))
+            api("epic_finish", id=run_id)
+        assert paired[0] == paired[1]
+
+        hold_review.touch()
+        key = begin("VX-1", [story("VX-2")], unattended=True, program="delivery-copy")
+        for _ in range(300):
+            if "VX-2 codex reviewer" in (home / "calls").read_text():
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("No active delegated reviewer")
+        process.kill()
+        process.wait(timeout=10)
+        hold_review.unlink()
+        start()
+        wait(key, "interrupted")
+        api("epic_resume", id=key)
+        interrupted = wait(key)["stories"]["VX-2"]
+        assert interrupted["failureKind"] == "uncertain-assessment" and not interrupted["agentApproved"]
+        assert (home / "calls").read_text().count("VX-2 codex reviewer") == 1
+        api("epic_finish", id=key)
+
+        if library["dynamic"]:
+            rows = [story("W-2"), story("W-3")]
+            stale = api("epic_preview", repo=str(repo), profile="Work", epic="W-1", stories=rows,
+                        program="delivery-copy", verify=["test -f README"])
+            source = """return {steps:[
+              {op:'prioritize',order:ctx.input.stories.map(s=>s.key).sort().reverse()},
+              {op:'research',width:1,batches:1,prompt:'Locate risky interactions.'}
+            ]};"""
+            api("save", name="delivery-copy", revision=saved["config"]["revision"], **dict(exported, source=source))
+            api("epic_start", receipt=stale["receipt"], error="definition changed")
+            run = wait(begin("W-1", rows, program="delivery-copy"), "complete")
+            assert run["researched"] == ["W-3"] and run["usage"]["calls"] == 1
+            assert not any(row.get("child") for row in run["stories"].values())
+            (home / "fail-research").touch()
+            key = begin("Q-80", [story("Q-81"), story("W-82")], concurrency=2,
+                        program="adhoc", **dict(exported, source=source.replace("width:1", "width:2")))
+            paused = wait(key)
+            assert paused["stories"]["Q-81"]["retryResearch"] and "Q-81" in paused["report"]
+            assert paused["researched"] == ["W-82"]
+            (home / "fail-research").unlink()
+            api("epic_resume", id=key, revision=paused["revision"])
+            resumed = wait(key, "complete")
+            assert set(resumed["researched"]) == {"W-82", "Q-81"} and "Q-81" in resumed["report"]
+            assert (home / "calls").read_text().count("W-82 codex researcher") == 1
+            assert (home / "calls").read_text().count("Q-81 codex researcher") == 2
+            api("epic_preview", repo=str(repo), profile="Work", epic="W-1", stories=rows,
+                program="adhoc", verify=["test -f README"], error="concurrency",
+                **dict(exported, source=source.replace("width:1", "width:7")))
+            capped = dict(profile, provider_calls={"codex": 1})
+            api("configure", name="Work", profile=capped, revision=api("list")["config"]["revision"])
+            key = begin("WA-1", [story("WA-2"), story("WA-3")], concurrency=2,
+                        program="adhoc", **dict(exported, source=source.replace("width:1", "width:2")))
+            held = wait(key)
+            assert held["stage"] == "allowance" and held["researchHeld"]
+            assert held["researched"] == ["WA-3"] and "WA-3" in held["report"]
+            approved = api("epic_allowance", id=key, revision=held["revision"], grant=held["waveBudget"]["grant"])
+            api("epic_resume", id=key, revision=approved["revision"])
+            released = wait(key, "complete")
+            assert released["researched"] == ["WA-3", "WA-2"] and released["usage"]["calls"] == 2
+        print("PASS renamed Epic, pinned child approvals and edited research-only strategy")
+
     finally:
         if process and process.poll() is None:
             process.terminate()

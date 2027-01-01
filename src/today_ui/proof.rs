@@ -4018,6 +4018,37 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let loaded = |s: &State| s.today.engineering.page.is_some();
     wait(rt, loaded)?;
     screenshot(rt, &dir.join("engineering-empty.png"))?;
+    let primary = rt.state.server_worker.as_ref().context("Fixture host")?.primary_server().to_owned();
+    let selected = &serde_json::json!({"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "briefPreview":{"expires_at":time::OffsetDateTime::now_utc().unix_timestamp()+1800,
+            "links":["https://example.org/research/1"],
+            "recommendations":[{"text":"Measure cache misses before changing the policy.","sources":["https://example.org/research/1"]}],
+            "caveats":["The report covers one cluster."]}});
+    rt.update(|s, tx| super::preview_research(s, tx, "wrong-host", selected, true));
+    ensure!(rt.state.today.engineering.research.is_none(), "Attached another host's sources");
+    // Let the rejection toast expire before capturing the valid same-host preview.
+    rt.update(|s, tx| {
+        crate::command_ui::navigation::poll_feedback(
+            s, std::time::Instant::now() + std::time::Duration::from_secs(4), tx,
+        );
+    });
+    for engineering in [false, true] {
+        rt.update(|s, tx| super::preview_research(s, tx, &primary, selected, engineering));
+        wait(rt, |s| !s.today.pending && (!engineering || loaded(s)))?;
+        step(rt);
+        let panel = if engineering { "engineering" } else { "morning" };
+        screenshot(rt, &dir.join(format!("research-{panel}-brief.png")))?;
+        crate::proof::visible_controls(rt, &["today-research-cancel"])?;
+        ensure!(rt.find("today-research-generate").is_some());
+        ensure!(!rt.accessibility_json().to_string().contains("The report covers one cluster."));
+        tap(rt, "today-research-conclusions")?;
+        ensure!(rt.accessibility_json().to_string().contains("The report covers one cluster."));
+        screenshot(rt, &dir.join(format!("research-{panel}-recommendations.png")))?;
+        tap(rt, "today-research-cancel")?;
+        ensure!(rt.find("today-research").is_none());
+    }
+    ensure!(rt.state.today.engineering.page.as_ref().is_some_and(|page| page.run.is_empty()),
+        "Previewing a Research Trail must not launch a brief");
     for width in [205., 256., 320., 390.] {
         rt.set_viewport((width, 800.), 1.0);
         step(rt);

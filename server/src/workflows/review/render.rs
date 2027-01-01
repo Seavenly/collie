@@ -286,11 +286,7 @@ pub(super) fn report(v: &V) -> Result<(String, String)> {
     let title = format!("{target} · {}", text(&v["posture"]));
     let mut info = format!(
         "{} review · {} · {scope} · {:.10} → {:.10}",
-        if v["program"] == "full" {
-            "Full"
-        } else {
-            "Quick"
-        },
+        if review::full(v) { "Full" } else { "Quick" },
         text(&v["profile"]),
         comparison,
         head

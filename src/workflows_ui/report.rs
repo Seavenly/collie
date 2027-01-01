@@ -20,7 +20,14 @@ pub(super) fn render(mut body: El, d: &Dialog, h: f32) -> El {
         }
         return body;
     }
-    if !matches!(value(&v["program"]), "quick" | "full") {
+    if v["research"].is_object() {
+        body = research::settings(body, d, h, false);
+        if busy(v) {
+            return research::progress(body, &v["progress"], d.run_time());
+        }
+        body = research::actions(body, d, h);
+        return research::output(body, &v["report"], true, h);
+    } else if !definitions::review(v) {
         if let Some(out) = v.get("report") {
             body = body
                 .child(heading("Program output"))
@@ -198,6 +205,7 @@ pub(super) fn usage(mut body: El, v: &V, end: u64) -> El {
                     "{started} of {} calls started · {reused} reused",
                     v["calls"]
                 ))
+                .key("flow-started-count")
                 .wrap(),
             );
         }

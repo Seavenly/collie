@@ -136,6 +136,14 @@ pub(super) fn graph(run: &mut V) -> Result<()> {
             story["rank"].as_u64(),
         )
     });
+    if let Some(order) = writable::step(run, "prioritize")["order"].as_array() {
+        let priority = order
+            .iter()
+            .enumerate()
+            .filter_map(|(n, v)| v.as_str().map(|s| (s, n)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        ready.sort_by_key(|k| priority.get(k.as_str()).copied().unwrap_or(usize::MAX));
+    }
     run["ready"] = json!(ready);
     run["waves"] = graph["waves"].clone();
     run["edges"] = graph["edges"].clone();
@@ -260,6 +268,11 @@ pub(super) fn preview(root: &Path, q: &V) -> Result<V> {
         "max_fix_rounds":q["max_fix_rounds"],"max_retries":q["max_retries"]});
     git::observe(&mut run, false)?;
     graph(&mut run)?;
+    writable::epic(root, q, &mut run)?;
+    graph(&mut run)?;
+    let concurrency = run["concurrency"]
+        .as_u64()
+        .context("Missing strategy width")?;
     if !dry || q["profile"].is_string() || q["codex"] == true || q["codex_effort"].is_string() {
         let execution = flock::profile(root, &run)?;
         check_auditor(&execution, q)?;

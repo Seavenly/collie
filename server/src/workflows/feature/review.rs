@@ -236,17 +236,27 @@ fn inspect(run: &mut Run, phase: &str, final_round: bool) -> Result<()> {
             run.checkpoint("Acceptance and design review")?;
         }
         let acceptance = coverage_prompt(run, &changes);
-        let (covered, critiqued) = thread::scope(|scope| {
-            let r = &*run;
-            let covered = scope.spawn(|| nested::invoke(r, "reviewer", &acceptance, &wt));
-            let critiqued = nested::invoke(r, "critic", &prompt, &wt);
-            (
-                covered
-                    .join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Acceptance reviewer stopped"))),
-                critiqued,
-            )
-        });
+        let (covered, critiqued) = match writable::step(run, "assess")["order"].as_str() {
+            Some("acceptance-first") => (
+                nested::invoke(run, "reviewer", &acceptance, &wt),
+                nested::invoke(run, "critic", &prompt, &wt),
+            ),
+            Some("critique-first") => {
+                let critique = nested::invoke(run, "critic", &prompt, &wt);
+                (nested::invoke(run, "reviewer", &acceptance, &wt), critique)
+            }
+            _ => thread::scope(|scope| {
+                let r = &*run;
+                let covered = scope.spawn(|| nested::invoke(r, "reviewer", &acceptance, &wt));
+                let critiqued = nested::invoke(r, "critic", &prompt, &wt);
+                (
+                    covered
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Acceptance reviewer stopped"))),
+                    critiqued,
+                )
+            }),
+        };
         increment(&mut run["runStats"]["agents"]);
         increment(&mut run["runStats"]["agents"]);
         let result = covered.and_then(|v| validate_coverage(run, v));

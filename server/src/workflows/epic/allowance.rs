@@ -26,8 +26,10 @@ impl Estimate {
     fn empty(run: &V) -> Result<Self> {
         let p = &run["execution"];
         let mut feature = Calls::new();
-        for role in flock::FEATURE_ROLES {
-            add(&mut feature, text(&p["roles"][role], "provider")?, 1);
+        if writable::includes(run, "delegate") {
+            for role in flock::FEATURE_ROLES {
+                add(&mut feature, text(&p["roles"][role], "provider")?, 1);
+            }
         }
         Ok(Self {
             spent: Calls::new(),
@@ -142,7 +144,9 @@ impl Estimate {
             let need = requested[name];
             limits[name] = cap.into();
             left[name] = available.into();
-            fit = fit.min(available / unit);
+            if *unit > 0 {
+                fit = fit.min(available / unit);
+            }
             if need > 0 && !all && routing::exhausted(&self.quota, &json!({"provider":name})) {
                 blocked = true;
                 warnings.push(format!(

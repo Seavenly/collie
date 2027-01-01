@@ -31,6 +31,7 @@ pub struct ReportAttempt {
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
+    pub progress: V,
     pub junction: bool,
     pub owner_controlled: bool,
     pub waiting_children: Vec<String>,
@@ -122,9 +123,19 @@ impl Run {
     pub fn read(v: &V) -> Option<Self> {
         let id = v["id"].as_str()?.to_string();
         let kind = match v["kind"].as_str() {
-            Some("review" | "feature" | "epic" | "script") => string(v, "kind"),
+            Some("review" | "feature" | "epic" | "research" | "script") => string(v, "kind"),
             _ if id.starts_with("feature-") => "feature".into(),
             _ if id.starts_with("epic-") => "epic".into(),
+            _ if v["manifest"]["output"] == "investigation" || v["research"].is_object() => {
+                "research".into()
+            }
+            _ if matches!(
+                v["manifest"]["output"].as_str(),
+                Some("audit" | "assessment")
+            ) =>
+            {
+                "review".into()
+            }
             _ if matches!(v["program"].as_str(), Some("full" | "quick")) => "review".into(),
             _ => "script".into(),
         };
@@ -136,6 +147,7 @@ impl Run {
         };
         Some(Self {
             id,
+            progress: v["progress"].clone(),
             kind,
             title,
             junction: v["junction"] == true,

@@ -245,10 +245,14 @@ pub(super) fn preview(root: &Path, q: &V) -> Result<V> {
         "branch":format!("agt/feature-{slug}"),"reviewSlug":slug,"brief":brief,"gate":gate,"execution":execution,
         "profile":execution["name"],"gated":q["gated"]==true,"grill":q["grill"]==true,"questions":questions,
         "maxRetries":retries,"maxFixRounds":rounds,"jira":source.is_object() && q["jira"]==true,"jiraOrigin":source["origin"]});
+    writable::feature(root, q, &mut plan)?;
+    let build = writable::includes(&plan, "build");
+    let interview = plan["grill"] == true;
     let mut planned = json!({});
     for role in flock::FEATURE_ROLES
         .into_iter()
-        .chain((q["grill"] == true).then_some("researcher"))
+        .filter(|role| build || *role == "planner")
+        .chain(interview.then_some("researcher"))
     {
         let provider = text(&execution["roles"][role], "provider")?;
         increment(&mut planned[provider]);
@@ -260,7 +264,7 @@ pub(super) fn preview(root: &Path, q: &V) -> Result<V> {
         }
     }
     plan["minimumByProvider"] = planned;
-    plan["limits"] = json!({"minimumCalls":6+u64::from(q["grill"]==true),"calls":execution["calls"],
+    plan["limits"] = json!({"minimumCalls":(if build {6} else {1})+u64::from(interview),"calls":execution["calls"],
         "parallel":execution["parallel"],"providerCalls":execution["provider_calls"],"seconds":execution["seconds"]});
     ensure!(
         plan["limits"]["calls"].as_u64() >= plan["limits"]["minimumCalls"].as_u64(),

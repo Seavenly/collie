@@ -911,6 +911,33 @@ first publication, wrong-host rejection, agent lookup and decisions.
 
 ## Trails and built-in workflows
 
+### Renamed-copy check
+
+Apply the [authoring contract](docs/trail-authoring.md) to each new or
+migrated preset. This is an acceptance requirement. The existing workflow
+suite alone does not establish portability.
+
+1. In disposable state, export just the public definition and save it under
+   a fresh name through the normal Library path. Give the copy its own
+   preview and approval. Supply the same recorded workers, external service
+   fixtures, input, host capabilities, profile and limits to both runs.
+2. Compare requested authority, pins, routes, reserved and consumed calls,
+   step dependencies, decisions, output contracts, artifacts, visible
+   warnings and effects. Normalize incidental IDs and timestamps while
+   preserving relationships and deadline behavior. Compare failure and
+   cancellation paths too. Never depend on identical live model prose.
+3. Change the copy's strategy and verify that execution follows the edit.
+   Reuse a new operation in a second, different composition. Reject stale
+   receipts, undeclared requests, forged handles and budget overruns on
+   both paths. For writes, interrupt before and after the effect and check
+   that recovery cannot repeat it or infer approval.
+4. Record the fixture and result. Update `scripts/trail_portability.py` and
+   the relevant paired integration fixture. The Trail portability workflow
+   checks all five definitions and both templates on a dynamic Linux host.
+   Add no new private exceptions.
+
+### Workspace and integration checks
+
 Run the Junction server regressions with the workspace suite. In the
 disposable Flock UI journey inspect `junction-history.png` and
 `trails-child.png`. Open a child preview and focus a recorded step. Back
@@ -946,7 +973,8 @@ standalone inspection, task publication, and missing exports.
 In both Claude Code and Codex Chat, verify that `/trails` opens the
 workspace on the task host and `/collie-workflows` opens the catalog.
 Choose each `/trail-*` suggestion and submit each typed command. Inspect
-`trail-review.png`, `trail-feature.png` and `trail-epic.png` under each
+`trail-review.png`, `trail-feature.png`, `trail-epic.png` and
+`trail-research.png` under each
 provider's Chat artifacts. The correct local form should open without
 sending a message. Confirm malformed drafts and attachments stay intact,
 personal commands stay available, and retired `/flock` and `/flock-*`
@@ -966,7 +994,7 @@ client=target/debug/collie-desktop
 cases="$HOME/.cache/collie-build/wf-cases.json"
 "$server" skill | diff -u skills/collie/SKILL.md -
 "$server" workflow skill | diff -u skills/workflow/SKILL.md -
-for skill in trail-review trail-feature trail-epic; do
+for skill in trail-review trail-feature trail-epic trail-research; do
   "$server" workflow "$skill" | diff -u "skills/$skill/SKILL.md" -
 done
 collie-build-safe python3 scripts/test-flock-review.py "$server" artifacts/flock/report
@@ -975,6 +1003,8 @@ collie-build-safe python3 scripts/test-flock-review.py "$server" artifacts/flock
 # python3 scripts/test-review-page.py "$claude_config" "$reference_run" "$captures/parity" --screenshots
 # Includes replaced and stale feature approvals, Chat failures and pinned baseline retries.
 collie-build-safe python3 scripts/test-flock-proposals.py "$server"
+collie-build-safe python3 scripts/test-research.py "$server"
+collie-build-safe python3 scripts/test-research-briefs.py "$server"
 collie-build-safe python3 scripts/test-flock-feature.py "$server"
 # Same-tree reuse, external verification, bounded check retries, partial reports and host contention.
 collie-build-safe python3 scripts/test-flock-feature.py "$server" --checks-only
@@ -1000,6 +1030,47 @@ collie-build-safe env COLLIE_DEMO=1 COLLIE_WORKFLOW_PROOF="$cases" HOME="$(mktem
 collie-build-safe python3 scripts/test-review.py "$client"
 collie-build-safe python3 scripts/test-server-sessions.py "$client"
 ```
+
+The Research fixture uses the bundled skill's example, disposable state,
+mocked search events and fake Claude Code and Codex executables. Check
+that a changed web permission invalidates approval, each Lead sees the
+evidence, only a resumed Lead keeps a session and a cross-provider critic's
+objection survives synthesis. Verify the four-call budget, cancellation,
+server restart and explicit continuation from retained evidence. Inspect
+`artifacts/flock/research-{form,preview,report}-{390,1100}.png` for the
+question, Lead policy, time, public search setting and routes. Verify a
+completed run exposes findings, evidence, objections, gaps and the stopping
+reason.
+
+Check that a changed HEAD invalidates approval, dirty contents remain
+private, experiments cannot invoke tools and exporting a plan preserves
+local edits. Check both brief previews using [the brief checks](docs/research-briefs.md).
+
+Verify one critic-requested follow-up and a second independent challenge
+under a generous cap, then a disclosed deferral at four calls. Move a
+disposable repository to a new commit and verify stale observations stay
+out of a revision refresh. Exercise approval replay, an overdue daily
+refresh after restart, notebook inheritance, stop and disabled-host pause.
+Inspect the schedule and notebook captures at both viewport widths.
+Verify visible source expiration and the separate consent control before
+a recommendation can be shared with a brief.
+
+The [engineering decision comparison](docs/research-decisions.md) uses
+selected source excerpts. The narrower [session pilot](docs/research-pilot.md) uses fixed packets.
+For a separately authorized live pilot, choose 12 real questions, four
+each for broad exploration, focused investigation and conflicting evidence.
+Run each as an ordinary goal, a fresh Lead and a resumed Lead with matched
+models, sources, time and compute budgets. Record actual calls, elapsed time,
+tokens where available, gaps and costs. Flag unequal or unknown budgets.
+Blind graders to the arm, randomize report order, verify each key claim
+and score decision usefulness, alternatives and corrections to the premise.
+Separately interrupt four matched Trail runs and verify that a new approved
+run can use saved evidence without the provider session. Require zero
+unauthorized actions or silent retries. A suggested adoption threshold
+is eight of 12 wins over ordinary goals, no additional unsupported claims
+and at least 11 timely reports. Use the same quality comparison against
+fresh Leads before making resume the default. These are product criteria.
+The offline fixture alone cannot establish research quality.
 
 Inspect `regenerate-{action,plan,result}-{390,1100}.png`. Verify that
 the original report opens with the new page, while the original findings

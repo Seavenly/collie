@@ -584,6 +584,25 @@ pub(super) fn comparison(c: &V, h: f32) -> El {
     body
 }
 
+fn evaluation_request(v: &V, name: &str) -> V {
+    let mut q = json!({"action":"preview","program":v["program"],"evaluate":v["id"],"input":v["input"],"target":v["target"],"focus":v["focus"],"delta":v["delta"],"owner":v["owner"],"profile":name});
+    if v["program"] == "adhoc" {
+        plan::copy_definition(&mut q, v);
+    }
+    q
+}
+
+#[test]
+fn evaluation_carries_the_approved_one_off_definition() {
+    let run = json!({"program":"adhoc","id":"review","source":"return {}","manifest":{"api":2,"output":"audit"},"declaredRoles":["reviewer","auditor"],"roles":["reviewer","auditor","explainer"],"receipt":"old","decisions":false});
+    let q = evaluation_request(&run, "Other");
+    assert_eq!(q["source"], run["source"]);
+    assert_eq!(q["manifest"], run["manifest"]);
+    assert_eq!(q["roles"], run["declaredRoles"]);
+    assert_eq!(q["evaluate"], run["id"]);
+    assert!(q["receipt"].is_null());
+}
+
 pub(super) fn evaluation(mut body: El, d: &Dialog, h: f32) -> El {
     let v = &d.detail;
     if let Some(old) = v["evaluate"].as_str() {
@@ -601,7 +620,7 @@ pub(super) fn evaluation(mut body: El, d: &Dialog, h: f32) -> El {
         .into_iter()
         .flat_map(|m| m.keys())
     {
-        let q = json!({"action":"preview","program":v["program"],"evaluate":v["id"],"input":v["input"],"target":v["target"],"focus":v["focus"],"delta":v["delta"],"owner":v["owner"],"profile":name});
+        let q = evaluation_request(v, name);
         bar = bar.child(
             chrome_button(&format!("wf-eval-{name}"), name, false, move |s, tx| {
                 send(s, tx, q.clone())

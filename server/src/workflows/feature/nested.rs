@@ -20,7 +20,7 @@ impl Assessment {
         if run["composition"] != 1 {
             return Ok(());
         }
-        let pin = hash(&json!([
+        let mut pin = hash(&json!([
             1,
             self.title(),
             run["head"],
@@ -28,6 +28,9 @@ impl Assessment {
             run["execution"],
             run["profile"]
         ]));
+        if run["strategy"].is_object() {
+            pin = hash(&json!([pin, run["strategy"], run["program_version"]]));
+        }
         if run["assessment"]["state"] == "running" {
             ensure!(
                 run["assessment"]["pin"] == pin,

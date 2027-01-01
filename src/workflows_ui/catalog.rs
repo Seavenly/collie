@@ -191,7 +191,8 @@ fn library(d: &Dialog, h: f32) -> El {
         if !profile {
             body = body.child(divider());
             if d.catalog["dynamic"] != true {
-                return body.child(label("This server supports built-in programs only.").wrap());
+                let body = body.child(label("This server supports built-in programs only.").wrap());
+                return definitions::presets(body, d, h);
             }
         }
         let create = if profile {
@@ -212,7 +213,7 @@ fn library(d: &Dialog, h: f32) -> El {
         }
         for (name, v) in cfg[group].as_object().into_iter().flatten() {
             let q = if action == "save" {
-                json!({"action":action,"name":name,"source":v["source"],"roles":v["roles"],"decisions":v["decisions"],"version":v["version"],"existing":true})
+                json!({"action":action,"name":name,"source":v["source"],"roles":v["roles"],"decisions":v["decisions"],"manifest":v["manifest"],"version":v["version"],"existing":true})
             } else {
                 json!({"action":action,"name":name,"profile":v,"existing":true,"default":cfg["default"]==*name})
             };
@@ -261,7 +262,12 @@ fn library(d: &Dialog, h: f32) -> El {
                     .map(value)
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("v{} · {roles}", v["version"].as_u64().unwrap_or(1))
+                let version = v["version"].as_u64().unwrap_or(1);
+                if let Some(output) = v["manifest"]["output"].as_str() {
+                    format!("v{version} · {output} · {roles}")
+                } else {
+                    format!("v{version} · {roles}")
+                }
             };
             let origin = format!("flow-edit-{group}-{name}");
             body = body.child(
@@ -278,6 +284,7 @@ fn library(d: &Dialog, h: f32) -> El {
                             .child(heading(name).wrap_anywhere())
                             .child(label(summary).wrap_anywhere()),
                     )
+                    .children(definitions::action(name, v, h))
                     .child(controls::icon_button(
                         &format!("flow-edit-{group}-{name}"),
                         &format!("Edit {name}"),
@@ -288,6 +295,7 @@ fn library(d: &Dialog, h: f32) -> El {
             );
         }
     }
+    body = definitions::presets(body, d, h);
     if let Some(templates) = d.catalog["templates"].as_object() {
         body = body
             .child(divider())
@@ -349,6 +357,7 @@ impl Dialog {
 pub(super) enum Profiles {
     Practice,
     Live,
+    Research,
     Checkout,
     Editor,
 }
@@ -371,6 +380,7 @@ pub(super) fn profile_choices(d: &Dialog, h: f32, source: Profiles) -> El {
     let default = match source {
         Profiles::Practice => false,
         Profiles::Live => d.checkout_pull() || d.default_profile().is_some(),
+        Profiles::Research => d.catalog["config"]["default"].is_string(),
         Profiles::Checkout => d.checkout_default(),
         Profiles::Editor if d.native.building() => d.catalog["config"]["default"].is_string(),
         Profiles::Editor => d.default_profile().is_some(),
@@ -447,7 +457,7 @@ fn run(d: &Dialog, h: f32, touch: bool) -> (El, Option<Preview>) {
     if d.native.enabled {
         body = flock::chooser(body, d, touch);
         if d.native.building() {
-            return flock::form(body, d, h);
+            return flock::form(definitions::picker(body, d, h), d, h);
         }
     }
     let mut modes = controls::segmented_group("Workflow input").flex_wrap();
@@ -526,7 +536,13 @@ fn run(d: &Dialog, h: f32, touch: bool) -> (El, Option<Preview>) {
                 .into_iter()
                 .flat_map(|m| m.keys())
             {
-                programs.push((name.as_str(), name.as_str()));
+                let v = &cfg["programs"][name];
+                if v["manifest"].is_null()
+                    || definitions::output(v) == "json"
+                    || (!supplied && definitions::review(v))
+                {
+                    programs.push((name.as_str(), name.as_str()));
+                }
             }
         }
         let field = if supplied {
@@ -534,7 +550,7 @@ fn run(d: &Dialog, h: f32, touch: bool) -> (El, Option<Preview>) {
         } else {
             choices::Field::Program
         };
-        if supplied && !cfg["programs"].as_object().is_some_and(|p| !p.is_empty()) {
+        if supplied && programs.is_empty() {
             return (
                 body.child(
                     label("Create a program or adapt Perspectives in Library to process text.")
@@ -582,7 +598,10 @@ fn run(d: &Dialog, h: f32, touch: bool) -> (El, Option<Preview>) {
             )
         }
     }
-    if d.native.enabled && d.mode == Target::Pull && matches!(d.program.as_str(), "quick" | "full")
+    if d.native.enabled
+        && d.mode == Target::Pull
+        && (matches!(d.program.as_str(), "quick" | "full")
+            || definitions::review(definitions::selected(d, &d.program)))
     {
         body = flock::review_options(body, d, h);
     }
@@ -683,7 +702,11 @@ fn preview(s: &mut State, tx: &mut Tx) {
     if pull && relative {
         q["cwd"] = json!(d.review_checkout);
     }
-    if pull && d.native.parity && matches!(program, "quick" | "full") {
+    if pull
+        && d.native.parity
+        && (matches!(program, "quick" | "full")
+            || definitions::review(definitions::selected(d, program)))
+    {
         q["input"] = json!({"review":d.native.review});
     }
     send(s, tx, q)

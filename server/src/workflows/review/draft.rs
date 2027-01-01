@@ -5,7 +5,7 @@ use super::*;
 use std::sync::LazyLock;
 use tokio::process::Command;
 
-fn private_text(value: &str) -> bool {
+pub(in crate::workflows) fn private_text(value: &str) -> bool {
     static CREDENTIAL: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
         r#"(?x)

@@ -118,6 +118,7 @@ pub(in crate::workflows) fn list(c: &Connection, active: bool) -> Result<Vec<V>>
 pub(super) fn insert(root: &Path, receipt: &str, run: &mut V) -> Result<()> {
     let mut c = db(root)?;
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    writable::confirm(&tx, run)?;
     ensure!(
         tx.execute(
             "DELETE FROM flock_epic_plans WHERE receipt=? AND expires>?",

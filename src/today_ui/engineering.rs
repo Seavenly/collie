@@ -36,6 +36,7 @@ impl Section {
 
 #[derive(Default)]
 pub(super) struct Reader {
+    pub(super) research: Option<super::research::Selection>,
     pub(super) open: bool,
     watch: Option<EngineeringWatch>,
     section: Section,
@@ -61,11 +62,21 @@ fn request(s: &mut State, action: &str, story: u64, value: i8) {
         return;
     };
     let run = reader.page.as_ref().map(|p| &p.run);
-    match worker.engineering(json!({
+    let mut data = json!({
         "action": action, "view": reader.section.name(), "cursor": reader.cursor,
         "run": run, "checking": checking, "story": story, "value": value
-    })) {
-        Ok(reply) => reader.pending = Some((reply, checking)),
+    });
+    if action == "generate" && let Some(selection) = &reader.research {
+        data["research_run"] = json!(selection.id);
+        data["research_conclusions"] = json!(selection.conclusions);
+    }
+    match worker.engineering(data) {
+        Ok(reply) => {
+            if action == "generate" {
+                reader.research = None;
+            }
+            reader.pending = Some((reply, checking))
+        }
         Err(error) => reader.error = Some(error.to_string()),
     }
 }
@@ -75,6 +86,7 @@ fn navigate(s: &mut State, tx: &mut Tx, section: Section, cursor: u64) {
     if r.pending.is_some() {
         return;
     }
+    r.research = None;
     r.section = section;
     r.recommendations = false;
     r.cursor = cursor;
@@ -86,6 +98,7 @@ fn navigate(s: &mut State, tx: &mut Tx, section: Section, cursor: u64) {
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
+    s.today.standup.research = None;
     s.today.source = None;
     s.today.choosing_brief = false;
     s.today.brief_actions_open = false;
@@ -561,6 +574,11 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                 request(s, "read", 0, 0)
             }).h(height).disable_action_if(busy))
     });
+    if let Some(id) = &r.research {
+        body = body.child(super::research::preview(id, true, touch,
+            busy || r.error.is_some() || r.page.as_ref().is_none_or(|page|page.running),
+            |s, _| request(s, "generate", 0, 0)));
+    }
     if let Some(page) = &r.page {
         if r.section == Section::Edition && r.cursor == 0 {
             if page.running {
@@ -578,13 +596,15 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                         .color(color(theme::TEXT)).wrap())
                         .child(brief_prose::view("Catch up on model releases, AI news, developer tools and career advice in five minutes or less.", false).key("engineering/explanation"))
                         .child(label("Uses Codex on Collie Server only when you generate a brief.").key("engineering/manual").wrap());
-                    body = body.child(
-                        primary_button("engineering/generate", "Generate brief", |s, _| {
-                            request(s, "generate", 0, 0);
-                        })
-                        .h(height)
-                        .disable_action_if(busy || r.error.is_some()),
-                    );
+                    if r.research.is_none() {
+                        body = body.child(
+                            primary_button("engineering/generate", "Generate brief", |s, _| {
+                                request(s, "generate", 0, 0);
+                            })
+                            .h(height)
+                            .disable_action_if(busy || r.error.is_some()),
+                        );
+                    }
                 }
             }
         }
@@ -622,7 +642,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                 .flex_wrap()
                 .gap(4.0)
                 .child(label(format!("{} · {read_time} min read", page.caption)).wrap());
-            if r.cursor == 0 && !page.running {
+            if r.cursor == 0 && !page.running && r.research.is_none() {
                 meta = meta.child(rune::el().grow(1.0)).child(
                     chrome_button("engineering/generate", "Generate brief", false, |s, _| {
                         request(s, "generate", 0, 0);

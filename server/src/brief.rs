@@ -1,6 +1,7 @@
 //! A standup agent may publish once, from the terminal that owns the run.
 pub(crate) mod document;
 mod json;
+pub(crate) mod research;
 mod schedule;
 mod source;
 pub(crate) use schedule::{handle, start};
@@ -27,6 +28,7 @@ struct Producer {
     skill: PathBuf,
     provider: String,
     automatic: bool,
+    scheduled_research: serde_json::Value,
     scope: String,
 }
 
@@ -67,6 +69,7 @@ fn producer() -> Result<Option<Producer>> {
         root,
         provider: options["brief_provider"].as_str().unwrap().to_owned(),
         automatic: options["brief_automatic"] == true,
+        scheduled_research: research::settings(&options),
         scope,
     }))
 }

@@ -7,6 +7,7 @@ pub(super) enum Field {
     Profile,
     Program,
     InputProgram,
+    Definition,
     EditorProfile,
     Route,
     Parent,
@@ -21,6 +22,7 @@ impl Field {
             Self::Fallback => "wf-alt",
             Self::Practice | Self::Profile | Self::EditorProfile => "flow-profile",
             Self::Program | Self::InputProgram => "flow-program",
+            Self::Definition => "wf-definition",
         }
     }
 
@@ -28,6 +30,7 @@ impl Field {
         if name.is_empty() {
             match self {
                 Self::Parent => "wf-parent-none",
+                Self::Definition => "wf-predefined",
                 Self::Fallback => "wf-strict",
                 _ => "flow-default",
             }
@@ -43,7 +46,7 @@ impl Field {
             Self::Parent => "Parent profile",
             Self::Fallback => "Quota fallback",
             Self::Practice | Self::Profile | Self::EditorProfile => "Profile",
-            Self::Program | Self::InputProgram => "Program",
+            Self::Program | Self::InputProgram | Self::Definition => "Program",
         }
     }
 
@@ -65,6 +68,7 @@ impl Field {
             Self::Route => value(&d.detail["profile"]),
             Self::Profile => &d.profile,
             Self::Program => &d.program,
+            Self::Definition => &d.native.program,
             Self::InputProgram => &d.input_program,
         }
     }
@@ -98,6 +102,7 @@ impl Field {
             Self::Route => return plan::refresh(s, tx, value),
             Self::Profile => &mut d.profile,
             Self::Program => &mut d.program,
+            Self::Definition => &mut d.native.program,
             Self::InputProgram => &mut d.input_program,
         };
         value.clone_into(dest);

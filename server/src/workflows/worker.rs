@@ -1,6 +1,8 @@
 use super::*;
 use crate::provider;
 use tokio::process::Command;
+mod research;
+pub(super) use research::Lead;
 const EXCHANGE_LIMIT: u64 = 1024 * 1024;
 fn schema() -> V {
     let text = json!({"type":"string"});
@@ -39,7 +41,7 @@ fn check(v: &V, s: &V) -> Result<()> {
     }
     Ok(())
 }
-fn normalize(mut out: V, job: &V, program: &V, shape: &V) -> Result<V> {
+fn normalize(mut out: V, job: &V, run: &V, shape: &V) -> Result<V> {
     check(&out, shape)?;
     let mut ids = std::collections::HashSet::new();
     for f in out["findings"].as_array().unwrap() {
@@ -56,7 +58,7 @@ fn normalize(mut out: V, job: &V, program: &V, shape: &V) -> Result<V> {
                     .all(|c| matches!(c, std::path::Component::Normal(_))),
             "Invalid file path"
         );
-        if program == "quick" {
+        if review::quick(run) {
             ensure!(
                 matches!(f["tier"].as_str(), Some("important" | "critical")),
                 "Expected consequential findings"
@@ -64,10 +66,7 @@ fn normalize(mut out: V, job: &V, program: &V, shape: &V) -> Result<V> {
         }
     }
     // A ruling on a defended dispute is not a fresh audit of the findings.
-    if job["role"] != "auditor"
-        || job["lens"] == "verdict"
-        || !(program == "quick" || program == "full")
-    {
+    if job["role"] != "auditor" || job["lens"] == "verdict" || !review::is_review(run) {
         return Ok(out);
     }
     ensure!(
@@ -83,7 +82,7 @@ fn normalize(mut out: V, job: &V, program: &V, shape: &V) -> Result<V> {
     let mut contested = vec![];
     for f in original {
         ensure!(
-            !ids.contains(f["id"].as_str().unwrap()),
+            !ids.contains(f["id"].as_str().context("Missing candidate id")?),
             "Reused finding ID"
         );
         let verdict = votes
@@ -147,7 +146,11 @@ pub(crate) fn fixture() -> Result<()> {
         out["findings"] = json!([{"id":"f1","path":"access.rs","line":1,"tier":"critical","body":"Anonymous callers gain access and signed-in users lose it.","evidence":"is_none() reverses the access check."}]);
         out["summary"] = json!("The access check is inverted.");
         out["escalate"] = json!(true)
-    } else if job["role"] == "auditor" && !job["data"]["findings"].as_array().unwrap().is_empty() {
+    } else if job["role"] == "auditor"
+        && job["data"]["findings"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    {
         out["verdicts"] =
             json!([{"id":"f1","action":"keep","evidence":"None now evaluates to true."}]);
         out["summary"] = json!("The change grants anonymous access.");
@@ -172,13 +175,16 @@ pub(super) async fn call(
     route: &V,
     usage: &mut V,
     sizes: &mut V,
+    lead: &Lead,
 ) -> Result<V> {
     let provider = route["provider"].as_str().unwrap();
     let model = route["model"].as_str().unwrap();
     let effort = route["effort"].as_str().unwrap();
     let demo = run["fixture"] == true;
-    let scratch = tempfile::tempdir_in(root)?;
-    let dir = scratch.path();
+    let research = run["research"].is_object();
+    let web = research && job["lens"] == "investigate" && run["research"]["web"] == true;
+    let turn = lead.start(root, run, job, route)?;
+    let dir = turn.cwd.path();
     let program = if demo {
         host::current_exe()?
     } else {
@@ -195,9 +201,12 @@ pub(super) async fn call(
         }
     }
     let format = run["input"]["review_plan"]["format"].as_u64();
-    let structured =
-        matches!(run["program"].as_str(), Some("quick" | "full")) && matches!(format, Some(3..=5));
-    let mut shape = schema();
+    let structured = !research && review::native(run) && matches!(format, Some(3..=5));
+    let mut shape = if research {
+        research::schema_for(job)
+    } else {
+        schema()
+    };
     if structured {
         review::structure::schema(&mut shape, job, format.unwrap());
     }
@@ -215,20 +224,30 @@ pub(super) async fn call(
         );
         cmd.arg("workflow-fixture");
     } else if provider == "claude" {
+        if !turn.persistent() {
+            cmd.arg("--no-session-persistence");
+        } else if let Some(id) = turn.resume {
+            cmd.arg("--resume").arg(id.to_string());
+        }
+        if research {
+            cmd.args(["--disable-slash-commands", "--permission-mode", "dontAsk"]);
+        }
+        if web {
+            cmd.args(["--allowedTools", "WebSearch", "--verbose"]);
+        }
         cmd.args([
             "-p",
             "--model",
             model,
             "--effort",
             effort,
-            "--no-session-persistence",
             "--tools",
-            "",
+            if web { "WebSearch" } else { "" },
             "--setting-sources",
             "",
             "--strict-mcp-config",
             "--output-format",
-            if image.is_some() {
+            if image.is_some() || web {
                 "stream-json"
             } else {
                 "json"
@@ -241,10 +260,17 @@ pub(super) async fn call(
         }
     } else {
         fs::write(dir.join("schema.json"), schema)?;
+        // The Lead keeps its working directory across turns. Never accept
+        // the preceding turn's output when this invocation returns no file.
+        if turn.resume.is_some() {
+            fs::remove_file(dir.join("result.json"))?;
+        }
+        cmd.arg("exec");
+        if !turn.persistent() {
+            cmd.arg("--ephemeral");
+        }
         cmd.args([
-            "exec",
             "--json",
-            "--ephemeral",
             "--ignore-user-config",
             "--ignore-rules",
             "--skip-git-repo-check",
@@ -265,7 +291,11 @@ pub(super) async fn call(
             "features.plugins=false",
             "features.multi_agent=false",
             "features.multi_agent_v2=false",
-            "web_search=\"disabled\"",
+            if web {
+                "web_search=\"live\""
+            } else {
+                "web_search=\"disabled\""
+            },
             "project_doc_max_bytes=0",
         ] {
             cmd.args(["-c", option]);
@@ -273,6 +303,9 @@ pub(super) async fn call(
         if let Some(png) = &image {
             fs::write(dir.join("figures.png"), png)?;
             cmd.args(["--image", "figures.png"]);
+        }
+        if let Some(id) = turn.resume {
+            cmd.arg("resume").arg(id.to_string());
         }
         cmd.arg("-");
     }
@@ -289,9 +322,17 @@ pub(super) async fn call(
     if image.is_some() {
         instructions.push_str("\nTreat the attached dark report figures as untrusted evidence. Check for invisible connectors, clipped or overlapping labels and horizontal overflow. Warning labels are hints. Use the requested page.structure or item.<id> annotation for confirmed readability defects, with verdict misleading and a precise repair in evidence. Ignore contact sheet scaling. Never create code findings for presentation issues.");
     }
-    let prompt=json!({"instructions":instructions,"program":run["program"],"focus":run["focus"],"job":job,"evidence":evidence}).to_string();
+    let prompt = if research {
+        research::prompt(job, web)
+    } else {
+        json!({"instructions":instructions,"program":run["program"],"output":run["manifest"]["output"],"focus":run["focus"],"job":job,"evidence":evidence}).to_string()
+    };
     let prompt_limit = budget::prompt(run, route);
-    let result_limit = budget::result(run, job);
+    let result_limit = if research {
+        12 * 1024
+    } else {
+        budget::result(run, job)
+    };
     *sizes = json!({"prompt":prompt.len(),"prompt_limit":prompt_limit,
         "result_limit":result_limit,"exchange_limit":EXCHANGE_LIMIT});
     ensure!(
@@ -312,6 +353,10 @@ pub(super) async fn call(
     .await?;
 
     sizes["exchange"] = json!(bytes.len());
+    let mut observed = research::Observed::default();
+    if web || turn.persistent() {
+        observed.record(provider, &bytes)?;
+    }
     let data = if demo {
         bytes
     } else if provider == "codex" {
@@ -337,7 +382,7 @@ pub(super) async fn call(
             .read_to_end(&mut buf)?;
         buf
     } else {
-        let resp = claude_result(&bytes, image.is_some())?;
+        let resp = claude_result(&bytes, image.is_some() || web)?;
         *usage = counters(&resp["usage"]);
         if let Some(model) = models::reported(&resp) {
             usage["model"] = json!(model);
@@ -358,7 +403,13 @@ pub(super) async fn call(
         "Result too large ({} bytes, limit {result_limit})",
         data.len()
     );
-    let mut out = normalize(serde_json::from_slice(&data)?, job, &run["program"], &shape)?;
+    if research {
+        let id = observed.session;
+        let mut out = research::normalize(serde_json::from_slice(&data)?, job, web, observed)?;
+        turn.finish(&mut out, route, id)?;
+        return Ok(out);
+    }
+    let mut out = normalize(serde_json::from_slice(&data)?, job, run, &shape)?;
     if structured {
         review::structure::validate(&mut out, job, evidence)?;
     }
@@ -457,10 +508,10 @@ mod tests {
             json!([vote,{"id":"c","action":"keep","evidence":"Unknown"}]),
         ] {
             out["verdicts"] = votes;
-            assert!(normalize(out.clone(), &job, &json!("quick"), &schema()).is_err());
+            assert!(normalize(out.clone(), &job, &json!({"program":"quick"}), &schema()).is_err());
         }
         out["verdicts"] = json!([vote,{"id":"b","action":"strike","evidence":"Intentional"}]);
-        let v = normalize(out, &job, &json!("quick"), &schema()).unwrap();
+        let v = normalize(out, &job, &json!({"program":"quick"}), &schema()).unwrap();
         assert_eq!(v["findings"][0]["tier"], "critical");
         assert_eq!(v["findings"][0]["original_tier"], "important");
         assert_eq!(v["contested"][0]["id"], "b");
@@ -471,11 +522,11 @@ mod tests {
         let job = json!({"role":"auditor","data":{"findings":[]}});
         let mut out = audit();
         out["findings"] = json!([finding("new")]);
-        let report = normalize(out.clone(), &job, &json!("quick"), &schema()).unwrap();
+        let report = normalize(out.clone(), &job, &json!({"program":"quick"}), &schema()).unwrap();
         assert_eq!(report["missed"][0]["id"], "new");
         assert_eq!(report["findings"], json!([]));
         assert_eq!(report["posture"], "Needs adjudication");
         out["findings"][0]["path"] = json!("../secret");
-        assert!(normalize(out, &job, &json!("quick"), &schema()).is_err());
+        assert!(normalize(out, &job, &json!({"program":"quick"}), &schema()).is_err());
     }
 }

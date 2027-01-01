@@ -3,7 +3,6 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const SOURCE: &str = include_str!("../../../../workflows/flock-review.js");
 const LENSES: [&str; 5] = [
     "security",
     "correctness",
@@ -26,7 +25,7 @@ fn resolved(q: &V) -> Result<V> {
         o["no_codex"] != true || q["regenerate"].is_string(),
         "--no-codex never excluded Codex. Select a Claude-only profile to exclude Codex or use no_audit and no_page_check to skip checks."
     );
-    let full = q["program"] == "full";
+    let full = review::full(q);
     for (key, v) in o.as_object().context("Missing review options")? {
         let ok = match key.as_str() {
             "no_ledger" | "no_page_check" | "no_codex" | "no_audit" | "prepare_draft"
@@ -166,16 +165,16 @@ pub(in crate::workflows) fn configure(run: &mut V, profile: &V) -> Result<()> {
             "Trails Review needs up to {count} {provider} calls. Check profile limits."
         );
     }
+    // An edited strategy cannot exceed the estimate shown for these options.
+    run["calls"] = json!(total);
+    run["provider_calls"] = json!(planned);
     if plan["regenerate"] == true {
-        run["calls"] = json!(total);
         run["parallel"] = json!(1);
-        run["provider_calls"] = json!(planned);
     }
     run["input"]["review_plan"] = plan;
     run["planned"] = json!(planned);
     run["expected_calls"] = json!(total);
-    run["source"] = json!(SOURCE);
-    run["definition"] = json!(definition(SOURCE));
+
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use super::{LIMITS, MEDIA, TIMEOUT, TOPICS, links, open, publish};
+use super::{LIMITS, MEDIA, Sources, TIMEOUT, TOPICS, links, open, publish};
 use crate::{host, notes, provider, rex};
 use anyhow::{Context, Result, ensure};
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
@@ -226,7 +226,7 @@ fn evidence(bytes: &[u8]) -> Result<HashSet<String>> {
     Ok(links)
 }
 
-pub(super) async fn generate(root: Arc<PathBuf>) -> Result<Edition> {
+pub(super) async fn generate(root: Arc<PathBuf>, selected: Option<Sources>) -> Result<Edition> {
     let rex = rex::call("server.version", json!({}))
         .await
         .unwrap_or_default();
@@ -236,11 +236,16 @@ pub(super) async fn generate(root: Arc<PathBuf>) -> Result<Edition> {
         .unwrap_or("unknown")
         .to_owned();
     let Input {
-        prompt,
+        mut prompt,
         since,
         discovery,
         model,
     } = spawn_blocking(move || prepare(&root, &version)).await??;
+    if let Some(sources) = selected {
+        // Candidate links never enter evidence(). The producer must still
+        // observe each URL in its own live search before publication.
+        sources.append(&mut prompt);
+    }
     let folder = tempfile::tempdir()?;
     let schema = folder.path().join("schema.json");
     let answer = folder.path().join("edition.json");

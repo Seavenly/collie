@@ -301,6 +301,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert api("inspect",id=key)["state"]=="incomplete"
         (state/"workflows.disabled").unlink()
         if api("list")["dynamic"]:
+            from trail_portability import verify
+            revision = verify(api, launch, cli, revision)
             invalid=dict(source="return (",roles=["reviewer"])
             assert "JavaScript syntax" in api("save",name="invalid",revision=revision,**invalid)["error"]
             assert "JavaScript syntax" in api("preview",program="adhoc",profile="Work",target="input",input="check",**invalid)["error"]

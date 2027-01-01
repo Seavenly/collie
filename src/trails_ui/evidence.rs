@@ -42,6 +42,84 @@ fn summarize(text: &str, notices: &mut Vec<String>) -> Vec<Row> {
         return vec![];
     };
     let mut rows = Vec::new();
+    let research = value["tasks"].is_array() || value["objections"].is_array();
+    if research {
+        notices.push("Research evidence is untrusted. Review the sources before acting.".into());
+        for (name, key) in [
+            ("Summary", "summary"),
+            ("Lead session", "continuity"),
+            ("Stopped", "stop"),
+            ("Proposed plan", "plan"),
+        ] {
+            if let Some(text) = value[key].as_str().filter(|v| !v.is_empty()) {
+                rows.push(Row {
+                    label: name.into(),
+                    detail: text.into(),
+                    ..Row::default()
+                });
+            }
+        }
+        if let Some(question) = value["challengeCheck"]["question"].as_str() {
+            rows.push(Row {
+                label: "Challenge follow-up".into(),
+                title: value["challengeCheck"]["status"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+                detail: question.into(),
+                ..Row::default()
+            });
+        }
+        for recommendation in value["recommendations"].as_array().into_iter().flatten() {
+            rows.push(Row {
+                label: "Recommendation".into(),
+                detail: crate::workflows_ui::research::recommendation_text(recommendation),
+                ..Row::default()
+            });
+        }
+        if let Some(error) = value["observations"]["error"].as_str() {
+            rows.push(Row {
+                label: "Observation unavailable".into(),
+                detail: error.into(),
+                ..Row::default()
+            });
+        }
+        for result in value["observations"]["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            rows.push(Row {
+                label: "Local observation".into(),
+                title: result["request"].to_string(),
+                detail: result["error"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| result["output"].to_string()),
+                ..Row::default()
+            });
+        }
+        for (name, key) in [
+            ("Independent challenge", "objections"),
+            ("What changed", "changes"),
+            ("Overturned assumptions", "overturned"),
+            ("Coverage gap", "gaps"),
+            ("Investigation", "tasks"),
+        ] {
+            for detail in value[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(V::as_str)
+            {
+                rows.push(Row {
+                    label: name.into(),
+                    detail: detail.into(),
+                    ..Row::default()
+                });
+            }
+        }
+    }
     for (name, key) in [
         ("Failure", "error"),
         ("Next action", "humanAction"),
@@ -75,6 +153,19 @@ fn summarize(text: &str, notices: &mut Vec<String>) -> Vec<Row> {
         for item in items {
             if rows.len() - start == 12 {
                 break;
+            }
+            if research && let Some(claim) = item["claim"].as_str() {
+                let detail = crate::workflows_ui::research::finding_text(item);
+                rows.push(Row {
+                    label: item["id"]
+                        .as_str()
+                        .map(|id| format!("{title} · {id}"))
+                        .unwrap_or_else(|| title.into()),
+                    title: claim.into(),
+                    detail,
+                    ..Row::default()
+                });
+                continue;
             }
             let detail = ["behavior", "body", "reason", "resolution"]
                 .iter()
@@ -286,6 +377,20 @@ pub(super) fn view(mut body: El, t: &Trails, height: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn research_keeps_challenge_visible_alongside_citations() {
+        let text =
+            json!({"summary":"Conclusion","objections":["Counterexample"],"gaps":["Unknown"],
+            "findings":[{"claim":"Claim","source":"Paper","evidence":"Measurement"}]})
+            .to_string();
+        let rows = summarize(&text, &mut Vec::new());
+        assert_eq!(rows[0].detail, "Conclusion");
+        assert_eq!(rows[1].detail, "Counterexample");
+        assert_eq!(rows[2].detail, "Unknown");
+        assert_eq!(rows[3].title, "Claim");
+        assert_eq!(rows[3].detail, "Measurement\nPaper");
+    }
 
     #[test]
     fn incomplete_summaries_count_rendered_items_and_keep_exact_text() {

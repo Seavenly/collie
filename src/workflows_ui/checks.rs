@@ -43,8 +43,8 @@ pub(crate) fn live_proof(
 ) -> anyhow::Result<()> {
     use crate::proof::{screenshot, step, tap, wait};
     use anyhow::{Context, ensure};
-    let worker =
-        collie::server_api::Worker::from_environment(|| {})?.context("Proof needs disposable Collie Server")?;
+    let worker = collie::server_api::Worker::from_environment(|| {})?
+        .context("Proof needs disposable Collie Server")?;
     rt.update(move |s, tx| {
         s.server_worker = Some(worker);
         open(s, tx);
@@ -375,7 +375,8 @@ pub(crate) fn flock_proof(
     use anyhow::{Context, ensure};
     let plans: V = serde_json::from_str(input)?;
     activity::verify_notices();
-    let worker = collie::server_api::Worker::from_environment(|| {})?.context("Missing test Collie Server")?;
+    let worker = collie::server_api::Worker::from_environment(|| {})?
+        .context("Missing test Collie Server")?;
     if let Some(second) = plans["secondary"].as_str() {
         return hosts::verify(rt, dir, worker, second);
     }
@@ -558,7 +559,12 @@ pub(crate) fn flock_proof(
         }
         screenshot(rt, &dir.join("epic-workspace.png"))?;
         crate::proof::tap(rt, "epic-flock")?;
-        wait(rt, |s| s.trails.trace.as_ref().is_some_and(|t| t.run.id == value(&wave_id)))?;
+        wait(rt, |s| {
+            s.trails
+                .trace
+                .as_ref()
+                .is_some_and(|t| t.run.id == value(&wave_id))
+        })?;
         rt.update(|s, tx| s.back_in_trails(tx));
         wait(rt, |s| s.epic.open && s.epic.live_visit(value(&wave_id)))?;
         crate::proof::tap(rt, "epic-flock")?;
@@ -836,6 +842,332 @@ pub(crate) fn flock_proof(
         approve_preview(rt)?;
         response(rt, "pending")?;
         return capture(rt, "posted");
+    }
+    let public = plans[0]["researchFixture"] == true
+        && rt.state.workflows.as_ref().unwrap().catalog["dynamic"] == true;
+    if public {
+        for (preset, output) in [
+            ("quick", "audit"),
+            ("full", "assessment"),
+            ("feature", "change"),
+            ("epic", "delivery"),
+            ("research", "investigation"),
+        ] {
+            tap(rt, "wf-library")?;
+            if preset == "quick" {
+                capture(rt, "trail-definitions")?;
+            }
+            tap(rt, &format!("wf-preset-{preset}"))?;
+            let original =
+                rt.state.workflows.as_ref().unwrap().catalog["definitions"][preset].clone();
+            ensure!(original["manifest"]["api"] == 2 && original["manifest"]["output"] == output);
+            ensure!(rt.find("wf-manifest").is_some() && rt.find("wf-try").is_none());
+            let name = format!("Copy-{preset}");
+            tap(rt, "wf-name")?;
+            rt.ime(rune::Ime::Commit(name.clone().into()));
+            step(rt);
+            if preset == "research" {
+                tap(rt, "wf-copy-definition")?;
+                capture(rt, "trail-definition-editor")?;
+            }
+            tap(rt, "flow-save")?;
+            wait(rt, ready)?;
+            let d = rt.state.workflows.as_ref().unwrap();
+            let saved = &d.catalog["config"]["programs"][&name];
+            ensure!(
+                d.editor.is_none()
+                    && ["manifest", "source", "roles", "decisions"]
+                        .iter()
+                        .all(|key| saved[*key] == original[*key]),
+                "Failed to copy {preset} {:?}",
+                d.error
+            );
+            tap(rt, &format!("wf-use-{name}"))?;
+            let d = rt.state.workflows.as_ref().unwrap();
+            ensure!(d.pending.is_none() && d.detail.is_null() && d.page == Page::Run);
+            match output {
+                "audit" | "assessment" => ensure!(
+                    d.native.kind == "review" && d.mode == Target::Pull && d.program == name
+                ),
+                "change" | "delivery" => {
+                    ensure!(d.native.kind == preset && flock::preview_request(d)["program"] == name)
+                }
+                _ => ensure!(d.native.kind == "research" && d.native.program == name),
+            }
+        }
+    } else {
+        tap(rt, "flock-research")?;
+    }
+    tap(rt, "research-objective")?;
+    rt.ime(rune::Ime::Commit("Compare offline map formats".into()));
+    tap(rt, "research-resumed")?;
+    if plans[0]["researchFixture"] == true {
+        tap(rt, "research-local")?;
+        tap(rt, "research-repo")?;
+        rt.ime(rune::Ime::Commit(
+            value(&plans[0]["repo"]).to_owned().into(),
+        ));
+        tap(rt, "research-paths")?;
+        rt.ime(rune::Ime::Commit("answer.txt".into()));
+        tap(rt, "research-experiments")?;
+        tap(rt, "flow-profile-Work")?;
+        tap(rt, "flow-preview")?;
+        wait(rt, ready)?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            plan::active(d)
+                && d.detail["research"]["web"] == false
+                && d.detail["local"]["files"]["answer.txt"].is_string()
+                && d.detail["local"]["experiments"] == true,
+            "Local preview failed {:?}",
+            d.error
+        );
+        if public {
+            ensure!(
+                d.detail["program"] == "Copy-research"
+                    && d.detail["manifest"]["output"] == "investigation"
+                    && d.detail["program_version"] == 1
+            );
+            tap(rt, "wf-source-toggle")?;
+            ensure!(rt.state.workflows.as_ref().unwrap().show_source);
+            for width in [390, 1100] {
+                rt.set_viewport((width as f32, 780.), 1.);
+                step(rt);
+                rt.update(|_, tx| tx.scroll_center_in_instant("flow-scroll", "wf-source-toggle"));
+                for _ in 0..5 {
+                    step(rt);
+                }
+                screenshot(
+                    rt,
+                    &dir.join(format!("trail-definition-preview-{width}.png")),
+                )?;
+            }
+            tap(rt, "wf-source-toggle")?;
+        }
+        capture(rt, "research-local")?;
+        tap(rt, "flow-back")?;
+        wait(rt, ready)?;
+        if public {
+            tap(rt, "wf-predefined")?;
+            ensure!(
+                rt.state
+                    .workflows
+                    .as_ref()
+                    .unwrap()
+                    .native
+                    .program
+                    .is_empty()
+            );
+            tap(rt, "wf-definition-Copy-research")?;
+        }
+    }
+    tap(rt, "research-web")?;
+    tap(rt, "flow-profile-Work")?;
+    capture(rt, "research-form")?;
+    tap(rt, "flow-preview")?;
+    wait(rt, ready)?;
+    let d = rt.state.workflows.as_ref().unwrap();
+    ensure!(
+        plan::active(d)
+            && d.detail["research"]["web"] == true
+            && d.detail["research"]["local"].is_null()
+            && d.detail["research"]["lead"] == "resumed"
+            && d.detail["research"]["objective"] == "Compare offline map formats",
+        "Research preview failed {:?}",
+        d.error
+    );
+    wait(rt, |s| {
+        s.workflows
+            .as_ref()
+            .is_some_and(|d| d.approval_ready_at.is_none())
+    })?;
+    capture(rt, "research-preview")?;
+    if plans[0]["researchFixture"] == true {
+        ensure!(
+            rt.state.workflows.as_ref().unwrap().detail["routes"]["reviewer"]["model"]
+                == "fixture-codex"
+        );
+        tap(rt, "flow-start")?;
+        wait_run(rt, &|s| {
+            s.workflows.as_ref().is_some_and(|d| {
+                d.error.is_some()
+                    || d.detail["id"].is_string()
+                        && (d.detail["progress"]["findings"]
+                            .as_u64()
+                            .is_some_and(|n| n > 0)
+                            || !busy(&d.detail))
+            })
+        })?;
+        // Freeze polling while both viewports render the same live checkpoint.
+        // The disposable provider pauses briefly during its second round.
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            busy(&d.detail) && d.detail["progress"]["latest"].is_string(),
+            "No live research checkpoint {:?} {:?}",
+            d.error,
+            d.detail["progress"]
+        );
+        rt.update(|s, _| {
+            s.workflows.as_mut().unwrap().next = Instant::now() + Duration::from_secs(60)
+        });
+        capture(rt, "research-progress")?;
+        rt.update(|s, _| s.workflows.as_mut().unwrap().next = Instant::now());
+        wait_run(rt, &|s| {
+            s.workflows.as_ref().is_some_and(|d| {
+                d.error.is_some()
+                    || matches!(
+                        value(&d.detail["state"]),
+                        "complete" | "incomplete" | "failed"
+                    )
+            })
+        })?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            d.detail["report"]["summary"] == "Keep the tile cache"
+                && d.detail["report"]["rounds"] == 2
+                && d.detail["report"]["objections"][0].is_string(),
+            "Research report missing: {:?} {:?}",
+            d.error,
+            d.detail["error"]
+        );
+        let id = d.detail["id"].clone();
+        capture(rt, "research-report")?;
+        for width in [390, 1100] {
+            rt.set_viewport((width as f32, 780.), 1.);
+            step(rt);
+            rt.update(|_, tx| tx.scroll_center_in_instant("flow-scroll", "research-investigate-0"));
+            for _ in 0..5 {
+                step(rt);
+            }
+            crate::proof::visible_controls(rt, &["research-investigate-0"])?;
+            screenshot(rt, &dir.join(format!("research-evidence-{width}.png")))?;
+        }
+        tap(rt, "research-save")?;
+        wait(rt, ready)?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            d.detail["id"] == id
+                && d.detail["savedPlan"]
+                    .as_str()
+                    .is_some_and(|path| std::path::Path::new(path).is_file()),
+            "Save did not retain the research report {:?}",
+            d.error
+        );
+        let plan_text = std::fs::read_to_string(value(&d.detail["savedPlan"]))?;
+        for field in [
+            "Confidence",
+            "Corroboration",
+            "Recorded",
+            "Keep the cache",
+            "F1",
+            "tile measurement",
+            "https://example.org/tiles",
+        ] {
+            ensure!(plan_text.contains(field), "Saved plan lost {field}");
+        }
+        tap(rt, "research-actions")?;
+        capture(rt, "research-actions")?;
+        tap(rt, "research-schedule")?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(d.scheduling && d.pending.is_none() && d.approval_ready_at.is_some());
+        tap(rt, "research-schedule-cancel")?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(!d.scheduling && d.pending.is_none() && d.detail["schedule"]["status"].is_null());
+        tap(rt, "research-schedule")?;
+        wait(rt, |s| {
+            s.workflows
+                .as_ref()
+                .is_some_and(|d| d.approval_ready_at.is_none())
+        })?;
+        if public {
+            ensure!(
+                rt.state.workflows.as_ref().unwrap().detail["program"] == "Copy-research"
+                    && rt.find("wf-source-toggle").is_some()
+            );
+        }
+        capture(rt, "research-schedule")?;
+        tap(rt, "research-schedule-confirm")?;
+        wait(rt, ready)?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            !d.scheduling
+                && d.detail["id"] == id
+                && d.detail["schedule"]["status"] == "active"
+                && d.detail["schedule"]["remaining"] == 7
+                && d.detail["schedule"]["next"].is_number(),
+            "Could not schedule research {:?} {:?}",
+            d.error,
+            d.detail["schedule"]
+        );
+        capture(rt, "research-scheduled")?;
+        tap(rt, "research-unschedule")?;
+        wait(rt, ready)?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        ensure!(
+            d.detail["schedule"]["status"] == "stopped"
+                && d.detail["schedule"]["consumed"] == true
+                && rt.find("research-schedule").is_none()
+                && d.detail["savedPlan"].is_string(),
+            "Schedule did not stop cleanly {:?} {:?}",
+            d.error,
+            d.detail["schedule"]
+        );
+        for (key, expected) in [
+            ("research-challenge", "Challenge"),
+            ("research-investigate-0", "Investigate finding F1"),
+        ] {
+            tap(rt, key)?;
+            wait(rt, ready)?;
+            let d = rt.state.workflows.as_ref().unwrap();
+            ensure!(
+                plan::active(d)
+                    && (!public || d.detail["program"] == "Copy-research")
+                    && d.detail["research"]["continue_from"] == id
+                    && value(&d.detail["research"]["follow_up"]).starts_with(expected),
+                "Wrong follow-up request {:?}",
+                d.error
+            );
+            if key == "research-investigate-0" {
+                ensure!(
+                    d.detail["notebook"]["root"] == id
+                        && d.detail["notebook"]["priorRuns"] == 1
+                        && d.detail["notebook"]["history"][0]["summary"] == "Keep the tile cache"
+                );
+                capture(rt, "research-follow-up")?;
+                tap(rt, "research-history")?;
+                capture(rt, "research-notebook")?;
+            }
+            tap(rt, "flow-back")?;
+            wait(rt, ready)?;
+        }
+        tap(rt, "research-continue")?;
+        wait(rt, ready)?;
+        let preview = &rt.state.workflows.as_ref().unwrap().detail;
+        ensure!(preview["research"]["continue_from"] == id && preview["id"].is_null());
+        tap(rt, "flow-back")?;
+        wait(rt, ready)?;
+        tap(rt, "research-feature")?;
+        let d = rt.state.workflows.as_ref().unwrap();
+        let draft = flock::preview_request(d);
+        ensure!(
+            draft["action"] == "feature_preview"
+                && draft["gated"] == true
+                && [
+                    "Confidence",
+                    "Keep the cache · F1",
+                    "F1 · A tile fits",
+                    "tile measurement",
+                    "https://example.org/tiles",
+                    "Independent challenge"
+                ]
+                .iter()
+                .all(|s| value(&draft["goal"]).contains(*s))
+                && draft["gate"].is_null()
+                && draft["repo"] == ""
+                && d.pending.is_none(),
+            "Feature handoff should be an editable gated draft without checks or a checkout"
+        );
+        capture(rt, "research-feature")?;
     }
     tap(rt, "flow-close")?;
     let help = collie::server_api::flock::parse("/trails help", "")?;

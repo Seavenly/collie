@@ -11,7 +11,7 @@ pub(super) fn run(c: &Connection, id: &str) -> Result<V> {
             && v["regenerate"].is_null()
             && matches!(v["state"].as_str(), Some("complete" | "incomplete"))
             && v["report"].is_object()
-            && matches!(v["program"].as_str(), Some("quick" | "full"))
+            && review::is_review(&v)
             && v["input"]["review"].is_object()
             && v["fixture"] != true,
         "Open a finished Trails Review with a report"
@@ -248,7 +248,7 @@ pub(in crate::workflows) fn project(v: &V) -> V {
         blockers.push("PR changed or freshness unknown");
     }
     let mut stale_audit = false;
-    if v["program"] == "quick" && audit["audit_status"] == "applied" {
+    if review::quick(v) && audit["audit_status"] == "applied" {
         // The successful auditor step is immutable, even on reports edited
         // by older clients. Never learn a baseline from the editable copy.
         let original = v["steps"].as_array().and_then(|steps| {
@@ -280,10 +280,10 @@ pub(in crate::workflows) fn project(v: &V) -> V {
             blockers.push("Quick finding changed after audit. Restore the audited content, exclude it or run a new review");
         }
     }
-    if v["program"] == "quick" && audit["audit_status"] != "applied" {
+    if review::quick(v) && audit["audit_status"] != "applied" {
         blockers.push("Quick review needs a completed independent audit");
     }
-    if v["program"] == "full" && report["verified"] != true {
+    if review::full(v) && report["verified"] != true {
         blockers.push("Verification did not finish");
     }
     if rows.iter().any(|f| {
@@ -330,7 +330,7 @@ pub(in crate::workflows) fn project(v: &V) -> V {
             )
         })
         .or_else(|| effort(&overview["summary"]).map(str::to_owned));
-    let deep = v["program"] == "quick"
+    let deep = review::quick(v)
         && effort
             .as_deref()
             .is_some_and(|s| s.to_ascii_lowercase().starts_with("deep"));
@@ -559,7 +559,7 @@ fn edit(v: &mut V, q: &V) -> Result<()> {
         changed = true;
     }
     if let Some(id) = q["finding"].as_str() {
-        let full = v["program"] == "full";
+        let full = review::full(&v);
         let a = if full {
             &mut v["report"]["audited"]
         } else {
@@ -698,10 +698,7 @@ pub(in crate::workflows) fn handle(root: &Path, q: &V) -> Result<V> {
 pub(in crate::workflows) fn publish(root: &Path, id: &str) -> Result<()> {
     let c = db(root)?;
     let v = read(&c, id)?;
-    if !v["report"].is_object()
-        || !matches!(v["program"].as_str(), Some("quick" | "full"))
-        || v["fixture"] == true
-    {
+    if !v["report"].is_object() || !review::is_review(&v) || v["fixture"] == true {
         return Ok(());
     }
     let v = run(&c, id)?;

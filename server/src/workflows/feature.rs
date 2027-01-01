@@ -1,6 +1,6 @@
 //! Trusted feature controller. The preview binds a repository, routes and
 //! checks to one launch. Only the host can stage a tree, commit or publish
-//! a local review. Generated programs cannot request any of these actions.
+//! a local review. A pinned strategy selects among these transactions.
 use super::*;
 use std::{
     ops::{Deref, DerefMut},
@@ -329,6 +329,12 @@ impl Run {
                 "interview" => brief::interview(self)?,
                 "setup" => git::setup(self)?,
                 "plan" => build::plan(self)?,
+                "build" if !writable::includes(self, "build") => {
+                    self["summary"] = json!("Plan ready for review. No change requested.");
+                    self["state"] = json!("complete");
+                    self["finished"] = json!(now());
+                    self.stage("done")?;
+                }
                 "build" => build::planned(self)?,
                 "review-only" => review::reopen(self)?,
                 "review" => review::assess(self, false)?,
@@ -455,6 +461,7 @@ fn launch(root: &Path, q: &V) -> Result<V> {
     run["agentApproved"] = json!(false);
     let lock = run.lock()?;
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    writable::confirm(&tx, &run)?;
     ensure!(
         tx.execute(
             "DELETE FROM feature_previews WHERE receipt=? AND expires>?",

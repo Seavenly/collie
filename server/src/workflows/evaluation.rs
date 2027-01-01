@@ -18,7 +18,7 @@ pub(super) fn original(c: &Connection, run: &V) -> Result<Option<V>> {
         "Choose a finished review with a report"
     );
     ensure!(
-        matches!(run["program"].as_str(), Some("quick" | "full"))
+        review::is_review(run)
             && run["reuse"] != true
             && [
                 "definition",
@@ -181,7 +181,7 @@ pub(super) fn compare(c: &Connection, id: &str, other: &str) -> Result<V> {
         a["snapshot"]["digest"].is_string()
             && a["report"].is_object()
             && b["report"].is_object()
-            && matches!(a["program"].as_str(), Some("quick" | "full"))
+            && review::is_review(&a)
             && [
                 "program",
                 "definition",

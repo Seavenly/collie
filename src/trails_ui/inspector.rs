@@ -208,6 +208,21 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     };
     let r = &trace.run;
     let height = if touch { 44. } else { 32. };
+    if r.kind == "research" && matches!(r.state.as_str(), "queued" | "running") {
+        body = crate::workflows_ui::research::progress(body, &r.progress, crate::ui::unix_time());
+    }
+    if r.kind == "research" && r.state != "running" && r.state != "queued" {
+        let address = a.clone();
+        body = body.child(controls::settings_link(
+            "research-open",
+            "Research report and actions",
+            "",
+            height,
+            move |s, tx| {
+                crate::workflows_ui::run_actions(s, tx, &address.host, &address.id);
+            },
+        ));
+    }
     if !r.original_review.is_empty() {
         let host = a.host.clone();
         let source = r.original_review.clone();

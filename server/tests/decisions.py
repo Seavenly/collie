@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as folder:
             assert "MUST publish" in start and "collie ask --decision" in start
             assert "collie inspect" in start
             assert "collie workflow skill" in start and "collie retro skill" in start
-            for kind in ("review", "feature", "epic"):
+            for kind in ("review", "feature", "epic", "research"):
                 assert f"trail-{kind}" in start
                 assert f"flock-{kind}" not in start
             assert "collie skill" in start and "collie update-task" in start

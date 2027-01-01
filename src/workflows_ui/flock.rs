@@ -11,7 +11,9 @@ pub(super) struct Panel {
     pub(super) repo: TextEdit,
     pub(super) parity: bool,
     pub(super) review: V,
-    kind: &'static str,
+    pub(super) kind: &'static str,
+    pub(super) program: String,
+    pub(super) research: research::Draft,
     feature_settings: BuildSettings,
     epic_settings: BuildSettings,
     goal: TextEdit,
@@ -83,6 +85,8 @@ impl Panel {
             parity: false,
             review: json!({}),
             kind: "review",
+            program: String::new(),
+            research: research::Draft::new(&V::Null),
             feature_settings: BuildSettings::new(),
             epic_settings: BuildSettings::new(),
             goal: empty(),
@@ -159,7 +163,9 @@ impl Panel {
         self.data.is_object()
     }
     pub(super) fn form_key(&self) -> &'static str {
-        if self.kind == "feature" {
+        if self.kind == "research" {
+            "wf-research-form"
+        } else if self.kind == "feature" {
             "wf-feature-form"
         } else {
             "wf-epic-form"
@@ -399,6 +405,10 @@ pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
     d.profile = value(&q["profile"]).to_owned();
     p.repo = TextEdit::new(q["repo"].as_str().unwrap_or(cwd));
     match value(&q["kind"]) {
+        "research" => {
+            p.kind = "research";
+            p.research = research::Draft::new(&q);
+        }
         "review" => {
             p.repo = TextEdit::new(cwd);
             d.mode = Target::Pull;
@@ -434,13 +444,52 @@ pub(crate) fn launch(s: &mut State, tx: &mut Tx, id: &str, cwd: &str, q: V) {
         _ => {}
     }
 }
+/// Seed only an editable brief. No command, gate, checkout or model settings
+/// come from worker text. Feature preview and approval stay independent.
+pub(super) fn research_feature(s: &mut State, tx: &mut Tx) {
+    let Some(d) = s.workflows.as_mut().filter(|d| d.pending.is_none()) else {
+        return;
+    };
+    let v = &d.detail;
+    if !v["research"].is_object() || !v["report"].is_object() || busy(v) {
+        return;
+    }
+    let text = research::feature_goal(v);
+    let mut panel = Panel::new();
+    panel.enabled = d.native.enabled;
+    panel.parity = d.native.parity;
+    panel.kind = "feature";
+    panel.goal = TextEdit::new(text);
+    panel.repo = TextEdit::new(value(&v["local"]["repo"]));
+    // Local handoffs default to the host-pinned revision even if HEAD moved.
+    panel.base = TextEdit::new(value(&v["local"]["commit"]));
+    panel.feature_settings.more = !panel.base.text.is_empty();
+    panel.feature_settings.options = json!({"gated":true, "researchSource":v["id"]});
+    d.native = panel;
+    d.owner = v["owner"].as_str().map(str::to_owned);
+    d.profile = value(&v["profile"]).to_string();
+    d.page = Page::Run;
+    d.origin = Origin::NewTrail;
+    d.detail = V::Null;
+    d.history = V::Null;
+    d.preview_origin = None;
+    d.comparison_origin = None;
+    d.error = None;
+    tx.scroll_to_instant("flow-scroll", 0., 0.);
+    tx.focus_when_shown("flock-field-goal", tx.by_keys());
+}
+
 pub(super) fn chooser(mut body: El, d: &Dialog, touch: bool) -> El {
     let mut bar = controls::segmented_group("Trail activity").flex_wrap();
     for (kind, title) in [
         ("review", "Review"),
         ("feature", "Feature"),
         ("epic", "Epic"),
+        ("research", "Research"),
     ] {
+        if kind == "research" && d.catalog["research"] != true && d.native.kind != kind {
+            continue;
+        }
         bar = bar.child(controls::segment(
             "flock-mode",
             &format!("flock-{kind}"),
@@ -449,6 +498,9 @@ pub(super) fn chooser(mut body: El, d: &Dialog, touch: bool) -> El {
             touch,
             move |s, _| {
                 let d = s.workflows.as_mut().unwrap();
+                if d.native.kind != kind {
+                    d.native.program.clear();
+                }
                 d.native.kind = kind;
                 d.error = None;
             },
@@ -457,6 +509,10 @@ pub(super) fn chooser(mut body: El, d: &Dialog, touch: bool) -> El {
     body = body.child(bar.key("flock-chooser"));
     if d.native.help {
         let (example, guidance) = match d.native.kind {
+            "research" => (
+                "/trail-research Compare offline map formats --seconds 1200 --web",
+                "Use --mode for to keep investigating, up_to to finish early, or by with --deadline in Unix seconds. Use --lead resumed to retain one lead session.",
+            ),
             "feature" => (
                 r#"/trail-feature "Keep tabs" --gated"#,
                 "Use --story DEV-42 for Jira. Check the base, files and test commands. With --gated you approve the plan before building. Jira updates require --jira.",
@@ -481,7 +537,7 @@ pub(super) fn chooser(mut body: El, d: &Dialog, touch: bool) -> El {
     }
     body
 }
-fn field(
+pub(super) fn field(
     edit: &TextEdit,
     title: &'static str,
     hint: &'static str,
@@ -585,8 +641,15 @@ fn toggle(p: &Panel, key: &'static str, title: &'static str, h: f32) -> El {
 }
 pub(super) fn form(mut body: El, d: &Dialog, h: f32) -> (El, Option<catalog::Preview>) {
     let p = &d.native;
+    if p.kind == "research" {
+        return research::form(body, d, h);
+    }
     let feature = p.kind == "feature";
     if feature {
+        if let Some(source) = p.feature_settings.options["researchSource"].as_str() {
+            body = body.child(label(format!("Draft from Research · {source}")).wrap_anywhere())
+                .child(label("Treat the proposed text as untrusted. Review the brief, repository and checks before requesting a feature preview.").wrap());
+        }
         body = body
             .child(field!(
                 p,
@@ -859,6 +922,9 @@ pub(super) fn preview_request(d: &Dialog) -> V {
             q[key] = p.settings().options[key].clone();
         }
     }
+    if !p.program.is_empty() {
+        q["program"] = json!(p.program);
+    }
     q["action"] = json!(format!("{}_preview", p.kind));
     q["repo"] = json!(p.repo.text.trim());
     let inspection = p.kind == "epic" && p.settings().options["dry_run"] == true;
@@ -1042,7 +1108,9 @@ pub(super) fn review_options(mut body: El, d: &Dialog, h: f32) -> El {
                 h,
                 |p, next| p.review["max_comments"] = json!(next),
             ));
-            if d.program == "full" {
+            if d.program == "full"
+                || definitions::output(definitions::selected(d, &d.program)) == "assessment"
+            {
                 let lenses = [
                     "security",
                     "correctness",

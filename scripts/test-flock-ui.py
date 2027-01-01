@@ -38,6 +38,17 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
         path = root / cmd
         path.write_text(adapters)
         path.chmod(0o700)
+    # Route structured Research jobs to the same offline provider used by
+    # the server integration tests. Leave Feature and Epic adapters intact.
+    shutil.copyfile(Path(__file__).with_name("test-research.py"), root / "research.py")
+    (root / "delay-compression").touch()
+    (root / "codex").write_text("""#!/usr/bin/python3
+import runpy, sys
+from pathlib import Path
+if "--output-schema" in sys.argv:
+    runpy.run_path(str(Path.home() / "research.py"))["provider"]("codex")
+    sys.exit()
+""" + adapters)
     (root / "mode").write_text("ok")
     def git(*args):
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
@@ -72,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="flock-ui-") as temp:
             dict(key="DEMO-11", label="agent-auto", summary="Update the answer"),
             dict(key="DEMO-12", label="human-gate", summary="Check the deployed value", blockedBy=["DEMO-11"])])
         ui = dict(env, COLLIE_SERVER_URL=url, COLLIE_SERVER_TOKEN_FILE=str(state / "token"), COLLIE_DEMO="1",
-                  COLLIE_FLOCK_PROOF=json.dumps([proof, dict(epic, concurrency=1, stories=[
+                  COLLIE_FLOCK_PROOF=json.dumps([dict(proof, researchFixture=True), dict(epic, concurrency=1, stories=[
                       dict(key="DEMO-1", label="agent-auto", summary="Independent change"), *epic["stories"]])]))
         subprocess.run([client, "--proof", artifacts], cwd=root, env=ui, timeout=100, check=True)
         rows = api("feature_list")["runs"]

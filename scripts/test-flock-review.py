@@ -302,7 +302,7 @@ def fake_provider(tool, home, pins):
         result["findings"] = [dict(finding, id="overview", body="Private page note")]
     else:
         result["findings"] = [dict(finding, line=5) if (home / "misplaced").exists() else finding]
-        if prompt["program"] == "full":
+        if prompt["output"] == "assessment":
             result["findings"].append(dict(finding, id="suggestion", tier="recommended", line=30,
                                             body="Document the intended behavior for expired sessions."))
     assert set(result) == set(shape["required"])
@@ -497,7 +497,7 @@ Path("figures.png").write_bytes(bytes.fromhex("89504e470d0a1a0a0000000049454e44a
     def preview(depth, **options):
         return api("preview", program=depth, target="demo/engine#7", profile="Work", input=dict(review=options))
 
-    def launch(plan):
+    def launch(plan, reject=False):
         assert "receipt" in plan, plan
         started = api("start", **dict(plan, key=str(uuid.uuid4())))
         assert "id" in started, started
@@ -506,6 +506,10 @@ Path("figures.png").write_bytes(bytes.fromhex("89504e470d0a1a0a0000000049454e44a
             if result["state"] not in ("queued", "running"):
                 break
             time.sleep(.1)
+        if reject:
+            assert result["state"] == "incomplete" and not result.get("report"), result["state"]
+            assert "Review evidence" in result["error"], result["error"]
+            return result
         assert result["state"] in ("complete", "incomplete") and "report" in result, result
         return result
 
@@ -541,6 +545,52 @@ Path("figures.png").write_bytes(bytes.fromhex("89504e470d0a1a0a0000000049454e44a
         assert preview("quick", urgency="hotfix")["expected_calls"] == 5
         assert preview("full", page="legacy")["expected_calls"] == 12
         print("PASS review scopes, replay restrictions and provider budgets")
+        catalog = api("list")
+        if catalog["dynamic"]:
+            for depth in ("quick", "full"):
+                name = "Independent-" + depth
+                definition = catalog["definitions"][depth]
+                result = api("save", revision=result["config"]["revision"], name=name,
+                             create=True, **definition)
+                assert "config" in result, result
+                original, copy = preview(depth), preview(name)
+                assert copy["receipt"] != original["receipt"]
+                for field in ("source", "definition", "roles", "routes", "input", "planned", "expected_calls"):
+                    assert copy[field] == original[field], field
+                left, right = launch(original), launch(copy)
+                assert left["report"] == right["report"]
+                def graph(run):
+                    return [(s["role"], s["lens"], s["dependsOn"], s["state"]) for s in run["steps"]]
+                assert graph(left) == graph(right)
+                assert op("report", right)["posture"] == op("report", left)["posture"]
+            # Run genuine workers, then tamper with the JS return value or dispute input.
+            for depth, edit in [
+                ("quick", "r.findings=[]; r.contested=[]; r.missed=[];"),
+                ("quick", "Object.assign(r.contested[0], {resolution:'restore',resolved_by:'agents'});"),
+                ("full", "r.audited.findings.push(r.audited.contested.pop());"),
+                ("full", "r.audited.contested[0].tier='nit';"),
+                ("full", "r.corrected=!r.corrected;"),
+                ("quick", "r.page_check=null;"),
+                ("quick", "r.verdicts=[];"),
+                ("quick", "dispute"),
+            ]:
+                original_def = catalog["definitions"][depth]
+                body = original_def["source"]
+                if edit == "dispute":
+                    body = body.replace("data: disputes", "data: {...disputes, missed: []}")
+                else:
+                    body = "const r=(()=>{"+body+"\n})();"+edit+"return r;"
+                plan = api("preview", program="adhoc", target="demo/engine#7", profile="Work",
+                           input=dict(review={}), **dict(original_def, source=body))
+                launch(plan, reject=True)
+            print("PASS edited reviews cannot omit, reclassify or invent worker conclusions")
+            # A report refresh keeps the saved run's strategy even after a Library edit.
+            result = api("save", name=name, revision=result["config"]["revision"],
+                         **dict(definition, source="throw Error('new version');"))
+            refresh = api("preview", regenerate=right["id"])
+            assert refresh["source"] == definition["source"] and refresh["program_version"] == 1
+            assert launch(refresh)["state"] == "complete"
+            print("PASS independent review copies preserve jobs, evidence and reports")
         # A held walkthrough cannot delay critique, verification, audit,
         # alignment or placement. Its stage stays live until the real join.
         routed = dict(profile, parallel=2, phases={

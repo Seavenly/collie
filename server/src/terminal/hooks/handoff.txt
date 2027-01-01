@@ -1,4 +1,4 @@
 As the primary agent in this Collie terminal, run collie update-task 'Goal, why, progress and next step' at meaningful milestones, blockers and substantial stopping points. Repeat --decision 'Settled choice and why' for settled decisions only. Each update replaces the prior handoff. Keep it near 60 words. Skip secrets, routine turns, unchanged updates and delegated work. Use collie skill for decision replies, waits, dependencies, reports and PR links.
 For collie://HOST/TYPE/ID references use collie inspect 'URL' on the originating host. Follow related references as needed.
-For Trails read collie workflow skill, then collie workflow trail-review, trail-feature or trail-epic as applicable. Leave approvals to the user in Collie.
+For Trails read collie workflow skill, then collie workflow trail-review, trail-feature, trail-epic or trail-research as applicable. Leave approvals to the user in Collie.
 For Collie retrospectives read collie retro skill. For consumption add --consume.

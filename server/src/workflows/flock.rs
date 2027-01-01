@@ -1,5 +1,5 @@
-//! Common contracts for trusted, multi-stage controllers. The JavaScript host
-//! deliberately has no entry point to these operations.
+//! Common contracts for host-enforced operations. Writable strategies return a
+//! plan at preview. Workers have no access to this dispatcher.
 use super::*;
 pub(super) mod activity;
 mod budget;
@@ -16,7 +16,11 @@ pub(super) const FEATURE_ROLES: [&str; 6] = [
     "explainer",
 ];
 
-pub(super) const SKILLS: [(&str, &str); 3] = [
+pub(super) const SKILLS: [(&str, &str); 4] = [
+    (
+        "trail-research",
+        include_str!("../../../skills/trail-research/SKILL.md"),
+    ),
     (
         "trail-review",
         include_str!("../../../skills/trail-review/SKILL.md"),
@@ -296,6 +300,9 @@ pub(super) fn dispatch(root: &Path, q: &V) -> Result<V> {
             q["parent"].is_null()
                 && q["execution"].is_null()
                 && q["stackedOn"].is_null()
+                && q["childPlan"].is_null()
+                && q["definition"].is_null()
+                && q["strategy"].is_null()
                 && q["story_evidence"].is_null(),
             "Only an approved Epic may supply a parent, execution snapshot or child evidence"
         );

@@ -822,6 +822,7 @@ impl Today {
             self.error = Some("The connection to the notes editor was interrupted.".into());
         }
         self.engineering = Default::default();
+        self.standup.research = None;
         self.worker = worker;
     }
 
@@ -1051,6 +1052,7 @@ impl Today {
 
     pub(crate) fn set_day(&mut self, day: Option<String>) {
         if self.day != day {
+            self.standup.research = None;
             self.brief_actions_open = false;
             self.choosing_brief = false;
             self.day = day;
@@ -1857,6 +1859,8 @@ pub(crate) fn take_menu_focus_trigger(s: &mut State) -> Option<&'static str> {
 
 mod brief_prose;
 mod engineering;
+mod research;
+pub(crate) use research::preview_research;
 pub(crate) use engineering::open as open_engineering;
 mod decision_toast;
 pub(crate) use decision_toast::{card as undo_toast, dismiss as dismiss_undo_toast};

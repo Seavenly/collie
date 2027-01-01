@@ -147,6 +147,8 @@ pub(super) fn reroute(root: &Path, c: &Connection, q: &V) -> Result<V> {
     let mut draft = routed(c, &settings(c)?, &original)?;
     for key in [
         "definition",
+        "manifest",
+        "declaredRoles",
         "source",
         "roles",
         "program_version",
