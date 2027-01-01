@@ -137,7 +137,19 @@ with tempfile.TemporaryDirectory() as folder:
             # Opening the exact Trail clears its sidebar cue without consuming
             # the pending provider turn or an unrelated agent activity revision.
             result = str(uuid4())
-            with sqlite3.connect(home / "workflows.sqlite3") as workflows:
+            # The listener can be ready before the separate Trails migration.
+            # Leave database creation to the server and wait for the exact table.
+            path = home / "workflows.sqlite3"
+            deadline = time.monotonic() + 10
+            while not path.exists() and time.monotonic() < deadline:
+                time.sleep(.025)
+            with sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True) as workflows:
+                while not workflows.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trail_handoffs'"
+                ).fetchone():
+                    if time.monotonic() >= deadline:
+                        raise AssertionError("Server did not initialize trail_handoffs")
+                    time.sleep(.025)
                 workflows.execute("""INSERT INTO trail_handoffs
                     (run,owner,token,title,evidence,attention,seen,delivery)
                     VALUES(?,?,?,'Feature · complete','',0,0,'queued')""",
