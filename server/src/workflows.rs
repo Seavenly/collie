@@ -1142,7 +1142,10 @@ pub(crate) fn plugin(root: &Path) -> Result<std::path::PathBuf> {
     }
     Ok(dir)
 }
-pub(crate) fn start(root: std::sync::Arc<std::path::PathBuf>) {
+pub(crate) fn start(
+    root: std::sync::Arc<std::path::PathBuf>,
+    ready: tokio::sync::watch::Sender<bool>,
+) {
     // Attention snapshots stay read-only and never wait on repository I/O.
     let plans = root.clone();
     tokio::spawn(async move {
@@ -1158,7 +1161,8 @@ pub(crate) fn start(root: std::sync::Arc<std::path::PathBuf>) {
     });
     tokio::spawn(async move {
         loop {
-            if let Err(e) = engine::serve(&root).await {
+            if let Err(e) = engine::serve(&root, &ready).await {
+                ready.send_replace(false);
                 eprintln!("Workflow scheduler restarting: {e:#}");
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;

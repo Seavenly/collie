@@ -69,6 +69,7 @@ struct Service {
     review_terminals: Arc<tokio::sync::Mutex<()>>,
     inbox: Arc<tokio::sync::Notify>,
     waits: Arc<tokio::sync::Notify>,
+    workflows_ready: tokio::sync::watch::Sender<bool>,
     today: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -105,6 +106,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
         review_terminals: Default::default(),
         inbox: Default::default(),
         waits: Default::default(),
+        workflows_ready: tokio::sync::watch::Sender::new(false),
         today: Default::default(),
     };
     default_space::start(service.root.clone(), service.default_space.clone());
@@ -117,7 +119,7 @@ pub fn router(root: PathBuf) -> Result<Router> {
     usage::start(service.clone());
     health::start(service.root.clone(), &service.health, service.push.clone());
     clipboard::start(service.root.clone());
-    workflows::start(service.root.clone());
+    workflows::start(service.root.clone(), service.workflows_ready.clone());
     waits::start(service.root.clone(), feed.clone(), service.waits.clone());
     Ok(Router::new()
         .route(

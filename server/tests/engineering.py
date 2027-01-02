@@ -1,6 +1,7 @@
 """Drive the real server with isolated local Rex and Codex commands and a legacy database."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+import fcntl
 import gzip
 from http.client import HTTPConnection
 import json
@@ -154,9 +155,18 @@ def wait(predicate):
 
 
 def settled():
-    wait(lambda: not request()["running"])
-    page = request()
+    # Check the first completed snapshot. A second read can hide a late link.
+    page = None
+
+    def done():
+        nonlocal page
+        page = request()
+        return not page["running"]
+
+    wait(done)
     assert page["trail"] == page["run"]
+    if not page["message"]:
+        assert page.get("edition_trail") == page["run"], (page["edition"], page.get("edition_trail"))
     assert {k: v for k, v in page.items() if k not in ("trail", "edition_trail")} == eng.page(db, {}, int(time.time()))
     return page
 
@@ -167,6 +177,8 @@ def generate():
     return settled()
 
 
+lease = (root / "workflows.lock").open("a")
+fcntl.flock(lease, fcntl.LOCK_EX)
 child = subprocess.Popen([sys.argv[1], "serve", "--port", "0"],
                          env=env, stdout=subprocess.PIPE, text=True)
 try:
@@ -174,6 +186,10 @@ try:
     token = (root / "token").read_text().strip()
     request(status=404, auth=False)
     assert request() == eng.page(db, {}, now)
+    # Existing editions remain readable while a previous scheduler owns the lease.
+    request("generate", run="", status=503)
+    assert not request()["run"]
+    lease.close()
     for invalid in (True, -1, "0", 2**63):
         request(cursor=invalid, status=409)
     request("rating", story=1, value=True, status=409)
@@ -195,6 +211,7 @@ try:
         runs = list(pool.map(lambda _: request("generate", run=""), range(4)))
     assert len({run["run"] for run in runs}) == 1
     run = runs[0]["run"]
+    assert all(page["trail"] == run for page in runs)
     assert request(run=run, checking=True)["stories"] == []
     assert len(request(view="saved")["stories"]) == 6
     wait(lambda: (root / "calls").exists())

@@ -79,6 +79,7 @@ async fn authenticated_registration_validates_before_replacing() -> Result<()> {
         review_terminals: Default::default(),
         inbox: Default::default(),
         waits: Default::default(),
+        workflows_ready: tokio::sync::watch::Sender::new(false),
         today: Default::default(),
         push: Default::default(),
     };

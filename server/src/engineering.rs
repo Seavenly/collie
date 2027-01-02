@@ -24,6 +24,10 @@ use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 const TIMEOUT: i64 = 900;
+// Today and Trails use separate databases. Serialize the short publication
+// and admission windows with page reads so neither link appears a read late.
+// Never hold this lock while waiting for research.
+static PUBLICATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const TOPICS: [&str; 6] = [
     "AI models",
     "AI news",
@@ -236,6 +240,7 @@ fn request(db: &mut Connection, data: &Value) -> Result<(Value, Option<String>)>
 }
 
 fn finish(root: &Path, id: &str, research: Result<research::Edition>) -> Result<()> {
+    let _publication = PUBLICATION.lock().unwrap_or_else(|e| e.into_inner());
     let mut db = open(root)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if latest(&tx)?["id"] != id {
@@ -303,6 +308,18 @@ pub(super) async fn handle(
         Ok(data) => data,
         Err(r) => return Ok(r),
     };
+    let mut ready = service.workflows_ready.subscribe();
+    if data["action"] == "generate"
+        && !matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(3), ready.wait_for(|v| *v)).await,
+            Ok(Ok(_))
+        )
+    {
+        return Ok(snapshot::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Trails is starting. Generate again when ready.",
+        ));
+    }
     let root = service.root.clone();
     spawn_blocking(move || -> Result<Response> {
         let selected = if Sources::requested(&data) {
@@ -319,6 +336,7 @@ pub(super) async fn handle(
         } else {
             None
         };
+        let publication = PUBLICATION.lock().unwrap_or_else(|e| e.into_inner());
         let (mut page, start) = match request(&mut open(&root)?, &data) {
             Ok(value) => value,
             Err(e) => return Ok(snapshot::error(StatusCode::CONFLICT, &e.to_string())),
@@ -327,9 +345,12 @@ pub(super) async fn handle(
             let result = research::begin(&root, &id, selected);
             (id, result)
         });
-        if let Err(error) = workflows::engineering_links(&root, &mut page) {
+        if *ready.borrow()
+            && let Err(error) = workflows::engineering_links(&root, &mut page)
+        {
             eprintln!("Could not load engineering Trail links: {error}");
         }
+        drop(publication);
         if pending.is_some()
             || matches!(
                 data["action"].as_str(),

@@ -43,7 +43,7 @@ fn close_gate(root: &Path, run: &V) {
     }
 }
 
-pub(super) async fn serve(root: &Path) -> Result<()> {
+pub(super) async fn serve(root: &Path, ready: &tokio::sync::watch::Sender<bool>) -> Result<()> {
     let lease = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -79,6 +79,8 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
     if let Err(e) = feature::recover(root) {
         eprintln!("Trails Feature recovery: {e:#}");
     }
+    // A manual run claimed before startup recovery would be marked interrupted.
+    ready.send_replace(true);
     // A run waiting for an inbox decision consumes no worker permit. Admission
     // bounds the number of resident VMs independently from provider concurrency.
     let mut running = tokio::task::JoinSet::new();
