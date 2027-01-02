@@ -2827,7 +2827,14 @@ one follow-up search and reassessment before an offline editor writes the
 edition. Only URLs cited from this run's observed search results can pass
 publication checks. Each worker runs at medium effort in an empty temporary
 directory with read-only access, shell tools disabled and user configuration
-ignored. Today keeps the edition and discards the private Trail record.
+ignored. Each generation appears in Trails on the same server. Open the
+Trail from the progress message to follow workers or cancel in Run actions.
+The link beside an edition opens the run that published it, even if a later
+check found no new stories. In Trail details, **Open engineering brief**
+returns to that edition. Cancelled runs leave the previous brief in place.
+Anyone with access to this server's Trails can inspect search questions,
+findings, critique and draft output. Today keeps the raw reading history
+and preference scores out of the stored Trail input.
 A Library copy can produce an edition for review without writing to Today.
 
 Search workers receive public topics and optional selected links. The editor

@@ -109,7 +109,7 @@ pub(super) async fn serve(root: &Path) -> Result<()> {
                 if shutdown::draining() {
                     continue;
                 }
-                let run = match claim(root, &id) {
+                let run = match update(root, &id, mark_running) {
                     Ok(v) => v,
                     Err(e) => {
                         settle(root, &id, &e.to_string())?;
@@ -179,54 +179,105 @@ fn settle(root: &Path, id: &str, reason: &str) -> Result<()> {
     Ok(())
 }
 
-fn claim(root: &Path, id: &str) -> Result<V> {
-    update(root, id, |v| {
-        ensure!(v["state"] == "queued", "Not queued");
-        v["state"] = json!("running");
-        v["started"] = json!(now());
-        v["phase"] = json!("Preparing");
-        v["stage"] = v["phase"].clone();
-        Ok(())
-    })
+fn mark_running(v: &mut V) -> Result<()> {
+    ensure!(v["state"] == "queued", "Not queued");
+    v["state"] = json!("running");
+    v["started"] = json!(now());
+    v["phase"] = json!("Preparing");
+    v["stage"] = v["phase"].clone();
+    Ok(())
 }
 
-// A manual producer can run a bundled investigation with its own consent,
-// settings and retention policy. Keep private history out of the shared
-// Library. Never resolve a saved program or accept a caller-provided script.
-pub(crate) async fn private_investigation(
-    program: &'static str,
-    input: V,
-    model: &str,
-    seconds: u64,
-) -> Result<V> {
-    let _work = shutdown::Work::track();
-    let route = json!({"provider":"codex","model":if model.is_empty() {"default"} else {model},"effort":"medium"});
-    let profile = json!({"roles":{"planner":route,"researcher":route,"critic":route},
+// A manual producer owns its request and publication. Admit and claim in
+// one transaction so the scheduler cannot also launch this run. Only the
+// executing VM receives the producer's transient context.
+pub(crate) struct ManualInvestigation {
+    run: V,
+    _work: shutdown::Work,
+}
+
+impl ManualInvestigation {
+    pub(crate) fn begin(
+        root: &Path,
+        id: &str,
+        program: &'static str,
+        input: V,
+        model: &str,
+        seconds: u64,
+    ) -> Result<Self> {
+        let _work = shutdown::Work::track();
+        ensure!(!shutdown::draining(), "Server restarting");
+        let route = json!({"provider":"codex","model":if model.is_empty() {"default"} else {model},"effort":"medium"});
+        let profile = json!({"roles":{"planner":route,"researcher":route,"critic":route},
         "allowed":["codex"],"calls":6,"parallel":2,"seconds":seconds});
-    let cfg = json!({"profiles":{"Manual":profile}});
-    let mut run = plan(
-        &cfg,
-        &json!({"program":program,"target":"input","input":input,"profile":"Manual"}),
-    )?;
-    ensure!(
-        run["manifest"]["output"] == "investigation"
-            && run["local"].is_null()
-            && run["research"]["continue_from"].is_null(),
-        "Expected a standalone investigation"
-    );
-    run["providerDefault"] = model.is_empty().into();
-    let dir = tempfile::tempdir()?;
-    let root = dir.path();
-    initialize(root)?;
-    enqueue(&db(root)?, &mut run, "manual", "")?;
-    let id = run["id"].as_str().unwrap();
-    execute(root, id, claim(root, id)?, &WORKERS).await?;
-    let saved = read(&db(root)?, id)?;
-    ensure!(
-        saved["error"].is_null() && saved["report"].is_object(),
-        "Investigation failed"
-    );
-    Ok(saved)
+        let cfg = json!({"profiles":{"Manual":profile}});
+        let mut run = plan(
+            &cfg,
+            &json!({"program":program,"target":"input","input":input,"profile":"Manual"}),
+        )?;
+        ensure!(
+            run["manifest"]["output"] == "investigation"
+                && run["local"].is_null()
+                && run["research"]["continue_from"].is_null(),
+            "Expected a standalone investigation"
+        );
+        run["providerDefault"] = model.is_empty().into();
+        let mut c = db(root)?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        enqueue_with_id(&tx, &mut run, &format!("manual-{id}"), "", id)?;
+        mark_running(&mut run)?;
+        write(&tx, &mut run)?;
+        tx.commit()?;
+        Ok(Self { run, _work })
+    }
+
+    pub(crate) async fn execute(mut self, root: &Path, context: V) -> Result<V> {
+        let id = self.run["id"].as_str().unwrap().to_owned();
+        self.run["research"]["context"] = context.to_string().into();
+        let outcome = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(execute(
+            root, &id, self.run, &WORKERS,
+        )))
+        .await;
+        if !matches!(outcome, Ok(Ok(()))) {
+            settle(root, &id, "Execution interrupted. Inspect before retrying.")?;
+        }
+        read(&db(root)?, &id)
+    }
+}
+
+// Link only an edition committed by Today. A Library copy or JS report
+// cannot grant itself a publication, even if it uses the same strategy.
+pub(crate) fn record_edition(root: &Path, id: &str, edition: i64) -> Result<()> {
+    update(root, id, |run| {
+        run["engineeringEdition"] = edition.into();
+        Ok(())
+    })?;
+    Ok(())
+}
+
+pub(crate) fn engineering_links(root: &Path, page: &mut V) -> Result<()> {
+    let c = db(root)?;
+    if let Some(id) = page["run"].as_str().filter(|s| !s.is_empty())
+        && c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM trail_runs WHERE id=?)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        page["trail"] = json!(id);
+    }
+    if let Some(edition) = page["edition"].as_i64().filter(|n| *n > 0)
+        && let Some(id) = c
+            .query_row(
+                "SELECT id FROM trail_runs WHERE json_extract(body,'$.engineeringEdition')=?",
+                [edition],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+    {
+        page["edition_trail"] = json!(id);
+    }
+    Ok(())
 }
 
 async fn execute(root: &Path, id: &str, run: V, slots: &Semaphore) -> Result<()> {

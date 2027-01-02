@@ -98,6 +98,10 @@ fn navigate(s: &mut State, tx: &mut Tx, section: Section, cursor: u64) {
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
+    open_edition(s, tx, 0);
+}
+
+pub(crate) fn open_edition(s: &mut State, tx: &mut Tx, edition: u64) {
     s.today.standup.research = None;
     s.today.source = None;
     s.today.choosing_brief = false;
@@ -106,7 +110,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     s.compact_today_terminal = false;
     s.today.engineering.open = true;
     s.today.engineering.watch = s.today.worker.as_ref().map(|worker| worker.watch_engineering());
-    navigate(s, tx, Section::Edition, 0);
+    navigate(s, tx, Section::Edition, edition);
     tx.focus_when_shown("today-brief", tx.by_keys());
 }
 
@@ -499,6 +503,17 @@ fn story_card(s: &State, story: &Story, height: f32, narrow: bool) -> El {
     )
 }
 
+fn trail_button(key: &str, id: &str, touch: bool) -> El {
+    let id = id.to_owned();
+    crate::ui::controls::icon_button(key, "Open engineering research in Trails",
+        crate::ui::controls::ActionIcon::Layers, touch, move |s, tx| {
+            if let Some(worker) = &s.server_worker {
+                let host = worker.primary_server().to_owned();
+                crate::trails_ui::open(s, tx, &host, Some(&id));
+            }
+        })
+}
+
 pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
     let r = &s.today.engineering;
     let height = target_size(touch, 28.0);
@@ -581,30 +596,32 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
     }
     if let Some(page) = &r.page {
         if r.section == Section::Edition && r.cursor == 0 {
-            if page.running {
-                body = body.child(
-                    label("Researching on Collie Server… You can leave Today.")
-                        .key("engineering/running")
-                        .wrap(),
-                );
-            } else {
-                if !page.message.is_empty() {
-                    body = body.child(label(&page.message).key("engineering/message").wrap());
+            if page.running || !page.message.is_empty() {
+                let (key, message) = if page.running {
+                    ("engineering/running", "Researching on Collie Server… You can leave Today.")
+                } else {
+                    ("engineering/message", page.message.as_str())
+                };
+                let mut status = row().w_full().items_center().gap(4.)
+                    .child(label(message).key(key).grow(1.).min_w(0.).wrap());
+                if !page.trail.is_empty() {
+                    status = status.child(trail_button("engineering/run-trail", &page.trail, touch));
                 }
-                if page.edition == 0 {
-                    body = body.child(text("Engineering brief").key("engineering/welcome").font(font(19.0, 650.0).lh(24.0))
-                        .color(color(theme::TEXT)).wrap())
-                        .child(brief_prose::view("Catch up on model releases, AI news, developer tools and career advice in five minutes or less.", false).key("engineering/explanation"))
-                        .child(label("Uses Codex on Collie Server only when you generate a brief.").key("engineering/manual").wrap());
-                    if r.research.is_none() {
-                        body = body.child(
-                            primary_button("engineering/generate", "Generate brief", |s, _| {
-                                request(s, "generate", 0, 0);
-                            })
-                            .h(height)
-                            .disable_action_if(busy || r.error.is_some()),
-                        );
-                    }
+                body = body.child(status);
+            }
+            if !page.running && page.edition == 0 {
+                body = body.child(text("Engineering brief").key("engineering/welcome").font(font(19.0, 650.0).lh(24.0))
+                    .color(color(theme::TEXT)).wrap())
+                    .child(brief_prose::view("Catch up on model releases, AI news, developer tools and career advice in five minutes or less.", false).key("engineering/explanation"))
+                    .child(label("Uses Codex on Collie Server only when you generate a brief.").key("engineering/manual").wrap());
+                if r.research.is_none() {
+                    body = body.child(
+                        primary_button("engineering/generate", "Generate brief", |s, _| {
+                            request(s, "generate", 0, 0);
+                        })
+                        .h(height)
+                        .disable_action_if(busy || r.error.is_some()),
+                    );
                 }
             }
         }
@@ -642,6 +659,9 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
                 .flex_wrap()
                 .gap(4.0)
                 .child(label(format!("{} · {read_time} min read", page.caption)).wrap());
+            if !page.edition_trail.is_empty() {
+                meta = meta.child(trail_button("engineering/edition-trail", &page.edition_trail, touch));
+            }
             if r.cursor == 0 && !page.running && r.research.is_none() {
                 meta = meta.child(rune::el().grow(1.0)).child(
                     chrome_button("engineering/generate", "Generate brief", false, |s, _| {

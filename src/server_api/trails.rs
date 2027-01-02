@@ -40,6 +40,7 @@ pub struct Run {
     pub history_available: bool,
     pub report_history: Vec<ReportAttempt>,
     pub original_review: String,
+    pub engineering_edition: u64,
     pub id: String,
     pub kind: String,
     pub title: String,
@@ -157,6 +158,7 @@ impl Run {
             epic_source: string(v, "epicSource"),
             history_available: v["historyAvailable"] == true,
             original_review: string(v, "regenerate"),
+            engineering_edition: v["engineeringEdition"].as_u64().unwrap_or_default(),
             report_history: v["reportHistory"]
                 .as_array()
                 .into_iter()

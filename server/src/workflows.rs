@@ -4,7 +4,7 @@ mod budget;
 mod catalog;
 mod definitions;
 mod engine;
-pub(crate) use engine::private_investigation;
+pub(crate) use engine::{ManualInvestigation, engineering_links, record_edition};
 mod epic;
 mod feature;
 mod flock;
@@ -737,13 +737,23 @@ pub(crate) fn inspect_reference(
 }
 
 fn enqueue(tx: &Connection, run: &mut V, key: &str, fingerprint: &str) -> Result<()> {
+    enqueue_with_id(tx, run, key, fingerprint, &uuid::Uuid::new_v4().to_string())
+}
+
+fn enqueue_with_id(
+    tx: &Connection,
+    run: &mut V,
+    key: &str,
+    fingerprint: &str,
+    id: &str,
+) -> Result<()> {
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM runs WHERE state IN ('running','queued','cancelling')",
         [],
         |r| r.get(0),
     )?;
     ensure!(count < 8, "Queue full");
-    run["id"] = json!(uuid::Uuid::new_v4().to_string());
+    run["id"] = json!(id);
     proposals::claim(tx, run)?;
     research::notebook::seed(run);
     run["state"] = json!("queued");

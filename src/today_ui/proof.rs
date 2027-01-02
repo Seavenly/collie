@@ -4059,6 +4059,8 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     tap(rt, "engineering/generate")?;
     wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|page| page.running))?;
+    crate::proof::visible_controls(rt, &["engineering/run-trail"])?;
+    screenshot(rt, &dir.join("engineering-running.png"))?;
     tap(rt, "compact-today-terminal")?;
     rt.update(|s, _| s.today.engineering.check = Some(std::time::Instant::now()));
     step(rt);
@@ -4078,7 +4080,7 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "engineering/choose")?;
     wait_for_edition(rt)?;
     screenshot(rt, &dir.join("engineering-phone.png"))?;
-    crate::proof::visible_controls(rt, &["engineering/1/pick", "engineering/recommendations"])?;
+    crate::proof::visible_controls(rt, &["engineering/1/pick", "engineering/recommendations", "engineering/edition-trail"])?;
     tap(rt, "engineering/recommendations")?;
     screenshot(rt, &dir.join("engineering-actions.png"))?;
     ensure!(rt.elements().iter().filter(|node| node.text.as_deref() == Some("example.org")

@@ -12,6 +12,7 @@ use crate::{
     commands, database,
     projection::rows,
     snapshot::{self, Representation},
+    workflows,
 };
 use anyhow::{Context, Result, ensure};
 use axum::{extract::Request, http::StatusCode, response::Response};
@@ -197,7 +198,7 @@ fn request(db: &mut Connection, data: &Value) -> Result<(Value, Option<String>)>
         "generate" => {
             let run = latest(&tx)?;
             if !running(&run, now) && data["run"] == run["id"].as_str().unwrap_or_default() {
-                let id = Uuid::new_v4().simple().to_string();
+                let id = Uuid::new_v4().to_string();
                 tx.execute(
                     "INSERT INTO engineering_runs(id,started) VALUES(?,?)",
                     params![id, now],
@@ -241,9 +242,15 @@ fn finish(root: &Path, id: &str, research: Result<research::Edition>) -> Result<
         return Ok(());
     }
     let now = Timestamp::now().as_second();
+    let mut published = None;
     let (message, title, level) = match research {
         Ok(edition) => {
             if publish::save(&tx, edition, now)? {
+                published = Some(tx.query_row(
+                    "SELECT max(id) FROM engineering_editions",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?);
                 ("", "Engineering brief ready", "success")
             } else {
                 (
@@ -252,6 +259,9 @@ fn finish(root: &Path, id: &str, research: Result<research::Edition>) -> Result<
                     "info",
                 )
             }
+        }
+        Err(ref e) if research::message(e) == research::CANCELLED => {
+            (research::CANCELLED, "Engineering brief cancelled", "info")
         }
         Err(ref e) => (
             research::message(e),
@@ -272,6 +282,11 @@ fn finish(root: &Path, id: &str, research: Result<research::Edition>) -> Result<
         params![Uuid::new_v4().simple().to_string(),title,body,level,now])?;
     tx.execute("DELETE FROM brief_events WHERE id IN (SELECT id FROM brief_events ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 100)",[])?;
     tx.commit()?;
+    if let Some(edition) = published
+        && let Err(error) = workflows::record_edition(root, id, edition)
+    {
+        eprintln!("Could not link published engineering edition: {error}");
+    }
     Ok(())
 }
 
@@ -304,11 +319,18 @@ pub(super) async fn handle(
         } else {
             None
         };
-        let (page, start) = match request(&mut open(&root)?, &data) {
+        let (mut page, start) = match request(&mut open(&root)?, &data) {
             Ok(value) => value,
             Err(e) => return Ok(snapshot::error(StatusCode::CONFLICT, &e.to_string())),
         };
-        if start.is_some()
+        let pending = start.map(|id| {
+            let result = research::begin(&root, &id, selected);
+            (id, result)
+        });
+        if let Err(error) = workflows::engineering_links(&root, &mut page) {
+            eprintln!("Could not load engineering Trail links: {error}");
+        }
+        if pending.is_some()
             || matches!(
                 data["action"].as_str(),
                 Some("saved" | "idea_saved" | "rating")
@@ -316,9 +338,12 @@ pub(super) async fn handle(
         {
             feed.refresh_workspace(collie_protocol::Workspace::Engineering);
         }
-        if let Some(id) = start {
+        if let Some((id, pending)) = pending {
             tokio::spawn(async move {
-                let result = research::generate(root.clone(), selected).await;
+                let result = match pending {
+                    Ok(job) => research::generate(&root, job).await,
+                    Err(error) => Err(error),
+                };
                 let saved = spawn_blocking(move || {
                     finish(&root, &id, result).or_else(|e| finish(&root, &id, Err(e)))
                 })

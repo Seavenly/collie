@@ -148,7 +148,10 @@ Path("result.json").write_text(json.dumps(out))
             assert text in editorial and text not in (home / "engineering").read_text()
         assert "hidden context" not in editorial and "confidential draft" not in editorial
         with sqlite3.connect(home / "workflows.sqlite3") as db:
-            assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 4
+            runs = db.execute("SELECT body FROM runs WHERE json_extract(body,'$.program')='engineering'").fetchall()
+            assert len(runs) == 2
+            assert all(text not in str(runs) for text in ("hidden context", "confidential draft",
+                                                          "Retest the cross-region case", "Single region measurement"))
         print("PASS opt-in brief sources, stale and local rejection, privacy, single claims and independent publication evidence")
     finally:
         child.terminate()

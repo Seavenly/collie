@@ -223,6 +223,20 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             },
         ));
     }
+    if r.engineering_edition > 0 {
+        let edition = r.engineering_edition;
+        let primary = s.server_worker.as_ref().map(|w| w.primary_server());
+        if primary == Some(a.host.as_str()) {
+            body = body.child(controls::settings_link(
+                "trail-engineering", "Open engineering brief", "", height, move |s, tx| {
+                    s.show_today(tx);
+                    crate::today_ui::open_engineering_edition(s, tx, edition);
+                },
+            ));
+        } else {
+            body = body.child(connection(s, "Today", &a.host, primary));
+        }
+    }
     if !r.original_review.is_empty() {
         let host = a.host.clone();
         let source = r.original_review.clone();

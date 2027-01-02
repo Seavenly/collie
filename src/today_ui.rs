@@ -1861,7 +1861,7 @@ mod brief_prose;
 mod engineering;
 mod research;
 pub(crate) use research::preview_research;
-pub(crate) use engineering::open as open_engineering;
+pub(crate) use engineering::{open as open_engineering, open_edition as open_engineering_edition};
 mod decision_toast;
 pub(crate) use decision_toast::{card as undo_toast, dismiss as dismiss_undo_toast};
 

@@ -37,6 +37,21 @@ fresh citations from completed searches and the usual Today checks.
 Morning uses the configured standup skill, notes ingest and terminal-bound
 publication. Neither action continues the selected notebook.
 
+## Follow engineering research
+
+A generation started from Today appears in the host's normal Trails list.
+Use Run actions to cancel. Current research and the last published edition
+can point to different runs. The optional `trail` field identifies the
+latest attempt and `edition_trail` identifies the visible edition's source.
+The Trail's `engineeringEdition` is set only after publication. Older
+editions and expired runs may have no link. A cancellation or failed
+source check keeps the prior edition.
+
+Authenticated viewers can inspect public search questions, including any
+selected links, and model outputs. Raw story history, topic scores and
+selected conclusions are supplied to the editor in memory. As with any
+model output, inspect the draft for sensitive details before sharing it.
+
 ## Optional scheduled morning brief
 
 In the task host's `today.json`, choose exactly one of the following

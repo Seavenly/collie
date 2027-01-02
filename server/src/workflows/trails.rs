@@ -14,6 +14,8 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
         seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
         state TEXT NOT NULL, revision INTEGER NOT NULL, version INTEGER NOT NULL,
         legacy INTEGER NOT NULL, body TEXT NOT NULL, active TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS engineering_source ON trail_runs(json_extract(body,'$.engineeringEdition'))
+        WHERE json_extract(body,'$.engineeringEdition') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS report_source ON trail_runs(json_extract(body,'$.regenerate'),seq);
     CREATE TABLE IF NOT EXISTS trail_report_versions(
         id TEXT PRIMARY KEY, source TEXT NOT NULL, created INTEGER NOT NULL, html TEXT NOT NULL);
@@ -208,6 +210,9 @@ fn summary(run: &V) -> V {
         out[key] = json!(run[key].as_str().filter(|s| s.len() <= 512));
     }
     if kind == "research" {
+        if let Some(edition) = run["engineeringEdition"].as_u64() {
+            out["engineeringEdition"] = edition.into();
+        }
         out["progress"] = run["progress"].clone();
         out["repo"] = json!(label(&run["local"]["repo"]));
     }

@@ -185,6 +185,9 @@ for recurring research and sharing conclusions with briefs to the user.
 Today runs the bundled Engineering Trail on **Generate brief**. It uses
 up to six Codex calls and fresh public search. A Library copy returns a
 draft for inspection. Only Today can publish an engineering edition.
+Find manual generations in Trails on the Today host under Engineering
+brief. Follow the run before starting any new work. A completed draft
+may yield no new stories. Only a published edition has a link back.
 
 A nested assessment runs under the owning Feature's permissions and
 budget. Inspect the child for progress and use the Feature for actions.

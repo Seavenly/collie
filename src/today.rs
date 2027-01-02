@@ -287,6 +287,10 @@ pub struct EditorRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct EngineeringPage {
+    #[serde(default)]
+    pub trail: String,
+    #[serde(default)]
+    pub edition_trail: String,
     pub run: String,
     pub running: bool,
     pub message: String,

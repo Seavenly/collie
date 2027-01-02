@@ -7,14 +7,15 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::LazyLock,
 };
-use tokio::task::spawn_blocking;
 
 const SETTINGS: &str = "Check engineering.json settings.";
 const SEARCH: &str = "No verifiable search results. Check web search on Collie Server.";
 const FAILED: &str =
     "Research failed. Check Codex login, model access and search on Collie Server.";
+pub(super) const CANCELLED: &str =
+    "Engineering research cancelled. Your last edition is unchanged.";
 const EXPIRED: &str = "Research took longer than 15 minutes. Generate again when ready.";
 static VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-preview\.[0-9]+)?$").unwrap());
@@ -23,7 +24,7 @@ static PIN: LazyLock<Regex> =
 
 // Never publish raw stderr, paths, provider output or configuration values.
 pub(super) fn message(error: &anyhow::Error) -> &'static str {
-    [SETTINGS, SEARCH, EXPIRED, publish::INVALID]
+    [SETTINGS, SEARCH, EXPIRED, CANCELLED, publish::INVALID]
         .into_iter()
         .find(|s| error.to_string() == *s)
         .unwrap_or(FAILED)
@@ -101,7 +102,7 @@ struct Input {
     model: String,
 }
 
-fn prepare(root: &Path, version: &str) -> Result<Input> {
+fn prepare(root: &Path) -> Result<Input> {
     let options = settings().context(SETTINGS)?;
     let model = options["model"].as_str().unwrap_or_default().to_owned();
     let interests = options["interests"].as_str().unwrap_or_default();
@@ -191,7 +192,7 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
         .collect::<Value>();
     let context = json!({
         "today":today.to_string(), "since":since.to_string(), "discovery":discovery.to_string(),
-        "rotation":rotation, "version":version, "pin":pin, "sources":sources,
+        "rotation":rotation, "pin":pin, "sources":sources,
         "interests":interests, "preferences":preferences, "history":history, "limits":story_limits
     });
     Ok(Input {
@@ -202,7 +203,29 @@ fn prepare(root: &Path, version: &str) -> Result<Input> {
     })
 }
 
-pub(super) async fn generate(root: Arc<PathBuf>, selected: Option<Sources>) -> Result<Edition> {
+pub(super) struct Pending {
+    trail: workflows::ManualInvestigation,
+    input: Input,
+}
+
+pub(super) fn begin(root: &Path, id: &str, selected: Option<Sources>) -> Result<Pending> {
+    let mut input = prepare(root)?;
+    if let Some(sources) = selected {
+        input.context["leads"] = sources.into_value();
+    }
+    let spec = json!({"web":true, "objective":"Engineering brief - find new engineering stories and concrete lessons."});
+    let trail = workflows::ManualInvestigation::begin(
+        root,
+        id,
+        "engineering",
+        spec,
+        &input.model,
+        TIMEOUT as u64,
+    )?;
+    Ok(Pending { trail, input })
+}
+
+pub(super) async fn generate(root: &Path, pending: Pending) -> Result<Edition> {
     let rex = rex::call("server.version", json!({}))
         .await
         .unwrap_or_default();
@@ -215,19 +238,16 @@ pub(super) async fn generate(root: Arc<PathBuf>, selected: Option<Sources>) -> R
         mut context,
         since,
         discovery,
-        model,
-    } = spawn_blocking(move || prepare(&root, &version)).await??;
-    if let Some(sources) = selected {
-        context["leads"] = sources.into_value();
-    }
-    let input = json!({"web":true, "objective":"Find new, useful engineering stories and concrete lessons.",
-        "context":context.to_string()});
-    let run = tokio::time::timeout(
-        std::time::Duration::from_secs(TIMEOUT as u64),
-        workflows::private_investigation("engineering", input, &model, TIMEOUT as u64),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!(EXPIRED))??;
+        ..
+    } = pending.input;
+    context["version"] = version.into();
+    let run = pending.trail.execute(root, context).await?;
+    ensure!(run["state"] != "cancelled", CANCELLED);
+    ensure!(
+        run["report"]["stop"] != "Investigation deadline reached",
+        EXPIRED
+    );
+    ensure!(run["error"].is_null() && run["report"].is_object(), FAILED);
     let steps = run["steps"].as_array().context(FAILED)?;
     // Only the host adds sources after matching citations to this worker's
     // completed searches. Never trust URLs returned by JS or the editor.

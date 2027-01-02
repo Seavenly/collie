@@ -406,6 +406,10 @@ def renderer(root, binary, directory):
                 raise ValueError("Story could not be saved. Reload to check its status.")
             result = super().request(data)
             result["collie_checkout"] = "/work/collie"
+            if result.get("edition"):
+                result["edition_trail"] = "mock-edition"
+            if result.get("running"):
+                result["trail"] = "mock-active"
             # Simulate a second edition published from another client.
             if data.get("action") == "saved" and data["value"] == 0:
                 with self.connect() as db:

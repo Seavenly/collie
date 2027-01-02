@@ -130,6 +130,19 @@ def request(action="read", *, status=200, auth=True, encoding="identity", **body
         client.close()
 
 
+def workflow(action, **fields):
+    client = HTTPConnection(address, timeout=6)
+    try:
+        client.request("POST", "/v1/workflows", json.dumps(dict(action=action, **fields)),
+                       {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        response = client.getresponse()
+        result = json.loads(response.read())
+        assert response.status == 200 and "error" not in result, result
+        return result
+    finally:
+        client.close()
+
+
 def wait(predicate):
     deadline = time.monotonic()+8
     while not predicate():
@@ -143,7 +156,8 @@ def wait(predicate):
 def settled():
     wait(lambda: not request()["running"])
     page = request()
-    assert page == eng.page(db, {}, int(time.time()))
+    assert page["trail"] == page["run"]
+    assert {k: v for k, v in page.items() if k not in ("trail", "edition_trail")} == eng.page(db, {}, int(time.time()))
     return page
 
 
@@ -184,10 +198,25 @@ try:
     assert request(run=run, checking=True)["stories"] == []
     assert len(request(view="saved")["stories"]) == 6
     wait(lambda: (root / "calls").exists())
+    active = workflow("trails_list", filter="active")["runs"]
+    assert len(active) == 1 and active[0]["id"] == run and active[0]["kind"] == "research", active
+    assert active[0]["program"] == "engineering" and "Engineering brief" in active[0]["target"]
+    assert request()["trail"] == run
+    live = workflow("inspect", id=run)
+    assert live["state"] == "running" and live["steps"][0]["state"] == "running"
+    assert "model-20" not in json.dumps(live)
     gate.unlink()
     page = settled()
     assert not page["message"] and page["collie_checkout"] == str(root), page
     assert [s["event"] for s in page["stories"]] == ["model-1","model-2"]
+    assert page["edition_trail"] == run
+    first_edition = page["edition"]
+    recorded = workflow("trails_inspect", id=run, junction=True)["run"]
+    assert recorded["state"] == "complete" and recorded["engineeringEdition"] == first_edition, recorded
+    finished = workflow("inspect", id=run)
+    assert len(finished["steps"]) == 6 and finished["report"]["findings"]
+    assert all("context" not in finished[key] for key in ["research","input"])
+    assert "model-20" not in json.dumps(finished)
     first, second = page["stories"]
     assert (root/"dependencies").exists()
     first_prompt = (root / "prompt").read_text() + (root / "industry").read_text()
@@ -201,7 +230,9 @@ try:
     assert request("rating", value=-1, story=first["id"])["stories"][0]["rating"] == -1
     assert request("generate", run="")["run"] == run and (root / "calls").read_text().splitlines() == [
         "investigate","investigate","challenge","investigate","challenge","synthesis"]
-    assert "No new" in generate()["message"]
+    empty = generate()
+    assert "No new" in empty["message"]
+    assert empty["trail"] != run and empty["edition_trail"] == run
     prompt = (root / "prompt").read_text() + (root / "industry").read_text()
     assert eng.SEARCHES[0] not in prompt and eng.SEARCHES[2] in prompt
     assert "agree-on-checkpoints" in prompt and second["summary"] in prompt
@@ -231,6 +262,19 @@ try:
         assert all("lesson" not in s for s in stories)
         if 80 in expected:
             assert stories[-1]["summary"].startswith("59:59-1:01:40 · ")
+    assert request(cursor=first_edition)["edition_trail"] == run
+    before = request()
+    gate.touch()
+    cancel = request("generate", run=before["run"])["trail"]
+    wait(lambda: any(step["state"] == "running" for step in workflow("inspect", id=cancel)["steps"]))
+    workflow("cancel", id=cancel)
+    stopped = settled()
+    gate.unlink()
+    assert "cancelled" in stopped["message"] and stopped["edition"] == before["edition"]
+    assert stopped["edition_trail"] == before["edition_trail"] and stopped["trail"] == cancel
+    assert workflow("trails_inspect", id=cancel)["run"]["state"] == "cancelled"
+    assert not workflow("trails_list", filter="active")["runs"]
+    print("PASS visible shared Engineering Trail, private editor context, historical links and cancellation")
     print("PASS native Engineering Brief generation, evidence, edition history, preferences and compression")
 finally:
     child.terminate()
